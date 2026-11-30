@@ -1,0 +1,100 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - thread cancellation requests and the wakeup of condition waits of a cancelled thread
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class CancelRequestersTest
+
+#! Cancellation requests of different requesters to a thread are kept per requester (issue #7943)
+/** A thread can have an unscoped request (from unrestricted code) and requests scoped to the sandboxed Programs that
+    made them.  Every pending request is delivered at the next cancellation point of code it applies to, whatever the
+    order and the origin of the requests: a request of one requester never changes or removes another's.
+    thread_cancelled() reports whether a request applies to the current code.  clear_thread_cancel() discards every
+    request when unrestricted code calls it, and only its own Program's request when sandboxed code calls it.  A
+    scoped request that does not apply to the code running at a cancellation point is dropped, whatever the order of
+    the requests.
+
+    The worker makes the requests of each case while its target thread waits with cancellation deferred, and reports
+    what the thread saw at its next cancellation points in each Program context; it runs in every execution mode.
+*/
+class CancelRequestersTest inherits QUnit::Test {
+    public {
+        #! the expected step results of each case; see cancel-requesters-worker.q
+        const Expected = {
+            "host,A@host": "host:T:h",
+            "host,A@A": "A:T:h",
+            "A,host@host": "host:T:h",
+            "A,host@A": "A:T:h",
+            "host,A@B": "B:T:h",
+            "A,B@A": "A:T:a",
+            "A,B@B": "B:T:b",
+            "B,A@A": "A:T:a",
+            "B,A@B": "B:T:b",
+            "A,B@host": "host:F:none",
+            "A,B@BA": "BA:T:a",
+            "B,A@BA": "BA:T:b",
+            "A:a1,B,A:a2@A": "A:T:a2",
+            "A:a1,B,A@A": "A:T:a1",
+            "host:h1,A,host@host": "host:T:h1",
+            "host:h1,A,host:h2@A": "A:T:h2",
+            "A@A no reason": "A:T:-",
+            "switch host,A": "B:T:h,host:T:h,A:T:h,host:F:none,A:F:none,B:F:none",
+            "switch A,B": "B:T:b,B:T:b,host:F:none,A:F:none",
+            "clear in A": "A:T:h,B:T:h,host:F:none,B:F:none,B:T:b2,A:T:h2",
+            "clear in A keeps B": "BA:T:b",
+            "clear in A keeps B, B first": "BA:T:b",
+            "host clear": "host:F:none,A:F:none,B:F:none",
+            "host clear of scoped requests": "BA:T:a,host:F:none,BA:F:none",
+            "A,B@B then A": "B:T:b,A:F:none",
+            "B,A@B then A": "B:T:b,A:F:none",
+        };
+    }
+
+    constructor() : Test("CancelRequestersTest", "1.0") {
+        addTestCase("requests of different requesters in every execution mode", \modesTest());
+        addTestCase("requests of different requesters on the IR tier", \irTierTest());
+        set_return_value(main());
+    }
+
+    modesTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            checkOutput(mode, ExecModeHarness::run(getCommand(mode), ExecModeHarness::NativeCheck::Jit));
+        }
+    }
+
+    irTierTest() {
+        checkOutput(ExecModeHarness::IRTierName, ExecModeHarness::run_ir_tier(getCommand("tiered")));
+    }
+
+    private string getCommand(string mode) {
+        return sprintf("'%s' -b --exec-mode=%s '%s' %s", TestInterpreter::qore_interpreter(), mode,
+            get_script_dir() + "/cancel-requesters-worker.q", mode);
+    }
+
+    private checkOutput(string mode, string out) {
+        hash<string, string> results;
+        foreach string line in (out.split("\n")) {
+            if (!line.val()) {
+                continue;
+            }
+            list<string> l = line.split("|");
+            if (l.size() != 2) {
+                fail(sprintf("%s: unexpected output line %y", mode, line));
+            }
+            results{l[0]} = l[1];
+        }
+        foreach hash<auto> i in (Expected.pairIterator()) {
+            assertEq(i.value, results{i.key}, sprintf("%s: %s", mode, i.key));
+        }
+        assertEq(Expected.size(), results.size(), mode + ": the number of cases");
+    }
+}

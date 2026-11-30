@@ -1,0 +1,47 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# a thread running a loop in a helper of a function split before its JIT compilation (qore#6379) is cancelled: the
+# loop's cancellation check in the helper raises THREAD-CANCELLED, which leaves the helper and the coordinator through
+# their handlers
+
+#! runs a loop of \a count iterations, after telling the main thread that it runs
+int sub spin(Counter started, int n, int count) {
+    int a = n;
+    string s = "s";
+    on_exit {
+        printf("spin on_exit\n");
+    }
+    on_error {
+        printf("spin on_error\n");
+    }
+    started.dec();
+    int i;
+    for (i = 0; i < count; ++i) {
+        a += i % 3;
+        s = sprintf("%d", a % 10);
+    }
+    return a + s.size() + i;
+}
+
+# the first call, which ends, has the function compiled to native code (in --exec-mode=jit and tiered)
+printf("first call: %d\n", spin(new Counter(1), 1, 10));
+
+Counter started(1);
+Counter done(1);
+int tid = background sub () {
+    on_exit {
+        done.dec();
+    }
+    try {
+        spin(started, 1, 2000000000);
+        printf("not cancelled\n");
+    } catch (hash<ExceptionInfo> ex) {
+        printf("thread: %s\n", ex.err);
+    }
+}();
+started.waitForZero();
+cancel_thread(tid);
+done.waitForZero();
+printf("end\n");

@@ -108,6 +108,7 @@ DLLLOCAL void init_alloc_tracking_functions(QoreNamespace& ns);
 #include "qore/intern/ql_websocket.h"
 #include "qore/intern/ql_list.h"
 #include "qore/intern/ql_thread.h"
+#include "qore/intern/QoreCancelScope.h"
 #include "qore/intern/ql_crypto.h"
 #include "qore/intern/ql_object.h"
 #include "qore/intern/ql_file.h"
@@ -269,6 +270,8 @@ StaticSystemNamespace* staticSystemNamespace;
 const TypedHashDecl* hashdeclRuntimeDiagnosticInfo = nullptr;
 const TypedHashDecl* hashdeclImmediateCallerInfo = nullptr;
 const TypedHashDecl* hashdeclSandboxTimeZonePathInfo = nullptr;
+//! the cancellation request of a thread (THREAD-CANCELLED); see qore_make_thread_cancel_info()
+const TypedHashDecl* hashdeclThreadCancelInfo = nullptr;
 
 const TypedHashDecl* hashdeclStatInfo,
     * hashdeclDirStatInfo,
@@ -298,6 +301,7 @@ const TypedHashDecl* hashdeclStatInfo,
     * hashdeclHttpContentTypeInfo,
     * hashdeclModuleParseOptionMaskInfo,
     * hashdeclFtpResponseInfo,
+    * hashdeclFtpEntryInfo,
     * hashdeclExtraPollFdInfo,
     * hashdeclSocketPollInfo,
     * hashdeclDatagramInfo,
@@ -1856,19 +1860,25 @@ QoreClass* qore_ns_private::runtimeImportClass(ExceptionSink* xsink, const QoreC
         return nullptr;
     }
 
+    // the entry of the copy in the class list is allocated before the copy is made, so that the copy is published
+    // without an allocation: the finished copy is in no container until it is (qore#7840)
+    QoreClassList::reserved_t entry = classList.reserve();
     // allocated before the copy is made, so that the references of the copy below are taken without an allocation
     // that could fail after it is published
     std::vector<QoreTypeOwner*> owners;
     owners.reserve(1);
     QoreClass* nc = qore_class_private::makeImportClass(*c, spgm, new_name, inject, injectedClass, this, set_pub);
+    // nothing below can fail until the copy is published
     qore_class_private* npriv = qore_class_private::get(*nc);
-    // the copy keeps its source if it is a builtin class that a binary module added to another Program (qore#7680)
+    // the copy keeps its source if it is a builtin class that a binary module added to another Program (qore#7680);
+    // the reference is released with the copy
     {
         const qore_class_private* opriv = qore_class_private::get(*c);
         qore_root_ns_private* rns = getRoot();
         npriv->refMortalImportSource(*opriv, !opriv->ns || !rns || opriv->ns->getRoot() != rns);
     }
-    classList.add(nc);
+    // checkImportClass() above found no class with the name, and the namespace cannot change meanwhile
+    classList.addReserved(std::move(entry), nc);
     // the import copy of a builtin class is mortal (qore#7540): it references the binary module declarations and the
     // declarations of other Programs that it names now, not at its Program's teardown (qore#7680)
     if (!npriv->type_owner.isTypeOwnerSystem() && npriv->sys) {
@@ -1886,6 +1896,7 @@ QoreClass* qore_ns_private::runtimeImportClass(ExceptionSink* xsink, const QoreC
         qore_class_private::setReexport(*nc, true);
     }
 
+    // the caller finishes adding the copy (QoreClassList::finishAdd()) when it has published it
     return nc;
 }
 
@@ -2234,6 +2245,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     hashdeclDateTimeInfo = init_hashdecl_DateTimeInfo(qns);
     hashdeclIsoWeekInfo = init_hashdecl_IsoWeekInfo(qns);
     hashdeclCallStackInfo = init_hashdecl_CallStackInfo(qns);
+    hashdeclThreadCancelInfo = init_hashdecl_ThreadCancelInfo(qns);
     hashdeclExceptionInfo = init_hashdecl_ExceptionInfo(qns);
     hashdeclStatementInfo = init_hashdecl_StatementInfo(qns);
     hashdeclStepInTargetInfo = init_hashdecl_StepInTargetInfo(qns);
@@ -2260,6 +2272,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     hashdeclHttpContentTypeInfo = init_hashdecl_HttpContentTypeInfo(qns);
     hashdeclModuleParseOptionMaskInfo = init_hashdecl_ModuleParseOptionMaskInfo(qns);
     hashdeclFtpResponseInfo = init_hashdecl_FtpResponseInfo(qns);
+    hashdeclFtpEntryInfo = init_hashdecl_FtpEntryInfo(qns);
     preinitAbstractPollableIoObjectClass();
     hashdeclExtraPollFdInfo = init_hashdecl_ExtraPollFdInfo(qns);
     hashdeclSocketPollInfo = init_hashdecl_SocketPollInfo(qns);
@@ -2499,6 +2512,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     sqlns->addSystemClass(initAbstractSQLStatementClass(*sqlns));
     sqlns->addSystemClass(initAbstractDatasourceClass(*sqlns));
     sqlns->addSystemClass(initDatasourceClass(*sqlns));
+    sqlns->addSystemClass(initDatasourceCreatorSnapshotClass(*sqlns));
     sqlns->addSystemClass(initDatasourcePoolClass(*sqlns));
     sqlns->addSystemClass(initSQLStatementClass(*sqlns));
     sqlns->addSystemClass(initSqlMutationDeclarationClass(*sqlns));
@@ -4204,7 +4218,12 @@ QoreListNode* qore_root_ns_private::runtimeFindCallVariants(const char* name, Ex
 }
 
 int qore_ns_private::parseInitGlobalVars() {
-    int err = var_list.parseInit();
+    int err;
+    {
+        // a name in the type of a variable refers to what it refers to in the namespace that declares the variable
+        NamespaceParseContextHelper nspch(this);
+        err = var_list.parseInit();
+    }
     if (nsl.parseInitGlobalVars() && !err) {
         err = -1;
     }
@@ -4372,17 +4391,23 @@ void qore_ns_private::parseAddGlobalVarDecl(const QoreProgramLocation* loc, char
     checkGlobalVarDecl(e.var, *e.name);
 }
 
-int qore_root_ns_private::parseInit() {
+int qore_root_ns_private::parseInitDeclarationTypes() {
     // the typedefs declared in this parse are resolved first, each in the namespace that declares it, before the
     // declarations that use them: a use resolves a typedef in the context of the use otherwise, and a module would
     // export, and an AOT module would serialize, only the typedefs that it uses itself
     int err = qore_ns_private::parseInitTypedefs();
+    // then the types of the global variables, each in the namespace that declares it, before any code that refers to
+    // them is parse-initialized: the code reads the type of the variable, which would otherwise be unresolved, or be
+    // resolved in the namespace of the code that refers to it first (qore#8047)
     if (qore_ns_private::parseInitGlobalVars() && !err) {
         err = -1;
     }
-    if (qore_ns_private::parseInitConstants() && !err) {
-        err = -1;
-    }
+    return err;
+}
+
+int qore_root_ns_private::parseInit() {
+    // the typedefs and the types of the global variables have been resolved by parseInitDeclarationTypes()
+    int err = qore_ns_private::parseInitConstants();
     if (qore_ns_private::parseInit() && !err) {
         err = -1;
     }

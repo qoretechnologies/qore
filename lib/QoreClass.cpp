@@ -1605,7 +1605,8 @@ bool AbstractMethodMap::parseInit(qore_class_private& qc, BCList* scl) {
             // if there is a matching non-abstract variant in any parent class, then move the variant from vlist to
             // pending_save
             ClassAccess va = Public;
-            MethodVariantBase* v = scl->matchNonAbstractVariant(i->first, vi->second, va, qc.cls->getTypeInfo());
+            MethodVariantBase* v = scl->matchNonAbstractVariant(i->first, vi->second, va, qc.cls->getTypeInfo(),
+                &qc);
             if (v) {
                 // the variant has the more restrictive access of the abstract variant and of its own in the method of
                 // its class (qore#7277)
@@ -1953,140 +1954,6 @@ qore_class_private::qore_class_private(QoreClass* n_cls, std::string&& nme, std:
 
     //printd(5, "qore_class_private::qore_class_private() this: %p creating '%s' ID:%d cls: %p pub: %d sys: %d\n", this, name.c_str(), classID, cls, pub, sys);
 }
-
-#if 0
-// classes are immutable & should never be copied
-qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_private* ns, QoreClass* new_cls) :
-        loc(old.loc),
-        name(old.name),
-        cls(new_cls),
-        ns(ns),
-        ahm(old.ahm),
-        constlist(old.constlist, 0, this),
-        has_member_accessors(old.has_member_accessors.load(std::memory_order_relaxed)),
-        serializer(old.serializer),
-        deserializer(old.deserializer),
-        classID(old.classID),
-        methodID(old.methodID),
-        sys(old.sys),
-        initialized(old.initialized),
-        static_init(old.static_init),
-        parse_init_called(old.parse_init_called),
-        parse_init_partial_called(old.parse_init_partial_called),
-        parse_init_constants_called(old.parse_init_constants_called),
-        has_public_memdecl(old.has_public_memdecl),
-        pending_has_public_memdecl(old.pending_has_public_memdecl),
-        owns_typeinfo(false),
-        resolve_copy_done(old.resolve_copy_done),
-        has_new_user_changes(old.has_new_user_changes),
-        has_sig_changes(old.has_sig_changes),
-        owns_ornothingtypeinfo(false),
-        pub(old.pub),
-        final(old.final),
-        inject(old.inject),
-        gate_access(old.gate_access),
-        committed(old.committed),
-        parse_resolve_hierarchy(old.parse_resolve_hierarchy),
-        parse_resolve_class_members(old.parse_resolve_class_members),
-        parse_resolve_abstract(old.parse_resolve_abstract),
-        has_transient_member(old.has_transient_member),
-        domain(old.domain),
-        num_methods(old.num_methods),
-        num_user_methods(old.num_user_methods),
-        num_static_methods(old.num_static_methods),
-        num_static_user_methods(old.num_static_user_methods),
-        typeInfo(old.typeInfo),
-        orNothingTypeInfo(old.orNothingTypeInfo),
-        injectedClass(old.injectedClass),
-        selfid(old.selfid),
-        hash(old.hash),
-        ptr(old.ptr),
-        mud(old.mud ? old.mud->copy() : nullptr),
-        spgm(old.spgm && old.deref_source_program ? old.spgm.load()->programRefSelf() : old.spgm.load()),
-        deref_source_program(old.deref_source_program),
-        sandbox_ctx(old.sandbox_ctx),
-        sandbox_private_members(old.sandbox_private_members),
-        sandbox_serial_state(old.sandbox_serial_state),
-        sandbox_deserial_refused(old.sandbox_deserial_refused),
-        from_module(old.from_module),
-        lang(old.lang) {
-    // the copy of a class that holds a dependency reference on its source Program holds one of its own (qore#7797)
-    if (old.dep_source_program && !deref_source_program) {
-        if (QoreProgram* p = spgm.load()) {
-            p->depRef();
-            dep_source_program = true;
-        }
-    }
-    // the bare references option of the declaration (issue #3286)
-    parse_abr = old.parse_abr;
-    hierarchy_initialized = old.hierarchy_initialized;
-    system_constructor = old.system_constructor ? qore_method_ops(old.system_constructor).copy(cls) : nullptr;
-
-    // set pointer to new copy
-    old.new_copy = cls;
-
-    // copy parent class list, if any, after new_copy is set in old
-    scl = old.scl ? new BCList(*old.scl) : nullptr;
-
-    //printd(5, "qore_class_private::qore_class_private() old name: %s (%p) new name: %s (%p)\n", old.name.c_str(), old.name.c_str(), name.c_str(), name.c_str());
-
-    // the copy of a class of another namespace outlives the Program it is in (see ownedByProgram())
-    ns_copy = true;
-    declaration_owner_known = old.declaration_owner_known;
-
-    // copy methods and maintain method pointers
-    for (auto& i : old.hm) {
-        QoreMethod* nf = i.second->copy(cls);
-
-        hm[nf->getName()] = nf;
-        if (i.second == old.constructor)
-            constructor  = nf;
-        else if (i.second == old.destructor)
-            destructor   = nf;
-        else if (i.second == old.copyMethod)
-            copyMethod   = nf;
-        else if (i.second == old.methodGate)
-            methodGate   = nf;
-        else if (i.second == old.memberGate)
-            memberGate   = nf;
-        else if (i.second == old.memberNotification)
-            memberNotification = nf;
-    }
-
-    // copy static methods
-    for (auto& i : old.shm) {
-        QoreMethod* nf = i.second->copy(cls);
-        shm[nf->getName()] = nf;
-    }
-
-    // copy member list
-    for (auto& i : old.members.getList()) {
-        members.addNoCheck(strdup(i.first), i.second ? new QoreMemberInfo(*i.second, this) : nullptr);
-    }
-
-    // copy static var list
-    for (auto& i : old.vars.member_list) {
-        vars.addNoCheck(strdup(i.first), i.second ? new QoreVarInfo(*i.second, i.second->getAccess()) : nullptr);
-    }
-
-    if (old.committed || old.sys) {
-        // setup initialization order
-        if (scl) {
-            scl->sml.processMemberInitializationList(members, member_init.list);
-        }
-        // issue #3368: must add local members to initialization list after parent class members
-        addLocalMembersForInit();
-    }
-    // a copy of a class whose members are frozen is complete when it is made (#6272)
-    if (old.members.isFrozen()) {
-        members.freeze();
-    }
-    // a copy of a reachable class is reachable: a module cannot give it members either (#6422)
-    if (old.reachable.load(std::memory_order_acquire)) {
-        reachable.store(true, std::memory_order_release);
-    }
-}
-#endif
 
 #ifdef DEBUG
 //! calls the test hook of the import copy constructor (qore#7701); see qore_dbg_set_class_copy_hook()
@@ -3453,6 +3320,7 @@ int qore_class_private::initializeIntern() {
     // initializers are initialized below, after the signature strings are made (qore#7457)
     if (!sys) {
         for (auto& i : vars.member_list) {
+            DeclarationTypeParamScopeHelper type_param_scope(cls, "static variable", i.first);
             if (i.second && i.second->parseResolveDeclaredType() && !err) {
                 err = -1;
             }
@@ -4037,8 +3905,13 @@ public:
             restore_call_program_context = true;
         }
         QoreProgram* caller_pgm = (old_pgm && old_pgm != pgm) ? old_pgm : ::getProgram();
-        if (caller_pgm && caller_pgm != pgm && qore_program_is_module_inline(pgm)) {
-            module_po_override.set(qore_get_module_call_runtime_po_override(pgm, caller_runtime_po, caller_pgm));
+        if (caller_pgm && caller_pgm != pgm) {
+            if (qore_program_is_module_inline(pgm)) {
+                module_po_override.set(qore_get_module_call_runtime_po_override(pgm, caller_runtime_po, caller_pgm));
+            } else {
+                // as CodeEvaluationHelper::initImpl(): the Program keeps its own restrictions (qore#8053)
+                resume_module_own_access = runtime_suspend_module_own_access_override();
+            }
         }
         set(xsink, pgm, true);
         if (*xsink) {
@@ -4056,6 +3929,9 @@ public:
         if (restore_runtime_po) {
             rc.setParseOptions(old_rc_po);
             update_runtime_statement_location(old_runtime_stmt, old_runtime_ctx_loc, old_runtime_po);
+        }
+        if (resume_module_own_access) {
+            runtime_resume_module_own_access_override();
         }
         if (restore_call_program_context) {
             set_program_call_context(old_call_program_context);
@@ -4090,6 +3966,8 @@ private:
     QoreParseOptions old_rc_po;
     bool restore_call_program_context = false;
     bool restore_runtime_po = false;
+    //! see CodeEvaluationHelper::resume_module_own_access
+    bool resume_module_own_access = false;
 };
 
 //! Runs the constructors of the base classes of a class without a constructor in the class's Program (qore#7513)
@@ -4905,6 +4783,11 @@ int BCNode::tryResolveClass(QoreClass* cls, bool raise_error) {
                         }
                         type_args.push_back(arg_type);
                     }
+                }
+                if (actual < expected) {
+                    // Explicit arguments belong to the inherits clause. Omitted arguments come from the
+                    // parent declaration and use its namespace and type parameters (#7230).
+                    QoreParseClassHelper parent_context(qc);
                     for (size_t i = actual; i < expected; ++i) {
                         std::unique_ptr<QoreParseTypeInfo> default_pti(
                             qore_parse_type_string_to_pti(qc->getTypeParameterDefaultType(i)));
@@ -6822,7 +6705,7 @@ const QoreClass* BCList::findInHierarchy(const qore_class_private& qc) {
 }
 
 MethodVariantBase* BCList::matchNonAbstractVariant(const std::string& name, MethodVariantBase* v,
-        ClassAccess& access, const QoreTypeInfo* receiver) const {
+        ClassAccess& access, const QoreTypeInfo* receiver, const qore_class_private* implementer) const {
     // the hierarchy is walked iteratively, depth first in the order of the base classes as the recursion that this
     // replaces, each class once: a class reached again through another path of a diamond hierarchy has been searched
     // with its ancestors already, without a match, so that the walk is linear in the hierarchy, not in its paths
@@ -6861,11 +6744,18 @@ MethodVariantBase* BCList::matchNonAbstractVariant(const std::string& name, Meth
             if (ov && !ov->isAbstract()) {
                 // the variant may be one of a parent class of nqc, with a more restrictive access in its method
                 // (qore#7277)
-                access = ov->getAccess();
+                ClassAccess ova = ov->getAccess();
                 if (mf->hasImplementedVariantAccess()) {
-                    access = mf->getVariantAccess(ov, access);
+                    ova = mf->getVariantAccess(ov, ova);
                 }
-                return ov;
+                // a private variant of a class that trusted code declared does not implement an abstract variant of
+                // a class that sandboxed code declared, for which it is private:internal: the class cannot use it,
+                // as it cannot call it (qore#7651, qore#6843); another class can still implement it
+                if (!implementer || ova < Private
+                        || !qore_class_private::sandboxDeniesPrivateAccess(ov->getClassPriv(), implementer)) {
+                    access = ova;
+                    return ov;
+                }
             }
         }
         if (nqc->priv->scl) {
@@ -7007,6 +6897,30 @@ qore_classid_t QoreClass::getID() const {
    return priv->classID;
 }
 
+bool qore_class_private::isOrHasBuiltinAncestor() const {
+    if (sys) {
+        return true;
+    }
+    signed char state = builtin_ancestor_state.load(std::memory_order_relaxed);
+    if (state >= 0) {
+        return state;
+    }
+    bool rv = false;
+    if (scl) {
+        for (const BCNode* node : *scl) {
+            if (node->sclass && qore_class_private::get(*node->sclass)->isOrHasBuiltinAncestor()) {
+                rv = true;
+                break;
+            }
+        }
+    }
+    // a committed class's hierarchy no longer changes
+    if (committed) {
+        builtin_ancestor_state.store(rv ? 1 : 0, std::memory_order_relaxed);
+    }
+    return rv;
+}
+
 bool QoreClass::isSystem() const {
    return priv->sys;
 }
@@ -7144,14 +7058,22 @@ void QoreClass::setSystem() {
     // before touching a file on the caller's behalf -- reads the wrong Program's parse options and
     // its check silently passes.
     // Note that QoreBuiltinClass(QoreProgram*, ...) assigns the source Program after calling this
-    // method, so a Program supplied explicitly by a module is preserved.
+    // method, so a Program supplied explicitly by a module is kept while the class is held only by its
+    // objects; QoreNamespace::addSystemClass() calls this method again and clears it.
     QoreProgram* spgm = priv->spgm.exchange(nullptr);
     if (spgm) {
-        if (priv->deref_source_program) {
-            priv->deref_source_program = false;
-            spgm->deref(nullptr);
-        }
+        // the reference that the class holds on its source Program is released with it, whichever it is: a strong
+        // reference (deref_source_program), or the dependency reference of a class that a module created for the
+        // Program with QoreBuiltinClass(QoreProgram*, ...) (dep_source_program, qore#7797), which kept the Program
+        // from ever being destroyed when it was not released here (qore#7890)
+        // the Program is not freed here: the caller is the code that created the class for it, or that adds it to a
+        // namespace, before the class is published, so the Program is still alive, and code that reads spgm without
+        // dataLock() (see getReferencedSourceProgram()) cannot reach the class yet
+        priv->releaseSourceProgram(spgm, nullptr);
+        priv->deref_source_program = false;
     }
+    // a class without a source Program holds no reference to one
+    assert(!priv->dep_source_program);
 }
 
 void QoreClass::setMemberWriteGate(q_member_write_gate_t gate) {
@@ -7164,9 +7086,46 @@ bool QoreClass::hasMemberWriteGate() const {
     return priv->member_write_gate != nullptr;
 }
 
+const qore_class_private* qore_class_private::getMemberWriteGateClass() const {
+    assert(member_write_gate);
+    if (member_write_gate_classid == classID) {
+        return this;
+    }
+    // the gate is inherited from the base class that registered it; the domains of that class are not those of this
+    // class: the domain of a builtin base class is not added to a builtin subclass, as a builtin method keeps the
+    // domain of its own class
+    const QoreClass* gate_cls = scl ? scl->sml.getClass(member_write_gate_classid) : nullptr;
+    assert(gate_cls);
+    return gate_cls ? qore_class_private::get(*gate_cls) : nullptr;
+}
+
+int qore_class_private::checkExternalMemberCode(const qore_class_private& code_cls,
+        const QoreSandboxProvenanceHelper& provenance, const char* mem, ExceptionSink* xsink) {
+    // the object's code is of another tenant than the trusted build that a tenant called, as for a method call
+    // (qore#6536)
+    if (provenance.getContext() && qore_sandbox_check_isolation(xsink, "accessing a member")) {
+        return -1;
+    }
+    // the functional domains of the class whose builtin code serves the access, as for a builtin method call of the
+    // class (qore#8026)
+    return code_cls.domain ? qore_check_builtin_member_code_domain(code_cls.domain, *code_cls.cls, mem, xsink) : 0;
+}
+
 QoreValue qore_class_private::evalMemberWriteGate(QoreObject* self, const char* member, QoreValue value,
         QoreMemberWriteOp operation, ExceptionSink* xsink) const {
     assert(member_write_gate);
+    // the gate runs as a builtin method of the class that registered it, with the object's provenance (qore#8026)
+    QoreSandboxProvenanceHelper provenance(self);
+    const qore_class_private* gate_cls = getMemberWriteGateClass();
+    if (!gate_cls) {
+        // fails closed: the class whose domains decide is unknown
+        xsink->raiseException("INVALID-FUNCTION-ACCESS", "the class of the member write gate of class '%s' cannot "
+            "be found", name.c_str());
+        return QoreValue();
+    }
+    if (checkExternalMemberCode(*gate_cls, provenance, member, xsink)) {
+        return QoreValue();
+    }
     ReferenceHolder<AbstractPrivateData> data(self->getReferencedPrivateData(member_write_gate_classid, xsink), xsink);
     if (*xsink) {
         return QoreValue();
@@ -7204,6 +7163,12 @@ QoreValue qore_class_private::evalMemberAccessorGet(QoreObject* self, const char
         ExceptionSink* xsink) const {
     const QoreMemberAccessors* accessors = mi.getAccessors();
     assert(accessors);
+    // the accessor runs as a builtin method of the class that declares the member, with the object's provenance
+    // (qore#8026)
+    QoreSandboxProvenanceHelper provenance(self);
+    if (checkExternalMemberCode(*mi.getClass(), provenance, mem, xsink)) {
+        return QoreValue();
+    }
     ReferenceHolder<AbstractPrivateData> data(self->getReferencedPrivateData(accessors->classid, xsink), xsink);
     if (*xsink) {
         return QoreValue();
@@ -7227,6 +7192,11 @@ int qore_class_private::evalMemberAccessorSet(QoreObject* self, const char* mem,
         QoreValue value, ExceptionSink* xsink) const {
     const QoreMemberAccessors* accessors = mi.getAccessors();
     assert(accessors);
+    // as evalMemberAccessorGet() (qore#8026)
+    QoreSandboxProvenanceHelper provenance(self);
+    if (checkExternalMemberCode(*mi.getClass(), provenance, mem, xsink)) {
+        return -1;
+    }
     ReferenceHolder<AbstractPrivateData> data(self->getReferencedPrivateData(accessors->classid, xsink), xsink);
     if (*xsink) {
         return -1;
@@ -7594,17 +7564,10 @@ void QoreClass::initializeBuiltin() {
 
 void QoreClass::finalizeBuiltinWithoutRegistration() {
     // as QoreNamespace::addSystemClass() does, without a namespace (qore#7701): a system class, without a source
-    // Program; the dependency reference that QoreBuiltinClass(QoreProgram*, ...) took on it (qore#7797) is released,
-    // so that a class that is abandoned does not keep the Program's memory until the module is unloaded: taken before
-    // setSystem() clears the pointer, and released only if setSystem() has not released it itself (qore#7890)
-    QoreProgram* dep_pgm = priv->dep_source_program ? priv->spgm.load(std::memory_order_acquire) : nullptr;
+    // Program; setSystem() releases the dependency reference that QoreBuiltinClass(QoreProgram*, ...) took on it
+    // (qore#7797, qore#7890), so that a class that is abandoned does not keep the Program's memory until the module is
+    // unloaded
     setSystem();
-    if (priv->dep_source_program) {
-        priv->dep_source_program = false;
-        if (dep_pgm) {
-            dep_pgm->depDeref();
-        }
-    }
     // the signature names the namespace path of the class, from the path that the class was created with, in the form
     // of qore_ns_private::getPath() that QoreNamespace::addSystemClass() uses (no leading "::")
     std::string nspath;
@@ -7995,6 +7958,37 @@ struct ClassCopyState {
     }
 };
 
+//! arms the fault point \a step of the copy of a class in the current thread for its lifetime (qore#7708)
+struct ClassCopyFaultArm {
+    explicit ClassCopyFaultArm(int step) {
+        class_copy_fault_step = step;
+        class_copy_fault_count = 0;
+    }
+
+    ~ClassCopyFaultArm() {
+        class_copy_fault_step = 0;
+        class_copy_fault_count = 0;
+    }
+
+    ClassCopyFaultArm(const ClassCopyFaultArm&) = delete;
+    ClassCopyFaultArm& operator=(const ClassCopyFaultArm&) = delete;
+};
+
+//! returns the reference counts of a class and its copies (QoreClass::copy()) as a string, to compare (qore#7841)
+std::string class_list_copy_state(const qore_class_private& qc) {
+    size_t wrappers, var_wrappers;
+    {
+        std::lock_guard<std::mutex> al(qc.dataLock());
+        wrappers = qc.qcrefs.size();
+        var_wrappers = qc.var_ref_wrappers.size();
+    }
+    QoreString str;
+    str.sprintf("%s: refs %d const %d data %d vars %d wrappers %zu var_wrappers %zu; ", qc.name.c_str(),
+        qc.refs.reference_count(), qc.const_refs.reference_count(), qc.data_refs.reference_count(),
+        qc.var_refs.reference_count(), wrappers, var_wrappers);
+    return str.c_str();
+}
+
 //! returns a list of the reference counts of the classes of a list of ancestors
 QoreListNode* class_copy_base_refs(const std::vector<int>& refs) {
     ReferenceHolder<QoreListNode> l(new QoreListNode(bigIntTypeInfo), nullptr);
@@ -8026,8 +8020,9 @@ void qore_class_copy_fault_point() {
     @param xsink for the exceptions of the import
 
     @return a hash with the keys: \c fault (true if the copy failed at the fault point, false if it has fewer fault
-    points and succeeded), \c points (the number of fault points that the copy reached), \c refs_before and
-    \c refs_after (the reference counts of the source class), \c copies_restored (true if the \c new_copy pointers
+    points and succeeded), \c points (the number of fault points that the copy reached), \c published (true if the
+    copy is in \a target: it succeeded, or failed at its last fault point, after it was published; qore#7840),
+    \c refs_before and \c refs_after (the reference counts of the source class), \c copies_restored (true if the \c new_copy pointers
     of the source class and of the functions of its system constructor and of its methods are those that it had
     before the copy), \c links_before and \c links_after (the number of links of the registry of ancestries),
     \c pgm_refs_before and \c pgm_refs_after (the reference counts of the source Program of the class, -1 if it has
@@ -8037,7 +8032,7 @@ void qore_class_copy_fault_point() {
     \c base_refs_before and \c base_refs_after (lists of the reference counts of the classes of the list of
     ancestors of the source class), \c has_system_constructor (true if the source class has a system constructor),
     \c system_constructor_copy (the address of the copy that the \c new_copy pointer of the function of the source
-    class's system constructor points to after the import, 0 if none), and if the copy succeeded,
+    class's system constructor points to after the import, 0 if none), and if the copy was published,
     \c system_constructor_copy_found (true if that is the function of the system constructor of the copy made);
     nullptr if an exception was raised
 */
@@ -8064,20 +8059,7 @@ extern "C" DLLEXPORT QoreHashNode* qore_dbg_class_copy_fault(QoreProgram* target
     int points;
     {
         // the fault is disarmed also if the import fails otherwise
-        struct FaultArm {
-            explicit FaultArm(int step) {
-                class_copy_fault_step = step;
-                class_copy_fault_count = 0;
-            }
-
-            ~FaultArm() {
-                class_copy_fault_step = 0;
-                class_copy_fault_count = 0;
-            }
-
-            FaultArm(const FaultArm&) = delete;
-            FaultArm& operator=(const FaultArm&) = delete;
-        } arm(step);
+        ClassCopyFaultArm arm(step);
         try {
             qore_program_private::get(*target)->importClass(xsink, *qore_program_private::get(*source), path,
                 new_name, inject, CSP_UNCHANGED, false);
@@ -8089,10 +8071,19 @@ extern "C" DLLEXPORT QoreHashNode* qore_dbg_class_copy_fault(QoreProgram* target
     if (*xsink) {
         return nullptr;
     }
+    // the copy is in the target if the import failed at its last fault point, after the copy was published (qore#7840)
+    bool published = !fault;
+    if (fault) {
+        published = target->findClass(new_name ? new_name : path, xsink);
+        if (*xsink) {
+            return nullptr;
+        }
+    }
     ClassCopyState after(priv, injected);
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
     rv->setKeyValue("fault", fault, xsink);
     rv->setKeyValue("points", points, xsink);
+    rv->setKeyValue("published", published, xsink);
     rv->setKeyValue("refs_before", before.refs, xsink);
     rv->setKeyValue("refs_after", after.refs, xsink);
     rv->setKeyValue("copies_restored", after.sameCopies(before), xsink);
@@ -8110,7 +8101,7 @@ extern "C" DLLEXPORT QoreHashNode* qore_dbg_class_copy_fault(QoreProgram* target
     // the copy of the system constructor that the source class's function points to, as an integer, to compare
     rv->setKeyValue("system_constructor_copy",
         static_cast<int64>(reinterpret_cast<uintptr_t>(after.system_constructor.second)), xsink);
-    if (!fault) {
+    if (published) {
         // the function of the system constructor of the copy made, which the source class's function points to
         const QoreClass* copy = target->findClass(new_name ? new_name : path, xsink);
         if (*xsink) {
@@ -8121,6 +8112,224 @@ extern "C" DLLEXPORT QoreHashNode* qore_dbg_class_copy_fault(QoreProgram* target
             ? qore_method_private::getMethodFunction(*cp->system_constructor) : nullptr;
         rv->setKeyValue("system_constructor_copy_found", f && f == after.system_constructor.second, xsink);
     }
+    return rv.release();
+}
+
+std::atomic<void (*)(const void*)> qore_static_var_copy_hook{nullptr};
+std::atomic<void (*)(const void*, int)> qore_static_var_init_hook{nullptr};
+
+//! the number of the next copies of a failed initializer's exceptions for a waiting access that fail as if no memory
+//! could be allocated (qore#7880)
+static std::atomic<int> static_var_init_failed_copies{0};
+
+//! makes the next \a count copies of a failed initializer's exceptions for an access that waited for it fail as if no
+//! memory could be allocated (qore#7880); debug builds only, looked up by test modules with dlsym()
+extern "C" DLLEXPORT void qore_dbg_fail_next_static_var_init_copies(int count) {
+    static_var_init_failed_copies.store(count > 0 ? count : 0);
+}
+
+//! sets the test hook that the first-run initialization of a static variable calls (qore#7876); debug builds only,
+//! looked up by test modules with dlsym()
+/** The hook is called with the variable and the phase (see qore_static_var_init_hook) by every initialization of a
+    static variable in any thread; in phase 1 the write lock of the variable is held
+*/
+extern "C" DLLEXPORT void qore_dbg_set_static_var_init_hook(void (*hook)(const void*, int)) {
+    qore_static_var_init_hook.store(hook, std::memory_order_release);
+}
+
+bool QoreVarInfo::dbgTryReplaceValue(QoreValue v, ExceptionSink* xsink) {
+    ValueHolder holder(v, xsink);
+    AbstractQoreNode* old;
+    {
+        QoreOptionalVarRWWriteLocker al(rwl);
+        if (!al) {
+            return false;
+        }
+        QoreValue nv = holder.release();
+        // returns the node to release: the old value's, or the new value's for a fixed-type value holder
+        old = val.assignAssume(nv);
+    }
+    // released with the lock released, as an assignment releases the old value
+    if (old) {
+        old->deref(xsink);
+    }
+    return true;
+}
+
+//! sets the test hook that the copy of a static variable calls with the read lock of the source variable held
+//! (qore#7843); debug builds only, looked up by test modules with dlsym()
+/** The hook is called with the source variable (see qore_dbg_class_static_var()) by every copy of a static
+    variable in any thread, also those of the system classes when a Program is created; it must not wait for the write
+    lock of the variable
+*/
+extern "C" DLLEXPORT void qore_dbg_set_static_var_copy_hook(void (*hook)(const void*)) {
+    qore_static_var_copy_hook.store(hook, std::memory_order_release);
+}
+
+//! returns the static variable \a name of class \a qc, for qore_dbg_set_static_var_copy_hook(), or nullptr if the
+//! class has no such variable (qore#7843); debug builds only, for tests (see dlsym())
+extern "C" DLLEXPORT const void* qore_dbg_class_static_var(const QoreClass* qc, const char* name) {
+    return qore_class_private::get(*qc)->vars.find(name);
+}
+
+//! returns true if the current thread holds the write lock of the static variable \a var (qore#7876); debug builds
+//! only, for tests (see dlsym())
+extern "C" DLLEXPORT bool qore_dbg_static_var_write_locked(const void* var) {
+    return qore_var_rwlock_ops(static_cast<const QoreVarInfo*>(var)->rwl).writeLockedByCurrentThread();
+}
+
+//! replaces the value of the static variable \a var with \a v if no thread holds a lock of the variable
+//! (qore#7843); debug builds only, for tests (see dlsym())
+/** @param var the variable, as qore_dbg_class_static_var() returns it
+    @param v the new value; a reference is taken
+
+    @return true if the value was replaced, false if a lock of the variable is held
+*/
+extern "C" DLLEXPORT bool qore_dbg_static_var_try_replace(const void* var, QoreValue v, ExceptionSink* xsink) {
+    return const_cast<QoreVarInfo*>(static_cast<const QoreVarInfo*>(var))->dbgTryReplaceValue(v.refSelf(), xsink);
+}
+
+//! imports the class \a path of \a source into \a target after the constants and the values of the static variables
+//! of the classes of the root namespace of \a target are released, with the fault point \a step of the import armed
+//! (qore#7840); debug builds only, for tests (see dlsym())
+/** The import releases the references of the copy that the class list no longer holds when it adds it
+    (QoreClassList::releaseAdded()); the entry must record each reference that is not released.
+
+    @return a hash with the keys: \c fault (true if the import failed at the fault point), \c points (the number of
+    fault points that the import reached), \c published (true if the copy is in \a target), and if it is,
+    \c consts and \c vars (the flags of its class list entry: it holds a reference to the constants, to the values of
+    the static variables) and \c has_consts (true if the copy still has its constants); nullptr if an exception was
+    raised
+*/
+extern "C" DLLEXPORT QoreHashNode* qore_dbg_class_import_released_fault(QoreProgram* target, QoreProgram* source,
+        const char* path, int step, ExceptionSink* xsink) {
+    QoreClassList& list = qore_ns_private::get(*target->getRootNS())->classList;
+    list.clearConstants(xsink);
+    list.clear(xsink, target);
+    if (*xsink) {
+        return nullptr;
+    }
+    bool fault = false;
+    int points;
+    {
+        ClassCopyFaultArm arm(step);
+        try {
+            qore_program_private::get(*target)->importClass(xsink, *qore_program_private::get(*source), path,
+                nullptr, false, CSP_UNCHANGED, false);
+        } catch (std::bad_alloc&) {
+            fault = true;
+        }
+        points = class_copy_fault_count;
+    }
+    if (*xsink) {
+        return nullptr;
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("fault", fault, xsink);
+    rv->setKeyValue("points", points, xsink);
+    const cl_rec_t* rec = list.findEntry(path);
+    rv->setKeyValue("published", static_cast<bool>(rec), xsink);
+    if (rec) {
+        rv->setKeyValue("consts", rec->consts, xsink);
+        rv->setKeyValue("vars", rec->vars, xsink);
+        rv->setKeyValue("has_consts", !qore_class_private::get(*rec->cls)->constlist.empty(), xsink);
+    }
+    return rv.release();
+}
+
+//! copies the classes of a namespace of \a source as the copy of a namespace does, with the fault point \a step of the
+//! copy armed (qore#7841); debug builds only, for tests (see dlsym())
+/** The fault points of the copy are numbered from 1 in the order in which the copy reaches them; the copy throws
+    std::bad_alloc at the point \a step, and this function catches it.  The copy is destroyed before this returns.
+
+    @param source the Program
+    @param ns_path the path of the namespace, or nullptr for the root namespace
+    @param mode 0: the copy constructor of QoreClassList (the user classes of the root namespace, or every class of
+    another namespace); 1: QoreClassList::mergeUserPublic() into a list whose constants and static variable values
+    were released; 2: QoreClassList::importSystemClasses() into such a list; 3: the copy constructor from a copy of
+    the list whose static variable values were released (whose copies do not share the values)
+    @param step the fault point at which the copy fails; 0 for none
+
+    @return a hash with the keys: \c fault (true if the copy failed at the fault point, false if it has fewer fault
+    points and succeeded), \c points (the number of fault points that the copy reached), \c classes (the number of
+    classes copied, if the copy succeeded), \c state_before and \c state_after (the reference counts of the classes
+    of the namespace and the numbers of their copies, as a string); nullptr if an exception was raised
+*/
+extern "C" DLLEXPORT QoreHashNode* qore_dbg_class_list_copy_fault(QoreProgram* source, const char* ns_path, int mode,
+        int step, ExceptionSink* xsink) {
+    const QoreNamespace* ns = ns_path ? source->findNamespace(QoreString(ns_path)) : source->getRootNS();
+    if (!ns) {
+        xsink->raiseException("CLASS-COPY-FAULT-ERROR", "namespace '%s' not found", ns_path);
+        return nullptr;
+    }
+    const QoreClassList& list = qore_ns_private::get(*ns)->classList;
+    QoreParseOptions po(ns_path ? 0 : PO_NO_INHERIT_SYSTEM_CLASSES);
+    auto state = [&list] () -> std::string {
+        std::string rv;
+        for (ConstClassListIterator i(list); i.next();) {
+            rv += class_list_copy_state(*qore_class_private::get(*i.get()));
+        }
+        return rv;
+    };
+    std::string before = state();
+    bool fault = false;
+    int points;
+    int64 classes = -1;
+    auto count = [] (const QoreClassList& l) -> int64 {
+        int64 rv = 0;
+        for (ConstClassListIterator i(l); i.next();) {
+            ++rv;
+        }
+        return rv;
+    };
+    {
+        // the copy made without a fault for mode 3, whose values are released
+        std::unique_ptr<QoreClassList> released;
+        if (mode == 3) {
+            released.reset(new QoreClassList(list, po, nullptr));
+            released->clear(xsink, nullptr);
+        }
+        // the list that the classes are added to in modes 1 and 2, whose constants and values are released
+        QoreClassList target;
+        if (mode == 1 || mode == 2) {
+            target.clearConstants(xsink);
+            target.clear(xsink, nullptr);
+        }
+        ClassCopyFaultArm arm(step);
+        try {
+            switch (mode) {
+                case 0:
+                case 3: {
+                    QoreClassList copy(released ? *released : list, po, nullptr);
+                    classes = count(copy);
+                    break;
+                }
+                case 1:
+                    target.mergeUserPublic(list, nullptr);
+                    classes = count(target);
+                    break;
+                case 2:
+                    target.importSystemClasses(list, nullptr, xsink);
+                    classes = count(target);
+                    break;
+            }
+        } catch (std::bad_alloc&) {
+            fault = true;
+        }
+        points = class_copy_fault_count;
+    }
+    if (*xsink) {
+        return nullptr;
+    }
+    std::string after = state();
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("fault", fault, xsink);
+    rv->setKeyValue("points", points, xsink);
+    if (!fault) {
+        rv->setKeyValue("classes", classes, xsink);
+    }
+    rv->setKeyValue("state_before", new QoreStringNode(before), xsink);
+    rv->setKeyValue("state_after", new QoreStringNode(after), xsink);
     return rv.release();
 }
 
@@ -10160,16 +10369,27 @@ QoreClass::QoreClass(const QoreClass& old) : priv(old.priv) {
     assert(priv->typeInfo);
     assert(priv->orNothingTypeInfo);
 
+    // the entries of the wrapper are inserted before the references of the copy are taken: an insertion can fail
+    // (std::bad_alloc), and as the destructor does not run then, there is nothing to release (qore#7841)
+    // ensure atomicity when writing to qcrefs and var_ref_wrappers
+    std::lock_guard<std::mutex> al(priv->dataLock());
+    QORE_CLASS_COPY_FAULT_POINT();
+    priv->qcrefs[this] = 1;
+    try {
+        QORE_CLASS_COPY_FAULT_POINT();
+        priv->var_ref_wrappers.insert(this);
+    } catch (...) {
+        // erasing allocates nothing
+        qc_ref_map_t::iterator i = priv->qcrefs.find(this);
+        assert(i != priv->qcrefs.end());
+        priv->qcrefs.erase(i);
+        throw;
+    }
     priv->pgmRef();
     // the copy shares the values of the static variables if they are still shared; a class list entry takes over the
     // reference (see qore_class_private::var_ref_wrappers)
-    bool vars = priv->varRef();
-
-    // ensure atomicity when writing to qcrefs
-    std::lock_guard<std::mutex> al(priv->dataLock());
-    priv->qcrefs[this] = 1;
-    if (vars) {
-        priv->var_ref_wrappers.insert(this);
+    if (!priv->varRef()) {
+        priv->var_ref_wrappers.erase(this);
     }
 }
 
@@ -12024,6 +12244,25 @@ int BCList::addBaseClassesToSubclassIntern(QoreClass* thisparent, QoreClass* chi
     // the base classes of the class itself from its class list (sml)
     assert(this == thisparent->priv->scl);
     HierarchyWalkStack<AddBaseClassesFrame> stack;
+    // the subclass must not be an ancestor of a base class that the walk below adds: every such class is an ancestor
+    // of thisparent, so the subclass is checked once against the hierarchy of thisparent, not against the hierarchy
+    // of each class added, which made the walk quadratic in the depth of the hierarchy, and the initialization of
+    // a deep hierarchy whose classes have no complete sml (as when the initialization of a base class failed)
+    // cubic (qore#7964); a hierarchy with a cycle is refused before (BCNode::initializeHierarchy()), so this does
+    // not happen
+    if (!smlComplete() && findInHierarchy(*child->priv)) {
+        // the location of the first base class of thisparent, as the check of each base class gave: a builtin class
+        // has no location of its own
+        const QoreProgramLocation* eloc = !empty() && (*this)[0]->loc ? (*this)[0]->loc : thisparent->priv->loc;
+        if (cap) {
+            cap->set(nullptr, eloc, std::string("OOPS ") + child->getName());
+            return -1;
+        }
+        if (eloc) {
+            parse_error(*eloc, "OOPS %s", child->getName());
+        }
+        return -1;
+    }
     // each base class is walked once: a class reached again through another path of a diamond hierarchy has been
     // added to the subclass with its base classes already (BCSMList::add() keeps the first entry, also its virtual
     // flag), so that the walk is linear in the hierarchy, not in its paths (issue #6499)
@@ -12045,21 +12284,17 @@ int BCList::addBaseClassesToSubclassIntern(QoreClass* thisparent, QoreClass* chi
             if (!visited.insert(n.sclass->priv).second) {
                 continue;
             }
-            if (n.sclass->priv->scl && n.sclass->priv->scl->findInHierarchy(*child->priv)) {
-                if (cap) {
-                    cap->set(nullptr, n.loc, std::string("OOPS ") + child->getName());
-                    return -1;
-                }
-                parse_error(*n.loc, "OOPS %s", child->getName());
-                return -1;
-            }
             bool virt = f.is_virtual || n.is_virtual;
             stack.push({n.sclass->priv->cls, n.sclass->priv, virt, 0});
             continue;
         }
         // the base classes of the class have been added: the class list of the class, then the class itself, unless
-        // it is thisparent, which the caller adds
-        if (l && l->sml.addBaseClassesToSubclass(f.cls, child, f.is_virtual, &t, cap)) {
+        // it is thisparent, which the caller adds; the class list of a user class whose list is not complete holds the
+        // classes that the walk of its base classes has just added, so it is not added again: each of its entries was
+        // a duplicate, and adding them for each class of a deep hierarchy whose lists are not complete (as when the
+        // initialization of a base class failed) was cubic in its depth (qore#7964)
+        if (l && (l->smlComplete() || f.c->sys) && l->sml.addBaseClassesToSubclass(f.cls, child, f.is_virtual, &t,
+                cap)) {
             return -1;
         }
         QoreClass* cls = f.cls;
@@ -13336,7 +13571,7 @@ static bool parse_abstract_creates_method(const qore_class_private& qc, const ch
     // of the name that the class has
     for (const vmap_t::value_type& vi : i->second->vlist) {
         ClassAccess va = Public;
-        if (qc.scl->matchNonAbstractVariant(i->first, vi.second, va, qc.cls->getTypeInfo())) {
+        if (qc.scl->matchNonAbstractVariant(i->first, vi.second, va, qc.cls->getTypeInfo(), &qc)) {
             return true;
         }
     }
@@ -15641,8 +15876,17 @@ public:
         qore_dbg_runtime_chosen_variant = false;
 #endif
         provenance.set(self);
-        // the receiver's code is of another tenant than the trusted build that a tenant called (qore#6536)
-        if (provenance.getContext() && qore_sandbox_check_isolation(td, xsink, "calling a method")) {
+        if (provenance.getContext()) [[unlikely]] {
+            // the receiver frame of a builtin method's call (qore#7039)
+            qore_mark_builtin_receiver_frame(provenance);
+            // the receiver's code is of another tenant than the trusted build that a tenant called (qore#6536)
+            if (qore_sandbox_check_isolation(td, xsink, "calling a method")) {
+                return -1;
+            }
+        }
+        // the restrictions that an object of a class that inherits this builtin class records for its builtin
+        // methods (qore#7039)
+        if (qore_object_private::get(*self)->builtin_origin && builtin_origin.push(self, xsink)) [[unlikely]] {
             return -1;
         }
 #ifdef QORE_MANAGE_STACK
@@ -15731,6 +15975,9 @@ private:
     bool restore_rtflags = false;
     bool restore_receiver_type_info = false;
     bool restore_return_type_info = false;
+    //! the builtin origin of the receiver (qore#7039): one byte, which a frame is allocated for only when it is
+    //! needed; destroyed before provenance, which is declared before it
+    QoreBuiltinOriginFrame builtin_origin;
 };
 
 //! A call of a user constructor made without a CodeEvaluationHelper (qore#7336)
@@ -15789,6 +16036,13 @@ public:
                 old_call_program_context = get_set_program_call_context(old_pgm);
                 restore_call_program_context = true;
             }
+            // as CodeEvaluationHelper::initImpl(): a Program that is not a module's keeps its own restrictions
+            // (qore#8053)
+            QoreProgram* caller_pgm = (old_pgm && old_pgm != pgm_ctx) ? old_pgm : ::getProgram();
+            if (caller_pgm && caller_pgm != pgm_ctx) {
+                assert(!qore_program_is_module_inline(pgm_ctx));
+                resume_module_own_access = runtime_suspend_module_own_access_override();
+            }
             // the receiver: a call of the constructor of a lent object from the code it was lent to is a call of the
             // object as a capability (qore#7052), as in CodeEvaluationHelper::initImpl()
             ptcch.set(xsink, pgm_ctx, true, self);
@@ -15824,6 +16078,10 @@ public:
         if (restore_runtime_ctx) {
             rc.setParseOptions(old_rc_po);
             update_runtime_statement_location(old_runtime_stmt, old_runtime_ctx_loc, old_runtime_po);
+        }
+        // see CodeEvaluationHelper::~CodeEvaluationHelper()
+        if (resume_module_own_access) {
+            runtime_resume_module_own_access_override();
         }
         if (restore_rtflags) {
             QoreRuntimeFlags::set(rc, old_rtflags);
@@ -15896,6 +16154,8 @@ private:
     bool restore_call_program_context = false;
     bool restore_receiver_type_info = false;
     bool restore_return_type_info = false;
+    //! see CodeEvaluationHelper::resume_module_own_access
+    bool resume_module_own_access = false;
 };
 
 //! Calls a user constructor without a CodeEvaluationHelper (qore#7336)
@@ -17409,9 +17669,8 @@ int QoreVarInfo::parseInit(const char* name) {
     }
     QoreMemberInfoBaseAccess::init = true;
 
-    // the static variable names only its class's type parameters, also when it is first used in generic code
-    // (qore#7136)
-    DeclarationTypeParamScopeHelper type_param_scope;
+    const qore_class_private* owner = parse_get_class_priv();
+    DeclarationTypeParamScopeHelper type_param_scope(owner ? owner->cls : nullptr, "static variable", name);
 
     int err = 0;
     if (!typeInfo) {
@@ -17499,11 +17758,123 @@ int QoreVarInfo::checkOwnerReleased(const char* name, ExceptionSink* xsink) cons
     return -1;
 }
 
+namespace {
+//! A static variable whose initializer the current thread is running (qore#7876)
+/** The frames of a thread form a stack: an initializer can read other variables, whose initializers then run in the
+    same thread.  An initializer that reads its own variable reads its current value instead of running again.
+*/
+struct StaticVarInitFrame {
+    const QoreVarInfo* var;
+    StaticVarInitFrame* next;
+};
+
+//! the innermost static variable whose initializer the current thread is running
+thread_local StaticVarInitFrame* static_var_init_frames = nullptr;
+
+//! pushes the frame of a static variable whose initializer the current thread runs, and pops it when destroyed
+class StaticVarInitScope {
+public:
+    explicit StaticVarInitScope(const QoreVarInfo* var) : frame{var, static_var_init_frames} {
+        static_var_init_frames = &frame;
+    }
+
+    ~StaticVarInitScope() {
+        assert(static_var_init_frames == &frame);
+        static_var_init_frames = frame.next;
+    }
+
+    StaticVarInitScope(const StaticVarInitScope&) = delete;
+    StaticVarInitScope& operator=(const StaticVarInitScope&) = delete;
+
+    //! returns true if the current thread is running the initializer of \a var
+    static bool running(const QoreVarInfo* var) {
+        for (const StaticVarInitFrame* f = static_var_init_frames; f; f = f->next) {
+            if (f->var == var) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+private:
+    StaticVarInitFrame frame;
+};
+
+#ifdef DEBUG
+//! returns true if the copy of a failed initializer's exceptions must fail (debug builds, for tests)
+bool static_var_init_fail_copy() {
+    int count = static_var_init_failed_copies.load();
+    while (count > 0) {
+        if (static_var_init_failed_copies.compare_exchange_weak(count, count - 1)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void static_var_init_hook(const QoreVarInfo* var, int phase) {
+    if (void (*hook)(const void*, int) = qore_static_var_init_hook.load(std::memory_order_acquire)) {
+        hook(var, phase);
+    }
+}
+#endif
+}
+
+void QoreVarInfo::setInitFailure(QoreException* e) {
+    if (init_failure) {
+        ExceptionSink xs;
+        init_failure->del(&xs);
+    }
+    init_failure = e;
+}
+
 int QoreVarInfo::evalInit(const char* name, ExceptionSink* xsink, bool defer_pending) {
     printd(5, "QoreVarInfo::evalInit() %s committing %s var (exp: %s)\n", name, privpub(access), exp.getFullTypeName());
 
-    if (eval_init) {
+    if (eval_init.load(std::memory_order_acquire)) {
         return 0;
+    }
+    // an initializer that reads its own variable sees its current value instead of recursing
+    if (StaticVarInitScope::running(this)) {
+        return 0;
+    }
+
+    // a first access while another thread runs the initializer waits for it, and the initializer runs once
+    // (qore#7880); a cycle of initializers in different threads raises THREAD-DEADLOCK, and the wait ends with the
+    // cancellation of the thread, as for any lock
+    uint64_t runs_seen = init_runs.load(std::memory_order_acquire);
+#ifdef DEBUG
+    {
+        int holder = init_gate.get_tid();
+        if (holder > 0 && holder != q_gettid()) {
+            static_var_init_hook(this, 2);
+        }
+    }
+#endif
+    if (init_gate.enter(xsink) < 0) {
+        return -1;
+    }
+    ON_BLOCK_EXIT([this] () { init_gate.exit(); });
+    if (eval_init.load(std::memory_order_acquire)) {
+        return 0;
+    }
+    // the initializer that this access waited for failed: its exceptions are this access's too; a copy that cannot
+    // be made leaves this access to run the initializer itself, as when the failed run kept no copy
+    if (init_runs.load(std::memory_order_relaxed) != runs_seen && init_failure) {
+        QoreException* copy = nullptr;
+        try {
+#ifdef DEBUG
+            if (static_var_init_fail_copy()) {
+                throw std::bad_alloc();
+            }
+#endif
+            copy = new QoreException(*init_failure);
+        } catch (std::bad_alloc&) {
+        }
+        if (copy) {
+            qore_es_private::get(*xsink)->insert(copy);
+            return -1;
+        }
     }
 
     // a variable whose value has been released (see clear()) is not initialized again: its value stays NOTHING, like
@@ -17518,9 +17889,16 @@ int QoreVarInfo::evalInit(const char* name, ExceptionSink* xsink, bool defer_pen
     // The initializer is evaluated into its own sink: the caller's sink is shared by every initializer committed
     // with this one, so classifying it would let one initializer's exception decide another's outcome.
     ExceptionSink init_xsink;
-    // set while the initializer runs so that one that reads the variable itself sees its current value instead of
-    // recursing
-    eval_init = true;
+    // The variable is marked initialized only when its value is stored, under its write lock (qore#7876): a copy of
+    // the variable (the import copy of its class) or a read in another thread made while the initializer runs sees
+    // it uninitialized, and initializes it itself, instead of seeing it initialized without a value.  An initializer
+    // that another thread runs at the same time is not waited for; the first value stored is the initial value.
+    StaticVarInitScope init_scope(this);
+#ifdef DEBUG
+    static_var_init_hook(this, 3);
+#endif
+    // the run is counted when it ends, whatever its outcome; a waiting access compares the count (qore#7880)
+    ON_BLOCK_EXIT([this] () { init_runs.fetch_add(1, std::memory_order_release); });
     if (exp) {
         // the initializer runs with the parse options of the code that declares the variable, as a constant's does
         // (qore#6205) and as the code of a function runs with those of its declaration, not with those of the code
@@ -17550,27 +17928,41 @@ int QoreVarInfo::evalInit(const char* name, ExceptionSink* xsink, bool defer_pen
         // the initializer is evaluated as a statement of its own (see design/temporary-lifetime.md)
         QoreScopedEvalHolder val(exp, true, &init_xsink);
         if (!init_xsink) {
-            assignInitFiltered(name, val.takeReferencedValue(), &init_xsink);
+            assignInitFiltered(name, val.takeReferencedValue(), &init_xsink, true);
         }
     } else {
-        init(&init_xsink);
+        // the variable starts as NOTHING (see init())
+        QoreAutoVarRWWriteLocker al(rwl);
+        if (!eval_init.load(std::memory_order_relaxed) && !finalized) {
+            val.set(getTypeInfo());
+            eval_init.store(true, std::memory_order_release);
+        }
     }
     if (!init_xsink) {
+        setInitFailure(nullptr);
         return 0;
     }
 
-    // a variable whose initialization failed has no value; leaving it marked initialized would make every later
-    // read return a value that was never assigned
-    eval_init = false;
+    // a variable whose initialization failed has no value and stays uninitialized, so that every later read reports
+    // the failure instead of returning a value that was never assigned
     if (defer_pending && qore_is_deferred_runtime_init_exception(&init_xsink)) {
+        setInitFailure(nullptr);
         init_xsink.clear();
         return 0;
+    }
+    // the exceptions are kept for the first accesses that waited for this run (qore#7880); a copy that cannot be made
+    // leaves them without one, and they run the initializer themselves
+    try {
+        const QoreException* head = qore_es_private::get(init_xsink)->head;
+        setInitFailure(head ? new QoreException(*head) : nullptr);
+    } catch (std::bad_alloc&) {
+        setInitFailure(nullptr);
     }
     xsink->assimilate(init_xsink);
     return -1;
 }
 
-int QoreVarInfo::assignInitFiltered(const char* name, QoreValue v, ExceptionSink* xsink) {
+int QoreVarInfo::assignInitFiltered(const char* name, QoreValue v, ExceptionSink* xsink, bool from_initializer) {
     ValueHolder holder(v, xsink);
     // the outcome must reflect only this initialization; deriving it from the sink state would report a spurious
     // failure whenever the caller's sink already held an unrelated exception
@@ -17584,8 +17976,40 @@ int QoreVarInfo::assignInitFiltered(const char* name, QoreValue v, ExceptionSink
             return -1;
         }
     }
-    // a slot with an optimized value type returns any value it cannot store
-    discard(assignInit(holder.release()), *ts);
+#ifdef DEBUG
+    if (from_initializer) {
+        static_var_init_hook(this, 0);
+    }
+#endif
+    // stored under the write lock, as an assignment is, so that a reader or a copy of the variable never sees a
+    // partly stored value (qore#7876); what is released is released after the lock
+    AbstractQoreNode* left;
+    {
+        QoreAutoVarRWWriteLocker al(rwl);
+#ifdef DEBUG
+        if (from_initializer) {
+            static_var_init_hook(this, 1);
+        }
+#endif
+        if (from_initializer && (eval_init.load(std::memory_order_relaxed) || finalized)) {
+            // initialized by another thread's initializer in the meantime, or its value released: this value is not
+            // the initial value
+            left = nullptr;
+        } else if (from_initializer && val.assigned) {
+            // the initializer assigned its own variable (its reads and writes of it do not run it again): its value
+            // replaces that assignment, as an assignment does
+            QoreValue nv = holder.release();
+            left = val.assignAssume(nv);
+            eval_init.store(true, std::memory_order_release);
+        } else {
+            // a slot with an optimized value type returns any value it cannot store
+            left = assignInit(holder.release());
+            if (from_initializer) {
+                eval_init.store(true, std::memory_order_release);
+            }
+        }
+    }
+    discard(left, *ts);
     return ts.raised() ? -1 : 0;
 }
 

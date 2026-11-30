@@ -1,0 +1,140 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires Logger
+
+%exec-class LoggerAppenderQueueDeletedTest
+
+#! records the events that it processes
+class RecordingAppender inherits LoggerAppenderWithLayout {
+    public {
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("q7881", new LoggerLayoutPattern("%m")) {
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            messages += params;
+        }
+    }
+}
+
+#! signals when it processes an event
+class SignalingAppender inherits LoggerAppenderWithLayout {
+    private {
+        Counter c;
+    }
+
+    constructor(Counter c) : LoggerAppenderWithLayout("q7881-signal", new LoggerLayoutPattern("%m")) {
+        self.c = c;
+    }
+
+    processEventImpl(int type, auto params) {
+        if (c.getCount()) {
+            c.dec();
+        }
+    }
+}
+
+#! an appender whose LoggerAppenderQueue object was deleted (qore#7881)
+/** The appender keeps the private data of its queue; the Queue that the object held in its \c q member was freed with
+    it, and the appender then pushed to freed memory.  Now the queue's private data keeps the Queue and is closed when
+    its object is destroyed: the appender processes its events synchronously, and the events still queued are
+    discarded
+*/
+class LoggerAppenderQueueDeletedTest inherits QUnit::Test {
+    constructor() : QUnit::Test("LoggerAppenderQueueDeleted", "1.0") {
+        addTestCase("an appender whose queue object was deleted processes its events synchronously", \deletedTest());
+        addTestCase("a queue with a memory limit, deleted with events pending", \deletedLimitTest());
+        addTestCase("an appender with a live queue queues its events", \liveTest());
+        addTestCase("a consumer of a queue whose object is deleted ends", \consumerTest());
+        set_return_value(main());
+    }
+
+    deletedTest() {
+        LoggerAppenderQueue q();
+        RecordingAppender a();
+        a.setQueue(q);
+        a.open();
+        Logger l("q7881", "INFO");
+        l.addAppender(a);
+        l.info("queued");
+        # the open event and the log event are queued: nothing processes them before the queue's object is deleted
+        assertEq((), a.messages);
+        assertEq(2, q.size());
+        delete q;
+        # the queued event is discarded; the next one is processed synchronously
+        l.info("after the queue object was deleted");
+        assertEq(("after the queue object was deleted",), a.messages);
+        l.info("and again");
+        assertEq(("after the queue object was deleted", "and again"), a.messages);
+        a.close();
+    }
+
+    deletedLimitTest() {
+        # a small limit: the producers wait for space unless the queue is closed
+        LoggerAppenderQueue q(1);
+        RecordingAppender a();
+        a.setQueue(q);
+        a.open();
+        Logger l("q7881-limit", "INFO");
+        l.addAppender(a);
+        # the open event uses up the limit
+        assertEq(1, q.size());
+        delete q;
+        # the queue is closed, so this does not wait for space that nobody frees
+        l.info("second");
+        assertEq(("second",), a.messages);
+        a.close();
+    }
+
+    consumerTest() {
+        LoggerAppenderQueue q();
+        # the consumer has entered process(): it processes the appender's open event
+        Counter processing(1);
+        SignalingAppender a(processing);
+        a.setQueue(q);
+        a.open();
+        Counter done(1);
+        *string err;
+        # the consumer loop of the documentation: it blocks in process(-1) until there is an event
+        background sub () {
+            on_exit done.dec();
+            try {
+                while (True) {
+                    q.process(-1);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+        }();
+        processing.waitForZero();
+        # the consumer is in process(): it waits in it for the next event, or reaches the wait next; deleting the object
+        # closes the queue, which wakes it, process() returns, and its next call raises an exception, ending the loop
+        delete q;
+        assertEq(0, done.waitForZero(60s), "the consumer ended");
+        assertTrue(exists err, "the consumer loop ended with an exception");
+    }
+
+    liveTest() {
+        LoggerAppenderQueue q();
+        RecordingAppender a();
+        a.setQueue(q);
+        a.open();
+        Logger l("q7881-live", "INFO");
+        l.addAppender(a);
+        l.info("queued");
+        # the open event and the log event are queued; none is processed synchronously
+        assertEq((), a.messages);
+        assertEq(2, q.size());
+        q.process(1ms);
+        assertEq(("queued",), a.messages);
+    }
+}

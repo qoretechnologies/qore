@@ -1114,7 +1114,10 @@ public:
         that calls the program, so a module must not install it as the manager of another program, which would govern
         that program's code alone
 
-        @param pgm the program to get the sandbox manager from; if nullptr, no reference is acquired
+        @param pgm the program to get the sandbox manager from; if nullptr, no reference is acquired: a null Program
+        gives no manager, which does not mean that no sandbox governs the code concerned, so a module must refuse a
+        null Program (an unknown caller, see qore_get_builtin_call_site_program()) before it takes a helper without a
+        manager as unrestricted
     */
     QoreSandboxManagerHelper(QoreProgram* pgm);
 
@@ -1225,10 +1228,11 @@ static inline bool qore_isolation_domain_is_mixed(const std::string& domain) {
     for code that is not the creating %Program's own: the code of a module or builtin code), combined with the parse
     options of the %Program whose code it runs, if that is not a module's %Program (a closure, function or method of
     a restricted %Program is restricted by that %Program, which records nothing), and with those of the %Program that
-    created it, if that is not a module's %Program (an object of a builtin class, or of a class of the host that it
-    imported, which records nothing).  For a method reference, the code is that of the method's class; for an object,
-    that of its class.  An object of a builtin class that module code created for restricted code, and a copy that
-    restricted code made of an object of the host, have no restrictions yet (issue #7039).
+    created it, if that is not a module's %Program (an object of a class of the host that it imported, which records
+    nothing).  For a method reference, the code is that of the method's class; for an object, that of its class.  An
+    object of a builtin class (or of a class that inherits one) records the restrictions of the code that created it,
+    also module code that created it for restricted code; a copy of such an object records those of the code that
+    copied it as well (issue #7039).
 
     @param v a call reference, a closure or an object; any other value has no restrictions
 
@@ -1316,6 +1320,63 @@ DLLEXPORT int qore_check_process_wide_registration(const char* what, ExceptionSi
 //! defined if qore_check_process_wide_registration() is available
 #define QORE_HAVE_CHECK_PROCESS_WIDE_REGISTRATION 1
 
+//! Refuses a change to a process-wide registry or setting by restricted code, or the registration of values that
+//! bring a sandbox to every later user (qore#7745)
+/** The value-aware form of qore_check_process_wide_registration(), for a registry or setting that the library or a
+    module keeps for the whole process:
+    - code that is restricted or acts for restricted code (see \c SandboxManager::isRestricted()) is refused, whatever
+      it registers (also if the governing sandbox cannot be resolved: it fails closed)
+    - code that a sandbox with an isolation domain governs (or a mixed one, or one that cannot be resolved) is refused,
+      also a setting with no value: what it registers or changes would be shared with the code of other domains
+    - code that a trusted (governed) sandbox governs (one that allows uncontrolled APIs) is allowed only if no value
+      that it registers (also in lists and hashes, and in the members of objects at every access level, also of
+      nested objects; a value that is nested too deeply or too large to be checked, or whose members cannot be read
+      at the time of the call, is refused) records the provenance of a sandbox
+      or the restrictions of the code that created it, or runs the code of a sandboxed %Program (an object of one of
+      its classes, its closure, function or method): such a value would bring the interrupts, limits and accounting of
+      the sandbox to every later user of the registry.  Such code creates the values that it registers in
+      \c SandboxManager::callDetached()
+    - code that no sandbox governs is not affected
+
+    A registry or setting that stores no code or object (a flag, a number, a string) passes no values (\a count 0):
+    then restricted code and code under an isolation domain are refused.  The no-value form qore_check_process_wide_registration() still refuses code
+    that any sandbox governs, for registries that do not name the values they store.
+
+    @param what what the caller tried to do, for the exception (ex: \c "set a signal handler")
+    @param values the values that are registered, or nullptr if \a count is 0
+    @param count the number of values
+    @param xsink raises \c SANDBOX-REGISTRATION-ERROR if the change is refused
+
+    @return 0 if the change is allowed, -1 if an exception was raised
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int qore_check_process_wide_registration_of(const char* what, const QoreValue* values, size_t count,
+    ExceptionSink* xsink);
+
+//! defined if qore_check_process_wide_registration_of() is available
+#define QORE_HAVE_CHECK_PROCESS_WIDE_REGISTRATION_OF 1
+
+//! Returns the class that an object describes (an object of a reflection class), or nullptr if it describes none
+typedef const QoreClass* (*q_sandbox_described_class_t)(const QoreObject* obj);
+
+//! Registers the function that returns the class that the objects of a class describe (qore#7745)
+/** For a module whose objects describe classes, such as the reflection module's \c Reflection::AbstractClass: the
+    value-aware registration checks (qore_check_process_wide_registration_of()) refuse an object that describes a class
+    that a sandboxed %Program declared (or one of its base classes), whose code that %Program's sandbox governs for
+    every later user that creates objects of it.  One class can be registered; a later registration replaces it.
+
+    @param cid the class ID of the objects (also of subclasses)
+    @param fn the function that returns the class that an object describes; nullptr is refused (fails closed)
+
+    @since %Qore 3.0
+*/
+DLLEXPORT void qore_register_sandbox_class_descriptor(qore_classid_t cid, q_sandbox_described_class_t fn);
+
+//! defined if qore_register_sandbox_class_descriptor() is available
+#define QORE_HAVE_SANDBOX_CLASS_DESCRIPTOR 1
+
+
 //! Returns the ID of the caller Program: the Program whose code called the running code (qore#6852)
 /** The caller Program is the first Program, from the running code outward, that is not a module's Program: library
     module code that serves a call from a Program's code, also through more library code, returns that Program.  A
@@ -1371,6 +1432,158 @@ DLLEXPORT QoreProgram* qore_get_caller_program();
 
 //! defined if qore_get_caller_program_id() and qore_get_caller_program() are available
 #define QORE_HAVE_CALLER_PROGRAM 1
+
+//! Returns the Program that compiled the code that made the innermost builtin call (qore#7028)
+/** Called in the C++ code of a builtin function or method, this returns the Program whose code called it.  A binary
+    module whose sandbox checks decide by the code that calls it uses it: neither the current Program
+    (getProgram()) nor the Program context of the call (qore_get_call_program_context()) names that code when the call
+    entered another Program, such as a method of a class or an object that another Program owns (a class that a
+    module created for a Program with QoreBuiltinClass(QoreProgram*, ...), as language bridge modules do).
+
+    The Program is the one that compiled the calling code, in every execution mode (also in JIT and AOT code):
+    - the Program that the builtin call's frame records: the Program of the code that made the call
+    - for code that runs in another Program than the one that compiled it, the Program that compiled it: such code is
+      that Program's code wherever it runs
+
+    A callback, closure or call reference reports the Program of the code that runs in it, not the Program of the
+    code that called it: a closure that a Program created runs that Program's code, wherever it is called and whoever
+    calls it, so the builtins that it calls report the closure's Program.  This holds for a call reference to a
+    builtin too: the builtin's call is made by the code that created the reference, so a Program that gives others a
+    call reference to a builtin gives them its own identity for the checks of the builtin's module.  A reference to a
+    builtin that calls code by name (call_function(), call_function_args(), call_builtin_function() and similar) gives
+    them that identity for every builtin of every module: host code that hands such a reference to sandboxed code hands
+    it the host's identity for all module checks.
+
+    Unlike qore_get_caller_program(), library code is not resolved to the code that it serves: a builtin that the
+    code of a module calls reports the module's Program.
+
+    The call site is that of the builtin call that runs, which is not always code that acts for the module: the call
+    of a builtin destructor is made by the code that released the last reference to the object, whoever that is, so
+    a destructor must not decide what may be done with the call site.
+
+    The result is meaningful only in the C++ code of the builtin function or method that the library called (the body
+    of its variant), before that code pushes a stack location of its own (QoreExternalRuntimeStackLocationHelper) or
+    calls %Qore code.  Other C++ code of a module that runs while a builtin runs gets the call site of that outer
+    builtin, which is not its caller: the C++ code of a call reference of the module that a builtin such as
+    call_function() or sort() runs, or of a hook that the library calls for an object's private data.
+
+    The function fails closed: it returns nullptr where the calling code cannot be identified, which the caller must
+    treat as unknown code, and so as restricted code (it refuses what it would refuse a sandboxed caller):
+    - on a thread that is not a %Qore thread (without %Qore thread data)
+    - when the innermost frame of the thread's call stack is not the frame of a builtin call
+    - when the builtin was not called by %Qore code, directly or through builtins that that code called that make
+      their calls in the same Program (call_function() with a name, for example): a builtin that makes its calls in
+      another Program (Program::callFunction() of a builtin) is not the code that the call is made for, and the
+      Program that it makes the call in is not the calling code's
+    - when the builtin, a builtin between it and the calling code, or the calling code itself was called through a
+      call reference or closure whose sandbox provenance (the sandbox of the code that created it, see
+      QoreSandboxProvenanceHelper) does not govern the Program that the frame records: a call reference or closure
+      records the Program that its call enters, which is not the creating code's when it was obtained from another
+      Program (Program::getCallReference(), a closure that an expression of another Program creates), and such a
+      Program is not the code that made the call; a library module's Program is not judged by the code that it serves.
+      This also holds for a call reference or closure that the Program's own code creates while sandboxed code called
+      it, which records that sandbox; Program::callFunction() of the same user function by the sandboxed code still
+      reports the Program, as the builtin calls of that function are the Program's code.  The call of a reference to a
+      builtin method or static method is judged as a whole, as the builtin's frame records the calling code's Program.
+      A builtin call in an argument expression of a call of a closure or of a reference to user code that enters
+      another Program is the calling code's own call (the Program that that code runs in), whenever the arguments are
+      evaluated.  An argument of a call of a reference to a builtin, and an argument of a call that enters the calling
+      code's own Program (where it cannot be told from a default argument value of the called code), fail closed when
+      they are evaluated inside the call, which depends on the execution mode and the code path
+    - while a call of a call reference or closure with sandbox provenance runs that the library could not record for
+      lack of memory
+    - when the frame records no Program
+
+    A builtin call with no frame of Qore code below it (the first call of a thread, such as the builtin call of a
+    \c background expression, also through call_function() with a name) reports the Program of its frame: for a
+    \c background expression, the Program that the expression runs in, which is the Program of the code that holds it,
+    unless the sandbox that the thread inherited from the code that started it does not govern that Program.
+
+    @return the Program of the code that made the innermost builtin call, which is not referenced and is valid during
+    the call only, or nullptr if that code cannot be identified; a caller that keeps it longer takes a reference of its
+    own while the call runs (QoreProgram::depRef(), for example)
+
+    @par Example:
+    @code{.cpp}
+// a builtin method of a class that the module created for a Program: refuses the call if the calling code is
+// sandboxed or cannot be identified
+QoreProgram* pgm = qore_get_builtin_call_site_program();
+if (!pgm || my_module_program_is_sandboxed(pgm)) {
+    xsink->raiseException("PERMISSION-DENIED", "...");
+    return QoreValue();
+}
+    @endcode
+
+    @see
+    - _QORE_HAS_BUILTIN_CALL_SITE_PROGRAM
+    - qore_get_caller_program()
+
+    @since %Qore 3.0
+*/
+DLLEXPORT QoreProgram* qore_get_builtin_call_site_program();
+
+//! defined if qore_get_builtin_call_site_program() is available (qore#7028)
+#define _QORE_HAS_BUILTIN_CALL_SITE_PROGRAM 1
+
+//! Returns the sandbox of the code that created a Program or added code to it (qore#7028)
+/** A Program that sandboxed code created, or that sandboxed code added code to, keeps the sandbox of that code, which
+    governs the Program's code together with the Program's own sandbox wherever its code runs: such a Program is
+    sandboxed even when it has no sandbox manager of its own, or one that restricts nothing.  QoreSandboxManagerHelper
+    with a Program returns only the Program's own manager (the one set with QoreProgram::setSandboxManager()); a binary
+    module that decides whether code of a Program is sandboxed (code of the Program that the module runs outside the
+    Program's calls, for example) checks both.
+
+    The sandbox has two managers, read together:
+    - the governing manager: the manager that governed the creating code (interrupts, limits, isolation domains, and
+      the restrictions of the code)
+    - the policy manager: the manager of the policy checks of the creating code (filesystem, network, process and
+      uncontrolled-API policy), resolved as a policy check resolves it: for a Program that trusted code created for a
+      sandboxed caller under a policy barrier or a system-policy capability, the caller's sandbox
+
+    Either can be nullptr; both are nullptr for a Program that code that no sandbox governed created and changed.  The
+    managers are never to be installed as the manager of another Program: they add to the sandbox of the code that
+    calls the Program, and would govern that Program's code alone.
+
+    In the teardown of the Program (when it is deleted, or cleared at the end of the process), the managers are
+    returned until the data that modules keep in the Program (QoreProgram::setExternalData()) has been released, so a
+    module that asks while its data is released, or on another thread meanwhile, gets them; they govern no code of the
+    Program from the start of its teardown.  After that, and for a Program that has been destroyed, nothing is
+    returned: the caller must hold a reference to \a pgm (a strong or a dependency reference) for the call, which also
+    keeps it from being destroyed.
+
+    @param pgm the Program, which the caller holds a reference to; nullptr returns nullptr (and sets \a policy to
+    nullptr): a null Program gives no manager, which does not mean that the code concerned is unrestricted, so a
+    module must refuse a null Program (an unknown caller, see qore_get_builtin_call_site_program()) before it takes
+    the result as unrestricted
+    @param policy if not nullptr, set to the policy manager, referenced, or nullptr; the caller must call deref() on
+    it if it is not nullptr
+
+    @return the governing manager of the creating code, referenced, or nullptr; the caller must call deref() on it if
+    it is not nullptr
+
+    @par Example:
+    @code{.cpp}
+QoreSandboxManager* policy = nullptr;
+SimpleRefHolder<QoreSandboxManager> creator(qore_program_get_creator_sandbox(pgm, &policy));
+SimpleRefHolder<QoreSandboxManager> creator_policy(policy);
+// the rule of the module for a Program's own manager, applied to both (here: any restriction, or no uncontrolled APIs)
+auto restricts = [] (const QoreSandboxManager* sm) -> bool {
+    return sm && (sm->restricts() || !sm->getUncontrolledApiPolicy());
+};
+bool sandboxed = restricts(*creator) || restricts(*creator_policy);
+    @endcode
+
+    @see
+    - _QORE_HAS_PROGRAM_CREATOR_SANDBOX
+    - QoreSandboxManagerHelper
+
+    @since %Qore 3.0
+*/
+DLLEXPORT QoreSandboxManager* qore_program_get_creator_sandbox(const QoreProgram* pgm,
+        QoreSandboxManager** policy = nullptr);
+
+//! defined if qore_program_get_creator_sandbox() is available (qore#7028)
+#define _QORE_HAS_PROGRAM_CREATOR_SANDBOX 1
 
 //! defined if the uncontrolled-API policy of sandboxes is available
 /** QoreSandboxManager::setUncontrolledApiPolicy(), QoreSandboxManager::getUncontrolledApiPolicy() and
@@ -1613,6 +1826,8 @@ private:
 
     // applies the sandbox of the caller of a parse or a module load in another Program
     friend class QoreCallerSandboxHelper;
+    // applies the origin that an object records for the calls of its builtin methods (qore#7039)
+    friend class QoreBuiltinOriginFrame;
 };
 
 //! The sandbox that governs the current thread, captured so that it can govern work run on another thread

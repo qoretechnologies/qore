@@ -48,28 +48,38 @@ public:
     }
 
     //! Compute mean and std from training data
-    DLLLOCAL void fit(const MatrixXd& data, ExceptionSink* xsink);
+    /** a successful fit also sets the field names to @p names when it is not null; a failed fit leaves the
+        previous fit
+    */
+    DLLLOCAL void fit(const MatrixXd& data, ExceptionSink* xsink, const std::vector<std::string>* names = nullptr);
 
     //! Transform data using fitted parameters
     DLLLOCAL MatrixXd transform(const MatrixXd& data, ExceptionSink* xsink) const;
 
+    //! transform() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL MatrixXd transformLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink) const;
+
     //! Reverse the transformation
     DLLLOCAL MatrixXd inverseTransform(const MatrixXd& data, ExceptionSink* xsink) const;
 
-    //! Fit and transform in one step
-    DLLLOCAL MatrixXd fitTransform(const MatrixXd& data, ExceptionSink* xsink);
+    //! inverseTransform() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL MatrixXd inverseTransformLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink) const;
 
-    //! Whether the scaler has been fitted
-    DLLLOCAL bool isFitted() const override { return fitted; }
+    //! Fit and transform in one step
+    /** a successful call also sets the field names to @p names when it is not null; a failed call leaves the
+        previous fit
+    */
+    DLLLOCAL MatrixXd fitTransform(const MatrixXd& data, ExceptionSink* xsink,
+        const std::vector<std::string>* names = nullptr);
+
+    //! fitTransform() with the model's lock held, for a call that does more under the same lock
+    DLLLOCAL MatrixXd fitTransformLocked(const StateLock& lk, const MatrixXd& data, ExceptionSink* xsink,
+        const std::vector<std::string>* names = nullptr);
 
     DLLLOCAL std::string getAlgorithmName() const override { return "StandardScaler"; }
 
     //! Get model info as a Qore hash
     DLLLOCAL QoreHashNode* getInfo(ExceptionSink* xsink) const;
-
-    //! Store field names for hash-based input
-    DLLLOCAL void setFieldNames(const std::vector<std::string>& names) { field_names = names; }
-    DLLLOCAL std::vector<std::string> getFieldNames() const override { return field_names; }
 
     //! Transform a single row (hash API helper, no lock, no fitted check)
     DLLLOCAL RowVectorXd transformRow(const RowVectorXd& row, ExceptionSink* xsink) const;
@@ -78,13 +88,10 @@ public:
     DLLLOCAL RowVectorXd inverseTransformRow(const RowVectorXd& row, ExceptionSink* xsink) const;
 
     //! Get number of features
-    DLLLOCAL int getNumFeatures() const { return n_features; }
-
-    //! Get the mean vector (for serialization)
-    DLLLOCAL const VectorXd& getMean() const { return mean_vec; }
-
-    //! Get the std vector (for serialization)
-    DLLLOCAL const VectorXd& getStd() const { return std_vec; }
+    DLLLOCAL int getNumFeatures() const {
+        MLStateLock lk(mtx);
+        return n_features;
+    }
 
     //! Get the mean vector as a Qore list (thread-safe, checks fitted)
     DLLLOCAL QoreListNode* getMeanAsList(ExceptionSink* xsink) const;
@@ -92,12 +99,20 @@ public:
     //! Get the std vector as a Qore list (thread-safe, checks fitted)
     DLLLOCAL QoreListNode* getStdAsList(ExceptionSink* xsink) const;
 
-    //! Serialize model state to binary
-    DLLLOCAL std::vector<uint8_t> serializeState() const override;
-
     //! Deserialize model state from binary
     DLLLOCAL static QoreStandardScaler* deserializeState(const uint8_t* data, size_t len,
         ExceptionSink* xsink);
+
+protected:
+    DLLLOCAL bool isFittedLocked() const override {
+        return fitted;
+    }
+
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked(ExceptionSink* xsink) const override;
+
+    DLLLOCAL std::vector<std::string> getFieldNamesLocked() const override {
+        return field_names;
+    }
 
 private:
     bool with_mean;
@@ -110,7 +125,6 @@ private:
 
     std::vector<std::string> field_names;
 
-    mutable std::mutex mtx;
 };
 
 #endif // _QORE_MODULE_ML_QC_STANDARDSCALER_H

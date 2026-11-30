@@ -1,0 +1,133 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the "callsiteprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is
+# not installed
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires callsiteprobe
+%requires QUnit
+
+%exec-class ProgramCreatorSandboxTest
+
+#! qore_program_get_creator_sandbox(): the sandbox of the code that created a Program or added code to it (qore#7028)
+class ProgramCreatorSandboxTest inherits QUnit::Test {
+    public {
+        const TenantCode = "%modern
+Program sub make_child() {
+    Program p(PO_MODERN);
+    p.parse(\"int sub f() { return 1; }\", \"child\");
+    return p;
+}
+nothing sub add_code(Program p) {
+    p.parse(\"int sub g() { return 2; }\", \"added\");
+}
+";
+    }
+
+    constructor() : Test("qore_program_get_creator_sandbox()", "1.0", \ARGV) {
+        addTestCase("a Program that trusted code created", \trustedTest());
+        addTestCase("a Program that sandboxed code created", \createdTest());
+        addTestCase("a Program that sandboxed code added code to", \addedTest());
+        addTestCase("a Program with a sandbox of its own", \ownTest());
+        addTestCase("the teardown of a Program", \teardownTest());
+        set_return_value(main());
+    }
+
+    trustedTest() {
+        Program p(PO_MODERN);
+        p.parse("int sub f() { return 1; }", "trusted");
+        assertEq({"creator": NOTHING, "policy": NOTHING}, CallSiteProbe::creatorSandbox(p, False));
+        assertEq({"creator": NOTHING}, CallSiteProbe::creatorSandbox(p, True));
+    }
+
+    createdTest() {
+        # a default sandbox (which refuses uncontrolled APIs), and one that allows them and restricts the file system
+        foreach hash<auto> i in ({"sm": new SandboxManager(), "restricts": True, "uncontrolled": False},
+                {"sm": getFsSandbox(), "restricts": True, "uncontrolled": True}) {
+            Program child = getTenant(i.sm).callFunction("make_child");
+            hash<auto> expected = {"restricts": i.restricts, "uncontrolled": i.uncontrolled};
+            assertEq({"creator": expected, "policy": expected}, CallSiteProbe::creatorSandbox(child, False));
+            # without the policy manager, which is released
+            assertEq({"creator": expected}, CallSiteProbe::creatorSandbox(child, True));
+            # the child's own sandbox manager is none
+            assertEq(1, child.callFunction("f"));
+        }
+    }
+
+    addedTest() {
+        # a Program that the host created, whose code the tenant parses
+        Program p(PO_MODERN);
+        assertEq({"creator": NOTHING, "policy": NOTHING}, CallSiteProbe::creatorSandbox(p, False));
+        getTenant(getFsSandbox()).callFunction("add_code", p);
+        hash<auto> expected = {"restricts": True, "uncontrolled": True};
+        assertEq({"creator": expected, "policy": expected}, CallSiteProbe::creatorSandbox(p, False));
+        assertEq(2, p.callFunction("g"));
+    }
+
+    ownTest() {
+        # the Program's own manager is not the sandbox of its creator
+        Program p(PO_MODERN);
+        p.setSandboxManager(getFsSandbox());
+        p.parse("int sub f() { return 1; }", "own");
+        assertEq({"creator": NOTHING, "policy": NOTHING}, CallSiteProbe::creatorSandbox(p, False));
+    }
+
+    #! the creator's sandbox is returned while the Program releases the data of its modules (qore#7028)
+    /** The release of the probe's data records a mask: 1 for the creator's manager, 2 for its policy manager, 4 if
+        the creator's manager restricts or refuses uncontrolled APIs
+    */
+    teardownTest() {
+        # a Program that sandboxed code created, deleted
+        {
+            Program child = getTenant(getFsSandbox()).callFunction("make_child");
+            CallSiteProbe::watchTeardown(child);
+            assertEq(-1, CallSiteProbe::teardownSeen());
+            delete child;
+            assertEq(7, CallSiteProbe::teardownSeen(), "deleted");
+        }
+        # one that its last reference releases
+        {
+            Program child = getTenant(new SandboxManager()).callFunction("make_child");
+            CallSiteProbe::watchTeardown(child);
+            remove child;
+            assertEq(7, CallSiteProbe::teardownSeen(), "released");
+        }
+        # a Program that sandboxed code added code to
+        {
+            Program p(PO_MODERN);
+            getTenant(getFsSandbox()).callFunction("add_code", p);
+            CallSiteProbe::watchTeardown(p);
+            delete p;
+            assertEq(7, CallSiteProbe::teardownSeen(), "added code");
+        }
+        # a Program that trusted code created: nothing
+        {
+            Program p(PO_MODERN);
+            p.parse("int sub f() { return 1; }", "trusted");
+            CallSiteProbe::watchTeardown(p);
+            delete p;
+            assertEq(0, CallSiteProbe::teardownSeen(), "trusted");
+        }
+    }
+
+    #! a sandbox that restricts the file system to no path and allows uncontrolled APIs
+    private SandboxManager getFsSandbox() {
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.addFilesystemAllowedPath(path: "/nonexistent-qore-7028", access_modes: QSEC_READ);
+        return sm;
+    }
+
+    private Program getTenant(SandboxManager sm) {
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+        p.parse(TenantCode, "tenant");
+        return p;
+    }
+}

@@ -17,6 +17,7 @@
 %requires HttpServerUtil
 %requires FsUtil
 %requires ../../TestCertificates.qm
+%requires ../../TestInterpreter.qm
 %requires QUnit
 %include ../../qore/classes/TestConnectProxy.qc
 
@@ -78,8 +79,16 @@ class EffectiveEndpointConnection inherits RestConnection {
 }
 
 class RestConnectionTlsTest inherits QUnit::Test {
+    public {
+        #! the environment variable that tells the child process of credentialsByName() that the host configured the
+        #! connection provider module by its module name
+        const ByNameVar = "QORE_TEST_REST_TLS_PROVIDER_BY_NAME";
+    }
+
     constructor() : Test("REST connection TLS file ownership", "1.0") {
         addTestCase("configured credentials", \credentials());
+        addTestCase("configured credentials with a provider module configured by its name",
+            \credentialsByName());
         addTestCase("local credential bindings", \localBindings());
         addTestCase("synchronous caller file policy", \syncFilePolicy());
         addTestCase("caller-selected native file options", \nativeFileOptions());
@@ -454,6 +463,31 @@ class RestConnectionTlsTest inherits QUnit::Test {
         }
     }
 
+    #! the host configures the connection provider module by its module name, found in a directory of library code:
+    #! the module is loaded as the host's, also for the restricted reader of credentials(), which runs in a child
+    #! process with this directory in its module path
+    credentialsByName() {
+        if (ENV{ByNameVar}) {
+            testSkip("the child process runs only credentials()");
+        }
+        string qore_bin = TestInterpreter::qore_interpreter();
+        list<string> opts = TestInterpreter::interpreter_options(get_script_path());
+        string vars = sprintf("%s=1 QORE_CONNECTION_PROVIDERS=FileLocationTestConnectionProvider QORE_MODULE_DIR=%s",
+            ByNameVar, shellQuote((get_script_dir(), normalize_dir(get_script_dir() + "../../../../qlib"),
+            ENV.QORE_MODULE_DIR ?? "").join(PathSep)));
+        string cmd = sprintf("%s %s %s %s --include=%s 2>&1; echo EXIT=$?", vars, shellQuote(qore_bin),
+            (map shellQuote($1), opts).join(" "), shellQuote(get_script_path()), shellQuote("configured credentials"));
+        string out = backquote(cmd);
+        # only credentials() runs, and succeeds
+        assertRegex("\nRan [0-9]+ test cases, 1 succeeded, [0-9]+ skipped \\(", out, out);
+        assertRegex("EXIT=0\n$", out, out);
+    }
+
+    #! quotes a value for the shell
+    private static string shellQuote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+
     credentials() {
         TmpDir tmp("rest-connection-tls-");
         string cert = tmp.path + DirSep + "cert.pem";
@@ -478,10 +512,16 @@ class RestConnectionTlsTest inherits QUnit::Test {
         writeFixture(cert, TestCertificates::CertPem);
         writeFixture(key, TestCertificates::KeyPem);
         writeFixture(other, TestCertificates::CertPem);
+        # the host configures the connection provider module: by its module name in the child process of
+        # credentialsByName(), whose module path has this directory, or by its path here
+        bool by_name = ENV{ByNameVar} == "1";
         Program providers(PO_NO_CHILD_PO_RESTRICTIONS | PO_NEW_STYLE);
-        providers.setGlobalVarValue("ENV", ENV + {"QORE_CONNECTION_PROVIDERS":
-            get_script_dir() + "FileLocationTestConnectionProvider.qm"});
-        providers.loadApplyToUserModule(normalize_dir(get_script_dir() + "../../../../qlib/ConnectionProvider"), True);
+        if (!by_name) {
+            providers.setGlobalVarValue("ENV", ENV + {"QORE_CONNECTION_PROVIDERS":
+                get_script_dir() + "FileLocationTestConnectionProvider.qm"});
+            providers.loadApplyToUserModule(normalize_dir(get_script_dir() + "../../../../qlib/ConnectionProvider"),
+                True);
+        }
         Program restricted(PO_NEW_STYLE | PO_NO_FILESYSTEM);
         restricted.parse("%requires FileLocationHandler\n%requires RestClient\n"
             "object sub make(string c, string k) { return new RestConnection(\"new\", \"\", \"rests://localhost\", {}, "
@@ -493,15 +533,21 @@ class RestConnectionTlsTest inherits QUnit::Test {
             "object sub sibling(object client, string url) { return client.copyWithUrl(url); }"
             "hash<auto> sub check(object c) { object client = c.get(False);"
             " hash<auto> config = client.getHttpConfig(); hash<auto> saved = client.getConstructorOptions();"
-            " hash<SerializationInfo> state = Serializable::serializeToData(client);"
-            " hash<auto> wire = state._index{state._data._index}._class_data.\"Qore::HTTPClient\";"
-            " return {\"body\": client.restGet(\"/content\").body,"
-            " \"wire_cert\": wire.hasKey(\"ssl_cert_data\"), \"wire_key\": wire.hasKey(\"ssl_key_data\"),"
+            # the non-public state of the lent client is withheld from the restricted code (qore#7983)
+            " *hash<auto> wire; bool serialized = True;"
+            " try { hash<SerializationInfo> state = Serializable::serializeToData(client);"
+            " wire = state._index{state._data._index}._class_data.\"Qore::HTTPClient\"; }"
+            " catch (hash<ExceptionInfo> ex) {"
+            " if (ex.err != \"SERIALIZATION-ERROR\") { rethrow; } serialized = False; }"
+            " return {\"body\": client.restGet(\"/content\").body, \"serialized\": serialized,"
+            " \"wire_cert\": wire && wire.hasKey(\"ssl_cert_data\"),"
+            " \"wire_key\": wire && wire.hasKey(\"ssl_key_data\"),"
             " \"exports_cert\": config.hasKey(\"ssl_cert_data\") || saved.hasKey(\"ssl_cert_data\"),"
             " \"exports_key\": config.hasKey(\"ssl_key_data\") || saved.hasKey(\"ssl_key_data\"),"
             " \"cert_path\": saved.ssl_cert_path, \"key_path\": saved.ssl_key_path}; }", "sync-check");
         hash<auto> result = sync.callFunction("check", conn);
         assertEq("authenticated", result.body);
+        assertFalse(result.serialized);
         assertFalse(result.exports_cert);
         assertFalse(result.exports_key);
         assertFalse(result.wire_cert);
@@ -545,7 +591,15 @@ class RestConnectionTlsTest inherits QUnit::Test {
         assertFalse(mixed_sync.getHttpConfig().hasKey("ssl_cert_data"));
         assertTrue(mixed_sync.getHttpConfig().hasKey("ssl_key_data"));
         string loc = "conn://rest-tls/content";
-        assertEq("authenticated", restricted.callFunction("read", loc));
+        if (by_name) {
+            assertEq("authenticated", restricted.callFunction("read", loc));
+        } else {
+            # a provider module configured by its path is loaded by the code that asks for the connection, with its
+            # restrictions (see program_creator_restrictions): the restricted reader gets no connection from it,
+            # the host's code does
+            assertThrows("LOCATION-ERROR", "PO_NO_FILESYSTEM", \restricted.callFunction(), ("read", loc));
+            assertEq("authenticated", FileLocationHandler::getTextFileFromLocation(loc));
+        }
         assertThrows("PERMISSION-DENIED", \restricted.callFunction(), ("read", cert));
         object untrusted = restricted.callFunction("make", cert, key);
         assertThrows("PERMISSION-DENIED", \restricted.callFunction(), ("client", untrusted));
@@ -554,6 +608,11 @@ class RestConnectionTlsTest inherits QUnit::Test {
         hash<auto> saved = restricted.callFunction("client", conn).getConstructorOptions();
         assertEq(key, saved.ssl_key_path);
         assertFalse(saved.hasKey("ssl_key_data"));
+        if (!by_name) {
+            # the restricted reader's reads of the connection's files are checked in the child process of
+            # credentialsByName()
+            return;
+        }
         conn.real_opts.ssl_cert_path = other;
         assertThrows("PERMISSION-DENIED", \restricted.callFunction(), ("read", loc));
         assertEq("authenticated", FileLocationHandler::getTextFileFromLocation(loc));

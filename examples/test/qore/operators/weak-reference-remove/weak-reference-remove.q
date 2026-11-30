@@ -185,8 +185,10 @@ sub freed() {
     try { delete wl[0]; } catch (hash<ExceptionInfo> ex) { err("freed delete wl[0]", ex); }
     try { remove wl[0, 1]; } catch (hash<ExceptionInfo> ex) { err("freed remove wl[0, 1]", ex); }
     try { remove wl[0..1]; } catch (hash<ExceptionInfo> ex) { err("freed remove wl[0..1]", ex); }
-    # a copy of a list freed under a weak reference keeps its freed state (qore#7163)
-    list<auto!> c = wl;
+    # a copy of a list freed under a weak reference keeps its freed state (qore#7163); it is held as auto, as a
+    # typed variable takes it as no value (qore#7760)
+    try { list<auto!> t = wl; printf("freed typed copy: %y\n", t); } catch (hash<ExceptionInfo> ex) { err("freed typed copy", ex); }
+    auto c = wl;
     try { remove c[0]; } catch (hash<ExceptionInfo> ex) { err("freed copy remove c[0]", ex); }
     try { delete c[5]; } catch (hash<ExceptionInfo> ex) { err("freed copy delete c[5]", ex); }
     try { remove c[0, 1]; } catch (hash<ExceptionInfo> ex) { err("freed copy remove c[0, 1]", ex); }
@@ -203,7 +205,8 @@ sub freed() {
     try { remove wh.a; } catch (hash<ExceptionInfo> ex) { err("freed remove wh.a", ex); }
     try { delete wh.a; } catch (hash<ExceptionInfo> ex) { err("freed delete wh.a", ex); }
     try { remove wh{"a", "b"}; } catch (hash<ExceptionInfo> ex) { err("freed remove wh{}", ex); }
-    hash<auto!> hc = wh;
+    try { hash<auto!> t = wh; printf("freed typed hash copy: %y\n", t); } catch (hash<ExceptionInfo> ex) { err("freed typed hash copy", ex); }
+    auto hc = wh;
     try { remove hc.a; } catch (hash<ExceptionInfo> ex) { err("freed copy remove hc.a", ex); }
     try { remove hc{"a", "b"}; } catch (hash<ExceptionInfo> ex) { err("freed copy remove hc{}", ex); }
 }

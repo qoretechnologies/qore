@@ -1,0 +1,75 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module of program-creator-restrictions.qtest: it creates Programs for its callers on threads that it starts, and
+# runs the code that they give it there
+
+%modern
+%requires PcrCompiler
+
+module PcrThreads {
+    version = "1.0";
+    desc = "creates Programs for its callers on other threads (program-creator-restrictions.qtest)";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace PcrThreads {
+#! runs the call on a background thread and returns its value or raises its exception
+auto sub run_on_thread(code c) {
+    Queue q();
+    background sub () {
+        try {
+            q.push({"rv": c()});
+        } catch (hash<ExceptionInfo> ex) {
+            q.push({"err": ex.err, "desc": ex.desc});
+        }
+    }();
+    return result(q.get());
+}
+
+#! runs the call as a task of a ThreadPool and returns its value or raises its exception
+auto sub run_in_pool(code c) {
+    Queue q();
+    ThreadPool tp(1);
+    on_exit {
+        tp.stopWait();
+    }
+    tp.submit(sub () {
+        try {
+            q.push({"rv": c()});
+        } catch (hash<ExceptionInfo> ex) {
+            q.push({"err": ex.err, "desc": ex.desc});
+        }
+    });
+    return result(q.get());
+}
+
+auto sub result(hash<auto> h) {
+    if (h.err) {
+        throw h.err, h.desc;
+    }
+    return h.rv;
+}
+
+#! compiles the code in a child Program of PcrCompiler's Program created on a background thread
+public auto sub child_on_thread(string src) {
+    return run_on_thread(auto sub () { return PcrCompiler::child(src); });
+}
+
+#! compiles the code in an independent Program created on a background thread
+public auto sub independent_on_thread(string src) {
+    return run_on_thread(auto sub () { return PcrCompiler::independent(src); });
+}
+
+#! compiles the code in a child Program of PcrCompiler's Program created by a task of a ThreadPool
+public auto sub child_in_pool(string src) {
+    return run_in_pool(auto sub () { return PcrCompiler::child(src); });
+}
+
+#! calls the code that the caller gives on a background thread
+public auto sub call_on_thread(code c) {
+    return run_on_thread(c);
+}
+}

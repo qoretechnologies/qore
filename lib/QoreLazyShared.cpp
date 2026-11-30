@@ -130,61 +130,26 @@ private:
 };
 
 //! Returns 0 if the value that a builder returned can be published, or raises SHARED-INIT-ERROR and returns -1
-/** The value is published as it is: an object or callable value in it (also in lists and hashes, not in the members of
-    objects) that sandboxed code created or that records the restrictions of the code that created it, or of a class
-    of a sandboxed Program, is refused, so that no value that a tenant made becomes the value of every caller
+/** The value is published as it is: an object or callable value in it (also in lists and hashes, and with \a deep in
+    the members of objects and the values of closures) that sandboxed code created or that records the restrictions of
+    the code that created it, or of a class of a sandboxed Program, is refused, so that no value that a tenant made
+    becomes the value of every caller
 */
-int lazy_shared_check_value(const QoreValue v, const char* what, ExceptionSink* xsink) {
-    switch (v.getType()) {
-        case NT_LIST: {
-            ConstListIterator i(v.get<const QoreListNode>());
-            while (i.next()) {
-                if (lazy_shared_check_value(i.getValue(), what, xsink)) {
-                    return -1;
-                }
-            }
+int lazy_shared_check_value(const QoreValue v, const char* what, bool deep, ExceptionSink* xsink) {
+    // the rule of the process-wide registrations of trusted (governed) code (qore#7745): no sandbox provenance, no
+    // restrictions of the creating code, no code of a sandboxed Program; fails closed
+    try {
+        std::string desc;
+        if (qore_sandbox_value_is_detached(v, &desc, deep)) {
             return 0;
         }
-        case NT_HASH: {
-            ConstHashIterator i(v.get<const QoreHashNode>());
-            while (i.next()) {
-                if (lazy_shared_check_value(i.get(), what, xsink)) {
-                    return -1;
-                }
-            }
-            return 0;
-        }
-        case NT_OBJECT: {
-            const QoreObject* obj = v.get<const QoreObject>();
-            if (qore_object_private::get(*obj)->sandbox_provenance || qore_object_program_is_sandboxed(obj)
-                || !qore_callable_origin_restrictions_po(v).empty()) {
-                xsink->raiseException("SHARED-INIT-ERROR", "the builder of %s returned an object of class '%s' that "
-                    "code that is sandboxed or restricted created, or of a class of a sandboxed Program; it is not "
-                    "published", what, obj->getClassName());
-                return -1;
-            }
-            return 0;
-        }
-        case NT_FUNCREF:
-        case NT_RUNTIME_CLOSURE: {
-            const ResolvedCallReferenceNode* ref = v.get<const ResolvedCallReferenceNode>();
-            QoreSandboxContext* creation = qore_get_call_reference_provenance(ref);
-            if (creation) {
-                creation->deref();
-            }
-            const QoreProgram* code_pgm = v.getType() == NT_RUNTIME_CLOSURE ? qore_closure_code_program(ref)
-                : nullptr;
-            if (creation || !qore_callable_origin_restrictions_po(v).empty()
-                || (code_pgm && qore_program_is_sandboxed(code_pgm))) {
-                xsink->raiseException("SHARED-INIT-ERROR", "the builder of %s returned a call reference or closure "
-                    "that code that is sandboxed or restricted created; it is not published", what);
-                return -1;
-            }
-            return 0;
-        }
-        default:
-            return 0;
+        xsink->raiseException("SHARED-INIT-ERROR", "the builder of %s returned %s that code that is sandboxed or "
+            "restricted created, or that runs the code of a sandboxed Program; it is not published", what,
+            desc.c_str());
+    } catch (std::bad_alloc&) {
+        xsink->outOfMemory();
     }
+    return -1;
 }
 }
 
@@ -207,7 +172,19 @@ QoreLazySharedBase::QoreLazySharedBase(const ResolvedCallReferenceNode* b, bool 
         QoreSandboxContext* creation = qore_get_call_reference_provenance(b);
         if (creation) {
             shared = !qore_sandbox_context_is_restricted(creation);
+            // a builder that code which a sandbox governs created runs under that provenance, whoever creates the
+            // value: what it returns is checked in depth when it is published (qore#7838)
+            if (creation->manager || creation->policy_manager || creation->provenance_manager
+                    || creation->provenance_policy_manager || creation->origin_sandboxed
+                    || creation->capturer_sandboxed) {
+                deep_publish = true;
+            }
             creation->deref();
+        }
+        // and a builder whose code is the code of a sandboxed Program, which that Program's sandbox governs whoever
+        // calls it (qore#7838)
+        if (!deep_publish && qore_program_is_sandboxed(qore_call_reference_code_program(b))) {
+            deep_publish = true;
         }
     }
     if (shared) {
@@ -226,6 +203,36 @@ QoreLazySharedBase::QoreLazySharedBase(const ResolvedCallReferenceNode* b, bool 
         if (!build_cap) {
             return;
         }
+        // code that a trusted (governed) sandbox governs: the build is detached from the sandboxes that govern it now,
+        // so that what the builder creates (an object or a callback of library code) records none of them and can be
+        // published (qore#7745); not for a sandbox with an isolation domain, whose domain would be lost: what its
+        // builder creates keeps its provenance and is not published; fails closed (nothing is detached)
+        if (qore_caller_is_sandboxed()) {
+            // checked in depth when it is published, whether or not the build is detached (fails closed: also if
+            // the sandbox cannot be resolved)
+            deep_publish = true;
+            try {
+                std::string domain = qore_caller_isolation_domain();
+                if (domain.empty()) {
+                    QoreSandboxContext* ctx = new QoreSandboxContext(false);
+                    bool domains = ctx->restricted;
+                    for (const QoreSandboxManager* sm : {ctx->manager, ctx->policy_manager, ctx->provenance_manager,
+                            ctx->provenance_policy_manager}) {
+                        if (sm && !domains && (QoreSandboxComposition::foldIsolationDomain(sm, domain)
+                                || !sm->trustsUncontrolledApis())) {
+                            domains = true;
+                        }
+                    }
+                    if (domains) {
+                        ctx->deref();
+                    } else {
+                        detach_ctx = ctx;
+                    }
+                }
+            } catch (std::bad_alloc&) {
+                // nothing is detached: what the builder creates keeps its provenance and is not published
+            }
+        }
     } else if (require_shared) {
         xsink->raiseException("SANDBOX-CAPABILITY-ERROR", "a process-shared lazy value is required, but the creating "
             "code is restricted or acts for restricted code, or the builder has restricted sandbox provenance or "
@@ -243,6 +250,10 @@ void QoreLazySharedBase::cleanup(ExceptionSink* xsink) {
     if (build_cap) {
         build_cap->deref(xsink);
         build_cap = nullptr;
+    }
+    if (detach_ctx) {
+        detach_ctx->deref();
+        detach_ctx = nullptr;
     }
 }
 
@@ -315,9 +326,27 @@ int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazy
     // caller; a private value's builder runs as a call of the code that created the object, with its own provenance
     // and restrictions, whoever calls get(), and its value crosses no trust boundary
     ResolvedCallReferenceNode* call = build_cap && !qore_trusted_build_hides_nothing() ? build_cap : builder;
-    ValueHolder value(call->invoke(args, xsink), xsink);
+    ValueHolder value(xsink);
+    {
+        // the build of a value that code which a trusted (governed) sandbox governs created is detached from that
+        // sandbox (qore#7745): the builder still runs governed by it (it runs its creator's code), but what it creates
+        // does not record it
+        std::unique_ptr<QoreSandboxDetachHelper> detach;
+        if (detach_ctx) {
+            try {
+                detach.reset(new QoreSandboxDetachHelper(detach_ctx));
+            } catch (std::bad_alloc&) {
+                xsink->outOfMemory();
+            }
+        }
+        if (!*xsink) {
+            value = call->invoke(args, xsink);
+        }
+    }
     if (!*xsink && build_cap) {
-        lazy_shared_check_value(*value, what, xsink);
+        // a value that code which a sandbox governs created: also what the value holds, as for a process-wide
+        // registration of such code (qore#7745)
+        lazy_shared_check_value(*value, what, deep_publish, xsink);
     }
     sl.lock();
     entry->builder_tid.store(0, std::memory_order_release);
@@ -437,4 +466,23 @@ void QoreLazySharedMap::cleanup(ExceptionSink* xsink) {
     }
     entries.clear();
     QoreLazySharedBase::cleanup(xsink);
+}
+
+QoreListNode* QoreLazySharedBase::getValuesForCheck() const {
+    try {
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), nullptr);
+        AutoLocker al(l);
+        // the builder runs for whoever builds the value
+        if (builder) {
+            rv->push(builder->refSelf(), nullptr);
+        }
+        addValuesForCheck(**rv);
+        return rv.release();
+    } catch (std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
+QoreListNode* qore_lazy_shared_check_values(AbstractPrivateData* pd) {
+    return static_cast<QoreLazySharedBase*>(pd)->getValuesForCheck();
 }

@@ -224,6 +224,25 @@ void qore_release_real_reference_value(QoreValue& v, ExceptionSink* xsink) {
     v.discard(xsink);
 }
 
+// out of line: QoreIRInterpreter::execute() calls it, whose frame does not take the remove helper's (see
+// qore/stack/recursion-frame-budget.qtest)
+QORE_INTERN_NOINLINE QoreValue qore_ir_remove_storage_value(QoreValue& storage, bool real, ExceptionSink* xsink) {
+    if (storage.getType() == NT_REFERENCE) {
+        // the referenced lvalue is removed, as LocalVarValue::remove() removes it; the storage keeps the reference
+        LValueRemoveHelper lvrh(*storage.get<const ReferenceNode>(), xsink, false);
+        if (!lvrh) {
+            return QoreValue();
+        }
+        return lvrh.removeValue();
+    }
+    QoreValue rv = storage;
+    storage = QoreValue();
+    if (real && rv.getType() == NT_OBJECT) {
+        qore_object_private::get(*rv.get<QoreObject>())->unsetRealReference();
+    }
+    return rv;
+}
+
 static bool is_no_narrow_container_type(const QoreTypeInfo* ti) {
     return QoreTypeInfo::isNoNarrowContainer(ti);
 }
@@ -2311,12 +2330,12 @@ bool LValueHelper::removalKeptGraph() const {
     return false;
 }
 
-int LValueHelper::set(const ReferenceNode& ref, bool for_remove) {
+int LValueHelper::set(const ReferenceNode& ref) {
     assert(!val);
     assert(!qv);
     assert(!typeInfo);
     RuntimeReferenceHelper rh(ref, vl.xsink);
-    if (!*vl.xsink && !doLValue(lvalue_ref::get(&ref)->vexp, for_remove)) {
+    if (!*vl.xsink && !doLValue(lvalue_ref::get(&ref)->vexp, /* for_remove */ false)) {
         // see LValueHelper(const ReferenceNode&, ExceptionSink*, bool, bool)
         adoptReferenceProgram(rh.takeProgramEntry());
     }
@@ -4957,6 +4976,13 @@ int LValueHelper::assignImpl(QoreValue n, const char* desc, bool check_types, As
     assert(!weak_target_view);
     member_lvalue_modified = true;
     assert(!*vl.xsink);
+    // An ordinary assignment creates an edge the collector follows. A value read through @= can
+    // arrive tagged here even when no type conversion is needed.
+    if constexpr (!WeakOrOpaque) {
+        if (n.isOpaque() && mode == AssignmentMode::Normal) [[unlikely]] {
+            n = QoreValue(n.takeNode());
+        }
+    }
     if (n.hasNode() && n.getInternalNode() == &Nothing) {
         n.set(static_cast<AbstractQoreNode*>(nullptr));
     }
@@ -6202,6 +6228,16 @@ QoreValue LValueHelper::remove(bool& static_assignment) {
 LValueRemoveHelper::LValueRemoveHelper(const QoreValue& exp, ExceptionSink* n_xsink, bool fd) : xsink(n_xsink), for_del(fd) {
     try {
         doRemove(exp);
+    } catch (...) {
+        // the destructor does not run when the constructor is left with an exception (qore#7763)
+        releaseRemoved();
+        throw;
+    }
+}
+
+LValueRemoveHelper::LValueRemoveHelper(LocalVar& var, ExceptionSink* n_xsink, bool fd) : xsink(n_xsink), for_del(fd) {
+    try {
+        var.remove(*this);
     } catch (...) {
         // the destructor does not run when the constructor is left with an exception (qore#7763)
         releaseRemoved();

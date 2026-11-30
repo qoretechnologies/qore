@@ -992,11 +992,13 @@ static void reset_socket_poll_info(QoreHashNode* info, int events, QoreObject* s
                 if (sock) {
                     sock->deref(xsink);
                 }
-            } else {
+                sock = nullptr;
+                socket_set = true;
+            } else if (!sock) {
                 hi.assign(sock, xsink);
+                socket_set = true;
             }
-            sock = nullptr;
-            socket_set = true;
+            // a socket is set below as it is, without a check of its state, which another thread can change
         } else if (!strcmp(key, "extra_fds")) {
             if (extra_fds || !hi.get().isNothing()) {
                 hi.assign(extra_fds, xsink);
@@ -1013,7 +1015,9 @@ static void reset_socket_poll_info(QoreHashNode* info, int events, QoreObject* s
         info->setKeyValue("events", events, xsink);
     }
     if (!socket_set) {
-        info->setKeyValue("socket", sock, xsink);
+        // a socket deleted while it is polled is kept as it is: the operation sees it closed, as a closed socket
+        // (qore#7779)
+        qore_hash_private::setKeyValueAsStored(*info, "socket", sock, xsink);
     }
     if (!extra_fds_set && extra_fds) {
         info->setKeyValue("extra_fds", extra_fds, xsink);
@@ -1036,7 +1040,8 @@ QoreHashNode* SocketPollOperationBase::getSocketPollInfoHash(ExceptionSink* xsin
     }
     ReferenceHolder<QoreHashNode> new_info(new QoreHashNode(hashdeclSocketPollInfo, xsink), xsink);
     new_info->setKeyValue("events", events, xsink);
-    new_info->setKeyValue("socket", sock.release(), xsink);
+    // a socket deleted while it is polled is kept as it is: the operation sees it closed (qore#7779)
+    qore_hash_private::setKeyValueAsStored(**new_info, "socket", sock.release(), xsink);
     return new_info.release();
 }
 
@@ -1066,7 +1071,8 @@ QoreHashNode* SocketPollOperationBase::getSocketPollInfoHash(ExceptionSink* xsin
     }
     ReferenceHolder<QoreHashNode> new_info(new QoreHashNode(hashdeclSocketPollInfo, xsink), xsink);
     new_info->setKeyValue("events", events, xsink);
-    new_info->setKeyValue("socket", sock.release(), xsink);
+    // a socket deleted while it is polled is kept as it is: the operation sees it closed (qore#7779)
+    qore_hash_private::setKeyValueAsStored(**new_info, "socket", sock.release(), xsink);
     if (list) {
         new_info->setKeyValue("extra_fds", list.release(), xsink);
     }
@@ -2291,12 +2297,14 @@ void AsyncIoControllerPriv::cleanupAbandonedCommand(Command& cmd, ExceptionSink*
                     // assign through the temporary sink as well; see buildResultHash() for why the caller's
                     // (long-lived) sink must not be used for typed-hash key assignment
                     int rc = 0;
+                    // the objects that the operation was submitted with, as submitted: a deleted one is kept
+                    // (qore#7779)
                     if (cmd.submit_sock_obj) {
-                        rc |= r->setKeyValue("sock",
+                        rc |= qore_hash_private::setKeyValueAsStored(**r, "sock",
                             cmd.submit_sock_obj->refSelf(), &hash_xsink);
                     }
                     if (cmd.submit_spop_obj) {
-                        rc |= r->setKeyValue("spop",
+                        rc |= qore_hash_private::setKeyValueAsStored(**r, "spop",
                             cmd.submit_spop_obj->refSelf(), &hash_xsink);
                     }
                     rc |= r->setKeyValue("canceled", true, &hash_xsink);
@@ -3966,6 +3974,12 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
             // work item is fully processed or discarded.
         }
 
+        // a cancellation request made while no item ran on this worker (while the previous item's references and
+        // thread-local data were released, or while the worker waited for this item) applies to no item: it is
+        // discarded, so that it cannot cancel this unrelated item; a request made from here on is aimed at this item
+        // and ends with it (see "Thread Cleanup and Worker Recycling" in design/cooperative-cancellation.md)
+        end_thread_cancellation();
+
         // a callback of the item can call fork(): the child leaves the worker at once, as the dispatcher's and the
         // controller's locks and queues belong to the parent, whose threads that can hold them do not exist in the
         // child (qore#7579)
@@ -4018,12 +4032,18 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
             item_po.caller_domain_restrictions = async_item.sandbox_ctx->caller_restrictions;
             item_po.lent_to_domain_restrictions = async_item.sandbox_ctx->lent_to_restrictions;
         }
+        // and as part of the lent Program call that submitted the operation, if any (qore#7693): the options hold
+        // references to its Programs while they are installed
+        const bool submitter_lent = async_item.sandbox_ctx && async_item.sandbox_ctx->lent;
+        if (submitter_lent) {
+            item_po.setLentCall(async_item.sandbox_ctx->lent_target, async_item.sandbox_ctx->lent_borrower);
+        }
         // the item is work of the code that submitted the operation or added the timer, whose generation its context
         // carries, or else work of its own: a worker does not share one generation between the work of different
         // callers (qore#7010)
         QoreWorkGenerationHelper work_gen_helper(async_item.sandbox_ctx && async_item.sandbox_ctx->work_gen
             ? async_item.sandbox_ctx->work_gen : qore_new_work_generation());
-        QoreThreadRuntimeParseOptionsHelper item_po_helper((async_item.pgm || submitter_restrictions)
+        QoreThreadRuntimeParseOptionsHelper item_po_helper((async_item.pgm || submitter_restrictions || submitter_lent)
             ? &item_po : nullptr);
         // a callback that is not run in a Program (a timer's) runs with the options of the code that registered it,
         // which for module code running for a sandboxed caller include the caller's restrictions (qore#6208)
@@ -4255,7 +4275,7 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                             }
                             work_xsink.clear();
                         } else if (rv->getType() == NT_HASH) {
-                            new_poll_info = rv.release().get<QoreHashNode>();
+                            new_poll_info = rv.releaseAs<QoreHashNode>();
                             // an operation of sandboxed code cannot have the controller poll the connection socket
                             // of a server (qore#7338); checked here, with the submitter's sandbox context applied
                             if (AsyncIoControllerPriv::checkPollInfoServerSockets(new_poll_info, &work_xsink)) {
@@ -5994,7 +6014,7 @@ QoreHashNode* AsyncIoControllerPriv::exec(QoreObject* self, QoreHashNode* info, 
             result->getFullTypeName());
         return nullptr;
     }
-    return result.release().get<QoreHashNode>();
+    return result.releaseAs<QoreHashNode>();
 }
 
 bool AsyncIoControllerPriv::pollInfoMatchesSocketHash(const PollInfo& pinfo,
@@ -8652,7 +8672,9 @@ int64_t AsyncIoControllerPriv::addTimerIntern(int64_t deadline_us, bool monotoni
     // so that adding a timer allocates nothing and takes no references for it
     AsyncIoRuntimeOptions timer_po;
     if (!QoreThreadRuntimeParseOptions::currentRestrictsNothing()) {
-        timer_po = std::make_shared<const QoreThreadRuntimeParseOptions>(QoreThreadRuntimeParseOptions::capture());
+        // a one-shot timer runs as part of the lent Program call that adds it, if any (qore#7693)
+        timer_po = std::make_shared<const QoreThreadRuntimeParseOptions>(
+            QoreThreadRuntimeParseOptions::captureWithLentCall());
     }
     // the application that module code adds the timer for, if it runs for one with restrictions
     qore_program_id_t app_pgm_id = 0;
@@ -10637,7 +10659,9 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                     new QoreHashNode(hashdeclTimerEventInfo, xsink), xsink);
                 if (!*xsink) {
                     timer_hash->setKeyValue("id", te.id, xsink);
-                    if (te.udata.hasNode()) {
+                    // any user data, also a value without a node (an integer, a float, a boolean); only a timer
+                    // added without data has no udata key
+                    if (!te.udata.isNothing()) {
                         timer_hash->setKeyValue("udata", te.udata.refSelf(), xsink);
                     }
                     args = new QoreListNode(autoTypeInfo);
@@ -14571,11 +14595,13 @@ void AsyncIoControllerPriv::pushStateEvent(Queue* state_queue, QoreObject* state
     ExceptionSink event_xsink;
     ReferenceHolder<QoreHashNode> event(new QoreHashNode(hashdeclSocketPollStateInfo, &event_xsink), &event_xsink);
     if (!event_xsink) {
+        // the objects that the operation was submitted with, as submitted: an operation or a socket deleted to
+        // end it is kept, so that the last event ("done") is pushed (qore#7779)
         if (sock_obj) {
-            event->setKeyValue("sock", sock_obj->refSelf(), &event_xsink);
+            qore_hash_private::setKeyValueAsStored(**event, "sock", sock_obj->refSelf(), &event_xsink);
         }
         if (spop_obj) {
-            event->setKeyValue("spop", spop_obj->refSelf(), &event_xsink);
+            qore_hash_private::setKeyValueAsStored(**event, "spop", spop_obj->refSelf(), &event_xsink);
         }
         if (state) {
             event->setKeyValue("state", new QoreStringNode(*state), &event_xsink);
@@ -14632,11 +14658,13 @@ QoreHashNode* AsyncIoControllerPriv::buildResultHash(PollInfo& pinfo, bool cance
         return nullptr;
     }
     int rc = 0;
+    // the objects that the operation was submitted with, as submitted: an operation deleted to cancel it, or a
+    // socket deleted while it is polled, is kept (qore#7779)
     if (pinfo.sock_obj) {
-        rc |= result->setKeyValue("sock", pinfo.sock_obj->refSelf(), &hash_xsink);
+        rc |= qore_hash_private::setKeyValueAsStored(**result, "sock", pinfo.sock_obj->refSelf(), &hash_xsink);
     }
     if (pinfo.spop_obj) {
-        rc |= result->setKeyValue("spop", pinfo.spop_obj->refSelf(), &hash_xsink);
+        rc |= qore_hash_private::setKeyValueAsStored(**result, "spop", pinfo.spop_obj->refSelf(), &hash_xsink);
     }
     if (canceled) {
         rc |= result->setKeyValue("canceled", true, &hash_xsink);

@@ -3021,6 +3021,11 @@ static int get_qore_type(const std::string& qt, std::string& cppt) {
             } else {
                 // assume a Qore object of the given class
                 get_type_name(qc, qt);
+                // anything else is not a type: it must not be written as a class reference (qore#7956)
+                if (qc.empty() || std::find_if(qc.begin(), qc.end(), [](char c) { return !idchar(c); }) != qc.end()) {
+                    error("invalid type '%s'\n", qt.c_str());
+                    return -1;
+                }
                 toupper(qc);
                 qc = "QC_" + qc;
                 qc += on ? "->getOrNothingTypeInfo()" : "->getTypeInfo()";
@@ -6058,18 +6063,27 @@ struct HashDeclInfo {
     // Qore-syntax stub round-trips the qpp source faithfully.
     bool default_construct = false;
 
+    // where the member is declared, for diagnostics
+    std::string file;
+    unsigned line = 0;
+
     HashDeclInfo(std::string&& comment, std::string&& type, std::string&& value)
         : comment(comment), type(type), value(value) {
     }
 
-    HashDeclInfo(std::string&& comment, std::string&& type, std::string&& value, bool dc)
-        : comment(comment), type(type), value(value), default_construct(dc) {
+    HashDeclInfo(std::string&& comment, std::string&& type, std::string&& value, bool dc, const char* file,
+            unsigned line)
+        : comment(comment), type(type), value(value), default_construct(dc), file(file), line(line) {
     }
 
     int serializeCpp(FILE* fp, const char* name, const std::string& hdname) {
         std::string qtype;
-        if (get_qore_type(type, qtype))
+        if (get_qore_type(type, qtype)) {
+            // the reason has been reported; this names the declaration (qore#7956)
+            error("%s:%u: hashdecl member '%s': cannot generate the type '%s'\n", file.c_str(), line, name,
+                type.c_str());
             return -1;
+        }
 
         size_t i = qtype.find(hdname);
         if (i != std::string::npos)
@@ -6314,6 +6328,23 @@ public:
                     valid = false;
                     return;
                 }
+                // consecutive "//!" lines are one comment, as doxygen reads them (MULTILINE_CPP_IS_BRIEF); the
+                // declaration follows them (qore#7956)
+                while (true) {
+                    std::string next = line;
+                    trim(next);
+                    if (next.compare(0, 3, "//!")) {
+                        break;
+                    }
+                    cdoc += "\n    ";
+                    cdoc += next;
+                    line.clear();
+                    if (read_line(lineNumber, line, fp)) {
+                        error("%s:%d: premature EOF reading hashdecl declaration\n", fileName, lineNumber);
+                        valid = false;
+                        return;
+                    }
+                }
                 size_t t = line.find("/**", 3);
                 if (t != std::string::npos) {
                     // Check if the block comment is complete on this line
@@ -6338,9 +6369,17 @@ public:
                 }
 
                 // parse declaration: type name [= exp];
+                unsigned decl_line = read_line_number(line, lineNumber);
                 std::string type;
                 if (getType(line, type, fileName, lineNumber))
                     return;
+                // a type starts with an identifier, optionally after '*' (or-nothing) or '::' (qore#7956)
+                if (type.empty() || !(idchar(type[0]) || type[0] == '*' || type[0] == ':')) {
+                    error("%s:%u: hashdecl '%s': invalid member type '%s' in declaration: %s%s\n", fileName, decl_line,
+                        this->name.c_str(), type.c_str(), type.c_str(), line.c_str());
+                    valid = false;
+                    return;
+                }
                 std::string name;
                 if (getName(line, name, fileName, lineNumber))
                     return;
@@ -6362,7 +6401,7 @@ public:
 
                 // save hashdecl
                 hdmap.insert(hdmap_t::value_type(name, HashDeclInfo(std::move(cdoc), std::move(type),
-                    std::move(exp), default_construct)));
+                    std::move(exp), default_construct, fileName, decl_line)));
                 //log(LL_DEBUG, "hashdecl '%s' %s = '%s'; %s\n", this->name.c_str(), name.c_str(), exp.c_str(), cdoc.c_str());
                 continue;
             }
@@ -7820,10 +7859,15 @@ protected:
     mmap_t normal_mmap,            // normal method map
         static_mmap;               // static method map
 
+    //! the function that gives the Qore values that the private data of the class holds (qore#7745), or empty
+    std::string values_visitor;
+
     bool valid = true,
         upm = false,               // unset public member flag
         is_pseudo = false,
         is_final = false,
+        //! the private data of the class holds no Qore value, object or code (qore#7745)
+        no_qore_values = false,
         module_public = true,
         raw_accepts_parameterized = false,
         raw_construction_defaults_to_auto = false;
@@ -7940,6 +7984,14 @@ public:
                 continue;
             }
 
+            // the function that gives the Qore values that the private data holds, for the value-aware
+            // registration checks (qore#7745)
+            if (i->first == "values_visitor") {
+                values_visitor = i->second;
+                log(LL_DEBUG, "+ values_visitor: %s\n", values_visitor.c_str());
+                continue;
+            }
+
             // the guard function that every non-static method calls first, unless the method opts out with
             // [guard=none]: guard(self, <arg>, <kind>, xsink) returns non-zero after raising an exception (qore#7338)
             if (i->first == "guard") {
@@ -7959,6 +8011,11 @@ public:
                     }
                     if (l[i] == "final") {
                         is_final = true;
+                        continue;
+                    }
+                    // the private data holds no Qore value, object or code (qore#7745)
+                    if (l[i] == "noQoreValues") {
+                        no_qore_values = true;
                         continue;
                     }
                     error("class '%s' has unknown flag: '%s'\n", name.c_str(), l[i].c_str());
@@ -8505,6 +8562,15 @@ public:
 
         if (is_final)
             fprintf(fp, "\n    QC_%s->setFinal();\n", UC.c_str());
+
+        // how the value-aware registration checks judge the private data of the class (qore#7745)
+        if (no_qore_values) {
+            fprintf(fp, "\n    qore_class_set_private_data_value_free(QC_%s);\n", UC.c_str());
+        }
+        if (!values_visitor.empty()) {
+            fprintf(fp, "\n    qore_class_set_private_data_visitor(QC_%s, %s);\n", UC.c_str(),
+                values_visitor.c_str());
+        }
 
         for (mmap_t::const_iterator i = normal_mmap.begin(), e = normal_mmap.end(); i != e; ++i) {
             if (i->second->serializeNormalCppBinding(fp, lname.c_str(), UC.c_str())) {

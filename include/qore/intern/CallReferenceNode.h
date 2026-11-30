@@ -329,6 +329,11 @@ public:
     }
 
     //! marks the reference as one that a Program object gave (see FunctionCallReferenceNode::setLentProgram())
+    //! returns true if a Program object gave the reference: its calls are lent calls (qore#7693)
+    DLLLOCAL bool isLentProgram() const {
+        return lent_program;
+    }
+
     DLLLOCAL void setLentProgram() {
         lent_program = true;
     }
@@ -652,6 +657,11 @@ public:
 
     //! marks the reference as one that a Program object gave (Program::getCallReference()): its calls record the call
     //! into the Program as the Program object's methods that run its code do (qore#7678)
+    //! returns true if a Program object gave the reference: its calls are lent calls (qore#7693)
+    DLLLOCAL bool isLentProgram() const {
+        return lent_program;
+    }
+
     DLLLOCAL void setLentProgram() {
         lent_program = true;
     }
@@ -775,6 +785,11 @@ public:
 
     //! returns the method that a call of the reference would run now, or nullptr if there is none
     DLLLOCAL const QoreMethod* findMethod() const;
+
+    //! returns the object whose method the reference calls
+    DLLLOCAL const QoreObject* getObject() const {
+        return obj;
+    }
 
 private:
     QoreObject* obj;

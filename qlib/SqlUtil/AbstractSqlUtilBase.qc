@@ -158,7 +158,8 @@ string desc = AbstractSqlUtilBase::makeDatasourceDesc(ds);
         name, the password and the database name are never shown
 
         @note since %SqlUtil 3.11.0 the description shows no user name or database name (issue #6988); it is the same
-        for all connections of a driver to a host and port, so it does not identify a connection; use
+        for all connections of a driver to a host and port, so it does not identify a connection, and neither do the
+        names of the database data providers of the \c DbDataProvider module, which are this description; use
         makeDatasourceKey() for a key that does
 
         @see makeDatasourceKey()

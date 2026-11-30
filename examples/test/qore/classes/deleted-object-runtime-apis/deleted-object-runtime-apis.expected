@@ -1,0 +1,6 @@
+Queue<C>::tryGet() of a deleted object: result: hash, value: object, queue size: 0
+Queue<C>::tryPop() of a deleted object: result: hash, value: object, queue size: 0
+Queue<C>::tryGet() of an object: value: 1
+cancel by deletion: canceled: True, spop: object (deleted: True), sock: object; last event: done: True, spop: object, sock: object
+Socket::poll(): a socket deleted before it is polled: elements: 1, s2: [1]
+Socket::poll(): a socket deleted while it is polled: elements of other sockets than s2: 0

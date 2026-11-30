@@ -1,8 +1,9 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # module of set-time-zone-compiled.qtest: a module that restricts locale control itself before its header, which
-# declares the locale control domain, and again after it where the loading code defines TZ_HOST_DEFINE, and sets its
-# time zone after that: loaded so, the restriction applies (qore#6351, qore#6352)
+# declares the locale control domain, and again after it in a conditional on TZ_HOST_DEFINE, a define that the loading
+# code sets, and sets its time zone after that: no define of the loading code reaches the module's Program (qore#5810),
+# so the conditional is not taken, from source and compiled alike (qore#6351, qore#6352)
 
 %modern
 %no-locale-control

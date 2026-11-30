@@ -406,6 +406,16 @@ public:
         return final;
     }
 
+    //! returns true if no other variant can be called in place of this one by a call that resolved it at parse time
+    /** A final variant cannot be overridden; a \c private:internal variant that is not abstract is called by its own
+        class only and always as it is, also on an object of a subclass that declares a method of the same name (an
+        unqualified self call and a call on another object alike), so a call of it can be made directly (qore#7798);
+        an abstract one is implemented by subclasses
+    */
+    DLLLOCAL bool isNonOverridable() const {
+        return final || (access == Internal && !abstract);
+    }
+
     DLLLOCAL bool isConstMethod() const {
         return const_method;
     }
@@ -1635,6 +1645,30 @@ typedef std::map<const qore_class_private*, const qore_class_private*> cls_conte
 // list of inherited member info data structures for initialization
 typedef std::deque<const QoreMemberInfo*> member_info_list_t;
 
+//! Refuses the builtin code of a class with functional domains that serves a member access (qore#8026)
+/** The accessors of a declared member held in external storage (QoreClass::addBuiltinMemberWithAccessors()), the
+    member write gate of a class (QoreClass::setMemberWriteGate()) and the accessors of a static variable
+    (QoreClass::addBuiltinStaticVarWithAccessors()) are builtin code of the class that registered them, which a member
+    access runs as a method call runs a builtin method of the class; the access is decided as such a call is, by the
+    functional domains of that class (\a domain): against the effective parse options of the Program that a method
+    call of the class enters (qore_get_method_pgm_context(), with the override of a call of module code for a module's
+    Program entered from another one) and, for a Program entered from another one, the restrictions of the
+    code that makes the access, as for such a call (qore#7543); else against the runtime parse options of that code;
+    and against the restriction from external information of a host Program called for a borrower, and a sandbox
+    that governs the code and refuses uncontrolled APIs (as check_sandbox_restricted_builtin() in Function.cpp
+    decides for a method)
+
+    @param domain the functional domains of the class; must not be QDOM_DEFAULT (the callers test it first, so that
+    the accesses of the classes without domains cost a test)
+    @param cls the class, for the error message
+    @param member the name of the member, or nullptr for a static variable
+    @param xsink for the INVALID-FUNCTION-ACCESS exception that a refused access raises
+
+    @return 0 if the access may proceed, -1 if it is refused (an exception was raised)
+*/
+DLLLOCAL int qore_check_builtin_member_code_domain(int64 domain, const QoreClass& cls, const char* member,
+        ExceptionSink* xsink);
+
 //! the accessors of a declared member whose value is held in external storage owned by a module
 /** shared by the declaring class's member and every copy inherited by a subclass; the module data is released when
     the last of them is destroyed
@@ -1910,13 +1944,47 @@ private:
     DLLLOCAL QoreMemberInfo(const QoreMemberInfo& old, const qore_class_private* cls, ClassAccess cls_access);
 };
 
+#ifdef DEBUG
+//! the test hook that the copy of a static variable calls with the read lock of the source variable held (qore#7843)
+/** Called with the source variable; see qore_dbg_set_static_var_copy_hook()
+*/
+DLLLOCAL extern std::atomic<void (*)(const void*)> qore_static_var_copy_hook;
+
+//! the test hook that the first-run initialization of a static variable calls (qore#7876)
+/** Called with the variable and the phase: 0 after the initializer is evaluated, before its value is stored, with no
+    lock of the variable held; 1 while the value is stored, with the write lock of the variable held; 2 when a first
+    access is about to wait for the initializer that another thread runs (qore#7880); 3 when the initializer starts,
+    with the variable's initialization gate held (qore#7880).  See qore_dbg_set_static_var_init_hook()
+*/
+DLLLOCAL extern std::atomic<void (*)(const void*, int)> qore_static_var_init_hook;
+#endif
+
 class QoreVarInfo : public QoreMemberInfoBaseAccess {
 public:
     mutable QoreVarRWLock rwl;
     QoreLValueGeneric val;
     bool finalized;
-    // flag telling if the static var has been evaluated
-    bool eval_init = false;
+    //! set once the variable has been initialized: its initial value is stored (qore#7876)
+    /** Set under the write lock of the variable together with the value (see assignInitFiltered()), so that a copy
+        made under the read lock (the import copy of the class) sees either an uninitialized variable or its initial
+        value; read without the lock by the fast path of an access, which then reads the value under the lock
+    */
+    std::atomic<bool> eval_init{false};
+    //! the gate of the first-run initialization (qore#7880)
+    /** Held by the thread that runs the initializer; a concurrent first access waits for it instead of running the
+        initializer itself, as for a C++ function-local static.  A recursive lock with deadlock detection: an
+        initializer that reads its own variable does not reach it (see evalInit()), and a cycle of initializers in
+        different threads raises THREAD-DEADLOCK instead of hanging
+    */
+    mutable VRMutex init_gate;
+    //! the number of runs of the initializer that ended, guarded by init_gate (qore#7880)
+    std::atomic<uint64_t> init_runs{0};
+    //! the exceptions of the last run of the initializer that failed, which a first access that waited for it gets;
+    //! guarded by init_gate (qore#7880)
+    /** Kept, with the values of the exceptions (their descriptions and arguments), until a later run succeeds or the
+        variable is destroyed
+    */
+    QoreException* init_failure = nullptr;
     // flag telling if the initial value was provided by a builtin class rather than a Qore initializer
     bool builtin_value = false;
     //! set when the variable's value is held in external storage owned by a module
@@ -1954,12 +2022,12 @@ public:
         QoreMemberInfoBaseAccess(loc, n_typeinfo, n_parseTypeInfo, e, n_access), finalized(false) {
     }
 
+    //! Copies the variable, its value read under the read lock of \a old (qore#7843)
+    /** The copy of a class imported into another Program copies its static variables while the code of the source
+        Program can assign them; the value is read and referenced with the lock held, as getReferencedValue() does.
+    */
     DLLLOCAL QoreVarInfo(const QoreVarInfo& old, ClassAccess n_access = Public)
-            : QoreMemberInfoBaseAccess(old, n_access), val(old.val), finalized(old.finalized), eval_init(old.eval_init),
-            builtin_value(old.builtin_value),
-            // an imported copy reads and writes the same external storage as the original; del_cb is deliberately
-            // not copied, since the module data belongs to the variable the module registered
-            get_cb(old.get_cb), set_cb(old.set_cb), cb_data(old.cb_data), cb_cls(old.cb_cls) {
+            : QoreVarInfo(old, n_access, CopyReadLock(old)) {
     }
 
     //! Makes the parse initialization of the static variable of a builtin class (parseInit()), when it is added
@@ -1978,8 +2046,12 @@ public:
 
     DLLLOCAL ~QoreVarInfo() {
         assert(!val.hasValue());
+        setInitFailure(nullptr);
         delete trusted_module.load(std::memory_order_relaxed);
     }
+
+    //! Replaces the exceptions of the last failed run of the initializer (qore#7880); \a e is taken over
+    DLLLOCAL void setInitFailure(QoreException* e);
 
     //! Records that the variable belongs to a class of a trusted module; the first record is kept
     /** @param pgm_id the ID of the module's Program
@@ -2013,7 +2085,37 @@ public:
     */
     DLLLOCAL int checkTrustedModuleWriter(const QoreProgram* writer, ExceptionSink* xsink) const;
 
+#ifdef DEBUG
+    //! Replaces the value of the variable with \a v if its write lock is free; for tests (qore#7843)
+    /** @return true if the value was replaced; false if the lock is held, in which case \a v is released
+    */
+    DLLLOCAL bool dbgTryReplaceValue(QoreValue v, ExceptionSink* xsink);
+#endif
+
 private:
+    //! Holds the read lock of the variable copied for the whole copy (qore#7843)
+    struct CopyReadLock {
+        QoreAutoVarRWReadLocker al;
+
+        DLLLOCAL explicit CopyReadLock(const QoreVarInfo& old) : al(old.rwl) {
+#ifdef DEBUG
+            if (void (*hook)(const void*) = qore_static_var_copy_hook.load(std::memory_order_acquire)) {
+                hook(&old);
+            }
+#endif
+        }
+    };
+
+    //! Copies the variable with the read lock of \a old held by \a lock, which lives until the copy is made
+    DLLLOCAL QoreVarInfo(const QoreVarInfo& old, ClassAccess n_access, const CopyReadLock&)
+            : QoreMemberInfoBaseAccess(old, n_access), val(old.val), finalized(old.finalized),
+            eval_init(old.eval_init.load(std::memory_order_relaxed)),
+            builtin_value(old.builtin_value),
+            // an imported copy reads and writes the same external storage as the original; del_cb is deliberately
+            // not copied, since the module data belongs to the variable the module registered
+            get_cb(old.get_cb), set_cb(old.set_cb), cb_data(old.cb_data), cb_cls(old.cb_cls) {
+    }
+
     DLLLOCAL int checkTrustedModuleWriteIntern(const TrustedModuleStatic& tm, LValueHelper& lvh) const;
     //! Returns true if the current code may not write the variable of a class of a trusted module
     DLLLOCAL bool trustedModuleWriteRestricted(const TrustedModuleStatic& tm) const;
@@ -2041,7 +2143,11 @@ public:
 
         @return 0 for OK, -1 if an exception was raised
     */
-    DLLLOCAL int assignInitFiltered(const char* name, QoreValue v, ExceptionSink* xsink);
+    /** @param from_initializer true when called by evalInit() with the value of the initializer: the value is then
+        stored only if the variable is not initialized and its value has not been released, and the variable is
+        marked initialized with it (qore#7876)
+    */
+    DLLLOCAL int assignInitFiltered(const char* name, QoreValue v, ExceptionSink* xsink, bool from_initializer = false);
 
 #ifdef DEBUG
     DLLLOCAL void del() {
@@ -2131,7 +2237,7 @@ public:
             // back through the accessor when the lvalue is released
             return lvh.setStaticVarAccessorLValue(*this);
         }
-        if (!eval_init && evalInit(name, lvh.vl.xsink)) {
+        if (!eval_init.load(std::memory_order_acquire) && evalInit(name, lvh.vl.xsink)) {
             return -1;
         }
         lvh.setAndLock(rwl);
@@ -2163,7 +2269,7 @@ public:
         if (get_cb) {
             return getAccessorValue(xsink);
         }
-        if (!eval_init && evalInit(name, xsink)) {
+        if (!eval_init.load(std::memory_order_acquire) && evalInit(name, xsink)) {
             return QoreValue();
         }
         QoreAutoVarRWReadLocker al(rwl);
@@ -2177,6 +2283,10 @@ public:
     //! reads the value from external storage; returns a new reference
     DLLLOCAL QoreValue getAccessorValue(ExceptionSink* xsink) const {
         assert(get_cb && cb_cls);
+        // the accessor is builtin code of the class: refused as a builtin static method of the class is (qore#8026)
+        if (checkAccessorDomain(xsink)) {
+            return QoreValue();
+        }
         ValueHolder rv(get_cb(*cb_cls, cb_data, xsink), xsink);
         if (*xsink) {
             return QoreValue();
@@ -2194,7 +2304,20 @@ public:
     //! writes the value to external storage, taking ownership of \a v
     DLLLOCAL void setAccessorValue(QoreValue v, ExceptionSink* xsink) const {
         assert(set_cb && cb_cls);
+        // the accessor takes ownership of the value, which a refused write releases (qore#8026)
+        if (checkAccessorDomain(xsink)) {
+            v.discard(xsink);
+            return;
+        }
         set_cb(*cb_cls, cb_data, v, xsink);
+    }
+
+    //! refuses the accessors to code that may not run the builtin code of the class (qore#8026)
+    /** see qore_check_builtin_member_code_domain(); @return 0 for OK, -1 if refused (an exception was raised)
+    */
+    DLLLOCAL int checkAccessorDomain(ExceptionSink* xsink) const {
+        int64 domain = cb_cls->getDomain();
+        return domain ? qore_check_builtin_member_code_domain(domain, *cb_cls, nullptr, xsink) : 0;
     }
 
     //! returns the value without raising exceptions: NOTHING if the calling Program cannot access the variable
@@ -3513,8 +3636,12 @@ public:
     //! substituted in \a v's signature (issue #5773)
     //! @param access the access of the variant returned in the method of the class that has it (qore#7277)
     //! a private:internal edge of a parent class is not followed: the class does not reach that class (qore#7316)
+    //! @param implementer the class whose abstract variant is implemented: a private variant that it cannot use (one
+    //! of a class that trusted code declared, for a class that sandboxed code declared; see
+    //! qore_class_private::sandboxDeniesPrivateAccess()) does not implement it (qore#7651)
     DLLLOCAL MethodVariantBase* matchNonAbstractVariant(const std::string& name, MethodVariantBase* v,
-            ClassAccess& access, const QoreTypeInfo* receiver = nullptr) const;
+            ClassAccess& access, const QoreTypeInfo* receiver = nullptr,
+            const qore_class_private* implementer = nullptr) const;
 
     // runtime version for dynamically-created classes (e.g., JNI classes)
     DLLLOCAL MethodVariantBase* runtimeMatchNonAbstractVariant(const std::string& name, MethodVariantBase* v,
@@ -3854,6 +3981,9 @@ public:
     */
     qore_ns_private* ns = nullptr;
     BCList* scl = nullptr;          // base class list
+    //! whether a base class of the class, at any level, is a builtin class: -1 not known yet, 0 no, 1 yes; known once
+    //! the class is committed, when its hierarchy no longer changes (see hasBuiltinAncestor(); qore#7039)
+    mutable std::atomic<signed char> builtin_ancestor_state{-1};
     //! whether a base class has the code of another Program (see spansPrograms()): 0 if not known yet, 1 if not, 2 if
     //! so; the hierarchy does not change once objects of the class exist
     mutable std::atomic<signed char> spans_programs_cache{0};
@@ -3949,6 +4079,25 @@ public:
     DLLLOCAL bool mayHaveMemberAccessors() const {
         return !data_final.load(std::memory_order_acquire) || has_member_accessors.load(std::memory_order_relaxed);
     }
+
+    //! returns the class that registered the member write gate of the class: the class or one of its base classes
+    /** @return the class, or nullptr if it is not found (never expected)
+    */
+    DLLLOCAL const qore_class_private* getMemberWriteGateClass() const;
+
+    //! refuses the builtin code of \a code_cls that serves a member access as a builtin method call is refused
+    /** The isolation of the tenants of a trusted build for the provenance of the object (applied by \a provenance)
+        and the functional domains of \a code_cls (see qore_check_builtin_member_code_domain(); qore#8026)
+
+        @param code_cls the class that declares the accessors or registered the write gate
+        @param provenance the object's provenance, applied for the access
+        @param mem the name of the member
+        @param xsink for the exception of a refused access
+
+        @return 0 if the access may proceed, -1 if it is refused (an exception was raised)
+    */
+    DLLLOCAL static int checkExternalMemberCode(const qore_class_private& code_cls,
+            const QoreSandboxProvenanceHelper& provenance, const char* mem, ExceptionSink* xsink);
 
     //! returns the declaration of a member whose value is held in external storage, or nullptr
     DLLLOCAL const QoreMemberInfo* findAccessorMember(const char* mem) const {
@@ -4668,26 +4817,36 @@ public:
         @param ns_data true if the holder releases its reference to the static variables (data_refs), i.e. it has
         not deleted its class data with deleteClassData()
         @param in_del true if called from the destructor of the class object
+        @param xsink if not nullptr, the sink for the exceptions of the release of the last references, which then
+        allocates no sink: a caller that releases a class while an exception unwinds (qore#7841) makes it before
 
         @return true if the class was deleted
     */
-    DLLLOCAL bool deref(bool ns_const, bool ns_vars, bool ns_data, bool in_del = false) {
+    DLLLOCAL bool deref(bool ns_const, bool ns_vars, bool ns_data, bool in_del = false, ExceptionSink* xsink = nullptr) {
         if (ns_const && const_refs.ROdereference()) {
             // constants may not be empty when deleting an uninitialized user class
             if (!constlist.empty()) {
-                constlist.deleteAll(nullptr);
+                constlist.deleteAll(xsink);
             }
         }
         // the values are released before the variables, as for deleteClassData(); exceptions raised by the
-        // destructors are reported when each sink goes out of scope, as no caller has a sink here
+        // destructors are reported when each sink goes out of scope, unless the caller gives one
         if (ns_vars && var_refs.ROdereference()) {
             // the key-value data is released with the values, also for a class without static variables
-            ExceptionSink xsink;
-            releaseVarValues(&xsink);
+            if (xsink) {
+                releaseVarValues(xsink);
+            } else {
+                ExceptionSink local_xsink;
+                releaseVarValues(&local_xsink);
+            }
         }
         if (ns_data && data_refs.ROdereference() && !vars.empty()) {
-            ExceptionSink xsink;
-            vars.del(&xsink);
+            if (xsink) {
+                vars.del(xsink);
+            } else {
+                ExceptionSink local_xsink;
+                vars.del(&local_xsink);
+            }
         }
 
         if (refs.ROdereference()) {
@@ -4731,9 +4890,11 @@ public:
     /** Deletes the wrapper when the last pointer reference is released; see refClass() for the pointer
         reference contract, and deref() for the other arguments.  A holder releasing a Program's references
         (\a ns_data) also releases the reference to the values that the wrapper itself still holds, if any (see
-        takeWrapperVarRef()); \a ns_vars is a reference that the caller (a class list entry) took over.
+        takeWrapperVarRef()); \a ns_vars is a reference that the caller (a class list entry) took over; \a xsink as
+        for deref().
     */
-    DLLLOCAL static void derefClass(QoreClass& qc, bool ns_const, bool ns_vars, bool ns_data) {
+    DLLLOCAL static void derefClass(QoreClass& qc, bool ns_const, bool ns_vars, bool ns_data,
+            ExceptionSink* xsink = nullptr) {
         qore_class_private* priv = qc.priv;
         if (ns_data && priv->takeWrapperVarRef(qc)) {
             assert(!ns_vars);
@@ -4762,7 +4923,7 @@ public:
             }
         }
 
-        priv->deref(ns_const, ns_vars, ns_data);
+        priv->deref(ns_const, ns_vars, ns_data, false, xsink);
         if (del) {
             delete &qc;
         }
@@ -6160,10 +6321,14 @@ public:
             QoreProgram* expected = const_cast<QoreProgram*>(pgm);
             bool taken;
             {
+                // a class whose sandboxed source Program is released is restricted from now on (qore#7303): the state
+                // is decided once, and the restriction epoch changes only when it can make the class restricted
+                const bool sandboxed = qore_program_is_sandboxed(pgm);
+                std::unique_ptr<QoreRestrictionChangeHelper> rch(sandboxed ? new QoreRestrictionChangeHelper : nullptr);
                 // see getReferencedSourceProgram()
                 std::lock_guard<std::mutex> al(dataLock());
                 released_spgm_id.store(pgm->getProgramId());
-                released_sandboxed.store(qore_program_is_sandboxed(pgm));
+                released_sandboxed.store(sandboxed);
                 taken = spgm.compare_exchange_strong(expected, nullptr);
             }
             if (taken) {
@@ -6175,17 +6340,33 @@ public:
         }
         if (deref_data && data_refs.ROdereference()) {
             vars.del(xsink);
-            QoreProgram* p;
-            {
-                // see getReferencedSourceProgram()
-                std::lock_guard<std::mutex> al(dataLock());
-                p = spgm.load();
-                if (p) {
-                    released_spgm_id.store(p->getProgramId());
-                    released_sandboxed.store(qore_program_is_sandboxed(p));
-                    p = spgm.exchange(nullptr);
+            QoreProgram* p = nullptr;
+            // a class whose sandboxed source Program is released is restricted from now on (qore#7303); the state is
+            // decided once, and the restriction epoch changes only when it can make the class restricted, before the
+            // state is stored and outside dataLock() (a change of state can be paused between its changes of the
+            // epoch in a debug build, and the lock must not be held then): if the release can restrict the class, the
+            // epoch changes and the release is decided again under the lock
+            std::unique_ptr<QoreRestrictionChangeHelper> rch;
+            while (true) {
+                {
+                    // see getReferencedSourceProgram()
+                    std::lock_guard<std::mutex> al(dataLock());
+                    QoreProgram* cur = spgm.load();
+                    if (!cur) {
+                        break;
+                    }
+                    const bool sandboxed = qore_program_is_sandboxed(cur);
+                    if (!sandboxed || rch) {
+                        released_spgm_id.store(cur->getProgramId());
+                        released_sandboxed.store(sandboxed);
+                        p = spgm.exchange(nullptr);
+                        break;
+                    }
                 }
+                rch.reset(new QoreRestrictionChangeHelper);
             }
+            // the epoch changes again once the state is stored, before the Program is released (as above)
+            rch.reset();
             if (p) {
                 // see above
                 qore_bump_method_dispatch_epoch();
@@ -6560,6 +6741,13 @@ public:
     */
     DLLLOCAL void markMultiPathAncestors() const;
 
+    //! returns true if the class is a builtin class or a base class of it, at any level, is one (qore#7039)
+    /** The methods that the class inherits from a builtin class run builtin code where the code that created the
+        object is not on the stack, as those of an object of a builtin class do; the answer is cached once the class
+        is committed
+    */
+    DLLLOCAL bool isOrHasBuiltinAncestor() const;
+
     //! initializes the members of an object with the source Programs of their classes entered; see initMembers()
     DLLLOCAL int initMembersEntered(const MemberInitGen& mig, QoreObject& o, bool& need_scan,
             const QoreClassSourceProgramInfo& spgm_info, ExceptionSink* xsink) const;
@@ -6577,8 +6765,14 @@ public:
             const QoreClassSourceProgramInfo& spgm_info, ExceptionSink* xsink) const;
 
     //! Releases the source Program of the class, which has been taken from spgm
+    /** Releases the strong reference (deref_source_program) or the dependency reference (dep_source_program) that the
+        class holds on its source Program, exactly once: the caller has taken the Program from spgm, so no other path
+        can release it again (qore#7890)
+    */
     DLLLOCAL void releaseSourceProgram(QoreProgram* p, ExceptionSink* xsink) {
         assert(p);
+        // the two kinds of reference are mutually exclusive
+        assert(!deref_source_program || !dep_source_program);
         if (deref_source_program) {
             p->deref(xsink);
         } else if (dep_source_program) {

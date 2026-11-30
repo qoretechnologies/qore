@@ -42,12 +42,24 @@ public class AbstractDataProviderBulkOperation {
         int block_size;
 
         #! Record buffer
+        /** A hash of lists with one value for each buffered record in every column; records with no fields that are
+            buffered when it has no columns are counted in \c buf_rows only
+        */
         hash<auto> buf;
 
-        #! "constant" record values; must be equal in all calls to queueData
+        #! The number of records in the buffer
+        /** @since DataProvider 3.13
+        */
+        int buf_rows = 0;
+
+        #! not used
+        /** A value of a hash-of-lists block that is not a list is a value of each of its records, which is buffered
+            in its column as other values are (qore#7982); before DataProvider 3.13 such values were kept here and not
+            written
+        */
         hash<auto> cval;
 
-        #! "constant" record value keys
+        #! not used; see \c cval
         list<string> cval_keys;
 
         #! record count
@@ -76,36 +88,57 @@ public class AbstractDataProviderBulkOperation {
     }
 
     #! Queues data in the buffer
+    /** @param recs a record or a hash-of-lists block of records; a hash with no list or buffer value is one record,
+        and a hash with no fields is one record with no fields
+
+        A field that the records queued so far do not have, or that \a recs does not have, has no value
+        (@ref nothing) in the rows of the records that lack it, so every column of the buffer has one value for each
+        record queued.  A record with no fields is written as the per-record API writes it when the buffer has no
+        columns (see @ref dataprovider_bulk_empty_records)
+    */
     queueData(hash<auto> recs) {
+        # a hash with no fields is one record with no fields, as for the per-record API (qore#7980)
+        if (!recs) {
+            queueEmptyRecords(1);
+            return;
+        }
+
         # prepare buffer hash if necessary
         if (!buf) {
             setupInitialRecord(recs);
         }
 
-        # remove constant args
-        if (cval_keys) {
-            recs -= cval_keys;
-        }
-
-        # if we are working with bulk data where the record count would cause the buffer limit to be exceeded
-        if (recs.firstValue().typeCode() == NT_LIST) {
-            while (True) {
-                int ds = recs.firstValue().lsize();
-                int cs = buf.firstValue().lsize();
-                if ((ds + cs) < block_size) {
-                    break;
-                }
-                int ns = block_size - cs;
-                # add on records until we get to the block size
-                map buf.$1 += (extract recs.$1, 0, ns), keys buf;
-                flushIntern();
+        # a hash with no list or buffer value is one record, and each of its values is one cell of its column, also
+        # a field with no value (qore#7933)
+        int rows = 1;
+        foreach auto value in (recs.iterator()) {
+            int type = value.typeCode();
+            if (type == NT_LIST || type == NT_BUFFER) {
+                rows = AbstractDataProcessor::validateShapeRecordCount(recs, DataProviderShape::HashOfLists);
+                break;
             }
         }
 
+        # if we are working with bulk data where the record count would cause the buffer limit to be exceeded
+        int offset = 0;
+        while (True) {
+            int cs = getBufferedRecordCount();
+            if (((rows - offset) + cs) < block_size) {
+                break;
+            }
+            int ns = block_size - cs;
+            # add on records until we get to the block size
+            appendToBuffer(recs, offset, ns);
+            offset += ns;
+            flushIntern();
+        }
+
         # add record data to block buffer
-        map buf{$1.key} += $1.value, recs.pairIterator();
+        if (offset < rows) {
+            appendToBuffer(recs, offset, rows - offset);
+        }
         # return if nothing needs to be flushed
-        if (buf.firstValue().size() < block_size) {
+        if (getBufferedRecordCount() < block_size) {
             return;
         }
         # flush buffered record data
@@ -113,41 +146,20 @@ public class AbstractDataProviderBulkOperation {
     }
 
     #! Queues data in the buffer
+    /** @param recs the records to queue; a field that a record does not have has no value (@ref nothing) in its
+        row, and records with no fields are written as with queueData(hash<auto>)
+    */
     queueData(list<hash<auto>> recs) {
         if (!recs) {
             return;
         }
-        if (!buf) {
-            buf = map {$1.key: ()}, keys recs[0];
-        }
-
-        # if we are working with bulk data where the record count would cause the buffer limit to be exceeded
-        while (True) {
-            int ds = recs.size();
-            int cs = buf.firstValue().lsize();
-            if ((ds + cs) < block_size) {
-                break;
-            }
-            int ns = block_size - cs;
-            # remove and process records to add
-            foreach hash<auto> rec in (extract recs, 0, ns) {
-                # add record data to block buffer
-                map buf.$1 += rec.$1, keys buf;
-            }
-
-            flushIntern();
-        }
-
-        # add record data to block buffer
-        foreach hash<auto> rec in (recs) {
-            map buf.$1 += rec.$1, keys buf;
-        }
-        # return if nothing needs to be flushed
-        if (buf.firstValue().size() < block_size) {
+        # records with no fields have no hash-of-lists form; each is one record (qore#7980)
+        if (AbstractDataProcessor::hasOnlyEmptyRecords(recs)) {
+            queueEmptyRecords(recs.size());
             return;
         }
-        # flush buffered record data
-        flushIntern();
+        # each value is one cell of its column, and every column has one value for each record (qore#7933)
+        queueData(AbstractDataProcessor::alignedRecordsToHashList(recs));
     }
 
     #! Queues shaped bulk data in the buffer
@@ -158,6 +170,28 @@ public class AbstractDataProviderBulkOperation {
     */
     queueData(auto recs) {
         DataProviderShape shape = AbstractDataProcessor::detectShape(recs);
+        if (shape == DataProviderShape::RowRecords) {
+            switch (recs.typeCode()) {
+                case NT_HASH: {
+                    hash<auto> rec = recs;
+                    queueData(rec);
+                    return;
+                }
+                case NT_LIST: {
+                    if (!recs) {
+                        return;
+                    }
+                    # a list of records, which may have different fields, or a block of records with no fields given
+                    # by a bulk reader (qore#7980)
+                    if (AbstractDataProcessor::hasOnlyEmptyRecords(recs)) {
+                        queueEmptyRecords(recs.size());
+                    } else {
+                        queueData(AbstractDataProcessor::alignedRecordsToHashList(recs));
+                    }
+                    return;
+                }
+            }
+        }
         list<auto> converted = AbstractDataProcessor::convertShape(recs, shape, DataProviderShape::HashOfLists);
         if (!converted) {
             return;
@@ -200,7 +234,7 @@ map op2.queueData($1), data2.iterator();
         - discard()
     */
     flush() {
-        if (buf.firstValue()) {
+        if (buf_rows) {
             flushIntern();
         }
     }
@@ -239,6 +273,7 @@ map op2.queueData($1), data2.iterator();
     */
     discard() {
         delete buf;
+        buf_rows = 0;
     }
 
     #! Returns the record count
@@ -249,38 +284,123 @@ map op2.queueData($1), data2.iterator();
     #! flushes queued data to the database
     abstract private flushImpl();
 
+    #! Writes records with no fields that were buffered when the buffer had no columns
+    /** A hash of lists with no columns cannot give the number of its records, so flushImpl() is not called for such
+        records.  This base class method creates them with
+        @ref AbstractDataProvider::createRecordsBulk(list<auto>, *hash<auto>) "AbstractDataProvider::createRecordsBulk()"
+        given a list of empty hashes, which creates each of them as
+        @ref AbstractDataProvider::createRecord() "AbstractDataProvider::createRecord()" does; reimplement it in a
+        subclass that performs another operation (see @ref dataprovider_bulk_empty_records)
+
+        @param count the number of records with no fields to write
+
+        @since DataProvider 3.13
+    */
+    private flushEmptyRecordsImpl(int count) {
+        provider.createRecordsBulk(AbstractDataProcessor::repeatValue({}, count));
+    }
+
     #! Flushes queued data to the provider
     private flushIntern() {
-        # flush data to the provider; implemented in subclasses
-        flushImpl();
+        int bs = buf_rows;
+        if (buf) {
+            # flush data to the provider; implemented in subclasses
+            flushImpl();
+        } else {
+            # records with no fields only (qore#7980)
+            flushEmptyRecordsImpl(bs);
+        }
         # update record count
-        int bs = buf.firstValue().lsize();
         record_count += bs;
         provider.info("%s (%s): %d record%s flushed (total %d)", provider.getName(), opname, bs, bs == 1 ? "" : "s",
             record_count);
         # reset internal buffer
         map buf.$1 = (), keys buf;
+        buf_rows = 0;
+    }
+
+    #! Returns the number of records in the buffer
+    private int getBufferedRecordCount() {
+        return buf_rows;
+    }
+
+    #! Queues records with no fields
+    /** Each record has no value (@ref nothing) in each column of the buffer; when the buffer has no columns, the
+        records are counted only and are written by flushEmptyRecordsImpl()
+
+        @param count the number of records with no fields to queue
+    */
+    private queueEmptyRecords(int count) {
+        int limit = block_size > 0 ? block_size : 1;
+        while (count > 0) {
+            int ns = min(count, limit - buf_rows);
+            foreach string key in (keys buf) {
+                for (int row = 0; row < ns; ++row) {
+                    push buf{key}, NOTHING;
+                }
+            }
+            buf_rows += ns;
+            count -= ns;
+            if (buf_rows >= limit) {
+                flushIntern();
+            }
+        }
+    }
+
+    #! Appends \a count records of \a recs from row \a offset to the buffer
+    /** A field that the buffer does not have yet has no value in the rows already buffered, and a field of the
+        buffer that \a recs does not have has no value in the rows appended, so that every column of the buffer
+        has one value for each record; a scalar value of a block is the value of each of its records
+
+        @param recs the records to append
+        @param offset the first record to append
+        @param count the number of records to append
+    */
+    private appendToBuffer(hash<auto> recs, int offset, int count) {
+        int cs = getBufferedRecordCount();
+        foreach string key in (keys recs) {
+            if (!buf.hasKey(key)) {
+                list<auto> column = ();
+                buf{key} = column;
+            }
+            # a column that the buffered records do not all have a value in, also records with no fields that were
+            # buffered before the buffer had columns, has no value in their rows (qore#7980)
+            while (buf{key}.size() < cs) {
+                push buf{key}, NOTHING;
+            }
+        }
+        foreach string key in (keys buf) {
+            if (!recs.hasKey(key)) {
+                for (int row = 0; row < count; ++row) {
+                    push buf{key}, NOTHING;
+                }
+                continue;
+            }
+            auto value = recs{key};
+            int type = value.typeCode();
+            if (type == NT_BUFFER) {
+                value = value.toList();
+                type = NT_LIST;
+            }
+            if (type == NT_LIST) {
+                for (int row = offset; row < (offset + count); ++row) {
+                    push buf{key}, value[row];
+                }
+            } else {
+                # a single record's value, or a value for each record of a block
+                for (int row = 0; row < count; ++row) {
+                    push buf{key}, value;
+                }
+            }
+        }
+        buf_rows += count;
     }
 
     #! sets up the block buffer given the initial template hash of lists for inserting
+    /** A value of \a recs that is not a list is a value of each of its records: it has a column of its own, as the
+        other fields (qore#7982)
+    */
     private setupInitialRecord(hash<auto> recs) {
-        # ensure we have at least one list of columns values
-        bool has_list;
-        foreach auto val in (recs.iterator()) {
-            if (val.typeCode() == NT_LIST) {
-                has_list = True;
-                break;
-            }
-        }
-
-        # do not include constant values in the template record
-        if (has_list) {
-            cval = map {$1.key: remove recs{$1.key}}, recs.pairIterator(), $1.value.typeCode() != NT_LIST;
-            if (cval) {
-                cval_keys = keys cval;
-            }
-        }
-
         buf = map {$1: ()}, keys recs;
     }
 }

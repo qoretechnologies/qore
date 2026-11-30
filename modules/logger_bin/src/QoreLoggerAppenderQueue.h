@@ -35,8 +35,21 @@
 //! Default maximum bytes for memory-based backpressure (10 MiB)
 constexpr int64 LOGGER_QUEUE_DEFAULT_MAX_BYTES = 10 * 1024 * 1024;
 
+//! the error that the Queue of a deleted LoggerAppenderQueue object raises (qore#7881)
+DLLLOCAL extern const char* LoggerQueueDeletedErr;
+
 class QoreLoggerAppenderQueue : public AbstractPrivateData {
 public:
+    //! Returns the Qore values that the private data holds, for the value-aware registration checks (qore#7848)
+    /** The lock is only tried: if it is held (also by the current thread, which can run Qore code with it held), the
+        values cannot be read safely now and nullptr is returned, so that the object is refused (fails closed)
+
+        @return a new list of the values (referenced), or nullptr if they cannot be read now
+    */
+    DLLLOCAL QoreListNode* getValuesForCheck();
+
+    using AbstractPrivateData::deref;
+
     //! Constructor with unlimited memory (backwards compatible)
     DLLLOCAL QoreLoggerAppenderQueue(QoreObject* self, QoreObject* qobj, QoreQueue& q)
             : self(self), qobj(qobj), q(q), max_bytes(-1), current_bytes(0) {
@@ -86,6 +99,32 @@ public:
     //! Returns the next event on the queue
     DLLLOCAL QoreHashNode* getEvent(int64 ms, ExceptionSink* xsink);
 
+    //! Called when the LoggerAppenderQueue object is destroyed (qore#7881)
+    /** While the object exists, the reference to its Queue is held by its \c q internal member, where the garbage
+        collector can follow it (design/dgc.md, Pattern A); the private data, which appenders keep, takes over the
+        reference here, so that the Queue is not freed while an appender or a consumer uses it.  The Queue is closed
+        with an error under its own lock: nothing processes it any more, so its pending events are discarded (which also
+        ends the cycles through them, which the garbage collector could no longer follow), its waiting consumers and
+        producers are woken (getEvent() then returns no event), and later pushes fail; push() refuses the event, and
+        an appender then processes its events synchronously (QoreLoggerAppender::pushEvent())
+    */
+    DLLLOCAL void destructor(ExceptionSink* xsink);
+
+    //! Returns true if the queue's object has been destroyed (qore#7881)
+    DLLLOCAL bool isClosed() const {
+        return closed.load(std::memory_order_acquire);
+    }
+
+    //! Releases the reference that the private data took over from the object (qore#7881)
+    DLLLOCAL virtual void deref(ExceptionSink* xsink) override {
+        if (ROdereference()) {
+            if (owns_qobj) {
+                qobj->deref(xsink);
+            }
+            delete this;
+        }
+    }
+
 protected:
     //! Reduces current_bytes when an event is consumed
     DLLLOCAL void reduceBytes(int64 bytes);
@@ -95,8 +134,15 @@ protected:
     QoreQueue& q;
     int64 max_bytes;                    //!< Maximum bytes allowed (-1 = unlimited)
     std::atomic<int64> current_bytes;   //!< Current queued bytes
+    //! True once the queue's object has been destroyed; see destructor() (qore#7881)
+    std::atomic<bool> closed{false};
+    //! True if the private data holds the reference to qobj (after the object was destroyed)
+    bool owns_qobj = false;
     QoreThreadLock byte_lock;           //!< Lock for byte limit coordination
     QoreCondition byte_cond;            //!< Condition for waiting on byte limit
 };
+
+//! the private data visitor of the class (qore#7848)
+DLLLOCAL QoreListNode* qore_logger_appender_queue_check_values(AbstractPrivateData* pd);
 
 #endif

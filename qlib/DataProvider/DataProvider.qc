@@ -493,8 +493,9 @@ public class DataProvider {
     #! Sets or clears the global logger
     /** @param logger the global data provider logger
 
-        @throw DATA-PROVIDER-CALLBACK-ERROR a sandbox governs the caller: it would change what the module does for other
-        tenants and for trusted code
+        @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code, or a sandbox governs
+        it and the value records the provenance of a sandbox (qore#7745): it would change what the module does for
+        other tenants and for trusted code
         @throw INVALID-FUNCTION-ACCESS the calling code may not read external information
         (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"): the logger receives the messages that the module and
         the modules that log through it produce for every caller, which can name host information (ex: the modules of
@@ -507,7 +508,7 @@ public class DataProvider {
     */
     static setGlobalLogger(*LoggerInterface logger) [dom=PROCESS_CONTROL] {
         # process-wide: it changes what the module does for every caller, of other tenants and of trusted code
-        DataProvider::checkNotSandboxed("set the global logger");
+        DataProvider::checkNotRestricted("set the global logger", logger);
         # the logger receives the messages of every caller, which can name host information (qore#7597)
         if (!SandboxManager::callerMayReadExternalInfo()) {
             throw "INVALID-FUNCTION-ACCESS", "DataProvider::setGlobalLogger(): the logger receives the messages of "
@@ -536,8 +537,9 @@ public class DataProvider {
         @param module the name of the module the hooks are for
         @param hooks the hooks; the module documents their keys and signatures
 
-        @throw DATA-PROVIDER-CALLBACK-ERROR a sandbox governs the caller: it would change what the module does for other
-        tenants and for trusted code
+        @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code, or a sandbox governs
+        it and the value records the provenance of a sandbox (qore#7745): it would change what the module does for
+        other tenants and for trusted code
         @throw MODULE-HOST-HOOKS-ERROR hooks are set already for the module
 
         @par Example:
@@ -551,7 +553,7 @@ DataProvider::setModuleHostHooks("TypeScriptActionInterface", {
     */
     static setModuleHostHooks(string module, hash<auto> hooks) [dom=PROCESS_CONTROL] {
         # process-wide: the hooks decide what the module does for every caller, of other tenants and of trusted code
-        DataProvider::checkNotSandboxed("set a module's host hooks");
+        DataProvider::checkNotRestricted("set a module's host hooks", hooks);
         AutoLock al(module_host_hooks_lock);
         if (exists module_host_hooks{module}) {
             throw "MODULE-HOST-HOOKS-ERROR", sprintf("the host hooks of module %y are set already", module);
@@ -566,12 +568,12 @@ DataProvider::setModuleHostHooks("TypeScriptActionInterface", {
 
         @return the hooks the host set for the module, or @ref nothing if it set none
 
-        @throw DATA-PROVIDER-CALLBACK-ERROR a sandbox governs the caller
+        @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code (qore#7745)
 
         @since DataProvider 3.12
     */
     static *hash<auto> getModuleHostHooks(string module) [dom=PROCESS_CONTROL] {
-        DataProvider::checkNotSandboxed("read a module's host hooks");
+        DataProvider::checkNotRestricted("read a module's host hooks", NOTHING);
         AutoLock al(module_host_hooks_lock);
         return module_host_hooks{module};
     }
@@ -609,7 +611,7 @@ DataProvider::setModuleHostHooks("TypeScriptActionInterface", {
     */
     static addOptions(int options) [dom=PROCESS_CONTROL] {
         # process-wide: it changes what the module does for every caller, of other tenants and of trusted code
-        DataProvider::checkNotSandboxed("change the global options");
+        DataProvider::checkNotRestricted("change the global options", NOTHING);
         DataProvider::checkOptions(options);
         DataProvider::options |= options;
     }
@@ -623,7 +625,7 @@ DataProvider::setModuleHostHooks("TypeScriptActionInterface", {
     */
     static removeOptions(int options) [dom=PROCESS_CONTROL] {
         # process-wide: it changes what the module does for every caller, of other tenants and of trusted code
-        DataProvider::checkNotSandboxed("change the global options");
+        DataProvider::checkNotRestricted("change the global options", NOTHING);
         DataProvider::checkOptions(options);
         DataProvider::options &= ~options;
     }
@@ -646,7 +648,7 @@ DataProvider::setModuleHostHooks("TypeScriptActionInterface", {
     */
     static setOptions(int options) [dom=PROCESS_CONTROL] {
         # process-wide: it changes what the module does for every caller, of other tenants and of trusted code
-        DataProvider::checkNotSandboxed("change the global options");
+        DataProvider::checkNotRestricted("change the global options", NOTHING);
         DataProvider::checkOptions(options);
         DataProvider::options = options;
     }
@@ -665,17 +667,25 @@ DataProvider::setModuleHostHooks("TypeScriptActionInterface", {
     }
 
     #! Register a new data provider factory
-    /** Sandboxed code registers no factory: a factory name that it took would be denied to the module that owns it
+    /** Restricted code registers no factory: a factory name that it took would be denied to the module that owns it;
+        code that a sandbox governs registers only a factory that records no sandbox (qore#7745)
 
         @param factory the new data provider factory
 
         @throw PROVIDER-ERROR the given provider has already been registered
-        @throw DATA-PROVIDER-REGISTRATION-DENIED the code registering the factory is sandboxed
-        (Qore::SandboxManager::isSandboxed(); since %DataProvider 3.12)
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, also
+        through a policy barrier or a system-policy capability, or a sandbox governs it and the registered value records
+        the provenance of a sandbox or runs the code of a sandboxed Program (create it in
+        Qore::SandboxManager::callDetached(); since %DataProvider 3.12)
     */
     static registerFactory(AbstractDataProviderFactory factory) [dom=PROCESS_CONTROL] {
-        # a factory name taken by sandboxed code would be denied to the module that owns it
-        DataProviderSandboxState::checkRegistration("data provider factory", factory.getName());
+        # a factory name taken by restricted code would be denied to the module that owns it
+        DataProviderSandboxState::checkRegistrationOf("data provider factory", factory.getName(), factory);
+        # code that a trusted (governed) sandbox governs: the registration runs detached from it (qore#7745)
+        if (DataProviderSandboxState::detachRegistration()) {
+            DataProviderSandboxState::runRegistration(sub () { DataProvider::registerFactory(factory); });
+            return;
+        }
         # Resolve object-backed metadata before taking the shared registry Gate. AOT module
         # initialization can register factories concurrently in separate Programs, and these
         # calls can acquire the factory class's Program parse lock. Holding the Gate while
@@ -1091,6 +1101,40 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         DataProviderSandboxState::checkSharedRegistration(registry, what, name, removal);
     }
 
+    #! Refuses a change of a process-wide registry or cache of a standard module to restricted code, and the
+    #! registration of a value that records the provenance of a sandbox to code that a sandbox governs
+    /** The value-aware form of checkSharedRegistration() (see @ref sandbox_process_wide_registries): code that is
+        restricted or acts for restricted code is refused, and code that a trusted (governed) sandbox governs (one that
+        allows uncontrolled APIs) registers only values that record no sandbox provenance and run no code of a
+        sandboxed %Program, which it creates in Qore::SandboxManager::callDetached()
+        (Qore::SandboxManager::isProcessWideRegistrationAllowedFor()).  A removal, or a setting that stores no code or
+        object, passes @ref nothing.
+
+        @param registry the registry, for the error
+        @param what the kind of entry, for the error
+        @param name the name of the entry
+        @param value the value registered, or @ref nothing
+        @param removal @ref True if the entry is removed
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the change is refused
+
+        @since DataProvider 3.13
+    */
+    static checkSharedRegistrationOf(string registry, string what, string name, auto value, *bool removal) {
+        DataProviderSandboxState::checkSharedRegistrationOf(registry, what, name, value, removal);
+    }
+
+    #! Returns True if the calling code may register the given value in a process-wide registry or cache
+    /** The value-aware form of mayRegisterShared() (see checkSharedRegistrationOf())
+
+        @param value the value that would be registered, or @ref nothing
+
+        @since DataProvider 3.13
+    */
+    static bool mayRegisterSharedValue(auto value) {
+        return DataProviderSandboxState::mayRegisterSharedValue(value);
+    }
+
     #! Returns True if the calling code may change a process-wide registry or cache of a standard module
     /** @return @ref False if the calling code is sandboxed (see checkSharedRegistration())
 
@@ -1113,7 +1157,9 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
 
         @throw PROVIDER-ERROR the given provider has already been registered
         @throw DATA-PROVIDER-REGISTRATION-DENIED the type holds a type or field that code a sandbox governs created,
-        which cannot be marked as a shared object (qore#7740)
+        which cannot be marked as a shared object (qore#7740); or the calling code is restricted or acts for
+        restricted code, or a sandbox governs it and the type records the provenance of a sandbox or runs the code of a
+        sandboxed Program (create it in Qore::SandboxManager::callDetached(); qore#7745)
 
         @note
         - types are stored based on the path provided which may differ from their type names (which may be generic
@@ -1123,8 +1169,13 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
           and fields that it holds, also those added to it later (qore#7728)
     */
     static registerType(string path, AbstractDataProviderType type) [dom=PROCESS_CONTROL] {
-        # a type path taken by sandboxed code would be denied to the module that owns it
-        DataProviderSandboxState::checkRegistration("data provider type", path);
+        # a type path taken by restricted code would be denied to the module that owns it
+        DataProviderSandboxState::checkRegistrationOf("data provider type", path, type);
+        # code that a trusted (governed) sandbox governs: the registration runs detached from it (qore#7745)
+        if (DataProviderSandboxState::detachRegistration()) {
+            DataProviderSandboxState::runRegistration(sub () { DataProvider::registerType(path, type); });
+            return;
+        }
         try {
             type_cache.registerType(path, type, NOTHING, True);
         } catch (hash<ExceptionInfo> ex) {
@@ -1180,11 +1231,11 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
     }
 
     #! Locks all types
-    /** @throw DATA-PROVIDER-CALLBACK-ERROR a sandbox governs the caller
+    /** @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code (qore#7745)
     */
     static lockAllTypes() [dom=PROCESS_CONTROL] {
         # process-wide: it changes what the module does for every caller, of other tenants and of trusted code
-        DataProvider::checkNotSandboxed("lock all types");
+        DataProvider::checkNotRestricted("lock all types", NOTHING);
         type_cache.lockAll();
     }
 
@@ -1691,7 +1742,8 @@ list<hash<DpqlCompletionItem>> items = DataProvider::getDpqlCompletions('@na', 3
             *code<auto(*hash<auto>)> list_contexts,
             *code<auto(string, string, *hash<auto>)> list_values) [dom=PROCESS_CONTROL] {
         # process-wide: it changes what the module does for every caller, of other tenants and of trusted code
-        DataProvider::checkNotSandboxed("set the template callbacks");
+        DataProvider::checkNotRestricted("set the template callbacks",
+            (expand, resolve_type, list_contexts, list_values));
         return AbstractDataProvider::setTemplateCallbacks(expand, resolve_type, list_contexts, list_values);
     }
 
@@ -1704,7 +1756,7 @@ list<hash<DpqlCompletionItem>> items = DataProvider::getDpqlCompletions('@na', 3
     */
     static clearTemplateCallbacks() [dom=PROCESS_CONTROL] {
         # process-wide: it changes what the module does for every caller, of other tenants and of trusted code
-        DataProvider::checkNotSandboxed("clear the template callbacks");
+        DataProvider::checkNotRestricted("clear the template callbacks", NOTHING);
         AbstractDataProvider::clearTemplateCallbacks();
     }
 
@@ -1828,7 +1880,7 @@ if (errors) {
         # the names of the environment's modules only for a caller that could read the environment itself
         # (qore#7586)
         if (failures && !SandboxManager::callerMayReadExternalInfo()) {
-            list<string> mods = (getenv("QORE_DATA_PROVIDERS") ?? "").split(PathSep);
+            list<string> mods = DataProvider::envModuleList(DataProvider::envModulesLive());
             list<hash<DataProviderEnvironmentLoadFailureInfo>> hidden
                 = new list<hash<DataProviderEnvironmentLoadFailureInfo>>();
             foreach hash<DataProviderEnvironmentLoadFailureInfo> failure in (failures) {
@@ -2077,7 +2129,7 @@ if (action.data_provider_info) {
     */
     static setAutoConfig() [dom=PROCESS_CONTROL] {
         # process-wide: it changes what the module does for every caller, of other tenants and of trusted code
-        DataProvider::checkNotSandboxed("allow automatic configuration");
+        DataProvider::checkNotRestricted("allow automatic configuration", NOTHING);
         if (env_config_locked) {
             throw "DATA-PROVIDER-ERROR", "cannot call DataProvider::setAutoConfigFromEnvironment() after type or "
                 "factories have been loaded";
@@ -2113,13 +2165,14 @@ if (action.data_provider_info) {
     }
 
     #! Registers a static initializer
-    /** Called by code that a sandbox governs, \a init runs at once, on the calling thread: no code registered under
-        a sandbox runs later on another thread
+    /** Called by code that is restricted or acts for restricted code, or by code that a sandbox governs with an
+        initializer that records the provenance of a sandbox or runs the code of a sandboxed Program, \a init runs at
+        once, on the calling thread: no code registered under a sandbox runs later on another thread (qore#7745)
 
         @since DataProvider 3.0
     */
     static registerStaticInitializer(code init) [dom=PROCESS_CONTROL] {
-        if (SandboxManager::isSandboxed()) {
+        if (!SandboxManager::isProcessWideRegistrationAllowedFor(init)) {
             init();
             return;
         }
@@ -2140,7 +2193,7 @@ if (action.data_provider_info) {
     */
     static deferStaticInitialization() [dom=PROCESS_CONTROL] {
         # process-wide: it changes what the module does for every caller, of other tenants and of trusted code
-        DataProvider::checkNotSandboxed("defer static initialization");
+        DataProvider::checkNotRestricted("defer static initialization", NOTHING);
         push ilist_save, remove ilist;
     }
 
@@ -2149,7 +2202,7 @@ if (action.data_provider_info) {
     */
     static restoreStaticInitialization() [dom=PROCESS_CONTROL] {
         # process-wide: it changes what the module does for every caller, of other tenants and of trusted code
-        DataProvider::checkNotSandboxed("restore static initialization");
+        DataProvider::checkNotRestricted("restore static initialization", NOTHING);
         if (*list<code> l = pop ilist_save) {
             ilist += l;
         }
@@ -2197,7 +2250,7 @@ if (action.data_provider_info) {
     */
     static registerShutdownHandler(string key, code handler) [dom=PROCESS_CONTROL] {
         # the handler would run later, on the thread that shuts the module down
-        DataProvider::checkNotSandboxed("register a shutdown handler");
+        DataProvider::checkNotRestricted("register a shutdown handler", handler);
         if (smap{key}) {
             throw "SHUTDOWN-HANDLER-ERROR", sprintf("A shutdown handler with key %y has already been registered",
                 key);
@@ -2214,19 +2267,28 @@ if (action.data_provider_info) {
     */
     static bool deregisterShutdownHandler(string key) [dom=PROCESS_CONTROL] {
         # process-wide: it changes what the module does for every caller, of other tenants and of trusted code
-        DataProvider::checkNotSandboxed("deregister a shutdown handler");
+        DataProvider::checkNotRestricted("deregister a shutdown handler", NOTHING);
         return exists (remove smap{key});
     }
 
-    #! Throws \c DATA-PROVIDER-CALLBACK-ERROR if a sandbox governs the caller, who cannot change process-wide state
+    #! Throws \c DATA-PROVIDER-CALLBACK-ERROR if the caller cannot change process-wide state with the given value
     /** Process-wide state changes what the module does for every caller, of other tenants and of trusted code, and
-        process-wide code runs on their threads; Qore::SandboxManager::isSandboxed() also sees a sandbox under a
-        policy barrier
+        process-wide code runs on their threads: code that is restricted or acts for restricted code cannot change it,
+        also under a policy barrier, and code that a trusted (governed) sandbox governs cannot set a value that records
+        the provenance of a sandbox or runs the code of a sandboxed Program, whose interrupts and limits would then
+        reach every later caller (Qore::SandboxManager::isProcessWideRegistrationAllowedFor(); qore#7745); it creates
+        such values in Qore::SandboxManager::callDetached().  Fails closed.
+
+        @param what what the caller tried to do, for the error
+        @param value the value set or registered; @ref nothing for a setting that stores no code or object, a removal
+        or a read
     */
-    private:internal static checkNotSandboxed(string what) {
-        if (SandboxManager::isSandboxed()) {
-            throw "DATA-PROVIDER-CALLBACK-ERROR", sprintf("code that a sandbox governs cannot %s: it would change "
-                "what the module does for other tenants and for trusted code", what);
+    private:internal static checkNotRestricted(string what, auto value) {
+        if (!SandboxManager::isProcessWideRegistrationAllowedFor(value)) {
+            throw "DATA-PROVIDER-CALLBACK-ERROR", sprintf("code that is restricted or acts for restricted code cannot "
+                "%s, nor code that a sandbox governs with a value that records the provenance of a sandbox or runs the "
+                "code of a sandboxed Program: it would change what the module does for other tenants and for trusted "
+                "code", what);
         }
     }
 
@@ -2235,6 +2297,23 @@ if (action.data_provider_info) {
         if (!env_config_locked) {
             env_config_locked = True;
         }
+    }
+
+    #! Returns True if the modules of QORE_DATA_PROVIDERS are read from the environment of the process as it is now
+    /** Only for code that may receive the host's secrets and that no sandbox governs: other code can change the
+        environment of the process (setenv()), so for it the modules are those of the environment that the process
+        started with (the module's \c ENV), which it cannot change; the code of the host can change the variable at
+        run time (ex: ProviderIndex's workers), and a module that it names only then is loaded by the host's code, not
+        by the trusted build of DataProviderEnvironmentProgramLoader (qore#7693)
+    */
+    private:internal static bool envModulesLive() {
+        return SandboxManager::callerMayReceiveHostSecrets() && !SandboxManager::isSandboxed();
+    }
+
+    #! Returns the modules of QORE_DATA_PROVIDERS for the current caller (see envModulesLive())
+    private:internal static list<string> envModuleList(bool live) {
+        *string prov = live ? getenv("QORE_DATA_PROVIDERS") : ENV.QORE_DATA_PROVIDERS;
+        return prov ? prov.split(PathSep) : ();
     }
 
     #! Tries to load a module corresponding to the given factory
@@ -2249,13 +2328,12 @@ if (action.data_provider_info) {
 
     #! Tries to load a module corresponding to the given factory
     private static *string tryGetModuleName(string name, string func, string type) {
-        *string prov = getenv("QORE_DATA_PROVIDERS");
-        if (prov) {
-            list<string> pl = prov.split(PathSep);
+        list<string> pl = DataProvider::envModuleList(DataProvider::envModulesLive());
+        if (pl) {
             foreach string mod in (pl) {
-                Program p(PO_NO_USER_API);
+                *Program p;
                 try {
-                    p.loadModule(mod);
+                    p = DataProviderEnvironmentProgramLoader::load(mod);
                 } catch (hash<ExceptionInfo> ex) {
                     if (SandboxManager::isTerminalIoAllowed()) {
                         stderr.printf("ERROR: invalid QORE_DATA_PROVIDERS module %y %s: %s: %s\n", mod, get_ex_pos(ex),
@@ -2306,9 +2384,8 @@ if (action.data_provider_info) {
             *LoggerInterface logger,
             *code<nothing(hash<DataProviderEnvironmentLoadFailureInfo>)> failure_callback) {
         # load modules from the QORE_DATA_PROVIDERS environment variable
-        *string prov = getenv("QORE_DATA_PROVIDERS");
-        if (prov) {
-            list<string> pl = prov.split(PathSep);
+        list<string> pl = DataProvider::envModuleList(DataProvider::envModulesLive());
+        if (pl) {
             # true once the symbol has been looked up for the modules whose registration is complete
             bool registered_checked;
             foreach string mod in (pl) {
@@ -2331,9 +2408,9 @@ if (action.data_provider_info) {
                     }
                     continue;
                 }
-                Program p(PO_NO_USER_API);
+                *Program p;
                 try {
-                    p.loadModule(mod);
+                    p = DataProviderEnvironmentProgramLoader::load(mod);
                 } catch (hash<ExceptionInfo> ex) {
                     if (failure_callback) {
                         failure_callback(<DataProviderEnvironmentLoadFailureInfo>{
@@ -2773,6 +2850,86 @@ class DataProviderModuleLoader {
             }
         }
         return False;
+    }
+}
+
+#! Creates the Programs of the registration modules that the host configured with QORE_DATA_PROVIDERS (qore#7860)
+/** Not public: only the module's own code uses it.  A Program that module code creates while restricted code is on the
+    call stack takes the restrictions of that code: the Program is created, and the registration module loaded in it,
+    in a trusted build, as the host's Program.  The build does only that: the module is a module name (no path) that
+    \c QORE_DATA_PROVIDERS named when the process started, which it checks, and the registration maps are read
+    and the provider modules loaded after the build returns, by the caller's code, governed by the caller's sandbox
+    (the walk of the sandbox of the calling code, through the caller's Programs on the call stack); the
+    functional-domain checks of the registration module's code have the options of its Program, as for any Program of
+    the host.  Without the capability (the module was loaded first by code that may not use the \c UNCONTROLLED_API
+    domain), the Program is created by the caller's code, and has its restrictions.
+*/
+class DataProviderEnvironmentProgramLoader {
+    private:internal {
+        #! the module names that the process configured, from the environment that it started with
+        static list<string> modules = DataProviderEnvironmentProgramLoader::initModules();
+        #! the trusted build capability, or nothing if it could not be created
+        static *code build = DataProviderEnvironmentProgramLoader::initBuild();
+    }
+
+    #! returns a new Program with the data provider registration module loaded
+    static Program load(string mod) {
+        # another entry (a path, for example) is loaded by the caller's code: the Program, and a module that
+        # is not library code, have the restrictions of the caller
+        return (build && inlist(mod, modules))
+            ? call_function(build, mod)
+            : DataProviderEnvironmentProgramLoader::loadIntern(mod);
+    }
+
+    #! returns the module names that the process configured: those of the environment that the process started with
+    #! (the module's \c ENV, which setenv() does not change, also if the module is initialized only after code changed
+    #! the variable; qore#7693); the entries that are not module names (paths, for example) are left out: the
+    #! capability never loads them
+    private:internal static list<string> initModules() {
+        try {
+            *string v = ENV.QORE_DATA_PROVIDERS;
+            return v ? (select v.split(PathSep), DataProviderEnvironmentProgramLoader::isModuleName($1)) : ();
+        } catch (hash<ExceptionInfo> ex) {
+            # no modules: the capability loads none
+        }
+        return ();
+    }
+
+    #! returns True if the entry is a module name, which the module path resolves, and not a path
+    private:internal static bool isModuleName(string mod) {
+        return mod =~ /^[A-Za-z_][A-Za-z0-9_]*$/;
+    }
+
+    #! creates the capability; the method is called by name, so that the module can be loaded by any Program
+    private:internal static *code initBuild() {
+        try {
+            return call_static_method("SandboxManager", "createTrustedBuildCall",
+                \DataProviderEnvironmentProgramLoader::buildIntern());
+        } catch (hash<ExceptionInfo> ex) {
+            # no capability: the Program is created by the caller's code
+        }
+    }
+
+    #! the callback of the capability: only a module that the process configured when the module was
+    #! initialized
+    private:internal static Program buildIntern(string mod) {
+        if (!inlist(mod, modules)) {
+            throw "DATA-PROVIDER-ERROR", sprintf("%y is not a data provider registration module that the process "
+                "configured", mod);
+        }
+        # a module that is not library code is never loaded here (the trusted build refuses to load one), nor
+        # used if it is loaded already
+        Program p = DataProviderEnvironmentProgramLoader::loadIntern(mod);
+        if (!(get_module_hash(){mod}.library ?? False)) {
+            throw "DATA-PROVIDER-ERROR", sprintf("%y is not library code", mod);
+        }
+        return p;
+    }
+
+    private:internal static Program loadIntern(string mod) {
+        Program p(PO_NO_USER_API);
+        p.loadModule(mod);
+        return p;
     }
 }
 

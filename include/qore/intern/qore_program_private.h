@@ -558,6 +558,33 @@ DLLLOCAL void qore_dbg_parse_scope_begin(QoreProgram* pgm, const char* kind);
 DLLLOCAL void qore_dbg_parse_scope_end(QoreProgram* pgm, const char* kind);
 #endif
 
+//! Refuses a value of \a pgm that code restricted from external information fetched by name (a global variable, the
+//! result of an expression) if it holds code of a Program that may read external information and that is not the
+//! calling code's own (qore#7693)
+/** Code is a closure, a call reference or an object (whose methods are code), also in a hash or a list, or through a
+    weak reference.  Such code, called later by the restricted code, would run in its Program and answer its requests
+    of information for the host: a value that the host's code hands out is the host's choice, but one fetched by name
+    is the borrower's, so it fails closed.
+
+    @return 0 if the value may be given, -1 if \c SANDBOX-ACCESS-ERROR was raised
+*/
+DLLLOCAL int qore_program_check_fetched_code_value(const QoreProgram* pgm, const QoreValue& val, const char* what,
+        ExceptionSink* xsink);
+
+//! Refuses code that code restricted from external information writes (an expression, source parsed into the
+//! Program) in \a pgm if the Program is not restricted from it itself and is not the calling code's own (qore#7693)
+/** The code, written by the restricted code, would run as the Program's code: what it returns or its side effects
+    (code of the Program stored in a container of the restricted code, passed to its callback) could hand out code
+    that answers for the host, which no check of a value can see; it fails closed.
+
+    @param pgm the Program that the code would be compiled into
+    @param what the action refused, for the message (ex: "create an expression")
+    @param xsink for the exception
+
+    @return 0 if the code may be created, -1 if \c SANDBOX-ACCESS-ERROR was raised
+*/
+DLLLOCAL int qore_program_check_code_creation(const QoreProgram* pgm, const char* what, ExceptionSink* xsink);
+
 #ifdef DEBUG
 //! test hook: called with the Program's lock held when its teardown waits for a batch JIT compile's hold (qore#5874)
 DLLLOCAL void qore_program_dbg_teardown_waits_for_compile_hold();
@@ -845,6 +872,32 @@ public:
     std::vector<std::string> prepended_module_paths;
     //! per-Program appended module search paths (see prepended_module_paths)
     std::vector<std::string> appended_module_paths;
+    //! the entries of prepended_module_paths and appended_module_paths that code that is not trusted added with its
+    //! own parse directives, in this Program or in the Program that it took its lists from (qore#7908)
+    /** The module search for a name in such a directory is that code's choice, whatever code requests the name: the
+        directory is never one of library code, and a module found there cannot have the name of a library module and
+        is that code's own (see QoreModuleManager::checkShadowingLoad()); the directories that a Program's host gave it
+        are not in the set
+    */
+    std::set<std::string> tenant_module_paths;
+    //! the lock of prepended_module_paths, appended_module_paths and tenant_module_paths
+    /** A parse directive adds to the lists while another thread can search the module path for the Program (a module
+        load at run time) or copy them (a Program or module Program that takes them): every access after the Program is
+        created takes it.  A leaf lock: no other lock is taken while it is held (qore#7908)
+    */
+    mutable QoreThreadLock module_path_lock;
+
+    //! returns true if \a dir is in tenant_module_paths, under module_path_lock
+    DLLLOCAL bool isTenantModulePath(const std::string& dir) const {
+        AutoLocker al(module_path_lock);
+        return tenant_module_paths.find(dir) != tenant_module_paths.end();
+    }
+
+    //! returns a copy of tenant_module_paths, taken under module_path_lock
+    DLLLOCAL std::set<std::string> getTenantModulePaths() const {
+        AutoLocker al(module_path_lock);
+        return tenant_module_paths;
+    }
 
     // parse lock, making parsing actions atomic and thread-safe, also for runtime thread attachment
     mutable QoreThreadLock plock;
@@ -872,6 +925,10 @@ public:
     //! deletes the Program can run code in it (see deleteOwnedConstantObjects(); #6791)
     std::vector<QoreObject*> owned_constant_objects;
     QoreNamespace* QoreNS = nullptr;
+
+    //! returns true if the library can define \a name in this Program depending on where its code is loaded: the define
+    //! of a parse option, of a library option (Qore::Option) or \c QoreDebug (qore#5810, qore#6351)
+    DLLLOCAL bool libraryMayDefine(const char* name) const;
 
     // when true, parse errors and warnings are also captured as structured diagnostics (machine-readable
     // form for tooling / AI coding assistants); see Program::setParseDiagnosticsCollected()
@@ -963,6 +1020,19 @@ public:
     //! an empty hash for \c ENV and an empty list for \c ARGV and \c QORE_ARGV
     DLLLOCAL QoreValue getRestrictedProcessInfoValue(const Var* v) const;
 
+    //! returns the value that a process-information variable has in a Program created without the restriction of
+    //! external information: a copy of the process's \c ENV, \c ARGV or \c QORE_ARGV, or an empty list for
+    //! \c ARGV and \c QORE_ARGV if the process has none (qore_setup_argv() was not called)
+    DLLLOCAL QoreValue getProcessInfoValue(const Var* v) const;
+
+    //! gives the process-information variables the values that they have in a Program created without the
+    //! restriction of external information (getProcessInfoValue())
+    /** Called when the functional domains that a library module declares remove the restriction that its Program
+        inherited from the Program loading it (setModuleOwnDomainsIntern()), before the module's code can run.  The
+        old values are kept until the Program's data are released (parkProcessInfoValue())
+    */
+    DLLLOCAL void fillProcessInfoVars();
+
     //! returns true if the calling code may not be given the values of the Program's process-information variables
     /** They are external information: code restricted from it (see qore_caller_restricts_domain()) gets them as they
         are in its own Program, empty, unless this Program is restricted from external information itself and its
@@ -984,6 +1054,13 @@ public:
     /** A Program whose own options no longer restrict external information is no longer one whose
         process-information variables are known to be empty
     */
+    //! stores \a po as the Program's own parse options (under the write lock of the options)
+    /** A removal of PO_NO_CHILD_PO_RESTRICTIONS changes the restriction epoch (QoreRestrictionChangeHelper): the
+        records of the restrictions for the creation of Programs that leave out the Program's restrictions are then
+        checked again when they are used (QoreProgramCreationRecord::holds(); qore#7039)
+    */
+    DLLLOCAL void storeOwnParseOptions(const QoreParseOptions& po);
+
     DLLLOCAL void noteOwnOptionsChanged() {
         if (!restrictsExternalInfo()) {
             resetProcessInfoCleared();
@@ -1058,6 +1135,11 @@ public:
 
     //! true if the parse options cannot be changed; set by QoreProgram::lockOptions() from any thread
     std::atomic<bool> po_locked{false};
+
+    //! true if the lock of the parse options (po_locked) is only the lock of the restrictions of the code that loads
+    //! the Program's module (qore#7860), which allows the module's own code the positive options that change only
+    //! the syntax of code (moduleLockMaySet()); cleared by QoreProgram::lockOptions(); protected by po_mutex
+    std::atomic<bool> po_module_caller_lock{false};
 
     //! the restrictions that a locked Program keeps: those it inherited from its parent or from the code that created
     //! it (lockCreatorRestrictions()), those it was created with, or that it had when it was locked; disabling one is
@@ -1625,6 +1707,12 @@ public:
         has_temp_dir = dir != nullptr;
     }
 
+    //! returns true if the Program has a temporary directory
+    DLLLOCAL bool hasTempDir() const {
+        std::lock_guard<std::mutex> lg(temp_dir_lock);
+        return has_temp_dir;
+    }
+
     //! returns the temporary directory of the Program as a new string, or nullptr if it has none
     DLLLOCAL QoreStringNode* getTempDir() const {
         std::lock_guard<std::mutex> lg(temp_dir_lock);
@@ -1649,6 +1737,16 @@ public:
         the code that created it does.  Written with \c creator_sandbox_manager.
     */
     std::atomic<QoreSandboxManager*> creator_policy_manager{nullptr};
+
+    //! the manager of the creator's sandbox that the teardown of the Program kept (referenced), or nullptr
+    /** Set by releaseSandboxManagers() with \c keep_creator from \c creator_sandbox_manager, and released by
+        releaseRetiredCreatorSandbox() after del() or by any later releaseSandboxManagers(); read only by
+        getKeptCreatorSandboxRefs() (qore_program_get_creator_sandbox()), so it governs no code.  Written and read
+        under \c sm_lock (qore#7028)
+    */
+    QoreSandboxManager* retired_creator_sandbox = nullptr;
+    //! the policy manager that the teardown kept with \c retired_creator_sandbox (referenced), or nullptr
+    QoreSandboxManager* retired_creator_policy = nullptr;
 
     //! the sandbox of the code that parsed the pending code of the Program (referenced), or nullptr
     /** Set by a parse entry point for sandboxed code (pendCreatorSandbox()) once the parse may go ahead, attached to
@@ -1681,8 +1779,8 @@ public:
 
     //! the defines in dmap that were not set by the Program's host: defined in its source with %define, or with
     //! Program::define() by code that is not trusted (see qore_caller_is_untrusted())
-    /** They do not shape library code that code that is not trusted loads (see inheritParseDefines()); guarded like
-        dmap
+    /** A conditional on one of them in an AOT module makes the module depend on where it is loaded (see
+        parseIsDefined()); guarded like dmap
     */
     std::set<std::string> source_defines;
     //! the names of the built-in defines, which are fixed for the library (qore#6351)
@@ -2065,7 +2163,7 @@ public:
         std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
         // the options are the API's from now on
         directive_compat = QoreParseOptions();
-        pwo.parse_options = withImplications(po);
+        storeOwnParseOptions(withImplications(po));
         noteOwnOptionsChanged();
         syncExecModeWithParseOptions();
     }
@@ -2073,8 +2171,32 @@ public:
     DLLLOCAL bool checkSetParseOptions(const QoreParseOptions& po) {
         // only return an error if parse options are locked and the option is not a "free option"
         // also check if options may be made more restrictive and the option also does so
-        return (((po & QoreParseOptions::FREE_OPTIONS) != po) && po_locked
-            && (!po_allow_restrict || (po & QoreParseOptions::POSITIVE_OPTIONS)));
+        if (((po & QoreParseOptions::FREE_OPTIONS) == po) || !po_locked) {
+            return false;
+        }
+        if (!po_allow_restrict) {
+            return true;
+        }
+        QoreParseOptions positive = po & QoreParseOptions::POSITIVE_OPTIONS;
+        // a module whose Program has only the lock of its loader's restrictions keeps its own syntax options
+        // (qore#7860)
+        if (po_module_caller_lock) {
+            positive &= ~moduleLockMaySet();
+        }
+        return !!positive;
+    }
+
+    //! the positive options that the code of a module may set when the lock of its Program is only that of the
+    //! restrictions of the code that loads it (po_module_caller_lock)
+    /** Only \c PO_ALLOW_WEAK_REFERENCES, which allows the weak reference assignment operator and changes nothing
+        that code can do; the other positive options give capabilities (\c PO_NO_CHILD_PO_RESTRICTIONS,
+        \c PO_ALLOW_INJECTION, \c PO_ALLOW_DEBUGGER, \c PO_ENABLE_DEBUG, \c PO_ALLOW_REPARSE) or allow references
+        that the garbage collector does not follow (\c ALLOW_OPAQUE_REFERENCES), which the code that loads the
+        module may not have
+    */
+    DLLLOCAL static const QoreParseOptions& moduleLockMaySet() {
+        static const QoreParseOptions may_set = QoreParseOptions(PO_ALLOW_WEAK_REFERENCES);
+        return may_set;
     }
 
     //! returns true if disabling \a po is refused: the parse options are locked and \a po holds a restriction that
@@ -2137,12 +2259,25 @@ public:
     //! \a restrictions, which restrictForCreator() returned, cannot be disabled
     DLLLOCAL static void lockCreatorRestrictions(QoreProgram& pgm, const QoreParseOptions& restrictions);
 
+    //! locks \a restrictions, the restrictions of the code that loads a module that is not library code, in the
+    //! module's Program \a pgm, which has them already (qore#7860)
+    /** The module's own code keeps the positive options that change only its syntax (moduleLockMaySet()) unless the
+        Program was locked before (\a was_locked: a container Program locked by its creator or with
+        QoreProgram::lockOptions()); the lock that the constructor of a new module Program takes for the same code is
+        such a lock as well, so \a was_locked is false for a Program that the module loader created
+    */
+    DLLLOCAL static void lockModuleCallerRestrictions(QoreProgram& pgm, const QoreParseOptions& restrictions,
+            bool was_locked);
+
+    //! returns true if the parse options of \a pgm are locked
+    DLLLOCAL static bool optionsLocked(const QoreProgram& pgm);
+
     //! sets \a po in the Program's own options, without the compatibility options \a reset that %modern resets
     DLLLOCAL void setParseOptionsIntern(const QoreParseOptions& po,
             const QoreParseOptions& reset = QoreParseOptions()) {
         // the execution mode follows the options; another change must not come between them
         std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
-        pwo.parse_options = withImplications((pwo.parse_options.loadShared() & ~reset) | po);
+        storeOwnParseOptions(withImplications((pwo.parse_options.loadShared() & ~reset) | po));
         noteOwnOptionsChanged();
         syncExecModeWithParseOptions();
     }
@@ -2719,11 +2854,95 @@ public:
         std::unordered_map<std::string_view, size_t> index;
     };
 
+    //! the restrictions that a new Program takes from the code on the call stack, whatever code creates it
+    //! (qore#7860; see qore_caller_program_creation_restrictions())
+    struct CallerCreationRestrictions {
+        //! the restrictions that the Program takes and locks
+        QoreParseOptions restrictions;
+        //! true if the Program locks its restrictions and does not get PO_NO_CHILD_PO_RESTRICTIONS
+        bool lock = false;
+        //! true if the calling code could not be resolved: the Program has every functional-domain restriction, and
+        //! its creation fails where it can (fails closed)
+        bool failed = false;
+    };
+
+    //! the restrictions resolved by the innermost CallerCreationRestrictionsHelper of the thread that no Program has
+    //! used yet, or nullptr
+    DLLLOCAL static thread_local const CallerCreationRestrictions* precomputed_cr;
+
+    //! refuses a parse of code in the Program for calling code with restrictions that the Program does not have
+    /** Code parsed in a Program while restricted code is on the call stack (by module or host code that parses code
+        or templates for it in a Program that exists already, or an Expression of the Program) would have the
+        Program's options: the parse is refused with \c PROGRAM-ERROR if the calling code has functional-domain
+        restrictions (qore_caller_program_creation_restrictions(), the walk of the creation of a Program, with its
+        exemptions) that the Program's own options lack, and if the calling code cannot be resolved (qore#7860).  When
+        the parse may go on, the restrictions of the calling code, which the Program has already, are locked in it, so
+        that the code parsed for that code never runs with fewer restrictions; the Program's options are not changed
+        otherwise.  The source of a library module is parsed under a module initialization barrier, where the calling
+        code is not looked at; the Program of any other module has the restrictions of the code that loads it (see the
+        module loader).
+
+        @return 0 if the parse may go on, -1 if it is refused (an exception is raised in \a xsink)
+    */
+    DLLLOCAL int checkCallerParseRestrictions(ExceptionSink* xsink);
+
     DLLLOCAL qore_program_private(QoreProgram* n_pgm, const QoreParseOptions& n_parse_options,
             QoreProgram* p_pgm = nullptr, const QoreParseOptions* p_parse_options = nullptr,
-            ExceptionSink* xsink = nullptr);
+            ExceptionSink* xsink = nullptr)
+            : qore_program_private(n_pgm, n_parse_options, p_pgm, p_parse_options, xsink,
+                takeCallerCreationRestrictions()) {
+    }
+
+    //! resolves the restrictions that the next Program created in its scope takes from the code on the call stack
+    /** For the code that creates a Program from the options of its parent or creator that it read once (issue
+        #6176): the restrictions are resolved when the options are read, not when the Program is constructed, so that
+        a change of the options of the Programs on the call stack meanwhile does not change what the Program gets.
+        Only the next Program constructed in its scope uses them; one that its construction creates resolves its own.
+    */
+    class CallerCreationRestrictionsHelper {
+    public:
+        DLLLOCAL CallerCreationRestrictionsHelper() : cr(getCallerCreationRestrictions()), old(precomputed_cr) {
+            precomputed_cr = &cr;
+        }
+
+        DLLLOCAL ~CallerCreationRestrictionsHelper() {
+            precomputed_cr = old;
+        }
+
+        DLLLOCAL CallerCreationRestrictionsHelper(const CallerCreationRestrictionsHelper&) = delete;
+        DLLLOCAL CallerCreationRestrictionsHelper& operator=(const CallerCreationRestrictionsHelper&) = delete;
+
+    private:
+        CallerCreationRestrictions cr;
+        const CallerCreationRestrictions* old;
+    };
+
+    //! creates the Program with the restrictions that it takes from the code on the call stack (\a cr), which the
+    //! base is constructed with (see applyCallerCreationRestrictions())
+    DLLLOCAL qore_program_private(QoreProgram* n_pgm, const QoreParseOptions& n_parse_options, QoreProgram* p_pgm,
+            const QoreParseOptions* p_parse_options, ExceptionSink* xsink, const CallerCreationRestrictions& cr);
 
     DLLLOCAL ~qore_program_private();
+
+    //! returns the restrictions that a Program created now takes from the code on the call stack (qore#7860)
+    /** The Program of a library module is created under a module initialization barrier, where the code that loads it
+        is not looked at, and has the restrictions of its loader with the module parse option masks applied; that of
+        any other module takes and locks the restrictions of the code on the call stack, which no mask strips
+    */
+    DLLLOCAL static CallerCreationRestrictions getCallerCreationRestrictions();
+
+    //! returns the restrictions resolved by the innermost CallerCreationRestrictionsHelper, which no other Program
+    //! uses then, if any, otherwise those resolved now (see getCallerCreationRestrictions())
+    DLLLOCAL static CallerCreationRestrictions takeCallerCreationRestrictions();
+
+    //! returns \a po with the restrictions that the Program takes from the code on the call stack
+    DLLLOCAL static QoreParseOptions applyCallerCreationRestrictions(const QoreParseOptions& po,
+            const CallerCreationRestrictions& cr) {
+        if (!cr.lock) {
+            return po;
+        }
+        return (po | cr.restrictions) & ~QoreParseOptions(PO_NO_CHILD_PO_RESTRICTIONS);
+    }
 
     //! deletes a child Program whose creation failed, as its external data could not be copied (issue #6786)
     /** The Program has none of the parent's data and has never been used: no object holds it and no code runs in it;
@@ -2965,7 +3184,23 @@ public:
     DLLLOCAL void dropPendingCreatorSandbox();
 
     //! Releases every sandbox manager of the Program; when it is cleared, and when it is destroyed without being so
-    DLLLOCAL void releaseSandboxManagers(ExceptionSink* xsink);
+    /** @param keep_creator keeps the references to the managers of the code that created the Program (\c
+        retired_creator_sandbox and \c retired_creator_policy) for qore_program_get_creator_sandbox() until
+        releaseRetiredCreatorSandbox() releases them, once the data that modules keep in the Program has been released
+        (del()); they govern nothing from now on, as when they are released.  The managers that an earlier call kept
+        are released by a call without it
+    */
+    DLLLOCAL void releaseSandboxManagers(ExceptionSink* xsink, bool keep_creator = false);
+
+    //! Releases the managers of the creator's sandbox that releaseSandboxManagers() kept, if any (qore#7028)
+    DLLLOCAL void releaseRetiredCreatorSandbox(ExceptionSink* xsink);
+
+    //! Returns references to both managers of the creator's sandbox for qore_program_get_creator_sandbox()
+    /** As getCreatorSandboxRefs(), and in the teardown of the Program, after its managers were released, the managers
+        that releaseSandboxManagers() kept (qore#7028): a module that asks while its data in the Program is released
+        finds the creator's sandbox of a Program that has one
+    */
+    DLLLOCAL void getKeptCreatorSandboxRefs(QoreSandboxManager*& creator, QoreSandboxManager*& policy);
 
     //! Attaches the sandbox of the pending code to the Program; called with the parse lock held before the commit
     /** @return 0 for OK, -1 if it could not be attached for lack of memory (an exception is raised in \a xsink): the
@@ -4328,6 +4563,44 @@ public:
         return checkParseIntern(xsink);
     }
 
+    //! Restores the parse and warning sinks that startParsing() replaced when the scope of the parse ends (issue #7928)
+    /** The sinks belong to the caller of the parse, normally on its stack: a sink left set after the parse would be
+        used by code that runs later and reports to it (getParseExceptionSink(), as the run-time construction of a
+        NewObjectCallNode in the initialization of a binary module does), which would write into the memory of a frame
+        that has ended.  The parse paths clear the sinks themselves where the parse ends; this restores the sinks that
+        were set when the scope was entered (none, or those of an enclosing parse of the same Program, whose caller's
+        frame is still active) on every way out, a return or a C++ exception, once arm() has been called after
+        startParsing().  Declared before the ParseStartGuard of the parse, which it outlives.
+    */
+    class ParseSinkScope {
+    public:
+        DLLLOCAL ParseSinkScope(qore_program_private_base& pp) : pp(pp), old_parse_sink(pp.parseSink),
+                old_warn_sink(pp.warnSink) {
+        }
+
+        DLLLOCAL ~ParseSinkScope() {
+            if (armed) {
+                pp.parseSink = old_parse_sink;
+                pp.warnSink = old_warn_sink;
+            }
+        }
+
+        //! called once startParsing() has set the sinks
+        DLLLOCAL void arm() {
+            armed = true;
+        }
+
+        ParseSinkScope(const ParseSinkScope&) = delete;
+        ParseSinkScope& operator=(const ParseSinkScope&) = delete;
+
+    private:
+        qore_program_private_base& pp;
+        //! the sinks when the scope was entered
+        ExceptionSink* old_parse_sink;
+        ExceptionSink* old_warn_sink;
+        bool armed = false;
+    };
+
     //! Clears parsing_in_progress if a parse that set it with beginParse() does not start or ends with an exception
     /** Once the parse has started (handOver()), it manages the flag itself: a parse commit or a rollback clears it
         (the rollback only with PO_ALLOW_REPARSE; see internParseRollback()), and code that is parsed with
@@ -4355,9 +4628,7 @@ public:
                     xsink.clear();
                 } catch (...) {
                 }
-#ifdef DEBUG
                 pp.parseSink = nullptr;
-#endif
                 return;
             }
             // a parse that has not started (or parseFile() for a file with no code) has nothing to commit or roll back
@@ -4409,6 +4680,10 @@ public:
         }
         //printd(5, "qore_program_private::parsePending() wm=0x%x UV=0x%x on: %d\n", wm, QP_WARN_UNREFERENCED_VARIABLE, wm & QP_WARN_UNREFERENCED_VARIABLE);
 
+        // code that restricted code on the call stack would parse with fewer restrictions than its own (qore#7860)
+        if (checkCallerParseRestrictions(xsink)) {
+            return -1;
+        }
         // before the parse switches to the Program: the caller stays the caller of the code that runs for it
         QoreCallerSandboxHelper caller_sandbox(pgm, xsink);
         if (*xsink) {
@@ -4426,20 +4701,20 @@ public:
             return -1;
         }
 
+        ParseSinkScope sink_scope(*this);
         ParseStartGuard psg(*this);
         if (beginParse(xsink, psg) || pendCreatorSandbox(pcs, xsink)) {
             return -1;
         }
 
         startParsing(xsink, wS, wm);
+        sink_scope.arm();
 
         psg.handOver();
         int rc = internParsePending(xsink, code, label, orig_src, offset);
         addExceptionDiagnostics(xsink);
         warnSink = nullptr;
-#ifdef DEBUG
         parseSink = nullptr;
-#endif
         return rc;
     }
 
@@ -4490,12 +4765,14 @@ public:
             return -1;
         }
 
+        ParseSinkScope sink_scope(*this);
         ParseStartGuard psg(*this);
         if (beginParse(xsink, psg)) {
             return -1;
         }
 
         startParsing(xsink, wS, wm);
+        sink_scope.arm();
 
         // finalize parsing, back out or commit all changes
         psg.handOver();
@@ -4508,9 +4785,7 @@ public:
         }
         addExceptionDiagnostics(xsink);
 
-#ifdef DEBUG
         parseSink = nullptr;
-#endif
         warnSink = nullptr;
         // release program-level parse lock
         return rc;
@@ -4559,6 +4834,11 @@ public:
         // the number of exceptions not shown, reported when the parse lock has been released
         int skipped = 0;
 
+        // code that restricted code on the call stack would parse with fewer restrictions than its own (qore#7860),
+        // also for a nested parse
+        if (checkCallerParseRestrictions(xsink)) {
+            return;
+        }
         // before the parse switches to the Program: the caller stays the caller of the code that runs for it
         QoreCallerSandboxHelper caller_sandbox(pgm, xsink);
         if (*xsink) {
@@ -4577,12 +4857,14 @@ public:
                 return;
             }
 
+            ParseSinkScope sink_scope(*this);
             ParseStartGuard psg(*this);
             if (beginParse(xsink, psg, nested) || pendCreatorSandbox(pcs, xsink)) {
                 return;
             }
 
             startParsing(xsink, wS, wm);
+            sink_scope.arm();
 
             // save this file name for storage in the parse tree and deletion
             // when the QoreProgram object is deleted
@@ -4625,9 +4907,7 @@ public:
             }
             addExceptionDiagnostics(xsink);
 
-#ifdef DEBUG
             parseSink = nullptr;
-#endif
             warnSink = nullptr;
             // read with the parse lock held, which is released below
             skipped = only_first_except && exceptions_raised > 1 ? exceptions_raised : 0;
@@ -4672,6 +4952,10 @@ public:
         }
         assert(xsink);
 
+        // code that restricted code on the call stack would parse with fewer restrictions than its own (qore#7860)
+        if (checkCallerParseRestrictions(xsink)) {
+            return;
+        }
         // before the parse switches to the Program: the caller stays the caller of the code that runs for it
         QoreCallerSandboxHelper caller_sandbox(pgm, xsink);
         if (*xsink) {
@@ -4688,12 +4972,14 @@ public:
             return;
         }
 
+        ParseSinkScope sink_scope(*this);
         ParseStartGuard psg(*this);
         if (beginParse(xsink, psg) || pendCreatorSandbox(pcs, xsink)) {
             return;
         }
 
         startParsing(xsink, wS, wm);
+        sink_scope.arm();
 
         // parse text given
         psg.handOver();
@@ -4706,9 +4992,7 @@ public:
         }
         addExceptionDiagnostics(xsink);
 
-#ifdef DEBUG
         parseSink = nullptr;
-#endif
         warnSink = nullptr;
     }
 
@@ -4788,13 +5072,19 @@ public:
         assert(code && code[0]);
         assert(xsink);
 
+        // code that restricted code on the call stack would parse with fewer restrictions than its own (qore#7860)
+        if (checkCallerParseRestrictions(xsink)) {
+            return -1;
+        }
         ProgramRuntimeParseCommitContextHelper pch(xsink, pgm);
         if (*xsink) {
             return -1;
         }
 
+        ParseSinkScope sink_scope(*this);
         NonStandardParseFlagHelper nspfh(*this);
         startParsing(xsink, wS, wm);
+        sink_scope.arm();
 
         // parse text given
         if (!internParsePending(xsink, code, label, orig_src, offset, false)) {
@@ -4804,9 +5094,7 @@ public:
         }
         addExceptionDiagnostics(xsink);
 
-#ifdef DEBUG
         parseSink = nullptr;
-#endif
         warnSink = nullptr;
         return *xsink ? -1 : 0;
     }
@@ -4845,6 +5133,10 @@ public:
         assert(!code.empty());
         assert(xsink);
 
+        // code that restricted code on the call stack would parse with fewer restrictions than its own (qore#7860)
+        if (checkCallerParseRestrictions(xsink)) {
+            return nullptr;
+        }
         // before the parse switches to the Program: the caller stays the caller of the code that runs for it
         QoreCallerSandboxHelper caller_sandbox(pgm, xsink);
         if (*xsink) {
@@ -4894,8 +5186,10 @@ public:
         exp_code.append(code);
         exp_code += ");";
 
+        ParseSinkScope sink_scope(*this);
         NonStandardParseFlagHelper nspfh(*this);
         startParsing(xsink, wS, wm);
+        sink_scope.arm();
 
         // parse text given; the Program had no code pending, so the parse state ends with the expression's parse
         if (!internParsePending(xsink, exp_code, label, orig_src, offset, false)) {
@@ -4909,9 +5203,7 @@ public:
         }
         addExceptionDiagnostics(xsink);
 
-#ifdef DEBUG
         parseSink = nullptr;
-#endif
         warnSink = nullptr;
 
         expression_mode = false;
@@ -4971,6 +5263,13 @@ public:
         QORE_TRACE("QoreProgram::parseFile()");
 
         printd(5, "QoreProgram::parseFile(%s)\n", filename);
+
+        // code that restricted code on the call stack would parse with fewer restrictions than its own (qore#7860):
+        // checked before the file is read
+        if (checkCallerParseRestrictions(xsink)) {
+            exceptions_raised++;
+            return;
+        }
 
         FILE *fp = nullptr;
         {
@@ -5168,6 +5467,13 @@ public:
     }
 
     DLLLOCAL void doTopLevelInstantiation(ThreadLocalProgramData& tlpd) {
+        // the variables are instantiated at the base of the thread's stack of local variables in the Program, where
+        // the top-level code finds them; an entry made while a function of the Program runs in the thread (the
+        // callbacks of a debugger that a constant's initializer attaches, for example) leaves them for a later entry,
+        // as they would be instantiated in the frame of that function and dropped with it (qore#5860)
+        if (tlpd.lvstack.getFrameCount() >= 0) {
+            return;
+        }
         // instantiate top-level vars for this thread
         const LVList* lvl = sb.getLVList();
         if (lvl) {
@@ -5370,7 +5676,7 @@ public:
         // the execution mode follows the options; another change must not come between them
         std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
         directive_compat &= ~po;
-        pwo.parse_options = withImplications(pwo.parse_options.loadShared() & ~po);
+        storeOwnParseOptions(withImplications(pwo.parse_options.loadShared() & ~po));
         noteOwnOptionsChanged();
         syncExecModeWithParseOptions();
     }
@@ -7163,14 +7469,19 @@ public:
 
     DLLLOCAL static bool parseIsDefined(QoreProgram* pgm, const char* name) {
         // a conditional on a define that is neither built in (fixed for the library) nor set by the code itself can
-        // take another branch where the code is loaded than where it is compiled (a parse option, a define of the
-        // loading code): an AOT module records it (qore#6351)
+        // take another branch where the code is loaded than where it is compiled: a parse option, a library option, or
+        // a define that the host set on the Program; an AOT module records it (qore#6351).  A module's Program gets no
+        // defines of the loading code (qore#5810), so a define that the library never sets and that the Program does
+        // not have is not defined where the module is loaded either: a conditional on it takes the same branch (the
+        // loading code re-restricts a module through its parse options only)
         qore_program_private* pp = pgm->priv;
+        bool defined = pp->isDefined(name);
         if (pp->builtin_defines.find(name) == pp->builtin_defines.end()
-                && pp->source_defines.find(name) == pp->source_defines.end()) {
+                && pp->source_defines.find(name) == pp->source_defines.end()
+                && (defined || pp->libraryMayDefine(name))) {
             pp->load_dependent_parse = true;
         }
-        return pp->isDefined(name);
+        return defined;
     }
 
     //! records that the parse depends on the environment where the code is loaded (an included file found through an
@@ -7228,33 +7539,9 @@ public:
         return pgm->priv->getSourceParseFunctionImportRecords();
     }
 
-    //! Copies all defines from `parent` into `child`.
-    /** Used by user-module loading to make the calling Program's host-application
-        defines (e.g. `HasQorusLocalRestHelper` in Qorus) visible during the module's
-        own source parse, so `%ifdef`/`%ifndef` directives in the module evaluate
-        against the same view as the caller.  Without this, host-side parse defines
-        do not propagate to the per-module Program created in loadUserModuleFromPath
-        et al., and conditional `%requires` blocks fire unintentionally.
-
-        Existing defines in `child` (typically platform/builtin values like
-        `QoreVersionString`, `Unix`, etc., set by `qore_program_private_base::newProgram()`)
-        are overwritten with the parent's value.  Since the parent's platform values
-        match the child's, this is idempotent for those entries; user-set entries
-        propagate as intended.
-     */
-    //! with \a host_only, only the defines that the parent's host set (see source_defines)
-    DLLLOCAL static void inheritParseDefines(QoreProgram& child, QoreProgram& parent, bool host_only = false) {
-        for (const auto& i : parent.priv->dmap) {
-            if (host_only && parent.priv->source_defines.find(i.first) != parent.priv->source_defines.end()) {
-                continue;
-            }
-            QoreValue val = i.second.refSelf();
-            child.priv->setDefine(i.first.c_str(), val, child.priv->parseSink);
-        }
-    }
-
     //! Copies parent's reexport-marked imported classes & hashdecls into `child`.
-    /** Symmetric to \ref inheritParseDefines for symbol resolution.
+    /** A module's Program inherits no defines of the requiring Program (qore#5810); it inherits these imports for
+        symbol resolution.
 
         Called by ModuleManager's child-Program creation paths
         (\ref loadSeparatedModule / \ref loadUserModuleFromPath /
@@ -7288,7 +7575,7 @@ public:
     //! Copies parent's %prepend-module-path / %append-module-path lists into `child`, deduped.
     /** Called by ModuleManager's child-Program creation paths
         (\ref loadSeparatedModule / \ref loadUserModuleFromPath /
-        \ref loadUserModuleFromSource), alongside \ref inheritParseDefines and
+        \ref loadUserModuleFromSource), alongside
         \ref inheritParseImports, right after the module's own Program is
         constructed and before its own source is parsed.
 
@@ -7307,9 +7594,14 @@ public:
         same fix for the source/interpreted module-loading path.  See
         design/qore-module-structure.md, "Module Search Path".
 
+        @param host_dirs_only true for library code that code that is not trusted loads (or that trusted code loads
+        for a restricted target Program): only the directories that the code of a Program that is not trusted did
+        not add (see tenant_module_paths) are inherited, so that the names that the library code requests are never
+        searched in that code's directories, while those that the host added stay available to it (qore#7908)
+
         @since %Qore 3.0
      */
-    DLLLOCAL static void inheritModulePathLists(QoreProgram& child, QoreProgram& parent);
+    DLLLOCAL static void inheritModulePathLists(QoreProgram& child, QoreProgram& parent, bool host_dirs_only = false);
 
     //! Returns the module search-path lists that resolve modules for \a pgm in this thread
     /** These are the lists of \a pgm, with the directories of the AOT modules whose dependencies this thread is
@@ -7441,9 +7733,19 @@ public:
         ProcessInfoRestrictionGuard pirg(*pgm.priv);
         std::lock_guard<std::recursive_mutex> lg(pgm.priv->pwo.parse_options.writeLock());
         QoreParseOptions rv = pgm.priv->pwo.parse_options.loadShared();
+        // the restrictions that the Program locked are kept: the Program of a module that is not library code keeps
+        // those of the code that loaded it, which no module parse option mask strips (qore#7860); po_mutex after the
+        // write lock (see po_mutex)
+        QoreParseOptions keep;
+        {
+            std::lock_guard<std::mutex> po_guard(pgm.priv->po_mutex);
+            if (pgm.priv->po_locked) {
+                keep = pgm.priv->locked_restrictions & ~lockedMayDisable();
+            }
+        }
         // the options that a directive set and that the replacement keeps are still the code's own (issue #6382)
         pgm.priv->directive_compat &= po;
-        pgm.priv->pwo.parse_options = withImplications(po);
+        pgm.priv->storeOwnParseOptions(withImplications(po | keep));
         pgm.priv->noteOwnOptionsChanged();
         pgm.priv->syncExecModeWithParseOptions();
         return rv;
@@ -7580,27 +7882,37 @@ public:
             // sequentially consistent with the attach (attachDebug()): one of the two sees the other
             aot_without_debugging.store(true, std::memory_order_seq_cst);
         }
-        if (dpgm.load(std::memory_order_seq_cst)) {
-            warnAotCodeWithoutDebugging();
+        // registered while a debugger is attached: the warning is given at the Program's next debugger event, as
+        // the code that registers it can hold the locks of the module manager, under which the debugger's code must
+        // not run (qore#7789)
+        if (dpgm.load(std::memory_order_seq_cst) && !aot_warning_given.load(std::memory_order_acquire)) {
+            aot_warning_pending.store(true, std::memory_order_release);
         }
     }
 
-    //! warns once on stderr that a debugger is attached to the Program while it has AOT code compiled without
-    //! debugging (qore#7676)
-    DLLLOCAL void warnAotCodeWithoutDebugging() {
-        if (!aot_without_debugging.load(std::memory_order_seq_cst)
-                || aot_without_debugging_warned.exchange(true, std::memory_order_acq_rel)) {
-            return;
+    //! gives the debugger that has just been attached to the Program the warning for its AOT code compiled without
+    //! debugging (qore#7676, qore#7789), if it has any; called by the thread that attached it, without locks
+    DLLLOCAL void warnDebuggerOnAttach(ExceptionSink* xsink) {
+        // sequentially consistent with noteAotCodeWithoutDebugging(): one of the two sees the other
+        if (aot_without_debugging.load(std::memory_order_seq_cst)) {
+            giveAotWarning(xsink);
         }
-        std::string label;
-        {
-            std::lock_guard<std::mutex> l(aot_without_debugging_lock);
-            label = aot_without_debugging_label;
-        }
-        fprintf(stderr, "warning: a debugger is attached while code compiled without debugging (qcc -g) is loaded "
-            "(%s): calls in it may give no entry/exit events, and some of its functions cannot be stepped\n",
-            label.c_str());
     }
+
+    //! gives the debugger the warning for AOT code registered while it is attached, at a debugger event of the
+    //! Program (qore#7789); an exception of the debugger's code is discarded, as it would be raised to the debugged
+    //! code
+    DLLLOCAL void deliverPendingDebuggerWarning() {
+        if (aot_warning_pending.load(std::memory_order_relaxed)
+                && aot_warning_pending.exchange(false, std::memory_order_acq_rel)) {
+            ExceptionSink xsink2;
+            giveAotWarning(&xsink2);
+            xsink2.clear();
+        }
+    }
+
+    //! gives the debugger the warning for the Program's AOT code compiled without debugging, once for the Program
+    DLLLOCAL void giveAotWarning(ExceptionSink* xsink);
 
     //! attaches the debug program
     /** @param n_dpgm the debug program
@@ -7628,8 +7940,8 @@ public:
             // sequentially consistent with noteAotCodeWithoutDebugging(): one of the two sees the other
             dpgm.store(const_cast<qore_debug_program_private*>(n_dpgm), std::memory_order_seq_cst);
         }
-        // the warning for AOT code of the Program compiled without debugging (qore#7676)
-        warnAotCodeWithoutDebugging();
+        // the warning for AOT code of the Program compiled without debugging is given by the caller, without the
+        // locks (qore_debug_program_private::addProgram(), qore#7789)
         // the IR interpreter no longer inlines the calls of this Program's methods (issue #6473); after the store, and
         // under tlock, but not under the stripe lock, as it takes the lock of the inline sites
         qore_ir_suspend_inline_states(&dpgm);
@@ -7671,6 +7983,9 @@ public:
             if (dpgm.exchange(nullptr, std::memory_order_release)) {
                 qore_aot_debug_program_change(false);
             }
+            // a warning not given yet is not given to the debugger that is detached; the next one gets it at its attach,
+            // as the warning has not been given (it is given once for the Program, qore#7676)
+            aot_warning_pending.store(false, std::memory_order_release);
         }
         printd(5, "qore_program_private::detachDebug, dpgm: %p, pgm_data_map: size:%d\n",
             dpgm.load(std::memory_order_relaxed), (int)(pgm_data_map.size()));
@@ -8219,8 +8534,12 @@ private:
     std::atomic<qore_debug_program_private*> dpgm{nullptr};
     //! set once AOT code compiled without debugging is registered into the Program (noteAotCodeWithoutDebugging())
     std::atomic<bool> aot_without_debugging{false};
-    //! set once the warning for that code has been given (warnAotCodeWithoutDebugging())
-    std::atomic<bool> aot_without_debugging_warned{false};
+    //! set once the warning for that code has been given to a debugger (giveAotWarning()): it is given once for the
+    //! Program (qore#7676)
+    std::atomic<bool> aot_warning_given{false};
+    //! set when such code is registered while a debugger is attached, for the Program's next debugger event
+    //! (deliverPendingDebuggerWarning()); cleared when the debugger is detached
+    std::atomic<bool> aot_warning_pending{false};
     //! the label of the first binary compiled without debugging registered into the Program
     std::string aot_without_debugging_label;
     //! protects aot_without_debugging_label
@@ -8456,23 +8775,28 @@ public:
     DLLLOCAL void addProgram(QoreProgram* pgm, ExceptionSink *xsink) {
         if (!pgm->priv->checkAllowDebugging(xsink))
             return;
-        QoreAutoRWWriteLocker al(&tlock);
-        qore_program_map_t::iterator i = qore_program_map.find(pgm);
-        printd(5, "qore_debug_program_private::addProgram(), this: %p, pgm: %p, found: %d\n", this, pgm,
-            (int)(i != qore_program_map.end()));
-        if (i != qore_program_map.end())
-            return;  // already exists
-        pgm->ref();
-        try {
-            // fork() waits for the change (see qore_program_private_base::recordLock())
-            pgm->priv->attachDebug(this, [this, pgm] () {
-                QORE_DBG_RECORD_CHANGE(QPRS_DEBUG_PROGRAMS, pgm->priv);
-                qore_program_map.insert(qore_program_map_t::value_type(pgm, pgm->priv));
-            });
-        } catch (...) {
-            pgm->deref();
-            throw;
+        {
+            QoreAutoRWWriteLocker al(&tlock);
+            qore_program_map_t::iterator i = qore_program_map.find(pgm);
+            printd(5, "qore_debug_program_private::addProgram(), this: %p, pgm: %p, found: %d\n", this, pgm,
+                (int)(i != qore_program_map.end()));
+            if (i != qore_program_map.end())
+                return;  // already exists
+            pgm->ref();
+            try {
+                // fork() waits for the change (see qore_program_private_base::recordLock())
+                pgm->priv->attachDebug(this, [this, pgm] () {
+                    QORE_DBG_RECORD_CHANGE(QPRS_DEBUG_PROGRAMS, pgm->priv);
+                    qore_program_map.insert(qore_program_map_t::value_type(pgm, pgm->priv));
+                });
+            } catch (...) {
+                pgm->deref();
+                throw;
+            }
         }
+        // the warning for the Program's AOT code compiled without debugging, in the thread that adds the Program,
+        // without the locks, as it calls the debugger (qore#7789); the reference of the map keeps the Program
+        pgm->priv->warnDebuggerOnAttach(xsink);
     }
 
     DLLLOCAL void removeProgram(QoreProgram* pgm) {
@@ -8621,6 +8945,14 @@ public:
         CallbackRef cr(dpgm, xsink);
         AutoQoreCounterDec ad(&debug_program_counter);
         dpgm->onExit(pgm, statement, returnValue, rs, rts, xsink);
+    }
+
+    //! gives the debugger a warning about the Program (qore#7789)
+    DLLLOCAL void onWarning(QoreProgram* pgm, const char* err, const char* desc, const QoreHashNode* info,
+            ExceptionSink* xsink) {
+        CallbackRef cr(dpgm, xsink);
+        AutoQoreCounterDec ad(&debug_program_counter);
+        dpgm->onWarning(pgm, err, desc, info, xsink);
     }
 
     DLLLOCAL bool attachThread(QoreProgram* pgm, int tid) {

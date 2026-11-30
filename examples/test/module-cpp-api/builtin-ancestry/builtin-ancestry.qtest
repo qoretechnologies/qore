@@ -51,6 +51,8 @@ class BuiltinAncestryTest inherits QUnit::Test {
         addTestCase("a failed import copy of a class with an object in a cycle in a static variable",
             \copyFaultCycleTest());
         addTestCase("resolving copies of classes whose ancestry is not complete", \copyResolveTest());
+        addTestCase("a failed import into a Program whose class data is released", \importReleasedFaultTest());
+        addTestCase("a failed copy of the classes of a namespace", \copyListFaultTest());
         addTestCase("the members of later ancestors (virtual inheritance)", \lateMembersVirtualTest());
         addTestCase("the members of later ancestors (non-virtual inheritance)", \lateMembersNonVirtualTest());
         addTestCase("concurrent readers of the members", \memberReadersTest());
@@ -324,6 +326,16 @@ bool sub cycle_intact() {
         assertEq(h.base_refs_before, h.base_refs_after, label + " base class refs");
     }
 
+    #! returns True if the import copy of a step of a fault sweep was published, which it is at its last fault point
+    /** The last fault point of an import copy is after the copy is published (qore#7840): the copy is complete then,
+        and the sweep ends there
+    */
+    bool copyPublished(hash<auto> h, int step) {
+        assertTrue(h.fault, sprintf("step %d fault", step));
+        assertEq(step, h.points);
+        return h.published;
+    }
+
     #! checks that a successful import copy references the classes of the list of ancestors of its source class
     checkCopyBaseRefs(hash<auto> h) {
         assertGt(0, h.base_refs_before.size());
@@ -348,15 +360,12 @@ bool sub cycle_intact() {
         int step;
         for (step = 1; step < MaxCopySteps; ++step) {
             hash<auto> h = AncestryProbe::copyFault(target, src, "CopyImpl", "CopyImpl", False, step);
-            if (!h.fault) {
-                # no fault point reached: the copy succeeded
-                assertEq(step - 1, h.points);
+            if (copyPublished(h, step)) {
                 assertEq(h.refs_before + 1, h.refs_after);
                 assertEq(h.pgm_refs_before + 1, h.pgm_refs_after);
                 checkCopyBaseRefs(h);
                 break;
             }
-            assertEq(step, h.points);
             checkFailedCopy(h, sprintf("step %d", step));
         }
         assertLt(MaxCopySteps, step);
@@ -388,13 +397,11 @@ string sub copy_const() { return CopyImpl::C2; }", "copy-target");
         for (step = 1; step < MaxCopySteps; ++step) {
             Program target(PO_NEW_STYLE | PO_ALLOW_INJECTION);
             hash<auto> h = AncestryProbe::copyFault(target, src, "CopyImpl", "CopyRepl", True, step);
-            if (!h.fault) {
-                assertEq(step - 1, h.points);
+            if (copyPublished(h, step)) {
                 assertEq(h.refs_before + 1, h.refs_after);
                 assertEq(h.injected_refs_before + 1, h.injected_refs_after);
                 break;
             }
-            assertEq(step, h.points);
             checkFailedCopy(h, sprintf("step %d", step));
         }
         assertLt(MaxCopySteps, step);
@@ -417,8 +424,7 @@ string sub copy_const() { return CopyImpl::C2; }", "copy-target");
             assertNeq(0, h.pre_system_constructor_copy);
             # B inherits A and its ancestors
             assertGt(1, h.base_refs_before.size());
-            if (!h.fault) {
-                assertEq(step - 1, h.points);
+            if (copyPublished(h, step)) {
                 # the copy is registered with A, whose ancestry was not complete, and has a copy of the managed user
                 # data
                 assertEq(h.links_before + 1, h.links_after);
@@ -433,7 +439,6 @@ string sub copy_const() { return CopyImpl::C2; }", "copy-target");
                 assertNeq(h.pre_system_constructor_copy, h.system_constructor_copy);
                 break;
             }
-            assertEq(step, h.points);
             checkFailedCopy(h, sprintf("step %d", step));
             # the copy of the managed user data is released
             assertEq(h.user_data_before, h.user_data_after, sprintf("step %d user data", step));
@@ -457,13 +462,11 @@ string sub copy_const() { return CopyImpl::C2; }", "copy-target");
         int step;
         for (step = 1; step < MaxCopySteps; ++step) {
             hash<auto> h = AncestryProbe::copyFault(target, src, "CopyAbstract", "CopyAbstract", False, step);
-            if (!h.fault) {
-                assertEq(step - 1, h.points);
+            if (copyPublished(h, step)) {
                 assertEq(h.refs_before + 1, h.refs_after);
                 checkCopyBaseRefs(h);
                 break;
             }
-            assertEq(step, h.points);
             checkFailedCopy(h, sprintf("step %d", step));
         }
         assertLt(MaxCopySteps, step);
@@ -474,7 +477,7 @@ string sub copy_const() { return CopyImpl::C2; }", "copy-target");
         *hash<auto> shape = AncestryProbe::copyFault(target, src, "CopyAbstractShape", "CopyAbstractShape", False,
             MaxCopySteps);
         assertFalse(shape.fault);
-        assertEq(shape.points + 3 + 4 + 2, step - 1);
+        assertEq(shape.points + 3 + 4 + 2, step);
         # the copy made last is abstract and has the constants
         target.parse("class CopyConcrete inherits CopyAbstract { a1() {} a2(int i) {} a2(string s) {} a3(string s) {} }
 int sub copy_const() { return CopyAbstract::A1; }
@@ -500,12 +503,10 @@ object sub make_concrete() { return new CopyConcrete(); }", "copy-abstract-targe
         int step;
         for (step = 1; step < MaxCopySteps; ++step) {
             hash<auto> h = AncestryProbe::copyFault(target, src, "CopyCycle", "CopyCycle", False, step);
-            if (!h.fault) {
-                assertEq(step - 1, h.points);
+            if (copyPublished(h, step)) {
                 assertEq(h.refs_before + 1, h.refs_after);
                 break;
             }
-            assertEq(step, h.points);
             checkFailedCopy(h, sprintf("step %d", step));
             # the release of the copy of the static variable leaves the object of the source class as it was
             assertTrue(src.callFunction("cycle_intact"), sprintf("step %d cycle", step));
@@ -516,6 +517,98 @@ object sub make_concrete() { return new CopyConcrete(); }", "copy-abstract-targe
         target.parse("bool sub copy_cycle_intact() { return CopyCycle::cyc.next.next == CopyCycle::cyc; }",
             "copy-cycle-target");
         assertTrue(target.callFunction("copy_cycle_intact"));
+    }
+
+    #! an import into a Program whose constants and static variable values are released releases the references of
+    #! the copy that its class list does not hold; at each fault point, the entry records each reference that is not
+    #! released (qore#7840)
+    importReleasedFaultTest() {
+        Program src = makeCopySource();
+        *hash<auto> pre = AncestryProbe::importReleasedFault(new Program(PO_NEW_STYLE), src, "CopyImpl", 0);
+        if (!pre) {
+            testSkip("the libqore fault injection is only available in debug builds");
+        }
+        assertFalse(pre.fault);
+        assertTrue(pre.published);
+        # the list released the constants and the values of the copy at once
+        assertFalse(pre.consts);
+        assertFalse(pre.vars);
+        assertFalse(pre.has_consts);
+        int step;
+        int released_points = 0;
+        for (step = 1; step < MaxCopySteps; ++step) {
+            hash<auto> h = AncestryProbe::importReleasedFault(new Program(PO_NEW_STYLE), src, "CopyImpl", step);
+            string label = sprintf("step %d", step);
+            if (!h.fault) {
+                assertEq(step - 1, h.points, label);
+                break;
+            }
+            assertEq(step, h.points, label);
+            if (h.published) {
+                # the entry holds the constants exactly when the copy still has them
+                assertEq(h.has_consts, h.consts, label + " consts");
+                if (h.has_consts) {
+                    assertTrue(h.vars, label + " vars");
+                }
+                ++released_points;
+            }
+        }
+        assertLt(MaxCopySteps, step);
+        # the point after the copy is published, and one before each release
+        assertEq(3, released_points);
+    }
+
+    #! the copy of the classes of a namespace (the copy of a Program's namespaces) that fails at each of its fault
+    #! points releases the copies made (qore#7841): the copy of a list, the merge of the public user classes and the
+    #! import of the system classes into a list whose constants and static variable values were released, and the
+    #! copy of a list whose values were released
+    copyListFaultTest() {
+        Program src(PO_NEW_STYLE);
+        src.parse("public class ListBase { public { int x = 1; static int s = 1; } const C = 1; }
+public class ListImpl inherits ListBase { public { static string t = \"t\"; } const D = 2; }
+public class ListPlain { int m() { return 1; } }", "list-copy-source");
+        *hash<auto> pre = AncestryProbe::copyListFault(src, NOTHING, 0, 0);
+        if (!pre) {
+            testSkip("the libqore fault injection is only available in debug builds");
+        }
+        # mode: [namespace, the number of classes copied, the minimum number of fault points]
+        hash<string, list<auto>> modes = {
+            # the sink, and for each class: the two entries of the copy of the wrapper and the entry in the list
+            "0": (NOTHING, 3, 1 + 3 * 3),
+            # and the release of the values of the copy (which the list does not share) and of its constants
+            "1": (NOTHING, 3, 1 + 3 * 5),
+            # the system classes of a namespace, with the same points
+            "2": ("Qore::Thread", NOTHING, 1 + 5 * 5),
+            # and the release of the values of a copy of a list whose values were released
+            "3": (NOTHING, 3, 1 + 3 * 4),
+        };
+        foreach string m in (keys modes) {
+            int mode = m.toInt();
+            *string ns = modes{m}[0];
+            *hash<auto> h0 = AncestryProbe::copyListFault(src, ns, mode, 0);
+            string label = sprintf("mode %d", mode);
+            assertFalse(h0.fault, label);
+            assertEq(h0.state_before, h0.state_after, label);
+            if (exists modes{m}[1]) {
+                assertEq(modes{m}[1], h0.classes, label);
+            } else {
+                assertGt(4, h0.classes, label);
+            }
+            int step;
+            for (step = 1; step < MaxCopySteps; ++step) {
+                hash<auto> h = AncestryProbe::copyListFault(src, ns, mode, step);
+                string sl = sprintf("%s step %d", label, step);
+                assertEq(h.state_before, h.state_after, sl);
+                if (!h.fault) {
+                    assertEq(step - 1, h.points, sl);
+                    assertEq(h0.classes, h.classes, sl);
+                    break;
+                }
+                assertEq(step, h.points, sl);
+            }
+            assertLt(MaxCopySteps, step, label);
+            assertGt(modes{m}[2], step, label);
+        }
     }
 
     copyResolveTest() {

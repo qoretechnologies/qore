@@ -43,8 +43,13 @@ public namespace CsvUtil {
             The file is created with @ref Qore::O_CREAT "O_CREAT", @ref Qore::O_TRUNC "O_TRUNC", @ref Qore::O_WRONLY "O_WRONLY" and \c 0644 access.
 
             @throw CSVFILEITER-ERROR in the case of incorrect options
+
+            @note The constructor is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted
+                from the file system cannot create the object; an object that unrestricted code created works for the
+                code that it is lent to (see @ref sandbox_caller_domains,
+                <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
         */
-        constructor(string path, *hash<auto> opts) : AbstractCsvWriter("FILE", opts) {
+        constructor(string path, *hash<auto> opts) [dom=FILESYSTEM] : AbstractCsvWriter("FILE", opts) {
             openFile(path);
         }
 
@@ -57,8 +62,14 @@ public namespace CsvUtil {
             The file is created with @ref Qore::O_CREAT "O_CREAT", @ref Qore::O_TRUNC "O_TRUNC", @ref Qore::O_WRONLY "O_WRONLY" and \c 0644 access.
 
             @throw CSVFILEITER-ERROR in the case of incorrect options
+
+            @note The constructor is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted
+                from the file system cannot create the object; an object that unrestricted code created works for the
+                code that it is lent to (see @ref sandbox_caller_domains,
+                <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
         */
-        constructor(string path, hash<auto> spec, hash<auto> opts) : AbstractCsvWriter("FILE", spec, opts) {
+        constructor(string path, hash<auto> spec, hash<auto> opts) [dom=FILESYSTEM]
+                : AbstractCsvWriter("FILE", spec, opts) {
             openFile(path);
         }
 

@@ -7,7 +7,7 @@
 %modern
 %no-child-restrictions
 
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
 %requires FsUtil
 %requires ../../../ExecModeHarness.qm
@@ -18,7 +18,7 @@
 #! Calls through references to functions with call-reference entries give the results of the generic call path
 /** A program compiled with qcc emits a call-reference entry for each plain function that has a context-independent
     native fast entry with parameters and a return of native or NaN-boxed kinds, and a table of the entries that its
-    image registers when it is loaded (qore_aot_register_callref_entries_v1()); a call through a reference whose
+    image registers when it is loaded (qore_aot_register_callref_entries_v2()); a call through a reference whose
     target is not known at the call calls the entry through a runtime helper (qore_rt_call_ref_<r>_<a>_v1(),
     qore_rt_call_ref_boxed_v1()) when the reference and the call allow it, and the generic call path otherwise
     (qore#5578).
@@ -129,6 +129,14 @@ class CallRefNativeEntryTest inherits QUnit::Test {
         return r.stdout;
     }
 
+    #! the report of the calls without the entries: the runtime's fast call through a reference makes the calls of
+    #! functions, and the closure, which the runtime's fast call does not count, takes the closure call path
+    #! (qore#5578 A2)
+    private string genericReport() {
+        return (map regex_subst(regex_subst($1, "^closure: native$", "closure: generic"), ": native$", ": fast"),
+            report_aot_expected.split("\n"), $1 != "").join("\n") + "\n";
+    }
+
     private checkQcc(int opt) {
         string tmp = make_tmp_dir();
         on_exit remove_tree(tmp);
@@ -138,8 +146,7 @@ class CallRefNativeEntryTest inherits QUnit::Test {
         assertEq(expected, runProgram(program, NOTHING, "QORE_DISABLE_AOT_CALLREF_ENTRIES=1"), "helpers disabled");
         if (can_report) {
             assertEq(report_aot_expected, runProgram(program, "--enable-debug report"), "entries taken");
-            string generic = (map regex_subst($1, ": native$", ": fast"), report_aot_expected.split("\n"), $1 != "")
-                .join("\n") + "\n";
+            string generic = genericReport();
             assertEq(generic, runProgram(program, "--enable-debug report", "QORE_DISABLE_AOT_CALLREF_ENTRIES=1"),
                 "no entry taken with the helpers disabled");
         }
@@ -153,8 +160,7 @@ class CallRefNativeEntryTest inherits QUnit::Test {
                     assertEq(report_aot_expected, runProgram(program, "--enable-debug report"),
                         env + ": entries taken");
                 } else {
-                    string generic = (map regex_subst($1, ": native$", ": fast"), report_aot_expected.split("\n"),
-                        $1 != "").join("\n") + "\n";
+                    string generic = genericReport();
                     assertEq(generic, runProgram(program, "--enable-debug report"), env + ": no entry taken");
                 }
             }

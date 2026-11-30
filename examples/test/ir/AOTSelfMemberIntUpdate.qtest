@@ -1,4 +1,5 @@
 #!/usr/bin/env qore
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
 # Copyright (c) 2026 Qore Technologies, s.r.o.
 # SPDX-License-Identifier: MIT
 %modern
@@ -6,6 +7,7 @@
 %requires QUnit
 %requires FsUtil
 %requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
 %exec-class SelfMemberIntUpdateTest
 
 class SelfMemberIntUpdateTest inherits QUnit::Test {
@@ -21,14 +23,27 @@ class SelfMemberIntUpdateTest inherits QUnit::Test {
     private static string quote(string value) {
         return "'" + replace(value, "'", "'\"'\"'") + "'";
     }
+    #! runs a command in its default environment with the given prefix and checks that it succeeds; returns its
+    #! output on stdout and stderr apart from the warnings of the module loader and the native compilation trace,
+    #! which are not output of the command
     private string run(list<string> args, string prefix = "") {
-        int status;
-        string output = backquote(prefix + "LD_LIBRARY_PATH=" + quote(libdir)
-            + " DYLD_LIBRARY_PATH=" + quote(libdir)
-            + " QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 "
-            + (map quote($1), args).join(" ") + " 2>&1", \status);
-        assertEq(0, status, output);
-        return output;
+        return runCommand(args, prefix).out;
+    }
+
+    #! runs a program like run() and checks that it writes nothing to stderr; returns its output on stdout
+    private string runProgram(list<string> args, string prefix = "") {
+        hash<ExecModeHarness::ModeRunResult> r = runCommand(args, prefix);
+        assertEq("", r.stderr, "stderr: " + r.out);
+        return r.stdout;
+    }
+
+    private hash<ExecModeHarness::ModeRunResult> runCommand(list<string> args, string prefix) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + "LD_LIBRARY_PATH="
+            + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " "
+            + "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 "
+            + (map quote($1), args).join(" "), NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.out);
+        return r;
     }
     private check() {
         string original = File::readTextFile(get_script_dir() + "/AOTSelfMemberIntUpdate.qr");
@@ -44,7 +59,8 @@ class SelfMemberIntUpdateTest inherits QUnit::Test {
             file.close();
             foreach string mode in (("ast", "ir", "jit", "tiered")) {
                 foreach string runtime in (("", "QORE_DISABLE_SELF_MEMBER_INT_UPDATE=1 ")) {
-                    assertEq(expected, run((qore, "--exec-mode=" + mode, source), runtime), access + mode + runtime);
+                    assertEq(expected, runProgram((qore, "--exec-mode=" + mode, source), runtime),
+                        access + mode + runtime);
                 }
             }
             foreach string prefix in (("", "QORE_AOT_EH=1 ", "QORE_AOT_NO_DEBUG_INFO=1 ",
@@ -55,7 +71,7 @@ class SelfMemberIntUpdateTest inherits QUnit::Test {
                         prefix + "QORE_DUMP_LLVM_IR=1 ");
                     assertRegex("(?:call|invoke) i64 @qore_rt_self_member_update(?:_throwing)?\\(", ir);
                     foreach string runtime in (("", "QORE_DISABLE_SELF_MEMBER_INT_UPDATE=1 ")) {
-                        assertEq(expected, run((executable,), runtime), access + prefix + level + runtime);
+                        assertEq(expected, runProgram((executable,), runtime), access + prefix + level + runtime);
                     }
                 }
             }

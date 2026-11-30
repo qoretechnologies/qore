@@ -496,7 +496,10 @@ list<int> l1 = new list<int>(2);
       thread, which the code that starts the thread cannot catch; any expression can be started, not only a call, for example
       <tt><b>background</b> (g = gettid())</tt>
     - the values that the expression takes from the code that starts the thread are evaluated before the new thread is
-      started, and the results are used in the expression in the new thread: its local and thread-local variables, the
+      started, and the results are used in the expression in the new thread: its local and thread-local variables
+      (also in the arguments of a @ref new "new" expression, including <tt><b>new</b> hash&lt;K, V&gt;(...)</tt> and
+      <tt><b>new</b> list&lt;T&gt;(...)</tt>, and in the object of an object method reference, as in
+      <tt><b>background</b> f(<b>new</b> C(x))</tt> and <tt><b>background</b> (\\o.m())()</tt>), the
       members of its object that the expression reads, find expressions, closures, references and its
       @ref implicit_arguments "implicit arguments" (<tt>$1</tt>, <tt>$$</tt> and <tt>$#</tt>); a later change to a local variable
       by the code that starts the thread is not seen by the expression, and <tt>map <b>background</b> f($1), list</tt> starts a
@@ -2543,12 +2546,15 @@ if (x || y)
     queries the datasource that it observes (see @ref sql_mutation_observer_capture).  Once the last strong reference to a hash or a
     list is released, a weak reference to it reads it as empty, and any attempt to change it through a new
     reference raises \c HASH-ERROR or \c LIST-ERROR.  A @ref new "new" expression made from it, and a value made
-    from it with another type, by a @ref cast "cast" or the conversion of a variable, a parameter, a member or a return
-    value of a type that converts it (ex: \c hash, <tt>list&lt;softint&gt;</tt> for a <tt>list&lt;int&gt;</tt>), is a
-    new hash or list that can be changed (empty, or with the default values of a @ref hashdecl "hashdecl"), while any
-    other value that keeps its type (ex: a cast to its own type or to its or-nothing type, or a variable of type
-    \c auto, <tt>hash&lt;auto&gt;</tt> or <tt>*list&lt;int&gt;</tt> for a <tt>list&lt;int&gt;</tt>) is the same freed
-    hash or list.  An element or a key assigned, removed or deleted through a
+    from it with another type by a @ref cast "cast" (ex: <tt>cast&lt;hash&gt;</tt>, or
+    <tt>cast&lt;list&lt;softint&gt;&gt;</tt> for a <tt>list&lt;int&gt;</tt>), is a new hash or list that can be changed
+    (empty, or with the default values of a @ref hashdecl "hashdecl"), while a cast to its own type or to its
+    or-nothing type, and a variable of type \c auto, keep the same freed hash or list.  A type that checks the freed
+    hash or list at run time (a variable, a parameter, a member, a list element, a hash value or a return value of a
+    declared type) takes it as no value: a type that accepts @ref nothing gives @ref nothing (ex: <tt>*hash</tt>,
+    <tt>*list&lt;int&gt;</tt>) or converts it as @ref nothing (\c softlist gives an empty list), and any other type
+    (ex: \c hash, <tt>hash&lt;auto&gt;</tt>, <tt>list&lt;int&gt;</tt>) refuses it (see @ref type_deleted_values); a
+    copy of it without its type, as for a parameter of type @ref any_type "any", is a new hash or list.  An element or a key assigned, removed or deleted through a
     weak reference to a list or a hash changes the list or the hash that the weak reference designates (see
     @ref remove_weak_reference). Calling a method through a local weak reference to a destroyed
     object raises \c OBJECT-ALREADY-DELETED, including pseudo-methods such as <tt>val()</tt> and calls from
@@ -2948,6 +2954,12 @@ if (x || y)
     @code{.py} a *= 10;@endcode
     @code{.py} period *= 2;@endcode
 
+    The value of the expression is the value stored in the \a lvalue, as for an assignment (<tt>x *= y</tt> gives
+    what <tt>x = x * y</tt> gives), in every @ref exec_mode_overview "execution mode", also when the type of the
+    \a lvalue converts the product (ex: <tt>softint v = 7; (v *= 2.5)</tt> gives \c 17, the value that \c v holds) and
+    when a \c float or \c number \a lvalue has no value (ex: <tt>*float f; (f *= 0)</tt> gives \c 0.0,
+    <tt>*number n; (n *= 2)</tt> gives \c 0n and <tt>hash&lt;string, float&gt; h = {}; (h.k *= 2)</tt> gives \c 0.0).
+
     <b>Arguments Processed by *=</b>
     |!Argument|!Processing
     |@ref date_type "date"|If the \a lvalue or the \a expression is a @ref date_type "date", the \a lvalue is assigned <tt>lvalue * expression</tt>, a @ref relative_dates "relative date" (see @ref relative_date_multiplication), which the \a lvalue's type must accept; an \a expression of type \c date on an \a lvalue whose type never accepts a date (ex: \c int, \c *int, \c float) is a parse error (see @ref compound_assignment_parse_checks "parse-time checks")
@@ -2970,6 +2982,11 @@ if (x || y)
 
     @par Example
     @code{.py} a /= 10;@endcode
+
+    The value of the expression is the value stored in the \a lvalue, as for an assignment (<tt>x /= y</tt> gives
+    what <tt>x = x / y</tt> gives), in every @ref exec_mode_overview "execution mode", also when the type of the
+    \a lvalue converts the quotient and when a \c float or \c number \a lvalue has no value (ex:
+    <tt>*float f; (f /= 2)</tt> gives \c 0.0).
 
     <b>Arguments Processed by /=</b>
     |!Argument|!Processing

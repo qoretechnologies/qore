@@ -40,9 +40,11 @@ qclass TextFeatures [arg=QoreTextFeatures* tf; ns=Qore::ML; vparent=AbstractMLTr
       - \c "tfidf" (default): TF-IDF weighting
       - \c "count": raw word counts
     - \c max_features (*int): maximum vocabulary size; limit vocabulary to top N terms
-      by document frequency (0 = no limit, default 0)
+      by document frequency (0 = no limit, default 0); 0 or more, and a value above 2147483647 is taken as
+      2147483647
     - \c min_df (*int): minimum document frequency; minimum number of documents a word
-      must appear in to be included in the vocabulary (default 1)
+      must appear in to be included in the vocabulary (default 1); 1 or more, and a value above 2147483647 is taken
+      as 2147483647
     - \c tokenizer_mode (*string): tokenization method:
       - \c "whitespace" (default): built-in alphanumeric tokenizer (no external dependencies)
       - \c "subword": use HuggingFace BPE/WordPiece/Unigram tokenization via the tokenizer
@@ -77,22 +79,26 @@ TextFeatures::constructor(*hash<auto> options) {
 
         v = options->getKeyValue("max_features");
         if (!v.isNullOrNothing()) {
-            max_features = (int)v.getAsBigInt();
-            if (max_features < 0) {
+            int64 mf = v.getAsBigInt();
+            if (mf < 0) {
                 xsink->raiseException("ML-TEXT-FEATURES-ERROR",
-                    "max_features must be >= 0 (got %d)", max_features);
+                    "max_features must be >= 0 (got " QLLD ")", mf);
                 return;
             }
+            // a limit greater than any vocabulary size limits nothing
+            max_features = mf > INT32_MAX ? INT32_MAX : (int)mf;
         }
 
         v = options->getKeyValue("min_df");
         if (!v.isNullOrNothing()) {
-            min_df = (int)v.getAsBigInt();
-            if (min_df < 1) {
+            int64 md = v.getAsBigInt();
+            if (md < 1) {
                 xsink->raiseException("ML-TEXT-FEATURES-ERROR",
-                    "min_df must be >= 1 (got %d)", min_df);
+                    "min_df must be >= 1 (got " QLLD ")", md);
                 return;
             }
+            // a document frequency greater than any number of documents keeps no term
+            min_df = md > INT32_MAX ? INT32_MAX : (int)md;
         }
 
         v = options->getKeyValue("tokenizer_mode");

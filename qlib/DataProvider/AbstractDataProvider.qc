@@ -2802,28 +2802,27 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
 
     #! Creates the given records in the data provider
     /** @param recs a list of hashes representing input records, where the keys are field names and values are field
-        values
+        values; the records may have different fields: they are aligned, so that a field that a record does not have
+        is @ref nothing in its row; a record with no fields is created as createRecord() creates it, also by a data
+        provider that supports bulk creation (see @ref dataprovider_bulk_empty_records)
         @param create_options the create options after processing by validateCreateOptions()
 
         @return the data written to the data provider for each record in bulk format (keys are field names, values
-        are lists of field values)
+        are lists of field values); @ref nothing for an empty list, which creates no record
 
         @throw DUPLICATE-RECORD this exception should be thrown if the provider fails due to an attempt to create a
         duplicate record
+        @throw CREATE-RECORD-ERROR an element of \a recs is not a hash; no record is written then
     */
     *hash<auto> createRecordsBulk(list<auto> recs, *hash<auto> create_options) {
-        # an empty list is no records, not a single record with no value
-        hash<auto> h = {};
         foreach auto rec in (recs) {
             if (rec.typeCode() != NT_HASH) {
                 throw "CREATE-RECORD-ERROR", sprintf("Each record must be a hash; got type %y instead", rec.fullType());
             }
-            if (!h) {
-                h = map {$1: ()}, keys rec;
-            }
-            map h{$1.key} += $1.value, rec.pairIterator();
         }
-        return createRecordsBulk(h, create_options);
+        # an empty list is no records, not a single record with no value; records with different fields are aligned
+        # as a RowRecords list is on every other path (qore#7980)
+        return createRecordsShape(recs, DataProviderShape::RowRecords, create_options);
     }
 
     #! Creates the given records in the data provider
@@ -2850,11 +2849,8 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         while (*auto recs = stream.getShapedValue()) {
             DataProviderShape shape = AbstractDataProcessor::detectShape(recs);
             *hash<auto> r = createRecordsShapeIntern(recs, shape, create_options);
-            if (!rv) {
-                rv = r;
-            } else {
-                map rv{$1.key} += $1.value, r.pairIterator();
-            }
+            # the blocks may have different fields; every column has one value for each record (qore#7933)
+            rv = AbstractDataProcessor::appendHashListBlock(rv, r);
         }
         return rv;
     }
@@ -2882,12 +2878,12 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         hash<auto> rv;
         while (i.next()) {
             hash<auto> recs = i.getValue();
-            *hash<auto> r = createRecordsBulkIntern(recs, create_options);
-            if (!rv) {
-                rv = r;
-            } else {
-                map rv{$1.key} += $1.value, r.pairIterator();
-            }
+            # a record with no fields is created as createRecord() creates it (qore#7980)
+            *hash<auto> r = recs
+                ? createRecordsBulkIntern(recs, create_options)
+                : createRecordsIntern(new ListIterator(({},)), create_options);
+            # the blocks may have different fields; every column has one value for each record (qore#7933)
+            rv = AbstractDataProcessor::appendHashListBlock(rv, r);
         }
         return rv;
     }
@@ -2985,35 +2981,33 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         return upsertRecordsShapeIntern(recs, shape, upsert_options);
     }
 
-    #! Creates the given records in the data provider
+    #! Upserts the given records in the data provider
     /** @param recs a list of hashes representing input records, where the keys are field names and values are field
-        values
+        values; the records may have different fields: they are aligned, so that a field that a record does not have
+        is @ref nothing in its row; a record with no fields is upserted as upsertRecord() upserts it, also by a data
+        provider that supports bulk upserts (see @ref dataprovider_bulk_empty_records)
         @param upsert_options the upsert options; will be processed by validateUpsertOptions()
 
         @return an array of upsert results corresponding to each record in order; see UpsertResultInserted and related constants
-        for possible values
+        for possible values; an empty list for an empty list, which upserts no record
 
         @throw INVALID-OPERATION the data provider does not support upsert operations
-        @throw UPSERT-RECORD-ERROR an element of \a recs is not a hash
+        @throw UPSERT-RECORD-ERROR an element of \a recs is not a hash; no record is written then
     */
     *list<string> upsertRecordsBulk(list<auto> recs, *hash<auto> upsert_options) {
         # a failed upsert raises the error the provider raised, as for every other record shape: it is not a create
         # error (an on_error block copied from createRecordsBulk() wrapped it as CREATE-RECORD-ERROR, so the same
         # upsert raised another code by the shape of its records)
-        # an empty list is no records, not a single record with no value
-        hash<auto> h = {};
         foreach auto rec in (recs) {
             if (rec.typeCode() != NT_HASH) {
                 # an upsert's input error, not a create's
                 throw "UPSERT-RECORD-ERROR", sprintf("Each record to upsert must be a hash; got type %y instead",
                     rec.fullType());
             }
-            if (!h) {
-                h = map {$1: ()}, keys rec;
-            }
-            map h{$1.key} += $1.value, rec.pairIterator();
         }
-        return upsertRecordsBulk(h, upsert_options);
+        # an empty list is no records, not a single record with no value; records with different fields are aligned
+        # as a RowRecords list is on every other path (qore#7980)
+        return upsertRecordsShape(recs, DataProviderShape::RowRecords, upsert_options);
     }
 
     #! Upserts the given records in the data provider
@@ -3055,7 +3049,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         list<string> rv;
         while (i.next()) {
             hash<auto> recs = i.getValue();
-            if (!supportsBulkUpsert()) {
+            # a record with no fields is upserted as upsertRecord() upserts it (qore#7980)
+            if (!recs) {
+                push rv, upsertRecordImpl({}, upsert_options);
+            } else if (!supportsBulkUpsert()) {
                 rv += map upsertRecordImpl($1, upsert_options), recs.contextIterator();
             } else {
                 rv += upsertRecordsBulkImpl(recs, upsert_options);
@@ -5027,14 +5024,15 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         @return @ref True if the builder was successfully set (first call) or if the same builder is being
         re-registered; @ref False if a different builder is already registered
 
-        @throw DATA-PROVIDER-CALLBACK-ERROR a sandbox governs the caller: the builder would run on the threads of
+        @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code, or a sandbox governs
+        it and the callback records the provenance of a sandbox (qore#7745): the builder would run on the threads of
         other tenants and of trusted code
 
         @since DataProvider 3.5
     */
     static bool setGenericApiCallChildBuilder(code<*AbstractDataProvider(object)> builder) [dom=PROCESS_CONTROL] {
         # a process-wide callback runs on the threads of every caller, of other tenants and of trusted code
-        AbstractDataProvider::checkNotSandboxed("set the generic API call child builder");
+        AbstractDataProvider::checkNotRestricted("set the generic API call child builder", builder);
         if (cb_build_generic_api_call_child) {
             return cb_build_generic_api_call_child == builder;
         }
@@ -5045,22 +5043,32 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     #! Clears the registered generic API call child builder
     /** This method is primarily for testing purposes.
 
-        @throw DATA-PROVIDER-CALLBACK-ERROR a sandbox governs the caller
+        @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code, or a sandbox governs
+        it and the callback records the provenance of a sandbox (qore#7745)
 
         @since DataProvider 3.5
     */
     static clearGenericApiCallChildBuilder() [dom=PROCESS_CONTROL] {
-        AbstractDataProvider::checkNotSandboxed("clear the generic API call child builder");
+        AbstractDataProvider::checkNotRestricted("clear the generic API call child builder", NOTHING);
         delete cb_build_generic_api_call_child;
     }
 
-    #! Throws \c DATA-PROVIDER-CALLBACK-ERROR if a sandbox governs the caller, who cannot change a process-wide callback
-    /** Uses Qore::SandboxManager::isSandboxed(), which also sees a sandbox under a policy barrier and is not restricted
+    #! Throws \c DATA-PROVIDER-CALLBACK-ERROR if the caller cannot change a process-wide callback with the given value
+    /** Code that is restricted or acts for restricted code cannot change it, also under a policy barrier, and code
+        that a trusted (governed) sandbox governs cannot set a callback that records the provenance of a sandbox or
+        runs the code of a sandboxed Program, which would run with the sandbox's interrupts and limits for every later
+        caller (Qore::SandboxManager::isProcessWideRegistrationAllowedFor(); qore#7745); it creates such callbacks in
+        Qore::SandboxManager::callDetached().  Fails closed.
+
+        @param what what the caller tried to do, for the error
+        @param value the callback or callbacks set; @ref nothing for a removal or a lock
     */
-    private:internal static checkNotSandboxed(string what) {
-        if (SandboxManager::isSandboxed()) {
-            throw "DATA-PROVIDER-CALLBACK-ERROR", sprintf("code that a sandbox governs cannot %s: it would run on the "
-                "threads of other tenants and of trusted code", what);
+    private:internal static checkNotRestricted(string what, auto value) {
+        if (!SandboxManager::isProcessWideRegistrationAllowedFor(value)) {
+            throw "DATA-PROVIDER-CALLBACK-ERROR", sprintf("code that is restricted or acts for restricted code cannot "
+                "%s, nor code that a sandbox governs with a callback that records the provenance of a sandbox or runs "
+                "the code of a sandboxed Program: it would run on the threads of other tenants and of trusted code",
+                what);
         }
     }
 
@@ -5760,17 +5768,28 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     */
     private *hash<auto> createRecordsBulkIntern(hash<auto> recs, *hash<auto> create_options) {
         if (!supportsBulkCreate()) {
-            hash<auto> rv;
-            foreach hash<auto> row in (recs.contextIterator()) {
-                hash<auto> out = createRecordImpl(row, create_options);
-                if (!rv) {
-                    rv = map {$1: ()}, keys out;
-                }
-                map rv{$1.key} += $1.value, out.pairIterator();
-            }
-            return rv;
+            return createRecordsIntern(recs.contextIterator(), create_options);
         }
         return createRecordsBulkImpl(recs, create_options);
+    }
+
+    #! Creates the given records one at a time with createRecordImpl()
+    /** @param i an iterator of the records to create
+        @param create_options the create options after processing by validateCreateOptions()
+
+        @return the data written for each record in bulk format, or @ref nothing if no record was given
+
+        @since %DataProvider 3.13
+    */
+    private *hash<auto> createRecordsIntern(AbstractIterator i, *hash<auto> create_options) {
+        # the records written may have different fields; each value is one cell of its column, and every column
+        # has one value for each record (qore#7933)
+        list<auto> out = ();
+        foreach hash<auto> row in (i) {
+            # a record that gives no data written has no value in any column of its row
+            push out, createRecordImpl(row, create_options) ?? {};
+        }
+        return out ? AbstractDataProcessor::alignedRecordsToHashList(out) : NOTHING;
     }
 
     #! Detects hash-based bulk shape while preserving mixed scalar/list bulk records
@@ -5799,10 +5818,12 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
             case DataProviderShape::DataFrameBlock:
                 return AbstractDataProcessor::bufferColumnsToHashList(recs.toColumnHash());
             case DataProviderShape::RowRecords:
+                # records with different fields are aligned: a field that a record does not have is NOTHING in its
+                # row (qore#7980)
                 if (recs.typeCode() == NT_LIST) {
-                    return AbstractDataProcessor::recordsToHashList(recs);
+                    return AbstractDataProcessor::alignedRecordsToHashList(recs);
                 }
-                return AbstractDataProcessor::recordsToHashList((recs,));
+                return AbstractDataProcessor::alignedRecordsToHashList((recs,));
         }
 
         throw "BULK-SHAPE-ERROR", sprintf("unsupported DataProvider bulk shape %s",
@@ -5812,6 +5833,15 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     #! Creates records from a shaped block, preserving native columnar input for providers that support it
     private *hash<auto> createRecordsShapeIntern(auto recs, DataProviderShape shape, *hash<auto> create_options) {
         if (shape == DataProviderShape::RowRecords && recs.typeCode() == NT_LIST) {
+            # an empty list is no records
+            if (!recs) {
+                return;
+            }
+            # records with no fields have no hash-of-lists form: each is created as createRecord() creates it, also
+            # by a provider that supports bulk creation (qore#7980)
+            if (AbstractDataProcessor::hasOnlyEmptyRecords(recs)) {
+                return createRecordsIntern(recs.iterator(), create_options);
+            }
             return createRecordsBulkIntern(shapedRecordsToHashOfLists(recs, shape), create_options);
         }
         AbstractDataProcessor::validateShapeRecordCount(recs, shape);
@@ -5824,6 +5854,15 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     #! Upserts records from a shaped block, preserving native columnar input for providers that support it
     private *list<string> upsertRecordsShapeIntern(auto recs, DataProviderShape shape, *hash<auto> upsert_options) {
         if (shape == DataProviderShape::RowRecords && recs.typeCode() == NT_LIST) {
+            # an empty list is no records and no results
+            if (!recs) {
+                return ();
+            }
+            # records with no fields have no hash-of-lists form: each is upserted as upsertRecord() upserts it, also
+            # by a provider that supports bulk upserts (qore#7980)
+            if (AbstractDataProcessor::hasOnlyEmptyRecords(recs)) {
+                return map upsertRecordImpl($1, upsert_options), recs;
+            }
             return upsertRecordsBulkIntern(shapedRecordsToHashOfLists(recs, shape), upsert_options);
         }
         AbstractDataProcessor::validateShapeRecordCount(recs, shape);
@@ -6293,7 +6332,7 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
         @note after this call, callbacks cannot be changed
     */
     static bool setDynamicValueCallbacks() [dom=PROCESS_CONTROL] {
-        AbstractDataProvider::checkNotSandboxed("lock the dynamic value callbacks");
+        AbstractDataProvider::checkNotRestricted("lock the dynamic value callbacks", NOTHING);
         if (!AbstractDataProvider::checkCallbacks()) {
             return !exists cb_resolve_value;
         }
@@ -6888,7 +6927,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
     */
     static bool setDynamicValueCallbacks(code value_needs_resolution, code resolve_value) [dom=PROCESS_CONTROL] {
         # process-wide callbacks run on the threads of every caller, of other tenants and of trusted code
-        AbstractDataProvider::checkNotSandboxed("set the dynamic value callbacks");
+        AbstractDataProvider::checkNotRestricted("set the dynamic value callbacks",
+            (value_needs_resolution, resolve_value));
         if (!AbstractDataProvider::checkCallbacks()) {
             return value_needs_resolution == cb_value_needs_resolution && resolve_value == cb_resolve_value;
         }
@@ -6923,7 +6963,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
             *code<auto(*hash<auto>)> list_contexts,
             *code<auto(string, string, *hash<auto>)> list_values) [dom=PROCESS_CONTROL] {
         # process-wide callbacks run on the threads of every caller, of other tenants and of trusted code
-        AbstractDataProvider::checkNotSandboxed("set the template callbacks");
+        AbstractDataProvider::checkNotRestricted("set the template callbacks",
+            (expand, resolve_type, list_contexts, list_values));
         if (template_callbacks_locked) {
             return expand == cb_expand_template && resolve_type == cb_resolve_template_type
                 && list_contexts == cb_list_template_contexts && list_values == cb_list_template_values;
@@ -6942,7 +6983,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @since DataProvider 3.3
     */
     static clearTemplateCallbacks() [dom=PROCESS_CONTROL] {
-        AbstractDataProvider::checkNotSandboxed("clear the template callbacks");
+        AbstractDataProvider::checkNotRestricted("clear the template callbacks", NOTHING);
         template_callbacks_locked = False;
         delete cb_expand_template;
         delete cb_resolve_template_type;

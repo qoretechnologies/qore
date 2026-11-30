@@ -132,6 +132,7 @@ class QoreVarInfo;
 class qore_hash_private;
 struct qore_list_private;
 class LValueRemoveHelper;
+class LocalVar;
 class RSetHelper;
 class QoreVarInfo;
 struct LVPathStep;
@@ -1603,7 +1604,14 @@ public:
 
     DLLLOCAL ~LValueHelper();
 
-    DLLLOCAL int set(const ReferenceNode& ref, bool for_remove = false);
+    //! resolves the lvalue of a reference to read or assign it
+    /** Its callers store or change a value through a reference: QoreTypeSafeReferenceHelper::set(),
+        qore_add_assign_through_reference() and the retries of a store (qore#7391).  A path for delete or remove is
+        resolved by the constructors that take for_remove or WeakSourceAccess, navigatePath() and
+        QoreTypeSafeReferenceHelper::moveToHashObjKey(), which set up the removal path that the typed container rules
+        need (startRemovalPath(), qore#6435), so this takes no for_remove (qore#6630).
+    */
+    DLLLOCAL int set(const ReferenceNode& ref);
 
     DLLLOCAL void setClosure(RObject* c) {
         robj = c;
@@ -2775,6 +2783,8 @@ protected:
 public:
     DLLLOCAL LValueRemoveHelper(const ReferenceNode& ref, ExceptionSink* n_xsink, bool fd);
     DLLLOCAL LValueRemoveHelper(const QoreValue& exp, ExceptionSink* n_xsink, bool fd);
+    //! Removes the value of a local variable itself, as a variable reference to it does (VarRefNode::remove())
+    DLLLOCAL LValueRemoveHelper(LocalVar& var, ExceptionSink* n_xsink, bool fd);
 
     //! Releases what a removal that an exception ended removed
     /** A list of selectors (l[a, b..c]) whose later selector raises an exception still removes what the earlier

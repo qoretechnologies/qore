@@ -34,6 +34,11 @@
     terms with \c + is rejected.  Lists, hashes, argument lists, statement lists and adjacent string literals are not
     nested by their length, so they are not limited.
 
+    @anchor nested_data_stack_limit
+    Deeply nested values and code do not exhaust the stack of a thread: chains of closures and nested code are
+    released iteratively, and evaluating, serializing, comparing and formatting deeply nested expressions and data
+    raise a \c STACK-LIMIT-EXCEEDED exception when the stack of the thread is nearly used up.
+
     Code that is nested more deeply than the stack of the parsing thread allows, including modules that load each
     other or a long chain of classes or hashdecls that inherit each other, raises a \c PARSE-STACK-LIMIT-EXCEEDED parse
     exception.  This error depends on the thread that parses the code and not on the code, so a module that cannot be
@@ -43,11 +48,12 @@
 
     A module load at run time (@ref Qore::load_module() "load_module()" or
     @ref Qore::Program::loadModule() "Program::loadModule()", for example) raises the same error when the stack of
-    the thread is nearly used up (when less than the parse stack reserve of 64KB remains above the thread's stack
-    limit), also for a module that is already loaded in the process: making a loaded module available in another
-    @ref Qore::Program "Program" still runs code that uses the stack, as it merges the module's namespaces into the
-    Program, can run the module's initialization, and loads its optional child modules
-    (@ref try-child-module "%try-child-module") that were not loaded yet.  A request that needs nothing to be loaded
+    the thread is nearly used up (when less than the parse stack reserve remains above the thread's stack limit: a
+    quarter of the stack that the thread can use, at most 64KB), also for a module that is already
+    loaded in the process: making a loaded module available in another @ref Qore::Program "Program" still runs
+    code that uses the stack, as it merges the module's namespaces into the Program, can run the module's
+    initialization, and loads its optional child modules (@ref try-child-module "%try-child-module") that were not
+    loaded yet.  A request that needs nothing to be loaded
     succeeds with any stack: one for a module that the Program already has, or for the \c qore feature (a version
     check).
 
@@ -267,6 +273,11 @@ code closure = int sub (int a) { return a + b; };
     Implicit arguments can be directly referenced using the dollar sign (<tt>$</tt>) and either a number from \c 1 onwards (giving the position in the argument list, where \c 1 is the first element) or a double dollar sign (<tt>$$</tt>) giving the entire implicit argument list.\n\n
     For unassigned arguments to functions or methods, this syntax supplements the automatic argv variable holding all function arguments not assigned to parameter variables.\n\n
     This syntax is particularly useful when writing expressions for the @ref map "map", @ref foldl "foldl", @ref foldr "foldr", and @ref select "select" operators, where implicit argument references are the only way the operator expressions can reference the current list values that are populated as implicit arguments as the operators traverse the list.
+
+    In a list-processing expression with one implicit argument, <tt>$$</tt> is a <tt>list<auto></tt> containing
+    the current element. An element of @ref NOTHING gives @ref NOTHING for <tt>$$</tt>, while @ref NULL is
+    an element in a one-element list. In a fold expression, <tt>$$</tt> is a <tt>list<auto></tt> containing
+    both implicit arguments, even when one of them is @ref NOTHING.
 
     @anchor implicit_argument_offsets
     The argument number is decimal; leading zeros are ignored: <tt>$08</tt> is <tt>$8</tt> and <tt>$010</tt> is

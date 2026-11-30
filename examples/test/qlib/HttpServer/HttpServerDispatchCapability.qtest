@@ -334,6 +334,21 @@ string sub claim_host() {
     return attempt(sub () { AbstractHttpRequestHandler::claimHostDispatch(); });
 }
 
+#! a Program that the tenant creates, which no sandbox governs, and which trusted code calls later (qore#7939)
+Program sub child_program() {
+    Program p(PO_NEW_STYLE);
+    p.parse('%requires HttpServerUtil
+string sub claim_host() {
+    try {
+        AbstractHttpRequestHandler::claimHostDispatch();
+        return \"claimed\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}', 'child');
+    return p;
+}
+
 string sub reflect_host() {
     return attempt(sub () {
         Reflection::Class cls = Reflection::Class::forName('ExposedHost');
@@ -369,6 +384,7 @@ class HttpServerDispatchCapabilityTest inherits QUnit::Test {
         addTestCase("a direct call of a handler by sandboxed code has no raw request", \testTenantDirect());
         addTestCase("only the initialization of the HttpServer module claims the capability", \testClaim());
         addTestCase("sandboxed code cannot reach the capability", \testReach());
+        addTestCase("a Program that sandboxed code created cannot claim a host's capability", \testChildProgram());
         addTestCase("a module named HttpServer that sandboxed code loads by its path", \testByPath());
         addTestCase("a trusted host dispatches a stream request with its capability", \testHost());
         addTestCase("the scopes of the raw requests of a host", \testScopes());
@@ -547,6 +563,13 @@ string sub claim() {
         stream_handler.raw = NOTHING;
         assertEq("HTTP-SERVER-ERROR", tenant.callFunction("exposed", stream_handler));
         assertNothing(stream_handler.raw, "the handler is not called");
+    }
+
+    testChildProgram() {
+        # a Program that the tenant created: no sandbox governs its code, which trusted code calls; it acts for
+        # sandboxed code, as for a change of a process-wide registry (qore#7939)
+        Program child = tenant.callFunction("child_program");
+        assertEq("HTTP-SERVER-ERROR", child.callFunction("claim_host"));
     }
 
     testScopes() {
