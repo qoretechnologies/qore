@@ -7830,8 +7830,10 @@ int QuicSession::streamResetCallback(ngtcp2_conn* /* conn */, int64_t stream_id,
         if (session->h3_conn_) {
             nghttp3_conn_shutdown_stream_write(session->h3_conn_, stream_id);
         }
+        // a stream that ngtcp2 does not know is skipped (0); an error is NGTCP2_ERR_NOMEM, or
+        // NGTCP2_ERR_INVALID_ARGUMENT, which a client-initiated bidirectional stream cannot cause
         int rv = ngtcp2_conn_shutdown_stream_write(session->conn_, 0, stream_id, app_error_code);
-        if (rv != 0 && rv != NGTCP2_ERR_STREAM_NOT_FOUND) {
+        if (rv != 0) {
             return NGTCP2_ERR_CALLBACK_FAILURE;
         }
         // the RESET_STREAM frame is sent by the I/O thread
