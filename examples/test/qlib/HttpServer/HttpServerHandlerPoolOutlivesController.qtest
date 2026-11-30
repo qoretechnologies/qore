@@ -752,7 +752,7 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
                 "request_timeout": HangTimeout,
                 "connect_timeout": HangTimeout,
             });
-            HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(sprintf("https://localhost:%d/req", port));
+            HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(sprintf("https://127.0.0.1:%d/req", port));
             # the request waits for its response, which does not come: the test cancels it at the end
             background sub () {
                 try {
@@ -799,7 +799,7 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         srv.setDefaultHandler("stop", h);
         # B's listener listens on the host that its client connects to, with the options of the protocol
         hash<HttpListenerOptionInfo> b_opts = <HttpListenerOptionInfo>{
-            "node": "localhost",
+            "node": "127.0.0.1",
             "service": 0,
             "cert": new SSLCertificate(TestCertificates::CertPem),
             "key": new SSLPrivateKey(TestCertificates::KeyPem),
