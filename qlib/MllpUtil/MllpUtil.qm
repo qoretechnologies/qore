@@ -22,7 +22,7 @@
     DEALINGS IN THE SOFTWARE.
 */
 
-%requires qore >= 2.0
+%requires qore >= 3.0
 
 %requires Hl7v2Util
 %requires(reexport) ConnectionProvider >= 1.4
