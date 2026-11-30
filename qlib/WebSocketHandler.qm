@@ -1115,7 +1115,12 @@ public class WebSocketConnection {
 
         @return see @ref WSHandlerRawCallbackReturnCodes for values and meanings
 
-        @note this base class always returns @ref WSC_Process
+        @note The base class returns @ref WSC_Process. Returning @ref WSC_Break starts the close handshake with
+        @ref WebSocketUtil::WSCC_NormalClosure "WSCC_NormalClosure" (1000). If the callback throws
+        \c OBJECT-ALREADY-DELETED, dispatch stops. For other exceptions, the handler logs the error,
+        drops that message, and continues with the next one.
+
+        @note When @ref setEchoMode() is active, the I/O thread echoes data messages directly and bypasses this callback.
 
         @note A text message that is not valid UTF-8 closes the connection with
         @ref WebSocketUtil::WSCC_InvalidData "WSCC_InvalidData" (1007) before this method is called (RFC 6455 section

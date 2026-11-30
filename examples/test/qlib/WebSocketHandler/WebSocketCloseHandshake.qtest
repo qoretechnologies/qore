@@ -524,7 +524,8 @@ public class WebSocketCloseHandshakeTest inherits QUnit::Test {
         RawTestHandler handler({"extensions": ("permessage-deflate",)});
         int port = startTlsServer(server, handler);
         Queue queue();
-        WebSocketClient wsc = tlsConnect(protocol, port, queue, {"extensions": (new PerMessageDeflateExtension(),)});
+        PerMessageDeflateExtension deflate({"compression_threshold": 128});
+        WebSocketClient wsc = tlsConnect(protocol, port, queue, {"extensions": (deflate,)});
         on_exit try { wsc.disconnect(); } catch () {}
         RawTestConnection conn = handler.registered_queue.get(HangGuard);
         assertTrue(wsc.hasPerMessageDeflate(), "client negotiated permessage-deflate");
@@ -534,9 +535,12 @@ public class WebSocketCloseHandshakeTest inherits QUnit::Test {
         wsc.send("skip");
         wsc.send(<01ff>);
         wsc.send("pass");
+        wsc.send("frag", WSOP_Text, False);
+        wsc.send("mented", WSOP_Continuation, True);
         assertEq(<01ff>, queue.get(HangGuard), "throw and skip never reach gotMessage()");
         assertEq("ECHO:pass", queue.get(HangGuard), "the stream continues delivering text");
-        foreach auto expected in (("throw", "skip", <01ff>, "pass")) {
+        assertEq("ECHO:fragmented", queue.get(HangGuard), "gotMessage() receives the reassembled text");
+        foreach auto expected in (("throw", "skip", <01ff>, "pass", "fragmented")) {
             hash<WsMsgInfo> frame = conn.raw.get(HangGuard);
             assertEq(expected, frame.msg);
             assertEq(expected.typeCode() == NT_BINARY ? WSOP_Binary : WSOP_Text, frame.op);
