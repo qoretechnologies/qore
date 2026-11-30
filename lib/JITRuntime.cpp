@@ -26346,6 +26346,8 @@ QoreAOTMethodDispatchReclaimForkHandler aot_method_dispatch_reclaim_fork_handler
 struct QoreAOTMethodDispatchHit {
     const QoreMethod* method = nullptr;
     const AbstractQoreFunctionVariant* variant = nullptr;
+    //! the pseudo-method of an object whose class has no method of the name (qore#8144)
+    bool pseudo = false;
 };
 
 //! looks up a cache entry in a read section with @p reader, the calling thread's record
@@ -26396,6 +26398,7 @@ qore_rt_find_aot_method_dispatch_cache_entry(QoreAOTMethodDispatchReclaimer::Rec
             if (match) {
                 hit.method = entry->method;
                 hit.variant = entry->variant;
+                hit.pseudo = entry->pseudo;
                 return hit;
             }
         }
@@ -26414,8 +26417,8 @@ static void qore_rt_add_aot_method_dispatch_cache_entry(QoreAOTMethodDispatchRec
         const std::array<uint8_t,
             QoreAOTMethodDispatchCacheEntry::MAX_ARGS>& arg_states,
         int nargs, const QoreMethod* method,
-        const AbstractQoreFunctionVariant* variant) {
-    if (!cache || !receiver_class || !method || !variant
+        const AbstractQoreFunctionVariant* variant, bool pseudo = false) {
+    if (!cache || !receiver_class || !method || (!variant && !pseudo)
             || dispatch_epoch != qore_get_method_dispatch_epoch()) {
         return;
     }
@@ -26438,6 +26441,7 @@ static void qore_rt_add_aot_method_dispatch_cache_entry(QoreAOTMethodDispatchRec
     entry->arg_types = arg_types;
     entry->arg_states = arg_states;
     entry->nargs = static_cast<uint8_t>(nargs);
+    entry->pseudo = pseudo;
     // the entry replaced is retired after the lock is released: the retirement takes the reclamation domain's lock,
     // which a fork() holds, and a thread holding the cache's lock (which has no fork handler) while waiting for it
     // would leave the cache's lock held in the child
@@ -26698,6 +26702,16 @@ static uint64_t qore_rt_dispatch_aot_object_method_by_name(
             QoreAOTMethodDispatchHit hit = qore_rt_find_aot_method_dispatch_cache_entry(thread_ctx.reader,
                 cache, object->getClass(), receiver_type_info, class_ctx, caller_program_id, object_program_id,
                 parse_options, dispatch_epoch, arg_types, arg_states, nargs);
+            if (hit.pseudo) {
+                // the class has no method of the name: the pseudo-method that the lookups below reached for the same
+                // key is called without them (qore#8144)
+                ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
+                if (*xsink || clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
+                    return toBits(QoreValue());
+                }
+                return toBits(qore_class_private::get(*object->getClass())->evalStableMissingMethodPseudoMethod(
+                    *hit.method, object, method_name, *arg_list, class_ctx, rc_get_current_ref(), xsink));
+            }
             if (hit.method) {
                 const QoreMethod* cached_method = hit.method;
                 const AbstractQoreFunctionVariant* cached_variant = hit.variant;
@@ -26757,6 +26771,16 @@ static uint64_t qore_rt_dispatch_aot_object_method_by_name(
         return toBits(QoreValue());
     }
     if (!method) {
+        // a name that is not a method of the class and that reaches a pseudo-method whatever the object's state: the
+        // pseudo-method is cached for the key, so that the next calls do not look up the method twice and miss
+        // (qore#8144); explicit_type_param_instantiation is null here (cacheable)
+        if (const QoreMethod* pseudo = object_class->getStableMissingMethodPseudoMethod(method_name, class_ctx)) {
+            qore_rt_add_aot_method_dispatch_cache_entry(thread_ctx.reader, cache, object->getClass(),
+                receiver_type_info, class_ctx, caller_program_id, object_program_id, parse_options, dispatch_epoch,
+                arg_types, arg_states, nargs, pseudo, nullptr, true);
+            return toBits(object_class->evalStableMissingMethodPseudoMethod(*pseudo, object, method_name, *arg_list,
+                class_ctx, rc_get_current_ref(), xsink));
+        }
         if (arg_cleanups && !explicit_type_param_instantiation) {
             return qore_rt_eval_method_given_args(object_class, object, method_name, *arg_list, class_ctx, xsink);
         }

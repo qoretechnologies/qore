@@ -1,0 +1,187 @@
+#!/usr/bin/env qore
+# Copyright (c) 2026 Qore Technologies, s.r.o. -- SPDX-License-Identifier: MIT
+# pseudo-method calls of objects whose class has no method of the name, through call sites that also get objects of
+# classes that define a method, a member or methodGate() of the name (qore#8144); prints the results, which are the
+# same in every execution mode; with PSEUDO_COUNT=1, also the number of calls of a loop of each call site that
+# looked up a method of the name and found none (only the debug library counts them)
+%modern
+
+class Plain {
+}
+
+class OwnClassName {
+    string className() {
+        return "own";
+    }
+}
+
+class SubSocket inherits Socket {
+    string uniqueHash() {
+        return "sub-socket";
+    }
+
+    string className() {
+        return "sub-socket-class";
+    }
+}
+
+class MemberCode {
+    public {
+        auto className;
+    }
+}
+
+class Gate {
+    auto methodGate(string m) {
+        return "gate:" + m;
+    }
+}
+
+# the call sites: an object of any class, and a Socket (whose subclasses can define methods of the name)
+string sub objectClassName(object o) {
+    return o.className();
+}
+
+# a receiver of no declared type, which can hold a deleted object
+string sub anyClassName(auto o) {
+    return o.className();
+}
+
+string sub socketHash(Socket s) {
+    return s.uniqueHash();
+}
+
+string sub socketClassName(Socket s) {
+    return s.className();
+}
+
+bool sub objectHasMethod(object o, string m) {
+    return o.hasCallableMethod(m);
+}
+
+auto sub objectOther(object o) {
+    return o.noPseudoMethod();
+}
+
+# the result of a name that is neither a method nor a pseudo-method, or the exception it raises
+auto sub otherOf(object o) {
+    try {
+        return objectOther(o);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ": " + ex.desc;
+    }
+}
+
+int sub missingCount() {
+    return Option::HAVE_LIBRARY_DEBUGGING ? call_function("dbg_get_missing_method_eval_count") : -1;
+}
+
+# the number of calls of the call site in the loop that looked up a method and found none
+int sub countObjectClassName(object o, int n) {
+    int before = missingCount();
+    for (int i = 0; i < n; ++i) {
+        objectClassName(o);
+    }
+    return missingCount() - before;
+}
+
+int sub countSocketHash(Socket s, int n) {
+    int before = missingCount();
+    for (int i = 0; i < n; ++i) {
+        socketHash(s);
+    }
+    return missingCount() - before;
+}
+
+list<string> results;
+sub check(string label, auto value) {
+    results += sprintf("%s: %y", label, value);
+}
+
+Plain plain();
+OwnClassName own();
+Socket sock();
+SubSocket sub_sock();
+MemberCode member();
+Gate gate();
+
+# each site is called with each class in turn, twice, so that a call after the first of a class is resolved the way
+# it was resolved for that class, also between the calls of other classes
+for (int round = 0; round < 2; ++round) {
+    check("plain className " + round, objectClassName(plain));
+    check("own className " + round, objectClassName(own));
+    check("socket className " + round, objectClassName(sock));
+    check("sub-socket className " + round, objectClassName(sub_sock));
+    check("gate className " + round, objectClassName(gate));
+    check("socket hash stable " + round, socketHash(sock) == sock.uniqueHash());
+    check("socket hash distinct " + round, socketHash(sock) != socketHash(new Socket()));
+    check("sub-socket hash " + round, socketHash(sub_sock));
+    check("socket class " + round, socketClassName(sock));
+    check("sub-socket class " + round, socketClassName(sub_sock));
+    check("plain hasCallableMethod " + round, objectHasMethod(plain, "className"));
+    check("own hasCallableMethod " + round, objectHasMethod(own, "className"));
+    check("gate other " + round, otherOf(gate));
+    check("plain other " + round, otherOf(plain));
+}
+
+# a member that can hold code is chosen by its value: code is called, anything else reaches the pseudo-method
+member.className = string sub () { return "member-code"; };
+check("member code", objectClassName(member));
+member.className = 1;
+check("member value", objectClassName(member));
+member.className = string sub () { return "member-code-again"; };
+check("member code again", objectClassName(member));
+
+# a deleted object: the error of a call of a deleted object, after the class was resolved for objects of its class
+{
+    Plain gone();
+    auto ref = gone;
+    check("before delete", anyClassName(ref));
+    delete gone;
+    try {
+        anyClassName(ref);
+        check("deleted", "no exception");
+    } catch (hash<ExceptionInfo> ex) {
+        check("deleted", ex.err + ": " + ex.desc);
+    }
+}
+
+# threads call the same site at once with objects of several classes, each first call of a class among them
+{
+    list<object> objs = (new Plain(), new OwnClassName(), new SubSocket(), new Socket());
+    list<string> expected = ("Plain", "own", "sub-socket-class", "Socket");
+    Counter done();
+    hash<string, int> errors;
+    Mutex m();
+    for (int i = 0; i < 8; ++i) {
+        int t = i;
+        done.inc();
+        background sub () {
+            on_exit done.dec();
+            int bad = 0;
+            for (int k = 0; k < 2000; ++k) {
+                int j = (k + t) % objs.size();
+                if (objectClassName(objs[j]) != expected[j]) {
+                    ++bad;
+                }
+            }
+            m.lock();
+            on_exit m.unlock();
+            errors{t} = bad;
+        }();
+    }
+    done.waitForZero();
+    check("threads", (map errors{$1}, sort(keys errors)));
+}
+
+foreach string line in (results) {
+    printf("%s\n", line);
+}
+
+if (ENV.PSEUDO_COUNT == "1") {
+    # the first call of a class at each site looks the method up; the next ones need not
+    printf("count object first: %d\n", countObjectClassName(new Plain(), 100));
+    printf("count object again: %d\n", countObjectClassName(new Plain(), 100));
+    printf("count socket first: %d\n", countSocketHash(new Socket(), 100));
+    printf("count socket again: %d\n", countSocketHash(new Socket(), 100));
+}
