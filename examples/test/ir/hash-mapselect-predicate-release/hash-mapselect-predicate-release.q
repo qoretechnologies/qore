@@ -522,6 +522,114 @@ sub object_key_phi_pred_value_raises() {
     }
 }
 
+#! the predicate is a plain read of a local object, which the operator does not release (qore#8093): over an
+#! iterator, over a typed list, a local bool, and the value expression raising with and without a handler
+sub plain_local_pred() {
+    Obj o("local-laa");
+    hash r = map {$1.str(): 1}, new OIt("laa"), o;
+    Log += sprintf("size %d", r.size());
+    Log += "after";
+}
+sub typed_list_plain_local_pred() {
+    Obj o("local-lab");
+    list<Obj> l = (new Obj("lab1"), new Obj("lab2"));
+    hash r = map {$1.str(): 1}, l, o;
+    Log += sprintf("size %d", r.size());
+    Log += "after";
+}
+sub bool_local_pred() {
+    bool b = True;
+    hash r = map {$1.str(): 1}, new OIt("lac"), b;
+    Log += sprintf("size %d", r.size());
+}
+sub plain_local_pred_raises() {
+    Obj o("local-lad");
+    try {
+        hash r = map {$1.str(): raise_on_2($1.str())}, new OIt("lad"), o;
+        Log += sprintf("size %d", r.size());
+    } catch (hash<ExceptionInfo> ex) {
+        Log += sprintf("catch %s %y", ex.err, ex.desc);
+    }
+    Log += "after";
+}
+sub plain_local_pred_raises_nh_intern() {
+    Obj o("local-lae");
+    hash r = map {$1.str(): raise_on_2($1.str())}, new OIt("lae"), o;
+    Log += sprintf("size %d", r.size());
+}
+sub plain_local_pred_raises_nh() {
+    no_handler(\plain_local_pred_raises_nh_intern());
+}
+
+#! the predicate is a plain read of a local that the operator's expression and the statement after it write: the
+#! value of the local is released by the write, as the AST interpreter's predicate borrows it (the operator
+#! releases its read right after its conversion to a bool, qore#8093)
+sub plain_local_pred_written() {
+    *Obj o = new Obj("local-laf");
+    hash r = map {$1.str(): ((o = NOTHING) ?? mark("w-" + $1.str()))}, new OIt("laf"), o;
+    Log += sprintf("size %d", r.size());
+}
+sub plain_local_pred_written_after() {
+    *Obj o = new Obj("local-lag");
+    int n = (map {$1.str(): 1}, new OIt("lag"), o).size() + ((o = NOTHING) ?? 1) + mark("after-write");
+    Log += sprintf("n %d", n);
+}
+
+#! clears the local that \a r refers to
+int sub clear_ref(reference<*Obj> r) {
+    r = NOTHING;
+    Log += "cleared";
+    return 1;
+}
+
+#! the predicate is a local that the operator's expression and the statement after it write through a reference
+#! (the function creates a reference, so its reads of the local are not plain reads), over an iterator and a typed list
+sub ref_local_pred_written() {
+    *Obj o = new Obj("local-lah");
+    hash r = map {$1.str(): clear_ref(\o)}, new OIt("lah"), o;
+    Log += "end";
+}
+sub typed_list_ref_local_pred_written() {
+    *Obj o = new Obj("local-lai");
+    list<int> l = (1, 2);
+    hash r = map {$1.toString(): clear_ref(\o)}, l, o;
+    Log += "end";
+}
+sub ref_local_pred_written_after() {
+    *Obj o = new Obj("local-laj");
+    int n = (map {$1.str(): 1}, new OIt("laj"), o).size() + clear_ref(\o);
+    Log += sprintf("n %d", n);
+}
+
+#! the predicate is a plain read of a local that the operator's expression and the statement after it write, in a
+#! function that creates a reference to another variable: the release of the read is kept (qore#8093)
+sub plain_local_pred_written_ref_func() {
+    int x;
+    reference rx = \x;
+    *Obj o = new Obj("local-lak");
+    hash r = map {$1.str(): ((o = NOTHING) ?? mark("w-" + $1.str()))}, new OIt("lak"), o;
+    Log += sprintf("size %d", r.size());
+}
+sub plain_local_pred_written_after_ref_func() {
+    int x;
+    reference rx = \x;
+    *Obj o = new Obj("local-lam");
+    int n = (map {$1.str(): 1}, new OIt("lam"), o).size() + ((o = NOTHING) ?? 1) + mark("after-write");
+    Log += sprintf("n %d", n);
+}
+
+#! logs a mark and returns 1
+int sub mark(string m) {
+    Log += "mark " + m;
+    return 1;
+}
+
+#! logs a mark and returns it
+string sub smark(string m) {
+    Log += "mark " + m;
+    return m;
+}
+
 const Cases = (
     "issue": \issue(),
     "pred_false": \pred_false(),
@@ -546,6 +654,18 @@ const Cases = (
     "local_phi_key": \local_phi_key(),
     "typed_list_phi_key_value_raises": \typed_list_phi_key_value_raises(),
     "object_key_phi_pred_value_raises": \object_key_phi_pred_value_raises(),
+    "plain_local_pred": \plain_local_pred(),
+    "typed_list_plain_local_pred": \typed_list_plain_local_pred(),
+    "bool_local_pred": \bool_local_pred(),
+    "plain_local_pred_raises": \plain_local_pred_raises(),
+    "plain_local_pred_raises_nh": \plain_local_pred_raises_nh(),
+    "plain_local_pred_written": \plain_local_pred_written(),
+    "plain_local_pred_written_after": \plain_local_pred_written_after(),
+    "ref_local_pred_written": \ref_local_pred_written(),
+    "typed_list_ref_local_pred_written": \typed_list_ref_local_pred_written(),
+    "ref_local_pred_written_after": \ref_local_pred_written_after(),
+    "plain_local_pred_written_ref_func": \plain_local_pred_written_ref_func(),
+    "plain_local_pred_written_after_ref_func": \plain_local_pred_written_after_ref_func(),
     "int_list_value_raises": \int_list_value_raises(),
     "list_literal_source": \list_literal_source(),
     "hash_literal_source": \hash_literal_source(),

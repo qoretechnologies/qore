@@ -21226,6 +21226,39 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites() {
     if (detectCreatesReference()) {
         return;
     }
+    // the release of a map-select's predicate that is a plain read of a local, which the statement does not write
+    // after the read, cannot be observed (see elidable_predicate_reads, qore#8093)
+    if (!elidable_predicate_reads.empty()) {
+        std::unordered_set<uint32_t> elided;
+        for (const auto& block : blocks) {
+            const auto& insts = block->instructions;
+            for (size_t i = 0; i < insts.size(); ++i) {
+                const QoreIRInstruction* inst = insts[i].get();
+                if (inst->opcode != QoreIROpcode::LoadLocal || !inst->result.isValid()
+                        || !elidable_predicate_reads.count(inst->result.id)) {
+                    continue;
+                }
+                const auto* load = static_cast<const QoreIRLocalInstruction*>(inst);
+                const uint32_t scope = inst->temp_scope_id;
+                if (qore_ir_is_plain_local_read(*load) && scope
+                        && !statementWritesLocalAfter(block.get(), i + 1, load->local, scope)) {
+                    elided.insert(inst->result.id);
+                }
+            }
+        }
+        if (!elided.empty()) {
+            for (const auto& block : blocks) {
+                auto& insts = block->instructions;
+                insts.erase(std::remove_if(insts.begin(), insts.end(),
+                    [&elided](const std::unique_ptr<QoreIRInstruction>& inst) {
+                        return inst->opcode == QoreIROpcode::ReleaseOwnedTemp && !inst->exception_cleanup_release
+                            && inst->operands.size() == 1 && elided.count(inst->operands[0].id);
+                    }), insts.end());
+            }
+        }
+        // the pass can run again: a read is decided on once
+        elidable_predicate_reads.clear();
+    }
     // the uses of each value, by the instruction that uses it
     std::unordered_map<uint32_t, std::vector<const QoreIRInstruction*>> uses;
     for (const auto& block : blocks) {

@@ -48,8 +48,7 @@ class HashMapSelectPredicateReleaseTest inherits QUnit::Test {
             "phi_pred: rel obj pp1; rel obj pp2; rel it pp; value {pp1: 1, pp2: 1}",
             "local_pred: rel obj pl1; rel obj pl2; rel it pl; value {pl1: 1, pl2: 1}; after; rel obj local-pl",
             "local_phi_pred: rel obj pm1; rel obj pm2; rel it pm; value {pm1: 1, pm2: 1}",
-            "local_obj_phi_pred: rel obj pn1; rel obj pn2; rel it pn; value {pn1: 1, pn2: 1}; after;"
-                " rel obj local-pn",
+            "local_obj_phi_pred: rel obj pn1; rel obj pn2; rel it pn; value {pn1: 1, pn2: 1}; after; rel obj local-pn",
             "ternary_pred: rel obj pt1; rel obj pred-pt2; rel obj pt2; rel it pt; value {pt1: 1, pt2: 1}",
             "typed_list_ternary_pred: rel obj pred-tt2; value {tt1: 1, tt2: 1}; after; rel obj tt1; rel obj tt2",
             "handler_pred: rel obj pred-hp1; rel obj hp1; rel obj pred-hp2; rel obj hp2; rel it hp;"
@@ -67,9 +66,25 @@ class HashMapSelectPredicateReleaseTest inherits QUnit::Test {
                 " catch MAP-ERROR \"ke2\"",
             "object_key_phi_pred_value_raises: rel obj k-kf1; rel obj kf1; rel obj k-kf2; rel obj kf2; rel it kf;"
                 " catch MAP-ERROR \"kf2\"",
+            "plain_local_pred: rel obj laa1; rel obj laa2; rel it laa; size 2; after; rel obj local-laa",
+            "typed_list_plain_local_pred: size 2; after; rel obj lab1; rel obj lab2; rel obj local-lab",
+            "bool_local_pred: rel obj lac1; rel obj lac2; rel it lac; size 2",
+            "plain_local_pred_raises: rel obj lad1; rel obj lad2; rel it lad; catch MAP-ERROR \"lad2\"; after;"
+                " rel obj local-lad",
+            "plain_local_pred_raises_nh: rel obj lae1; rel obj lae2; rel it lae; rel obj local-lae;"
+                " catch MAP-ERROR \"lae2\"",
+            "plain_local_pred_written: rel obj local-laf; mark w-laf1; rel obj laf1; rel obj laf2; rel it laf; size 1",
+            "plain_local_pred_written_after: rel obj lag1; rel obj lag2; rel it lag; rel obj local-lag;"
+                " mark after-write; n 4",
+            "ref_local_pred_written: cleared; rel obj local-lah; rel obj lah1; rel obj lah2; rel it lah; end",
+            "typed_list_ref_local_pred_written: cleared; rel obj local-lai; end",
+            "ref_local_pred_written_after: rel obj laj1; rel obj laj2; rel it laj; rel obj local-laj; cleared; n 3",
+            "plain_local_pred_written_ref_func: rel obj local-lak; mark w-lak1; rel obj lak1; rel obj lak2; rel it lak;"
+                " size 1",
+            "plain_local_pred_written_after_ref_func: rel obj lam1; rel obj lam2; rel it lam; rel obj local-lam;"
+                " mark after-write; n 4",
             "int_list_value_raises: rel obj pred-il1; rel obj pred-il2; catch MAP-ERROR \"il2\"",
-            "list_literal_source: rel obj pred-ll1; rel obj pred-ll2; rel obj ll1; rel obj ll2;"
-                " value {ll1: 1, ll2: 1}",
+            "list_literal_source: rel obj pred-ll1; rel obj pred-ll2; rel obj ll1; rel obj ll2; value {ll1: 1, ll2: 1}",
             "hash_literal_source: rel obj pred-hl; rel obj hl; value {hl: 1}",
             "hash_literal_iterator_source: rel obj pred-hi1; rel obj pred-hi2; rel obj hi1; rel obj hi2;"
                 " value {a: 1, b: 1}",
@@ -80,8 +95,8 @@ class HashMapSelectPredicateReleaseTest inherits QUnit::Test {
             "typed_list_call_source: rel obj pred-tc1; rel obj pred-tc2; rel obj tc1; rel obj tc2;"
                 " value {tc1: 1, tc2: 1}",
             "nested: rel obj pin-in-o11; rel obj in-o11; rel obj pin-in-o12; rel obj in-o12; rel it in-o1;"
-                " rel obj pout-o1; rel obj o1; rel obj pin-in-o21; rel obj in-o21; rel obj pin-in-o22;"
-                " rel obj in-o22; rel it in-o2; rel obj pout-o2; rel obj o2; rel it o;"
+                " rel obj pout-o1; rel obj o1; rel obj pin-in-o21; rel obj in-o21; rel obj pin-in-o22; rel obj in-o22;"
+                " rel it in-o2; rel obj pout-o2; rel obj o2; rel it o;"
                 " value {o1: {in-o11: 1, in-o12: 1}, o2: {in-o21: 1, in-o22: 1}}",
             "pred_raises: rel obj pred-pr1; rel obj pr1; rel obj pr2; rel it pr; catch PRED-ERROR \"pr2\"",
             "pred_raises_nh: rel obj pred-ps1; rel obj ps1; rel obj ps2; rel it ps; catch PRED-ERROR \"ps2\"",
