@@ -87,8 +87,9 @@ void qore_capture_call_reference_origin(const ResolvedCallReferenceNode* ref, co
     // or code without restrictions of its own on a thread that carries restrictions for the creation of Programs, which
     // count for the Programs that that code creates, and so for those that the reference's calls create (qore#8023):
     // for a reference whose origin is looked up (to builtin code or to module code)
-    if (!origin && !((!code_pgm || qore_program_is_module_inline(code_pgm))
-            && qore_thread_carries_program_creation())) {
+    // (the process flag first: nothing more is looked up while no Program ever had a restriction)
+    if (!origin && !(qore_program_restrictions_seen.load(std::memory_order_relaxed)
+            && (!code_pgm || qore_program_is_module_inline(code_pgm)) && qore_thread_carries_program_creation_seen())) {
         return;
     }
     // and the restrictions that a Program that the creating code would create takes, which the creation of a Program

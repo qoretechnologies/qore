@@ -11772,8 +11772,10 @@ QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm,
     // the restrictions for the creation of Programs that the thread carries count for the Programs that the creating
     // code creates, also if it has no restrictions of its own, and so for those that the object's methods create where
     // that code is not on the stack (qore#8023): for the objects whose origin is looked up above
-    const bool carried = !origin && (code_pgm ? (spans || qore_program_is_module_inline(code_pgm)) : builtin_class)
-        && qore_thread_carries_program_creation();
+    // (the process flag first: nothing more is looked up while no Program ever had a restriction)
+    const bool carried = qore_program_restrictions_seen.load(std::memory_order_relaxed) && !origin
+        && (code_pgm ? (spans || qore_program_is_module_inline(code_pgm)) : builtin_class)
+        && qore_thread_carries_program_creation_seen();
     if (!manager && !origin && !carried) {
         return nullptr;
     }
@@ -11814,7 +11816,8 @@ static void qore_unresolved_program_creation_record(QoreProgramCreationRecord& r
     rec.full = full;
 }
 
-bool qore_thread_carries_program_creation() {
+bool qore_thread_carries_program_creation_seen() {
+    // (only called once a Program ever had a restriction, see qore_thread_carries_program_creation())
     const ThreadData* td = thread_data.get();
     if (!td) {
         return false;
@@ -11839,10 +11842,7 @@ bool qore_thread_carries_program_creation() {
         }
     }
     // the Programs on the call stack, as the creation of a Program finds them (restricted code that calls code without
-    // restrictions of its own); no Program has a restriction to find in a process in which none ever had one
-    if (!qore_program_restrictions_seen.load(std::memory_order_relaxed)) {
-        return false;
-    }
+    // restrictions of its own)
     // only the Programs entered on the thread are on the stack (the common case of code that creates objects): their
     // own restrictions, as the walk below finds them then
     if (!td->runtime_po_state.code_pgm && td->foreign_code_entries.empty() && !td->restricted_caller
