@@ -195,8 +195,10 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
             "is handed off with its configuration", \staleHandoffTest());
         addTestCase("a connection is refused when published under a registration that is no longer the listener's",
             \publishTest());
-        addTestCase("a connection accepted while the listener was absent is refused if an entry holds the key when it "
-            "is published", \absentTest());
+        addTestCase("a connection accepted while the listener has no entry is closed", \absentTest());
+        addTestCase("a connection whose listener was removed after the match is refused when it is published",
+            \matchedThenRemovedTest());
+        addTestCase("a result that names no registration still matches a present listener", \legacyPresentTest());
         addTestCase("a repeated stop cancels an accept timer that was armed after the first stop",
             \repeatedStopTest());
         addTestCase("the destructor of a stopped controller cancels an accept timer that was armed after the stop",
@@ -605,7 +607,7 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
             ctrl.removeListener(old.listener);
         }
 
-        # the key stays absent: the connection is published as before
+        # the key stays absent: the connection is closed as well, and nothing is published
         RecordingAcceptServer srv2(<HttpServerOptionInfo>{});
         on_exit srv2.stop();
         hash<auto> s2 = start(srv2);
@@ -618,7 +620,52 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
         ctrl2.handleAcceptResult(<SocketPollResultInfo>{"spop": new FakeAcceptOp(pair2.server)}, s2.args.listener,
             s2.args.target, s2.args.ssl, s2.args.cert, s2.args.key, s2.args.http_version, s2.args.owner,
             s2.args.registration);
-        assertEq(1, ctrl2.getConnectionCount(), "published while the key stays absent");
+        assertFalse(pair2.server.isOpen(), "closed while the key stays absent");
+        assertEq(0, ctrl2.getConnectionCount(), "no connection entry after the removal of the listener");
+    }
+
+    matchedThenRemovedTest() {
+        checkDebug();
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+        hash<auto> old = s.args;
+        ctrl.real_complete = True;
+        on_exit ctrl.real_complete = False;
+
+        # the listener matches the result and is removed (and not added again) before the connection is published
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetAcceptHook",
+            sub (HttpAsyncSocketIoController c, string uh) {
+                if (c === ctrl) {
+                    ctrl.removeListener(old.listener);
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetAcceptHook");
+
+        hash<auto> pair = socketPair();
+        on_exit pair.client.close();
+        ctrl.handleAcceptResult(<SocketPollResultInfo>{"spop": new FakeAcceptOp(pair.server)}, old.listener,
+            old.target, old.ssl, old.cert, old.key, old.http_version, old.owner, old.registration);
+        assertFalse(pair.server.isOpen(), "the connection is closed");
+        assertEq(0, ctrl.getConnectionCount(), "it is not published after the removal of its listener");
+    }
+
+    legacyPresentTest() {
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+        hash<auto> old = s.args;
+        ctrl.real_complete = True;
+        on_exit ctrl.real_complete = False;
+
+        # a result that names no registration matches the registration that is present: the connection is published
+        hash<auto> pair = socketPair();
+        on_exit pair.client.close();
+        ctrl.handleAcceptResult(<SocketPollResultInfo>{"spop": new FakeAcceptOp(pair.server)}, old.listener,
+            old.target, old.ssl, old.cert, old.key, old.http_version, old.owner, 0);
+        assertEq(1, ctrl.getConnectionCount(), "published for the registration that is present");
     }
 
     repeatedStopTest() {
