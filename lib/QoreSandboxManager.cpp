@@ -3964,7 +3964,7 @@ private:
             keep.push_back(QoreValue());
             obj->ref();
             keep.back() = QoreValue(obj);
-            return;
+            return true;
         }
         // queued before it is referenced, so that a failed allocation leaves no reference behind
         objects.push_back(nullptr);
