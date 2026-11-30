@@ -146,8 +146,13 @@ public class MemcachedClient {
         - \c connect_timeout: (timeout) connection timeout (default: 30s)
         - \c io_timeout: (timeout) I/O timeout (default: 15s)
         - \c ssl: (bool) use SSL/TLS (default: False)
+
+        @note The constructor is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from
+            the network cannot create the client; a client that the host created and lent connects for the code that
+            it is lent to (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
-    constructor(hash<auto> opts) {
+    constructor(hash<auto> opts) [dom=NETWORK] {
         if (opts.url) {
             hash<UrlInfo> url_info = parse_url(opts.url);
             host = url_info.host;
