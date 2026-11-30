@@ -6363,6 +6363,12 @@ public:
     */
     DLLLOCAL QORE_INTERN_NOINLINE int runtimeCheckObjectCallOwner(const QoreMethod& m, ExceptionSink* xsink) const;
 
+    //! Decides a call of the method named \a nme through an object of this class, as getMethodForEval() decides a
+    //! direct call; called when runtimeObjectCallOwnerLive() is false
+    /** @return 0 if the call can be made, -1 if not, with PROGRAM-ERROR raised
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE int runtimeCheckObjectCallOwner(const char* nme, ExceptionSink* xsink) const;
+
     //! raises the PROGRAM-ERROR of a call of method \a nme once the Program that owns the class has been deleted
     DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD void raiseDeletedOwnerMethodCall(const char* nme,
             ExceptionSink* xsink) const;

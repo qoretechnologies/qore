@@ -9536,6 +9536,10 @@ void qore_class_private::raiseDeletedOwnerMethodCall(const char* nme, ExceptionS
 }
 
 int qore_class_private::runtimeCheckObjectCallOwner(const QoreMethod& m, ExceptionSink* xsink) const {
+    return runtimeCheckObjectCallOwner(m.getName(), xsink);
+}
+
+int qore_class_private::runtimeCheckObjectCallOwner(const char* nme, ExceptionSink* xsink) const {
     // as getMethodForEval(): a class held by its source Program can be called
     if (spgm.load()) {
         return 0;
@@ -9551,7 +9555,7 @@ int qore_class_private::runtimeCheckObjectCallOwner(const QoreMethod& m, Excepti
     } else if (ns || !ns_deleted) {
         return 0;
     }
-    raiseDeletedOwnerMethodCall(m.getName(), xsink);
+    raiseDeletedOwnerMethodCall(nme, xsink);
     return -1;
 }
 
@@ -11035,6 +11039,15 @@ QoreObject* qore_class_private::execCopyImpl(LexicalSemanticPolicy policy, QoreO
             "already been deleted", old->getClassName());
         return nullptr;
     }
+    qore_object_private* old_priv = qore_object_private::get(*old);
+    // every copy is made here: it is decided as a direct call of a method through the object (getMethodForEval()),
+    // which is refused once the Program that owns the object's class has been deleted, whether the class has a
+    // functional domain or not, also when the class copied is a base class of the object's class (the reflection API)
+    // (qore#8108); the common case is one pointer test, or three
+    const qore_class_private* old_cls = qore_class_private::get(*old_priv->theclass);
+    if (!old_cls->runtimeObjectCallOwnerLive() && old_cls->runtimeCheckObjectCallOwner("copy", xsink)) {
+        return nullptr;
+    }
     RuntimeConfig& rc = rc_get_current_ref();
     // check for illegal private calls
     if (copyMethod && copyMethod->isPrivate() && cls != getStackClass()) {
@@ -11043,7 +11056,6 @@ QoreObject* qore_class_private::execCopyImpl(LexicalSemanticPolicy policy, QoreO
         return nullptr;
     }
 
-    qore_object_private* old_priv = qore_object_private::get(*old);
     // a shared object is copied for sandboxed code only by a class that declares copy() (qore#7667); checked before
     // anything is made, so that a refused copy runs no code
     if (old_priv->isShared()) [[unlikely]] {
