@@ -52,7 +52,7 @@
           "message": "Nastaví možnosť serializácie dát"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.ZGF0YQ.display_name": {
-          "source": "Data Serialization",
+          "source": "Data serialization",
           "message": "Serializácia dát"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.ZGF0YQ.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Vyvolávať udalosti pre pingy WebSocket?"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.cmFpc2VfcGluZ19ldmVudHM.display_name": {
-          "source": "Raise Ping Events?",
+          "source": "Raise ping events?",
           "message": "Vyvolávať udalosti pingov?"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.cmFpc2VfcGluZ19ldmVudHM.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Akýkoľvek token na použitie pri prvom HTTP požiadavku na overenie so serverom"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
+          "source": "Authorization token",
           "message": "Autorizačný token"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.dG9rZW4.short_desc": {
@@ -100,7 +100,7 @@
           "message": "Typ `token`, ktorý sa má použiť pre hlavičku `Authorization`; ignoruje sa, ak nie je nastavená možnosť `token`"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.dG9rZW5fdHlwZQ.display_name": {
-          "source": "Authorization Token Type",
+          "source": "Authorization token type",
           "message": "Typ autorizačného tokenu"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.dG9rZW5fdHlwZQ.short_desc": {
@@ -120,7 +120,7 @@
           "message": "Verzia protokolu WebSocket, ktorú použiť v klientovi"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.dmVyc2lvbg.display_name": {
-          "source": "WebSocket Version",
+          "source": "WebSocket version",
           "message": "Verzia WebSocket"
         },
         "connection.V2ViU29ja2V0Q2xpZW50.scheme.V2ViU29ja2V0Q29ubmVjdGlvbk9iamVjdA.option.dmVyc2lvbg.short_desc": {

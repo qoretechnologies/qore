@@ -24,7 +24,7 @@
           "message": "La clé API Instantly utilisée pour l’authentification par jeton Bearer.\n\n**Pour obtenir votre clé API :**\n1. Connectez-vous à votre compte Instantly sur https://app.instantly.ai\n2. Allez dans Paramètres > Intégrations > API\n3. Créez une nouvelle clé API avec les autorisations requises\n\n**Remarque :** L’accès à l’API nécessite un abonnement Growth ou supérieur."
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clé d'API"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

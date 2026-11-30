@@ -16,7 +16,7 @@
           "message": "Die AWS-Schlüssel-ID"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX2tleWlk.display_name": {
-          "source": "AWS Key ID",
+          "source": "AWS key ID",
           "message": "AWS-Schlüssel-ID"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX2tleWlk.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Die AWS-Region, die verwendet werden soll (z. B. `us-east-1`)"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3JlZ2lvbg.display_name": {
-          "source": "AWS Region",
+          "source": "AWS region",
           "message": "AWS-Region"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3JlZ2lvbg.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Der AWS-Secret-Access-Key-Wert"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3NlY3JldA.display_name": {
-          "source": "AWS Secret",
+          "source": "AWS secret",
           "message": "AWS-Geheimnis"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3NlY3JldA.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Der AWS-Service, der verwendet werden soll (z. B. `iam`)"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3NlcnZpY2U.display_name": {
-          "source": "AWS Service",
+          "source": "AWS service",
           "message": "AWS-Service"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3NlcnZpY2U.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Ein temporärer Sitzungstoken vom AWS Security Token Service für diese HTTP-Sitzung"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3Rva2Vu.display_name": {
-          "source": "AWS Token",
+          "source": "AWS token",
           "message": "AWS-Token"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3Rva2Vu.short_desc": {
@@ -92,7 +92,7 @@
           "message": "Datenserialisierungsoptionen sind auf `json` mit diesem Objekt beschränkt"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.ZGF0YQ.display_name": {
-          "source": "Data Serialization",
+          "source": "Data serialization",
           "message": "Datenserialisierung"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.ZGF0YQ.short_desc": {
@@ -120,7 +120,7 @@
           "message": "Buckets im URI-Pfad (`https://<host>/<bucket>/<key>`) anstelle im Hostnamen (`https://<bucket>.<host>/<key>`) ansprechen.\n\nDies ist die Standardeinstellung und derzeit die einzige unterstützte Methode: Virtuelle Host-Adressierung erfordert einen separaten Endpunkt pro Bucket, den das Datenträgermodul derzeit nicht erstellt. Die meisten S3-kompatiblen Dienste erfordern in jedem Fall Pfad-Adressierung."
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.option.cGF0aF9zdHlsZQ.display_name": {
-          "source": "Path-Style Addressing",
+          "source": "Path-style addressing",
           "message": "Pfad-Adressierung"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.option.cGF0aF9zdHlsZQ.short_desc": {

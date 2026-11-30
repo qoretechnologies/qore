@@ -16,7 +16,7 @@
           "message": "Секретний ключ Stripe (`sk_live_…` або `sk_test_…`) або обмежений ключ (`rk_live_…` або `rk_test_…`), надсилається як токен носія.\n\n**Щоб отримати:**\n1. Увійдіть у панель Stripe\n2. Перейдіть до Розробників > Ключі API\n3. Покажіть секретний ключ або створіть обмежений ключ, обмежений ресурсами, які потрібні цій інтеграції\n\n**Примітка:** ключ у тестовому режимі завжди бачить лише тестові дані, тому він є правильним вибором під час створення інтеграції. Залиште його порожнім, коли аутентифікуєтеся через потік OAuth2 Stripe Connect."
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Ідентифікатор облікового запису Stripe Connect (`acct_…`), який кожен запит через це підключення виконує від імені, надсилається як заголовок `Stripe-Account`.\n\nЗалиште його порожнім для інтеграції, що працює з вашим власним обліковим записом. Встановіть його, коли платформа керує одним зв’язаним обліковим записом через це підключення; платформа, що працює з багатьма обліковими записами, повинна залишити його порожнім і надавати обліковий запис на кожен запит."
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.c3RyaXBlX2FjY291bnQ.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Підключений акаунт"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.c3RyaXBlX2FjY291bnQ.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Версія API Stripe, яка надсилається як заголовок `Stripe-Version` з кожним запитом.\n\nStripe змінює формат відповідей між версіями, тому запити прив’язані до конкретної версії, а не використовують за замовчуванням версію облікового запису. За замовчуванням тут використовується версія, яку описують дії додатка **Stripe**.\n\n**Зміна цього не підтримується**: зміна версії робить оголошені типи відповідей несумісними з тим, що повертає Stripe."
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.c3RyaXBlX3ZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.c3RyaXBlX3ZlcnNpb24.short_desc": {

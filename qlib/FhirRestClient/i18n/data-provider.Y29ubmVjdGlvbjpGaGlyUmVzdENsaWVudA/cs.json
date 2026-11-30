@@ -16,7 +16,7 @@
           "message": "Pokud `True`, není k hlavičce Content-Type požadavku přidán parametr charset"
         },
         "connection.RmhpclJlc3RDbGllbnQ.scheme.RmhpclJlc3RDb25uZWN0aW9u.option.bm9fY2hhcnNldA.display_name": {
-          "source": "No Charset in Content-Type?",
+          "source": "No charset in Content-Type?",
           "message": "Žádný kódování v Content-Type?"
         },
         "connection.RmhpclJlc3RDbGllbnQ.scheme.RmhpclJlc3RDb25uZWN0aW9u.option.bm9fY2hhcnNldA.short_desc": {

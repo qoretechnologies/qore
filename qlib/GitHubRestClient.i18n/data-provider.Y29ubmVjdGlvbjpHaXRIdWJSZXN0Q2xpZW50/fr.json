@@ -20,7 +20,7 @@
           "message": "Un jeton d'accès personnel GitHub, envoyé en tant que jeton porteur.\n\n**Pour en obtenir un :** **Paramètres > Paramètres développeur > Jetons d'accès personnels**. Un jeton à granularité fine est limité à des dépôts et des autorisations spécifiques, et constitue le choix le plus précis ; un jeton classique utilise des portées telles que `repo`.\n\nLaissez ce champ vide pour utiliser le flux OAuth2 à la place."
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Access Token",
+          "source": "Access token",
           "message": "Jeton d'accès"
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

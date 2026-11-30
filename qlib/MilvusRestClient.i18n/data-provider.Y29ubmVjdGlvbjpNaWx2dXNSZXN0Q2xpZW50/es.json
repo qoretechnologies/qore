@@ -16,7 +16,7 @@
           "message": "Token Bearer. Para Milvus local, es la combinación de autenticación `<user>:<password>`; para Zilliz Cloud, es la clave de API del clúster."
         },
         "connection.TWlsdnVzUmVzdENsaWVudA.scheme.TWlsdnVzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clave de API"
         },
         "connection.TWlsdnVzUmVzdENsaWVudA.scheme.TWlsdnVzUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

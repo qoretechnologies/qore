@@ -16,7 +16,7 @@
           "message": "GCP 프로젝트 ID(프로세스 URL에 필요함)."
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3Byb2plY3RfaWQ.display_name": {
-          "source": "GCP Project ID",
+          "source": "GCP project ID",
           "message": "GCP 프로젝트 ID"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3Byb2plY3RfaWQ.short_desc": {
@@ -28,7 +28,7 @@
           "message": "`GOOGLE_CLOUD_QUOTA_PROJECT`를 오버라이드하고, 자격 증명 파일의 `quota_project_id`를 사용합니다. 이는 리소스 프로젝트와 무관하게 `x-goog-user-project`로 전송됩니다. 자격 증명은 이 프로젝트에서 `serviceusage.services.use`가 필요합니다."
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3F1b3RhX3Byb2plY3RfaWQ.display_name": {
-          "source": "Quota Project",
+          "source": "Quota project",
           "message": "할당량 프로젝트"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3F1b3RhX3Byb2plY3RfaWQ.short_desc": {
@@ -76,7 +76,7 @@
           "message": "문서 AI 지역 (예: `us`, `eu`). 지역 엔드포인트 호스트명을 결정합니다."
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3JlZ2lvbg.display_name": {
-          "source": "GCP Region",
+          "source": "GCP region",
           "message": "GCP 지역"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3JlZ2lvbg.short_desc": {
@@ -88,7 +88,7 @@
           "message": "GCP 서비스 계정 또는 인증된 사용자 JSON 파일의 위치; `FileLocationHandler::getTextFileFromLocation()`로 처리되므로 경로 또는 등록된 스키마(예: `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`)일 수 있습니다. 생략 시 애플리케이션 기본 자격 증명이 사용됩니다."
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3NhX2pzb25fcGF0aA.display_name": {
-          "source": "Google Credential Location",
+          "source": "Google credential location",
           "message": "Google 자격 증명 위치"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3NhX2pzb25fcGF0aA.short_desc": {

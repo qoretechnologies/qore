@@ -32,7 +32,7 @@
           "message": "この接続が対象とする Paddle 環境であり、これによりターゲット URL も決定される。\n\n- `api`: **本番** - `https://api.paddle.com`\n- `sandbox-api`: **サンドボックス** - `https://sandbox-api.paddle.com`\n\n2つの環境は完全に分離されている：異なるデータを保持し、異なる API キーを受け入れるため、`token` に設定されたキーと一致させる必要がある。\n\nデフォルトは **sandbox** であるため、この値を設定しないで作成された接続は、実際の請求を対象とするのではなくテストデータに接続する。"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.display_name": {
-          "source": "Instance Type",
+          "source": "Instance type",
           "message": "インスタンスタイプ"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.short_desc": {
@@ -44,7 +44,7 @@
           "message": "Paddle API キー（`pdl_live_apikey_…` または `pdl_sdbx_apikey_…`）をベアラートークンとして送信する。\n\n**取得方法：**\n1. この接続のターゲットとする環境の Paddle ダッシュボードにログインする\n2. Paddle > 開発者ツール > 認証 に移動する\n3. API キーを作成し、この統合に必要な権限を付与する\n\n**注意：** キーは1つの環境にのみ属する。sandbox キーは本番環境で拒否され、逆もまた然り。`instance_type` を一致させるように設定する。"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

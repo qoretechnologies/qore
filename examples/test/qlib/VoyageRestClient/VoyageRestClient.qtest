@@ -121,7 +121,7 @@ public class VoyageRestClientTest inherits QUnit::Test {
             emb.default_value);
 
         hash<ConnectionOptionInfo> rr = info.options."rerank-model";
-        assertEq("Reranking Model", rr.display_name);
+        assertEq("Reranking model", rr.display_name);
         assertEq("string", rr.type);
         assertEq("rerank-2.5-lite", rr.default_value);
         assertEq(VoyageRestClient::VoyageRestClientBase::DefaultRerankModel,
