@@ -1,0 +1,511 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/1.1 WebSocket and SSE connections and the cancellation of their async I/O operations
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qore#8097: two ways in which a stopped async I/O controller still got an operation that no stop cancelled:
+    - a WebSocket or SSE request that was queued in the handler pool when a request stopped the controller in its
+      handler runs after the stop (the pool's stop runs its queued tasks): its connection was registered in the
+      stopped controller and served until a later stop or the deletion of the controller
+    - a submission of a connection operation that passed its stopping check just before a stop set its flag submitted
+      the operation after the stop had cancelled the connection's operations and closed its socket
+    Now the stream of a request handled after the stop is refused (its connection is closed), and a stop waits for the
+    submissions that passed their check before it cancels the operations.
+
+    Request A, on a second listener, stops the controller in its handler; request B is queued in the pool, whose
+    dispatch is held (debug builds of the library).  The tests synchronize on the handlers, on the submissions to the
+    pool, on the listeners' dispatch Counters and on test hooks of the controller, never on time; timeouts only bound a
+    failing run.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires ServerSentEventHandler
+
+%exec-class HttpServerStoppedControllerStreamSubmitTest
+
+#! Upper bound for any wait that a regression turns into a hang
+const HangTimeout = 30s;
+
+#! A request on /stop stops the controller when the test releases it; answers every other request
+class StopHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the controller to stop
+        *HttpAsyncSocketIoController ctl;
+        #! receives "entered" when the request on /stop is in the handler
+        Queue entered();
+        #! the request on /stop stops the controller when this reaches zero
+        Counter release(1);
+        #! receives the TID of the request on /stop when it has stopped the controller, or the error of the stop
+        Queue stopped();
+        #! called in the request on /stop after the stop
+        *code after_stop;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.path == "stop") {
+            entered.push("entered");
+            release.waitForZero(HangTimeout);
+            try {
+                ctl.stop();
+                if (after_stop) {
+                    after_stop();
+                }
+                stopped.push(gettid());
+            } catch (hash<ExceptionInfo> ex) {
+                stopped.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }
+        return makeResponse(200, "ok", {"Content-Type": MimeTypeText});
+    }
+}
+
+#! A WebSocket connection that reports when its handler has set it up
+class TestWsConnection inherits WebSocketConnection {
+    private {
+        Queue ready;
+    }
+
+    constructor(WebSocketHandler handler, Queue ready) : WebSocketConnection(handler) {
+        self.ready = ready;
+    }
+
+    gotMessage(string msg) {
+        send(msg);
+    }
+
+    #! called by the handler right after it registered the connection with the server's async I/O
+    enableDirectSend() {
+        WebSocketConnection::enableDirectSend();
+        ready.push("ready");
+    }
+}
+
+#! A WebSocket handler whose connections report when they are set up
+class TestWsHandler inherits WebSocketHandler {
+    public {
+        #! receives "ready" when a connection has been set up (registered with the server's async I/O, or refused)
+        Queue ready();
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid, *hash<auto> conn) {
+        return new TestWsConnection(self, ready);
+    }
+}
+
+#! An SSE handler that records its connections
+class TestSseHandler inherits ServerSentEventHandler {
+    public {
+        #! receives each connection when it is registered
+        Queue registered();
+        #! receives each connection when it is deregistered
+        Queue deregistered();
+    }
+
+    constructor() : ServerSentEventHandler(NOTHING, {}) {
+    }
+
+    connectionRegisteredImpl(ServerSentEventConnection conn) {
+        registered.push(conn);
+    }
+
+    deregisterConnectionImpl(ServerSentEventConnection conn) {
+        deregistered.push(conn);
+    }
+}
+
+#! Forwards to the server's async target and gives the test the listener of each request
+class ListenerTarget inherits HttpAsyncTarget {
+    public {
+        HttpAsyncTarget d;
+        #! receives the listener of each request when it is prepared
+        Queue listener();
+    }
+
+    constructor(HttpAsyncTarget d) {
+        self.d = d;
+    }
+
+    hash<HttpRequestResultInfo> onHttpRequest(hash<HttpConnectionInfo> info) {
+        return d.onHttpRequest(info);
+    }
+
+    *hash<HttpRequestResultInfo> tryInlineRequest(hash<HttpConnectionInfo> info) {
+        return d.tryInlineRequest(info);
+    }
+
+    *hash<HttpRequestResultInfo> prepareHttpRequest(hash<HttpConnectionInfo> info) {
+        listener.push(info.listener);
+        return d.prepareHttpRequest(info);
+    }
+
+    cancelPreparedHttpRequest(hash<HttpConnectionInfo> info) {
+        d.cancelPreparedHttpRequest(info);
+    }
+
+    onIdleTimeout(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+        d.onIdleTimeout(sock, listener, cx);
+    }
+
+    onError(Socket sock, hash<ExceptionInfo> ex, *HttpServer::HttpListenerInterface listener, *hash<auto> cx) {
+        d.onError(sock, ex, listener, cx);
+    }
+
+    onSseDisconnect(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+        d.onSseDisconnect(sock, listener, cx);
+    }
+
+    onWebSocketFrame(Socket sock, hash<WebSocketFrameInfo> frame, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+        d.onWebSocketFrame(sock, frame, listener, cx);
+    }
+
+    onWebSocketClose(Socket sock, int code, string reason, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+        d.onWebSocketClose(sock, code, reason, listener, cx);
+    }
+
+    auto saveDispatchContext() {
+        return d.saveDispatchContext();
+    }
+
+    restoreDispatchContext(auto save_data) {
+        d.restoreDispatchContext(save_data);
+    }
+}
+
+#! A controller that gives the test its handler pool and reports the submission of each task
+class PoolController inherits HttpAsyncSocketIoController {
+    public {
+        #! receives "submitted" when a task has been submitted to the handler pool
+        Queue submitted();
+    }
+
+    constructor(AsyncSocketIoController ctrl, *LoggerInterface logger, hash<auto> opts)
+            : HttpAsyncSocketIoController(ctrl, logger, opts) {
+    }
+
+    ThreadPool getPool() {
+        return handler_pool;
+    }
+
+    private submitHandlerTask(ThreadPool pool, code task, *object cancel_data) {
+        HttpAsyncSocketIoController::submitHandlerTask(pool, task, cancel_data);
+        submitted.push("submitted");
+    }
+}
+
+#! Pushes the log messages of a failed submission of a connection operation, and of an exception of a call on a
+#! deleted object (the server's logger is the logger of the async I/O controller, which logs the exceptions of the
+#! completions of operations, while the server runs)
+class FailureSignal inherits LoggerAppenderWithLayout {
+    public {
+        Queue failed();
+    }
+
+    constructor() : LoggerAppenderWithLayout("failure", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG && params =~ /Failed to submit connection op|OBJECT-ALREADY-DELETED/) {
+            failed.push(params);
+        }
+    }
+}
+
+#! A server whose async target is a ListenerTarget and whose async I/O controller is a PoolController
+class TestServer inherits HttpServer {
+    public {
+        ListenerTarget lt;
+    }
+
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+        lt = new ListenerTarget(asyncTarget);
+        asyncTarget = lt;
+        asyncIo.stop();
+        asyncIo = new PoolController(AsyncSocketIo::getGlobalAsyncIoController(), opts.logger, {});
+        asyncIo.start();
+    }
+
+    PoolController getPoolController() {
+        return cast<PoolController>(asyncIo);
+    }
+}
+
+class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HTTP server: a stopped async I/O controller gets no stream and no late operation",
+            "1.0", \ARGV) {
+        addTestCase("h1: a WebSocket request handled after the stop of the controller is refused", \webSocketTest());
+        addTestCase("h1: an SSE request handled after the stop of the controller is refused", \sseTest());
+        addTestCase("h1: a stop waits for a submission that passed its check before it cancels the operations",
+            \submitWindowTest());
+        set_return_value(main());
+    }
+
+    #! Returns the error that ends the reads of the connection, after any data that it receives
+    private static string readToEnd(Socket s) {
+        while (True) {
+            try {
+                s.recvBinary(65536, HangTimeout);
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err;
+            }
+        }
+    }
+
+    #! Stops the server, whose controller may be gone
+    private static stopServer(HttpServer srv) {
+        try {
+            srv.stop();
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+
+    #! Starts a server with the stop handler on /stop and the given handler on \a path, on two listeners
+    /** @return the server, the controller, the ports of the listener of the stop request ("stop_port") and of the
+        other one ("port"), and the signal of failures ("sig")
+    */
+    private hash<auto> startServer(StopHandler h, *AbstractHttpRequestHandler other, *string path) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for the test hooks of the controller");
+        }
+        FailureSignal sig();
+        Logger logger("stopped-controller", LoggerLevel::getLevelError());
+        logger.addAppender(sig);
+        TestServer srv(<HttpServerOptionInfo>{"logger": logger});
+        if (other) {
+            srv.setHandler("other", path, NOTHING, other);
+        }
+        srv.setHandler("stop", "/stop", NOTHING, h);
+        srv.setDefaultHandler("stop", h);
+        hash<auto> li = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        hash<auto> stop_li = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+        PoolController ctl = srv.getPoolController();
+        h.ctl = ctl;
+        return {"srv": srv, "ctl": ctl, "port": li.port, "stop_port": stop_li.port, "sig": sig};
+    }
+
+    #! Request A stops the controller while request B is queued in the held pool; returns the listener of B
+    /** B's task runs when the test releases the pool's dispatch; A's connection is closed and its lingering close
+        has completed, so that the controller has no connection of A's
+    */
+    private HttpServer::HttpListenerInterface stopWithQueued(hash<auto> s, StopHandler h, Socket a, Socket b,
+            string b_request) {
+        TestServer srv = s.srv;
+        PoolController ctl = s.ctl;
+        ThreadPool pool = ctl.getPool();
+
+        # request A runs in the pool; its handler waits for the test
+        a.connect("127.0.0.1:" + s.stop_port, HangTimeout);
+        a.send("GET /stop HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        srv.lt.listener.get(HangTimeout);
+        assertEq("submitted", ctl.submitted.get(HangTimeout), "the task of request A is submitted");
+        assertEq("entered", h.entered.get(HangTimeout), "the handler of request A runs");
+
+        # request B is queued in the pool, whose dispatch is held
+        qore_test_thread_pool_hold_dispatch(pool, True);
+        b.connect("127.0.0.1:" + s.port, HangTimeout);
+        b.send(b_request);
+        HttpServer::HttpListenerInterface bl = srv.lt.listener.get(HangTimeout);
+        assertEq("submitted", ctl.submitted.get(HangTimeout), "the task of request B is queued");
+
+        # request A stops the controller; the pool's stop, in a thread of its own, runs B's task when the dispatch is
+        # released
+        Queue a_closed();
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetLingeringCloseHook",
+            sub (HttpAsyncSocketIoController c, string uh) {
+                # the hook is called by every controller in the process
+                if (c == ctl) {
+                    a_closed.push(uh);
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetLingeringCloseHook");
+        h.release.dec();
+        assertEq(Type::Int, h.stopped.get(HangTimeout).type(), "request A stops the controller");
+        assertFalse(ctl.running(), "the controller is stopped");
+        # A is answered after the stop and its connection closed (qore#8088); the client closes its side, which ends
+        # the lingering close
+        hash<auto> resp = a.readHTTPHeader(HangTimeout);
+        assertEq(200, resp.status_code, "request A is answered");
+        a.recv(resp."content-length".toInt(), HangTimeout);
+        a.close();
+        a_closed.get(HangTimeout);
+        assertEq(0, ctl.getStats().connections, "the stopped controller has no connection");
+
+        # B's task runs after the stop
+        qore_test_thread_pool_hold_dispatch(pool, False);
+        return bl;
+    }
+
+    webSocketTest() {
+        StopHandler h();
+        TestWsHandler ws();
+        hash<auto> s = startServer(h, ws, "/ws");
+        TestServer srv = s.srv;
+        on_exit stopServer(srv);
+        Socket a();
+        on_exit a.close();
+        Socket b();
+        on_exit b.close();
+        string key = get_random_string(16).toBase64();
+        stopWithQueued(s, h, a, b, sprintf("GET /ws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n"
+            "Connection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n", key));
+
+        # the handler upgrades B's connection, then has it registered with the stopped controller, which refuses it
+        hash<auto> resp = b.readHTTPHeader(HangTimeout);
+        assertEq(101, resp.status_code, "request B is upgraded");
+        assertEq("ready", ws.ready.get(HangTimeout), "the handler has set up the connection");
+        PoolController ctl = s.ctl;
+        assertEq(0, ctl.getStats().connections, "the stopped controller keeps no WebSocket connection");
+        assertEq(0, AsyncIoController::getCacheSize(), "no I/O operation is left");
+        assertEq("SOCKET-CLOSED", readToEnd(b), "the WebSocket connection is closed");
+    }
+
+    sseTest() {
+        StopHandler h();
+        TestSseHandler sse();
+        hash<auto> s = startServer(h, sse, "/sse");
+        TestServer srv = s.srv;
+        on_exit stopServer(srv);
+        Socket a();
+        on_exit a.close();
+        Socket b();
+        on_exit b.close();
+        HttpServer::HttpListenerInterface bl = stopWithQueued(s, h, a, b,
+            "GET /sse HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\n\r\n");
+
+        # the handler registers B's stream; the stopped controller refuses it: the connection is closed, and the
+        # stream ends
+        ServerSentEventConnection conn = sse.registered.get(HangTimeout);
+        assertEq(0, bl.dispatch_counter.waitForZero(HangTimeout), "the count of request B ends");
+        string err;
+        try {
+            b.readHTTPHeader(HangTimeout);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        assertEq("SOCKET-CLOSED", err, "the connection of request B is closed without a response");
+        PoolController ctl = s.ctl;
+        assertEq(0, ctl.getStats().connections, "the stopped controller keeps no SSE connection");
+        assertEq(0, AsyncIoController::getCacheSize(), "no I/O operation is left");
+        assertEq(conn, sse.deregistered.get(HangTimeout), "the stream of request B ends");
+    }
+
+    submitWindowTest() {
+        StopHandler h();
+        hash<auto> s = startServer(h);
+        TestServer srv = s.srv;
+        on_exit stopServer(srv);
+        PoolController ctl = s.ctl;
+
+        # request A stops the controller in its handler; the submission of its response after the stop, in A's
+        # thread, waits in the hook after its stopping check (on a closed socket after the stop, it fails, and on the
+        # socket after the cancellation, its completion runs on the deleted controller)
+        Queue held();
+        Counter go(1);
+        on_exit if (go.getCount()) {
+            go.dec();
+        }
+        int a_tid;
+        h.after_stop = sub () {
+            a_tid = gettid();
+        };
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionSubmitHook",
+            sub (HttpAsyncSocketIoController c, string uh) {
+                if (gettid() == a_tid) {
+                    held.push(uh);
+                    go.waitForZero(HangTimeout);
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionSubmitHook");
+        # receives "waiting" when a stop waits for the pending submission
+        Queue stop_events();
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopSubmitWaitHook",
+            sub (HttpAsyncSocketIoController c) {
+                stop_events.push("waiting");
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopSubmitWaitHook");
+        # receives "handled" when A's result has been handled without an error (a submission that ran into the deleted
+        # controller fails, and the dispatch ends on its error path, which does not call the hook)
+        Queue a_result();
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetDispatchResultHook",
+            sub (HttpAsyncSocketIoController c, string uh) {
+                if (gettid() == a_tid) {
+                    a_result.push("handled");
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetDispatchResultHook");
+
+        Socket a();
+        on_exit a.close();
+        a.connect("127.0.0.1:" + s.stop_port, HangTimeout);
+        a.send("GET /stop HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        HttpServer::HttpListenerInterface al = srv.lt.listener.get(HangTimeout);
+        assertEq("entered", h.entered.get(HangTimeout), "the handler of request A runs");
+        h.release.dec();
+        assertEq(Type::Int, h.stopped.get(HangTimeout).type(), "request A stops the controller");
+        held.get(HangTimeout);
+
+        # the stopped controller is deleted while A's submission is pending: the stop of its destructor waits for it
+        Counter stop_done(1);
+        background sub () {
+            on_exit stop_done.dec();
+            delete ctl;
+            stop_events.push("returned");
+        }();
+        # the stop waits for the pending submission, or, if it does not, returns
+        string first = stop_events.get(HangTimeout);
+        go.dec();
+        assertEq(0, stop_done.waitForZero(HangTimeout), "the stop returns");
+        if (first == "waiting") {
+            assertEq("returned", stop_events.get(HangTimeout), "the stop returns when the submission was made");
+        }
+        assertEq(0, al.dispatch_counter.waitForZero(HangTimeout), "the count of request A ends");
+        # the completions of the operations have run
+        AsyncIoController::flushCallbacks();
+
+        # A's submission was made before the controller was deleted
+        assertEq(1, a_result.size(), "the result of request A was handled without an error");
+
+        # the operation was submitted before the stop cancelled it, and its completion ran before the controller was
+        # deleted: no submission failed on the closed socket, no completion ran on the deleted controller, and no
+        # operation is left
+        assertEq(NOTHING, s.sig.failed.size() ? s.sig.failed.get() : NOTHING,
+            "no submission failed and no completion ran on the deleted controller");
+        assertEq(0, AsyncIoController::getCacheSize(), "no I/O operation is left");
+        # checked last, so that the consequences of a stop that does not wait are checked above
+        assertEq("waiting", first, "the stop waits for the pending submission");
+    }
+}
