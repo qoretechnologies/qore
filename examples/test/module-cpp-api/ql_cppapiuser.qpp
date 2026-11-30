@@ -2901,4 +2901,67 @@ hash<auto> cpp_api_list_push_size(reference r) [flags=RET_VALUE_ONLY] {
     return rv.release();
 }
 
+//! Pushes the value of a variable to a new list<softstring> and returns the reference count of the value after it
+/** For the test of a push whose conversion of the value fails (qore#7950, qore#8071): a number pushed to a
+    list<softstring> is converted to a string, whose allocation can fail with std::bad_alloc (debug builds:
+    dbg_fail_allocation(), which the probe arms itself right before the push when \a fail is set, so that no other
+    allocation of the call fails); the probe catches it.  The variable keeps a reference to the value, so the count
+    after the push is 1 if the push released the value that it was given, and more if it lost it
+
+    @param r a reference to the variable whose value to push
+    @param fail makes the first allocation of string storage of the push fail (debug builds only)
+
+    @return a hash with \c size, the size of the list after the push, \c failed, true if the push failed, and
+    \c refs, the reference count of the value after the push
+*/
+hash<auto> cpp_api_softstring_list_push(reference r, bool fail = False) [flags=RET_VALUE_ONLY] {
+    ValueHolder val(xsink);
+    {
+        QoreTypeSafeReferenceHelper helper(r, xsink);
+        if (!helper) {
+            return QoreValue();
+        }
+        val = helper.getValue().refSelf();
+    }
+    const AbstractQoreNode* node = val->getInternalNode();
+    if (!node) {
+        xsink->raiseException("CPP-API-ERROR", "the value must be a node");
+        return QoreValue();
+    }
+    ReferenceHolder<QoreListNode> l(new QoreListNode(softStringTypeInfo), xsink);
+    // arms (1) and disarms (0) the debug hook of a failed allocation, the first of at least one byte
+    auto arm = [] (int64 n, ExceptionSink* sink) -> bool {
+        ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), sink);
+        args->push(n, sink);
+        args->push(1, sink);
+        ValueHolder rv(getProgram()->callFunction("dbg_fail_allocation", *args, sink), sink);
+        return !*sink;
+    };
+    if (fail && !arm(1, xsink)) {
+        return QoreValue();
+    }
+    bool failed = false;
+    try {
+        if (l->push(val.release(), xsink)) {
+            failed = true;
+        }
+    } catch (std::bad_alloc&) {
+        failed = true;
+    }
+    if (fail) {
+        // the hook is disarmed whatever happened in the push, with a sink of its own
+        ExceptionSink disarm_sink;
+        arm(0, &disarm_sink);
+    }
+    if (*xsink) {
+        xsink->clear();
+        failed = true;
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("size", static_cast<int64>(l->size()), xsink);
+    rv->setKeyValue("failed", failed, xsink);
+    rv->setKeyValue("refs", static_cast<int64>(node->reference_count()), xsink);
+    return rv.release();
+}
+
 ///@}

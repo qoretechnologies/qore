@@ -46,6 +46,34 @@ typedef ReferenceHolder<QoreListNode> safe_qorelist_t;
 
 #define LIST_PAD   15
 
+//! Takes the value of a holder for a conversion and gives the value back to the holder when it goes out of scope
+/** The conversion of a value for a typed list (QoreTypeInfo::acceptAssignment()) takes the value by reference and
+    can replace it; it can also fail with std::bad_alloc (the allocation of a converted string, for example).  The
+    holder gets the value back also then, so that it releases it, and the value is not lost (qore#8071)
+*/
+class QoreListConvertedValueHelper {
+public:
+    DLLLOCAL explicit QoreListConvertedValueHelper(ValueHolder& holder) : holder(holder), v(holder.release()) {
+    }
+
+    DLLLOCAL ~QoreListConvertedValueHelper() {
+        // the holder is empty: its assignment releases nothing and cannot fail
+        holder = v;
+    }
+
+    QoreListConvertedValueHelper(const QoreListConvertedValueHelper&) = delete;
+    QoreListConvertedValueHelper& operator=(const QoreListConvertedValueHelper&) = delete;
+
+    //! returns the value, which the conversion can replace
+    DLLLOCAL QoreValue& operator*() {
+        return v;
+    }
+
+private:
+    ValueHolder& holder;
+    QoreValue v;
+};
+
 struct qore_list_private {
     QoreValue* entry = nullptr;
     size_t length = 0;
@@ -331,17 +359,17 @@ struct qore_list_private {
             const QoreTypeInfo* src_ti;
             if (QoreTypeInfo::hasType(vti) && vti != (src_ti = vtype ? vtype : holder->getTypeInfo())
                     && !QoreTypeInfo::superSetOf(vti, src_ti)) {
-                QoreValue v(holder.release());
+                // the holder gets the value back, also when the conversion fails with std::bad_alloc (qore#8071)
+                QoreListConvertedValueHelper v(holder);
                 // the outcome must reflect only this conversion; see ScopedTypeCheckSink.  Without this, a caller
                 // with a long-lived sink silently drops elements after an unrelated error
                 ScopedTypeCheckSink ts(xsink);
                 if constexpr (Native) {
-                    QoreTypeInfo::acceptAssignment(vti, "<list element assignment>", v, *ts,
+                    QoreTypeInfo::acceptAssignment(vti, "<list element assignment>", *v, *ts,
                         qore_get_native_semantic_policy(), QLVTS_List);
                 } else {
-                    QoreTypeInfo::acceptAssignment(vti, "<list element assignment>", v, *ts, QLVTS_List);
+                    QoreTypeInfo::acceptAssignment(vti, "<list element assignment>", *v, *ts, QLVTS_List);
                 }
-                holder = v;
                 if (ts.raised()) {
                     (*ts)->appendLastDescription(" (while converting types for list<%s> subtype)",
                         QoreTypeInfo::getName(vti));
@@ -366,12 +394,12 @@ struct qore_list_private {
             const QoreTypeInfo* src_ti;
             if (QoreTypeInfo::hasType(vti) && vti != (src_ti = vtype ? vtype : holder->getTypeInfo())
                     && !QoreTypeInfo::superSetOf(vti, src_ti)) {
-                QoreValue v(holder.release());
+                // the holder gets the value back, also when the conversion fails with std::bad_alloc (qore#8071)
+                QoreListConvertedValueHelper v(holder);
                 // the outcome must reflect only this conversion; see ScopedTypeCheckSink.  Without this, a caller
                 // with a long-lived sink silently drops elements after an unrelated error
                 ScopedTypeCheckSink ts(xsink);
-                QoreTypeInfo::acceptAssignment(vti, "<list element assignment>", v, *ts, policy, QLVTS_List);
-                holder = v;
+                QoreTypeInfo::acceptAssignment(vti, "<list element assignment>", *v, *ts, policy, QLVTS_List);
                 if (ts.raised()) {
                     (*ts)->appendLastDescription(" (while converting types for list<%s> subtype)",
                         QoreTypeInfo::getName(vti));
