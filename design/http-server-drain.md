@@ -342,6 +342,18 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
   that a stop of the listener returns only after the close; the request is not handled); the
   exception is then raised as before. Nothing is carried in the work item (a member or a key in it was measured at
   +18.5k and +5.5k Ir per pool request).
+- a stopped controller keeps no connection for another request (qore#8088). The result of an HTTP/1.1 request that
+  is handled after the stop (a request that stopped the controller in its handler, or a task of a pool that outlived
+  the stop) is still answered, as `stop()` clears its `stopping` flag when it returns, but `has_been_stopped` (set
+  until `start()`) makes it close its connection after the response, as during a drain (`closesAfterResult()`,
+  `Connection: close`); `addIdleConnection()` keeps no idle connection, and a delayed response is sent at once. The
+  operations that send that response and lingering-close its connection hold the controller until their
+  completions have run (qore#6967). A stop of the stopped controller, and its destructor (whose `stop()` finds
+  `pool_stopped` set), cancel them and close their connections (`cancelLeftConnections()`, which flushes the
+  callbacks, so their completions have run when the stop returns) and keep `stopping` set until `start()`, so that
+  nothing is registered after them and no operation completes into a deleted controller. Before, such a result
+  registered its keep-alive connection and its fused send+read operation in the stopped controller, which no later
+  stop cancelled: the connection stayed open after the stop and the deletion of the controller.
 - a task that is still queued when the controller stops is run: the controller stops its pool with `stopWait()`,
   whose manager gives every queued task to a worker and, when no worker can be started (a thread limit), waits and
   retries instead of cancelling (`ThreadPool::worker()` leaves its loop on a failed start only with `stopflag`, which
@@ -425,3 +437,7 @@ wrapped async target) to show the response is delivered whole over HTTP/1.1, HTT
 pool while no thread can be created (`set_default_thread_stack_size(1 << 50)`), with a request queued in the held pool
 (`qore_test_thread_pool_hold_dispatch()`), and deletes the pool in its own task, in a task of another pool and in
 another thread, restarts the controller, or deletes it (qore#7784).
+`examples/test/qlib/HttpServer/HttpServerStoppedControllerRegister.qtest` stops the controller in a request's handler
+and checks that the request is answered with `Connection: close`, that a later stop of the stopped controller, or its
+deletion, leaves no connection and no I/O operation (`getListenerConnectionCount()`,
+`AsyncIoController::getCacheSize()`), and that a restarted controller keeps connections again (qore#8088).
