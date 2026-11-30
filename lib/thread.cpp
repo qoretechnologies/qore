@@ -6270,15 +6270,16 @@ QoreListNode* thread_take_call_args() {
         qore_list_private::prepareReuse(*args);
         return args;
     }
-    QoreListNode* args = new QoreListNode(autoTypeInfo);
-    qore_list_private* p = qore_list_private::get(*args);
+    // held until it is returned: the reservation below can fail with std::bad_alloc
+    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), nullptr);
+    qore_list_private* p = qore_list_private::get(**args);
     p->implicit_argv = true;
     // the storage that a spare list keeps (LIST_PAD + 1 entries, see qore_list_private::releaseForReuse(); the storage
     // of one entry and its padding): a call of up to LIST_PAD arguments reserves no more, so that its list goes back to
     // the spare lists
     p->reserve(1);
     assert(p->allocated == LIST_PAD + 1);
-    return args;
+    return args.release();
 }
 
 // documented in qore_thread_intern.h

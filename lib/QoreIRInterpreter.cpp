@@ -2562,8 +2562,9 @@ static QoreListNode* buildArgListFromIROperands(
     // with spare_list, the list of a call that releases it with thread_release_call_args() when it has returned goes
     // back to the thread's spare lists (see buildArgList(); qore#8056); a list that is kept with a node that another
     // thread evaluates (a background expression) is a new one
-    QoreListNode* arg_list = spare_list ? thread_take_call_args() : new QoreListNode(autoTypeInfo);
-    qore_list_private* priv = qore_list_private::get(*arg_list);
+    // held until it is returned: the reservation can fail with std::bad_alloc; the list holds no value then
+    QoreCallArgsHolder arg_list(spare_list ? thread_take_call_args() : new QoreListNode(autoTypeInfo), nullptr);
+    qore_list_private* priv = qore_list_private::get(**arg_list);
     priv->reserve(end - first);
     for (size_t i = first; i < end; ++i) {
         QoreValue val = getIRValue(values, operands[i]);
@@ -2572,7 +2573,7 @@ static QoreListNode* buildArgListFromIROperands(
         }
         priv->pushIntern(val);
     }
-    return arg_list;
+    return arg_list.release();
 }
 
 //! The storage of a thread for the temporary arrays of the IR interpreter's calls (qore#5728)
@@ -4104,8 +4105,9 @@ static void updateLocalVarFromLvalue(
 */
 static QoreListNode* buildArgList(const IRValueSlots& values,
         const std::vector<QoreIRValue>& operands, size_t start_index, ExceptionSink* xsink) {
-    QoreListNode* args = thread_take_call_args();
-    qore_list_private* priv = qore_list_private::get(*args);
+    // held until it is returned: the reservation can fail with std::bad_alloc
+    QoreCallArgsHolder args(thread_take_call_args(), xsink);
+    qore_list_private* priv = qore_list_private::get(**args);
     priv->reserve(operands.size() - start_index);
     for (size_t i = start_index; i < operands.size(); ++i) {
         QoreValue val = getIRValue(values, operands[i]);
@@ -4114,7 +4116,7 @@ static QoreListNode* buildArgList(const IRValueSlots& values,
         // (e.g., hash<string, bool> -> hash<auto>) from arguments
         priv->pushIntern(stored);
     }
-    return args;
+    return args.release();
 }
 
 #ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
