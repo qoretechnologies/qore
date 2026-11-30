@@ -16,8 +16,9 @@
 # module listed them no more, and this script saw that list in the build of the compile without it, before that
 # compile.  Neither the content of the module (a module installed again unchanged) nor the time of the list (which a
 # compile can give it in the second, or at the time, of an earlier list) tells that.  A list that a compile rewrites
-# with the same content is the same generation, which rebuilds nothing; when nothing was compiled, the list and the
-# stamp stay as they are.
+# with the same content is the same generation, which rebuilds nothing; the stamp is rewritten only for a present path
+# of a new generation, and <stamp>.list only after a compile that changed the list.  A damaged <stamp>.list (or one
+# that is lost) is replaced, with a generation after the stamp's.
 #
 # -DCANDIDATES=<qmod>.d.optional  -DSTAMP=<qmod>.optional.stamp
 
@@ -52,7 +53,9 @@ if (EXISTS "${_state}")
     if (_state_count EQUAL 2)
         list(GET _state_lines 0 _state_listed)
         list(GET _state_lines 1 _state_generation)
-        if (_state_generation MATCHES "^[0-9]+$")
+        string(LENGTH "${_state_generation}" _state_generation_length)
+        # at most 18 digits, which math() can count up
+        if (_state_generation MATCHES "^[0-9]+$" AND _state_generation_length LESS_EQUAL 18)
             if (_state_listed STREQUAL _listed)
                 set(_generation "${_state_generation}")
             else()
@@ -66,7 +69,8 @@ if (_generation STREQUAL "")
     # stamp of an earlier version of this script starts with the time of the list, a number too)
     set(_generation 1)
     file(STRINGS "${STAMP}" _stamp_lines LIMIT_COUNT 1)
-    if (_stamp_lines MATCHES "^[0-9]+$")
+    string(LENGTH "${_stamp_lines}" _stamp_generation_length)
+    if (_stamp_lines MATCHES "^[0-9]+$" AND _stamp_generation_length LESS_EQUAL 18)
         math(EXPR _generation "${_stamp_lines} + 1")
     endif()
 endif()
