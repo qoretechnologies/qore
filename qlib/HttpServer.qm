@@ -10677,7 +10677,11 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                     on_exit remove_thread_data("svc_listener");
                     on_exit removeUserThreadContext();
                     phi.clear();
-                    return <HttpServerAsyncIo::HttpRequestResultInfo>{"return_to_idle": s.isOpen()};
+                    return <HttpServerAsyncIo::HttpRequestResultInfo>{
+                        "return_to_idle": s.isOpen(),
+                        "ttl": serv.getTtl(),
+                        "request_hold": serv,
+                    };
                 }
             } else {
                 register_fn(sock_key, pq, NOTHING, phi.handler);
