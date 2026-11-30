@@ -370,6 +370,7 @@ set(LIBQORE_QPP_SRC
     lib/QC_FileOutputStream.qpp
     lib/QC_EncodingConversionOutputStream.qpp
     lib/QC_StreamPipe.qpp
+    lib/QC_CallContext.qpp
     lib/QC_Digest.qpp
     lib/QC_WebSocketCloseRecord.qpp
     lib/QC_PipeInputStream.qpp
@@ -2531,6 +2532,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_BINARY_DIR}/QC_StringOutputStream.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_FileOutputStream.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_StreamPipe.cpp\"
+#include \"${CMAKE_BINARY_DIR}/QC_CallContext.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_Digest.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_WebSocketCloseRecord.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_PipeInputStream.cpp\"

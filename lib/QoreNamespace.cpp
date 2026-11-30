@@ -69,6 +69,7 @@
 #include "qore/intern/QC_File.h"
 #include "qore/intern/QC_Dir.h"
 #include "qore/intern/QC_GetOpt.h"
+#include "qore/intern/QC_CallContext.h"
 #include "qore/intern/QC_FtpClient.h"
 #include "qore/intern/QC_HTTPClient.h"
 #include "qore/intern/QC_TermIOS.h"
@@ -2430,6 +2431,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     qns.addSystemClass(initFileClass(qns));
     qns.addSystemClass(initDirClass(qns));
     qns.addSystemClass(initGetOptClass(qns));
+    qns.addSystemClass(initCallContextClass(qns));
     qns.addSystemClass(initFtpClientClass(qns));
 
     // add HTTPClient namespace

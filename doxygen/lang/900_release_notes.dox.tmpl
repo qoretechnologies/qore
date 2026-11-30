@@ -1563,6 +1563,12 @@
 
     @subsection qore_3_0_0_new_features New Features in Qore
 
+    @par Running Work in the Context of the Submitting Call
+    @ref Qore::get_call_context() "get_call_context()" captures the context of a call and
+    @ref Qore::with_call_context() "with_call_context()" runs work in it on a worker thread, so that the work runs for
+    the caller's application under its restrictions (see @ref sandbox_call_context;
+    <a href="https://github.com/qoretechnologies/qore/issues/6245">issue 6245</a>).
+
     @par Machine-readable FTP listings
     @ref Qore::FtpClient::getFeatures() "FtpClient::getFeatures()", @ref Qore::FtpClient::mlsd() "mlsd()", and
     @ref Qore::FtpClient::mlst() "mlst()" expose server capabilities and machine-readable file facts.

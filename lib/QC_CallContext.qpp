@@ -1,0 +1,210 @@
+/* -*- mode: c++; indent-tabs-mode: nil -*- */
+/** @file QC_CallContext.qpp CallContext class (qore#6245) */
+/*
+    QC_CallContext.qpp
+
+    Qore Programming Language
+
+    Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Note that the Qore library is released under a choice of three open-source
+    licenses: MIT (as above), LGPL 2+, or GPL 2+; see README-LICENSE for more
+    information.
+*/
+
+#include <qore/Qore.h>
+#include "qore/intern/QC_CallContext.h"
+#include "qore/intern/qore_program_private.h"
+
+// the functional domains that options restrict: not the positive options (which grant access) and not the tags of
+// system code (PO_IN_MODULE), which QDOM_ALL includes
+static const QoreParseOptions& call_context_restriction_domains() {
+    static const QoreParseOptions domains = QoreParseOptions(QDOM_ALL)
+        & ~(QoreParseOptions(PO_SYSTEM_OPS) | QoreParseOptions::POSITIVE_OPTIONS);
+    return domains;
+}
+
+bool QoreCallContext::hasRestrictions(const QoreThreadRuntimeParseOptions& o) {
+    const QoreParseOptions& domains = call_context_restriction_domains();
+    return (o.po & domains) || (o.caller_domain_restrictions & domains) || (o.lent_to_domain_restrictions & domains)
+        || (o.override.caller_restrictions & domains) || (o.override.mask & o.override.value & domains)
+        || o.override.sandboxed;
+}
+
+QoreCallContext::QoreCallContext() : runtime_po(QoreThreadRuntimeParseOptions::capture()),
+        pgm(getProgram()), has_restrictions(hasRestrictions(runtime_po)) {
+    if (pgm) {
+        pgm->depRef();
+    }
+}
+
+QoreCallContext::~QoreCallContext() {
+    if (pgm) {
+        pgm->depDeref();
+    }
+}
+
+bool QoreCallContext::coversRestrictionsOf(const QoreThreadRuntimeParseOptions& cur) const {
+    // the functional domains that the running code may not use must be denied by the context too, and the positive
+    // options (which grant access) of the context must be granted to the running code too
+    const QoreParseOptions& domains = call_context_restriction_domains();
+    const QoreParseOptions& pos = QoreParseOptions::POSITIVE_OPTIONS;
+    if ((cur.po & domains & ~runtime_po.po) || (runtime_po.po & pos & ~cur.po)) {
+        return false;
+    }
+    if ((cur.caller_domain_restrictions & ~runtime_po.caller_domain_restrictions)
+            || (cur.lent_to_domain_restrictions & ~runtime_po.lent_to_domain_restrictions)
+            || (cur.override.caller_restrictions & ~runtime_po.override.caller_restrictions)) {
+        return false;
+    }
+    // the override (the options of a call of module code, its application and its sandbox) is the same
+    const QoreCallParseOptionsOverride& o = runtime_po.override;
+    const QoreCallParseOptionsOverride& co = cur.override;
+    return o.mask == co.mask && o.value == co.value && o.replace == co.replace && o.module_pgm == co.module_pgm
+        && o.app_pgm_id == co.app_pgm_id && o.sandboxed == co.sandboxed && o.override_pgm == co.override_pgm
+        && o.code_pgm == co.code_pgm && runtime_po.lent == cur.lent && runtime_po.lent_target == cur.lent_target
+        && runtime_po.lent_borrower == cur.lent_borrower;
+}
+
+QoreValue QoreCallContext::run(const ResolvedCallReferenceNode* code, const QoreListNode* args,
+        ExceptionSink* xsink) const {
+    // a context is not a capability of another Program (one module's context is not another's)
+    if (getProgram() != pgm) {
+        xsink->raiseException("CALL-CONTEXT-ERROR", "the call context was captured in another Program; it can only "
+            "be used in the Program that captured it");
+        return QoreValue();
+    }
+
+    // code that has restrictions or a sandbox of its own, or that runs for an application, can only run work in a
+    // context that adds to them: the same sandbox and application, with all of its restrictions; a context never
+    // removes a restriction or replaces a sandbox or an application of the running code (code without them, a trusted
+    // worker, can run work in any context: the context only adds restrictions and an application to it)
+    {
+        QoreSandboxCapture cur_sandbox;
+        QoreThreadRuntimeParseOptions cur = QoreThreadRuntimeParseOptions::capture();
+        if (hasRestrictions(cur) || cur_sandbox.isSandboxed() || cur.override.app_pgm_id) {
+            if (!cur_sandbox.sameSandbox(sandbox)) {
+                xsink->raiseException("PERMISSION-DENIED", "the call context was captured under another sandbox "
+                    "than the one that governs the running code, which cannot run work in it");
+                return QoreValue();
+            }
+            if (cur.override.app_pgm_id != runtime_po.override.app_pgm_id) {
+                xsink->raiseException("PERMISSION-DENIED", "the call context runs for another application than the "
+                    "running code, which has restrictions and cannot run work for another application");
+                return QoreValue();
+            }
+            if (!coversRestrictionsOf(cur)) {
+                xsink->raiseException("PERMISSION-DENIED", "the call context does not have all the restrictions of "
+                    "the running code, which cannot run work in it");
+                return QoreValue();
+            }
+        }
+    }
+
+    // the application must still exist: no work runs for an application that is gone or being deleted; its reference
+    // is held while the work runs
+    ReferenceHolder<QoreProgram> app(xsink);
+    if (qore_program_id_t app_id = runtime_po.override.app_pgm_id) {
+        app = qore_program_private::getReferencedProgram(app_id);
+        if (!app || qore_program_private::get(**app)->dataDestructionStarted()) {
+            xsink->raiseException("CALL-CONTEXT-ERROR", "the application that the call context runs for no longer "
+                "exists");
+            return QoreValue();
+        }
+    }
+
+    // the captured context is applied as a thread pool task applies the context of its submission (ThreadTask::run()):
+    // the run-time parse options, then the sandbox, then the caller Program; they are restored in the reverse order
+    // when the code returns or raises an exception
+    QoreThreadRuntimeParseOptionsHelper po_helper(&runtime_po);
+    QoreSandboxCaptureHelper sandbox_helper(sandbox);
+    QoreCallerProgramScope caller_scope(&caller);
+
+    // the code is checked against the context's restrictions: the code of a restricted submitter does not run with
+    // the privileges of the module that runs the work
+    if (qore_check_module_owned_code(code, QDOM_THREAD_CONTROL, "with_call_context()", "run", xsink)
+            || qore_check_thread_callable(code, QDOM_THREAD_CONTROL, "with_call_context()", xsink)) {
+        return QoreValue();
+    }
+
+    ProgramCallContextHelper pch(code->getProgram());
+    return code->invoke(args, xsink);
+}
+
+//! An opaque, immutable context of a call, which work run on another thread can run in
+/** A call context is captured with @ref Qore::get_call_context() "get_call_context()" in a call that hands work to a
+    worker thread, typically module code that queues work for a long-lived thread of its own, and is given to the
+    worker with the work.  The worker runs the work with
+    @ref Qore::with_call_context() "with_call_context()" in the context of the call: the work then runs for the
+    application of the call (timers that it adds belong to that application, and its cancellations are checked
+    against it) and under the restrictions and the sandbox of the call.
+
+    The object captures the sandbox that governs the call, the application that the call runs for and its
+    restrictions, the caller of the call, and the Program that the capturing code runs in.  It cannot be created
+    otherwise, changed, copied or serialized.
+
+    @see @ref sandbox_call_context
+
+    @since %Qore 3.0
+ */
+qclass CallContext [arg=QoreCallContext* ctx; ns=Qore; flags=final];
+
+//! Objects of this class can only be created with @ref Qore::get_call_context() "get_call_context()"
+/**
+ */
+private CallContext::constructor() {
+    assert(false);
+}
+
+//! Throws an exception; objects of this class cannot be copied
+/**
+    @throw CALL-CONTEXT-COPY-ERROR copying CallContext objects is not supported
+ */
+CallContext::copy() {
+    xsink->raiseException("CALL-CONTEXT-COPY-ERROR", "copying CallContext objects is not supported");
+}
+
+//! Returns @ref True if the captured call had restrictions or a sandbox
+/** @par Example:
+    @code{.py}
+bool b = ctx.restricted();
+    @endcode
+
+    @return @ref True if the captured call had restrictions or a sandbox
+ */
+bool CallContext::restricted() [flags=CONSTANT] {
+    return ctx->restricted();
+}
+
+//! Returns the ID of the application Program that the captured call ran for, or @ref nothing if it ran for none
+/** For logging and diagnostics.
+
+    @par Example:
+    @code{.py}
+*int id = ctx.applicationId();
+    @endcode
+
+    @return the ID of the application Program that the captured call ran for, or @ref nothing if it ran for none
+ */
+*int CallContext::applicationId() [flags=CONSTANT] {
+    qore_program_id_t id = ctx->getApplicationId();
+    return id ? QoreValue((int64)id) : QoreValue();
+}
