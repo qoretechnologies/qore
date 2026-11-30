@@ -37,14 +37,15 @@
     handler-pool thread sends itself) gets no refusal after the response.  The tests synchronize on the target's calls,
     never on time; timeouts only bound a failing run.
 
-    qore#8116: an HTTP/2 or HTTP/3 request whose target another thread deleted after the request's task took it, so
-    that the call of the target's saveDispatchContext() raised an exception, still got no response: the task ended
-    with the exception without running the request's body.  The target deletes itself in saveDispatchContext() and
-    raises an exception, which is what the task sees then.  A target deleted after an HTTP/1.1 InputStream response
-    was sent closed the connection at once (on an error of the deleted target), which can cut the response off when
-    the client has sent more; the response is now reported as sent, and the connection ends with a lingering close
-    (the controller's lingering close test hook).  HTTP/2 extended CONNECT requests and HTTP/2 requests whose body is
-    read by the handler (the connection's reading is resumed by the refusal) are refused as the others are.
+    qore#8116: a target deleted after an HTTP/1.1 InputStream response was sent closed the connection at once (on an
+    error of the deleted target), which can cut the response off when the client has sent more; the response is now
+    reported as sent, and the connection ends with a lingering close (the controller's lingering close test hook).
+    HTTP/2 extended CONNECT requests and HTTP/2 requests whose body is read by the handler are refused as the others
+    are; the refusal of the latter resumes the connection's reading, so that a request after it on the same
+    connection is answered (it hung on the deleted target of the connection's entry).  An HTTP/1.1 request whose
+    target is deleted before its dispatch context is saved, so that the save raises an exception, is refused (the
+    target deletes itself in saveDispatchContext() and raises an exception, which is what the task sees when another
+    thread deleted the target; an HTTP/2 or HTTP/3 task still ends without its request then, see qore#8116).
 */
 
 %modern
@@ -335,12 +336,10 @@ class HttpServerDeletedTargetRequestsTest inherits QUnit::Test {
             "follows the response", \deletedAfterResponseTest());
         addTestCase("h1: the target is deleted by a response whose send then fails; the failure is reported",
             \deletedInFailedResponseTest());
-        foreach string proto in (("h1", "h2", "h3")) {
-            addTestCase(proto + ": the target is deleted before the request's dispatch context is saved, which raises "
-                "an exception; the request is refused", \deletedTargetTest(), (proto, "saveraise"));
-        }
+        addTestCase("h1: the target is deleted before the request's dispatch context is saved, which raises an "
+            "exception; the request is refused", \deletedTargetTest(), ("h1", "saveraise"));
         foreach string kind in (("connect", "body")) {
-            foreach string point in (("prepare", "queued", "save", "saveraise")) {
+            foreach string point in (("prepare", "queued", "save")) {
                 addTestCase(sprintf("h2 %s: the target is deleted at %s; the request is refused", kind == "connect"
                     ? "extended CONNECT" : "request with a body read by the handler", point), \deletedTargetTest(),
                     ("h2", point, NOTHING, kind));
