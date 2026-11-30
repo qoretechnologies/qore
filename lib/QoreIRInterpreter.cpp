@@ -3013,6 +3013,18 @@ static inline void setOwnedValueSlot(IRValueSlots& values, IRCleanupSlots& clean
     }
 }
 
+//! reserves the storage of the list that a CreateSizedList instruction made, which its result slot owns already
+/** Storage that cannot be allocated fails the instruction with std::bad_alloc, and the list is released with the
+    slot (qore#7466).  Out of line, so that QoreIRInterpreter::execute() has only its call and the code that the
+    instruction's handler has of its own does not change the register allocation of the interpreter loop
+*/
+static __attribute__((noinline)) void qore_ir_reserve_sized_list(QoreListNode* list, size_t capacity) {
+    qore_list_private* priv = qore_list_private::get(*list);
+    // a new list has no storage, so reserve() would only grow it
+    assert(!priv->length && !priv->allocated && capacity);
+    priv->grow(capacity);
+}
+
 //! list.string.join or list.string.join.identity-map: sets the result of the join of <list>::join(), or of join() if
 //! the instruction is a call of join(), in its slot; returns false for an exception (qore#7731)
 /** Out of line, so that the interpreter loop has only its call (see qore_ir_push_temp_mark_pair())
@@ -14731,7 +14743,7 @@ dispatch_folded_step_host:
                 // costs what it did
                 setOwnedValueSlot(values, cleanup, inst->result.id, QoreValue(list), xsink);
                 if (capacity > 0) {
-                    qore_list_private::get(*list)->reserve(static_cast<size_t>(capacity));
+                    qore_ir_reserve_sized_list(list, static_cast<size_t>(capacity));
                 }
                 ++ip;
                 break;
