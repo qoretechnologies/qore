@@ -102,10 +102,11 @@ The registration path now resolves the object without raising:
   `getReferencedPrivateDataIfExists()`, and its socket hash is woken (`wake_socket_hashes`), with the same result.
 
 Coverage: `examples/test/qlib/AsyncSocketIo/DeletedSocketWaitRegistration.qtest` (an operation implemented in Qore,
-whose step runs on a callback worker: its step deletes the socket, or the test deletes it while the I/O thread waits
-before the registration) and the case "the listening socket is deleted after an accept asked to wait for it" of
-`examples/test/qlib/HttpServer/HttpServerDeletedListenerObjects.qtest` (the C++ accept operation, whose step runs on
-the I/O thread).  The pause is the DEBUG-only `dbg_async_io_pause_wait_registration()` test hook
+whose step runs on a callback worker, and whose wait the I/O thread registers when it processes the
+`ContinuePollResult` command; the test deletes the socket while the I/O thread waits before the registration) and
+`examples/test/qore/classes/AsyncIoController/asyncio_deleted_socket_wait_registration.qtest` (the C++ accept and
+receive operations of a plain `Socket`, whose steps run on the I/O thread, which registers their wait in Phase 3).
+The pause is the DEBUG-only `dbg_async_io_pause_wait_registration()` test hook
 (`AsyncIoControllerPriv::dbgPauseWaitRegistration()`).
 
 ## Relation to the DatasourcePool delete-in-use fix (ba2611c2)
