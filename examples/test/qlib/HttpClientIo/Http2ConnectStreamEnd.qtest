@@ -221,6 +221,10 @@ public class Http2ConnectStreamEndTest inherits QUnit::Test {
         on_exit srv.close();
         HttpClientConnectionManager mgr = getManager();
         on_exit mgr.closeAll();
+        # the background requests are waited for after the server's connection is closed, which ends a request that
+        # a failing case left without its response
+        Counter done();
+        on_exit done.waitForZero(HangGuard);
         hash<auto> s = acquire(mgr, srv);
         on_exit s.conn.close();
         HttpClientStreamHandle stream = s.stream;
@@ -232,8 +236,6 @@ public class Http2ConnectStreamEndTest inherits QUnit::Test {
         }
         # a GOAWAY keeps a request made before the tunnel, whose response is a barrier after the end of the tunnel:
         # a connection that sent GOAWAY takes no new request
-        Counter done();
-        on_exit done.waitForZero(HangGuard);
         *Queue held_q;
         int held_sid;
         if (ending == "goaway") {
@@ -316,6 +318,9 @@ public class Http2ConnectStreamEndTest inherits QUnit::Test {
         on_exit srv.close();
         HttpClientConnectionManager mgr = getManager();
         on_exit mgr.closeAll();
+        # the requests are waited for after the server's connection is closed (see endTest())
+        Counter done();
+        on_exit done.waitForZero(HangGuard);
         hash<auto> s = acquire(mgr, srv);
         on_exit s.conn.close();
         HttpClientStreamHandle stream = s.stream;
@@ -325,8 +330,6 @@ public class Http2ConnectStreamEndTest inherits QUnit::Test {
             } catch (hash<ExceptionInfo> ex) {
             }
         }
-        Counter done();
-        on_exit done.waitForZero(HangGuard);
 
         # the request streams, in the order of their stream IDs
         list<hash<auto>> requests;
