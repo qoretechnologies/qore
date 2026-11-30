@@ -1,0 +1,26 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module of options-change-during-parse.qtest: its initialization, which runs in the parsing thread while the file
+# that requires it is parsed, calls the code set in OptionsDuringParseHook (qore#8080); a module is initialized once,
+# so each case has a module of its own
+
+%modern
+
+%requires OptionsDuringParseHook
+
+module OptionsDuringParseTriggerF {
+    version = "1.0";
+    desc = "calls the code of OptionsDuringParseHook when it is loaded";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = \OptionsDuringParseTriggerF::init();
+}
+
+public namespace OptionsDuringParseTriggerF {
+    #! calls the code that the test set
+    sub init() {
+        OptionsDuringParseHook::call();
+    }
+}
