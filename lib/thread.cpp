@@ -9297,14 +9297,17 @@ static QoreSandboxManager* find_thread_provenance_ref(bool policy,
     return collect.combine();
 }
 
-bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy) {
+bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy, bool* found) {
     ThreadData* td = thread_data.get();
     if (!td) {
         return true;
     }
     // the governing sandbox is the composition of every manager that the walks visit, and a composition allows
     // uncontrolled APIs only if every member does: the first manager that refuses them ends the walk
-    auto allows = [](QoreSandboxManager* sm) -> bool {
+    auto allows = [found](QoreSandboxManager* sm) -> bool {
+        if (found) {
+            *found = true;
+        }
         return sm->getUncontrolledApiPolicy();
     };
     return visit_thread_sandbox_stack(td, nullptr, policy, false, allows)
@@ -9382,6 +9385,8 @@ static QoreSandboxManager* find_thread_sandbox_manager_ref_intern(qore_program_i
     }
     return QoreSandboxComposition::combine({base.operator->(), provenance.operator->()});
 }
+
+static QoreSandboxManager* find_thread_base_policy_ref();
 
 QoreSandboxManager* qore_find_thread_sandbox_manager_ref() {
     return find_thread_sandbox_manager_ref_intern();
@@ -10040,7 +10045,9 @@ void qore_caller_sandbox_refs(QoreSandboxManager*& sm, QoreSandboxManager*& poli
             return;
         }
     }
-    policy_sm = find_thread_sandbox_manager_ref_intern(nullptr, true);
+    // fails closed (issue #6942): the Program of code that a policy governs whose policy cannot be resolved gets a
+    // creator policy that denies every access
+    policy_sm = qore_sandbox_policy_fail_closed(find_thread_base_policy_ref());
     sm = all.release();
 }
 
@@ -11502,9 +11509,9 @@ static bool qore_granted_caller_is_sandboxed(ThreadData* td) {
     if (!granted) {
         return false;
     }
-    // a sandbox that governs the code inside the grant
+    // a sandbox that governs the code inside the grant; fails closed (issue #6942)
     try {
-        ReferenceHolder<QoreSandboxManager> sm(find_thread_sandbox_manager_ref_intern(nullptr, true), nullptr);
+        ReferenceHolder<QoreSandboxManager> sm(qore_sandbox_policy_fail_closed(find_thread_base_policy_ref()), nullptr);
         return static_cast<bool>(sm);
     } catch (std::bad_alloc&) {
         // the sandbox cannot be resolved: fail closed
@@ -12505,11 +12512,31 @@ const QoreProgram* qore_reflection_get_module_application_program(const QoreProg
     return nullptr;
 }
 
+//! Returns the policy manager of the code (referenced), without the confinements of the thread, or nullptr
+/** In debug builds, nullptr while a debug hook drops the policy of the thread (dbg_sandbox_drop_policy(), #6942)
+*/
+static QoreSandboxManager* find_thread_base_policy_ref() {
+    QoreSandboxManager* sm = find_thread_sandbox_manager_ref_intern(nullptr, true);
+#ifdef DEBUG
+    sm = qore_sandbox_dbg_filter_policy(sm);
+#endif
+    return sm;
+}
+
+QoreSandboxManager* qore_find_thread_sandbox_base_policy_manager_ref() {
+    return find_thread_base_policy_ref();
+}
+
 QoreSandboxManager* qore_find_thread_sandbox_policy_manager_ref() {
-    ReferenceHolder<QoreSandboxManager> base(find_thread_sandbox_manager_ref_intern(nullptr, true), nullptr);
+    ReferenceHolder<QoreSandboxManager> base(find_thread_base_policy_ref(), nullptr);
     ThreadData* td = thread_data.get();
     if (!td || td->fs_confinements.empty()) {
         return base.release();
+    }
+    // the policy of the code fails closed before the confinements are combined with it (issue #6942): a confinement
+    // restricts only the file system, so on its own it would allow the rest to code whose policy cannot be resolved
+    if (!base) {
+        base = qore_sandbox_policy_fail_closed(nullptr);
     }
     // the confinements of the calls on the thread restrict every policy check made in them (qore#7821), except under
     // a barrier established inside the call (see ThreadData::fs_confinements)
@@ -12619,7 +12646,10 @@ QoreSandboxContext::QoreSandboxContext(bool capture_budgets) {
     module_cleanup_delegate = capture_budgets && qore_module_cleanup_delegation();
     ReferenceHolder<QoreSandboxManager> current(find_thread_sandbox_manager_ref_intern(&pgm_id), nullptr);
     assert(!current || pgm_id);
-    ReferenceHolder<QoreSandboxManager> policy(find_thread_sandbox_manager_ref_intern(nullptr, true), nullptr);
+    // fails closed (issue #6942): a capture of code that a policy governs whose policy cannot be resolved has a policy
+    // that denies every access
+    ReferenceHolder<QoreSandboxManager> policy(
+        qore_sandbox_policy_fail_closed(find_thread_base_policy_ref()), nullptr);
     ReferenceHolder<QoreSandboxManager> provenance(find_thread_provenance_ref(false), nullptr);
     ReferenceHolder<QoreSandboxManager> provenance_policy(find_thread_provenance_ref(true), nullptr);
     if (pgm_id) {
@@ -15343,7 +15373,8 @@ bool qore_sandbox_policy_elevated() {
     // and so does the policy of the sandbox of any other code inside the barrier (the provenance of an object or a
     // closure created by sandboxed code); fails closed: not elevated if it cannot be resolved for lack of memory
     try {
-        ReferenceHolder<QoreSandboxManager> sm(find_thread_sandbox_manager_ref_intern(nullptr, true), nullptr);
+        // fails closed (issue #6942): code that a policy governs whose policy cannot be resolved is not elevated
+        ReferenceHolder<QoreSandboxManager> sm(qore_sandbox_policy_fail_closed(find_thread_base_policy_ref()), nullptr);
         return !sm;
     } catch (std::bad_alloc&) {
         return false;
