@@ -2650,6 +2650,27 @@ QoreHashNode* LValueHelper::getWeakRemovalHash() {
     return h;
 }
 
+void LValueHelper::copyOnWriteNode(AbstractQoreNode* current_value) {
+    if (qv) {
+        // a value stored in a container can be held through an opaque reference: the copy keeps its
+        // representation, and the value replaced is released as it is held (see qore_value_copy_on_write())
+        // room for the save first: the copy replaces the value in the slot before it is saved (qore#8081)
+        reserveTemp();
+        saveTemp(qore_value_copy_on_write(*qv));
+        // the copy of a pinned container is pinned, as the container that holds it counts it so (qore#7318)
+        qore_weak_target_pin_copy(current_value, qv->getInternalNode());
+        return;
+    }
+    // a variable holds its node as an ordinary reference (QoreLValue never holds an opaque value)
+    assert(!val->getValue().isOpaque());
+    // room for the save first: the copy replaces the node before it is saved (qore#8081)
+    reserveTemp();
+    AbstractQoreNode* old = current_value;
+    assignNodeIntern(current_value->realCopy());
+    qore_weak_target_pin_copy(old, val->getValue().getInternalNode());
+    saveTemp(old);
+}
+
 __attribute__((cold, noinline)) void LValueHelper::growTemps(size_t n) {
 #ifdef DEBUG
     // as if the vector could not grow (qore#8034)

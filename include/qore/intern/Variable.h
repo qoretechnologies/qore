@@ -940,25 +940,14 @@ protected:
             assert(current_value->is_unique());
             return;
         }
-        if (qv) {
-            // a value stored in a container can be held through an opaque reference: the copy keeps its
-            // representation, and the value replaced is released as it is held (see qore_value_copy_on_write())
-            // room for the save first: the copy replaces the value in the slot before it is saved (qore#8081)
-            reserveTemp();
-            saveTemp(qore_value_copy_on_write(*qv));
-            // the copy of a pinned container is pinned, as the container that holds it counts it so (qore#7318)
-            qore_weak_target_pin_copy(current_value, qv->getInternalNode());
-            return;
-        }
-        // a variable holds its node as an ordinary reference (QoreLValue never holds an opaque value)
-        assert(!val->getValue().isOpaque());
-        // room for the save first: the copy replaces the node before it is saved (qore#8081)
-        reserveTemp();
-        AbstractQoreNode* old = current_value;
-        assignNodeIntern(current_value->realCopy());
-        qore_weak_target_pin_copy(old, val->getValue().getInternalNode());
-        saveTemp(old);
+        // the copy, out of line, so that the inline check stays small (qore#8081)
+        copyOnWriteNode(current_value);
     }
+
+    //! Replaces the shared node that the lvalue holds with a copy and saves the node for release after the locks
+    /** Room for the save is made first, so that a failure changes nothing (qore#8081)
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE void copyOnWriteNode(AbstractQoreNode* current_value);
 
     //! if the only references to \a n other than that of the lvalue holding it are the ones that the helper holds
     //! in its temporaries (the references it took as it locked \a n at weak steps of its path, or the original that
