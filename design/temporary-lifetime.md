@@ -326,7 +326,15 @@ replaces the code's previous value of the expression after the operator's iterat
 AST interpreter returns it.  The value of a
 predicate that can hold an object is released when the element has been decided on
 (`QoreIRLowering::releasePredicateValue()`), as the AST interpreter's holder of the predicate's value releases it:
-as a statement temporary it outlived the element, and an exception released it after the operator's list.
+as a statement temporary it outlived the element, and an exception released it after the operator's list.  The
+value of a map-select's predicate is kept while the map expression runs, also in a map-select stage of a fused
+pipeline and of a `foreach` statement over one, and is released after the map expression and its temporaries,
+before the element or the stage's input (or at once, when the predicate is false), as the AST interpreter's
+functional map-select iterator releases its holder; each path releases it once, as before (qore#8049).  An exception
+that the map expression raises releases it first in the operator's exception cleanup (over a list, an iterator or as
+a stage of a fused pipeline or of a `foreach` statement), before the element.  An operator with no exception cleanup
+(no handler of the function encloses it) leaves it, and the values that map stages gave, to the frame's exit, which
+releases them after the operator's iterator, while the AST interpreter releases them before it (qore#8085).
 
 An exception that leaves the operator releases, in the AST interpreter's order, the element, the values that map
 expressions gave last (only those that can hold an object: native code keeps a released value in a cleanup slot on
