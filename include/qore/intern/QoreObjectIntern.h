@@ -167,7 +167,7 @@ public:
 
 //! Creates a marking walk; \a governed: for code that a sandbox governs, whose sandbox limits stop it (otherwise
 //! the walk is library work, which only a cancellation or an interrupt of the thread stops); may throw std::bad_alloc
-//! \a checked: every object that the walk newly marks, every call reference and every reference that it finds, and
+//! \a checked: every object that the walk marks or reads, every call reference and every reference that it finds, and
 //! the contents of the queues that it reads, must pass the tests that a governed registration makes, or the walk fails
 //! (QRMR_NOT_DETACHED): for the reads on demand of governed code (qore#7882)
 DLLLOCAL QoreRegisteredMarkWalk* qore_registered_mark_walk_new(bool governed, bool checked = false);

@@ -1051,10 +1051,14 @@ public namespace %s {
         h.v = parent;
         host_set_contents_hook();
         assertEq("\"changed\"", attached, "the last object is not marked when the tenant attaches to it");
-        # the first object is pending in the window: the tenant's change of its data reads it on demand first
-        assertEq("\"changed\"", parent_data, "the first object is read on demand in the window");
-        assertEq(5, parent.n);
+        # the first object is pending in the window: the tenant's change of its data reads it on demand first, with
+        # the tests of a governed registration, which refuse the tenant's object that the chain holds now: the change
+        # is refused, and nothing is marked by it
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", parent_data, "the first object is read on demand in the window");
+        assertEq(0, parent.n);
+        # once the host's walk has marked the chain, the change is made
         assertEq("\"changed\"", p.callFunction("set_n", c, 6), "the first object is done after the walk");
+        assertEq(6, parent.n);
         HostHolder grand = p.getGlobalVariable("kept"){c + "-g"};
         assertTrue(SandboxManager::isRegisteredObject(grand));
         assertTrue(SandboxManager::isRegisteredObject(grand.v), "what the tenant attached is marked");

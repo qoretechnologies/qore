@@ -278,6 +278,8 @@ int sub decision_of(code c) {
         addTestCase("an object that holds nothing that the walk reads", \fastPathTest());
         addTestCase("a governed assignment of a member of an object that a failed store marked",
             \pendingMemberAssignTest());
+        addTestCase("a governed change of an object that a failed host store left pending, holding the tenant's object",
+            \pendingTenantObjectTest());
         addTestCase("a write to an object in a recursive set that waits", \cyclicWaitTest());
         addTestCase("a governed write to an object in a recursive set that a failed store marked",
             \cyclicPendingMemberTest());
@@ -908,6 +910,51 @@ int sub decision_of(code c) {
         assertEq("changed", p.callFunction("set_n", "hobj", 5));
         assertEq(5, hobj.n);
         assertFalse(call_function("dbg_registered_pending", hobj), "read on demand");
+    }
+
+    pendingTenantObjectTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        Program p = tenant();
+        HostHolder h();
+        h.v = 1;
+        set_app_registry(key("pending-tenant-object"), h);
+        HostHolder hobj();
+        object t = p.callFunction("make", "pto-t");
+        hobj.v = t;
+        p.callFunction("keep", "pto", hobj);
+        Logger lg("pending-tenant-object");
+        # the host store fails for the logger, read first; hobj is left marked and unread (pending), holding the
+        # tenant's object, which is not marked
+        *hash<ExceptionInfo> err;
+        call_function("Qore::Logger::dbg_logger_with_lock", lg, sub () {
+            runInThread(sub () {
+                try {
+                    h.v = (hobj, lg);
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex;
+                }
+            });
+        });
+        assertEq("SANDBOX-REGISTRATION-ERROR", err.err);
+        assertTrue(call_function("dbg_registered_pending", hobj), "pending");
+        # the tenant's change of hobj reads it on demand with the tests of a governed registration: the tenant's object
+        # is not marked by it, the change is refused, and hobj stays pending
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("set_n", "pto", 5));
+        assertEq(0, hobj.n);
+        assertTrue(call_function("dbg_registered_pending", hobj), "still pending");
+        assertFalse(SandboxManager::isRegisteredObject(t), "the tenant's object is not marked");
+        # the tenant's object stays the tenant's
+        assertEq("changed", p.callFunction("attach_own", "pto-t"));
+        # a store of host code that reaches hobj marks it in full; the change is then made
+        HostHolder r();
+        set_app_registry(key("pending-tenant-object-r"), r);
+        r.v = hobj;
+        assertFalse(call_function("dbg_registered_pending", hobj), "done");
+        assertTrue(SandboxManager::isRegisteredObject(t), "marked by the host's store");
+        assertEq("changed", p.callFunction("set_n", "pto", 5));
+        assertEq(5, hobj.n);
     }
 
     cyclicWaitTest() {

@@ -3618,8 +3618,8 @@ thread_local ResolvedCallReferenceNode* qore_dbg_registration_contents_hook = nu
 class QoreRegisteredGraphMarker : public QoreRegisteredMarkWalk {
 public:
     //! \a governed: the walk is made for code that a sandbox governs, whose limits stop it; \a checked: every object
-    //! that it newly marks, and every call reference that it finds, must pass the tests that a governed registration
-    //! makes (see QoreRegisteredMarkWalk)
+    //! that it marks or reads (not one that is done), and every call reference that it finds, must pass the tests that
+    //! a governed registration makes (see qore_registered_mark_walk_new())
     QoreRegisteredGraphMarker(bool governed, bool checked) : governed(governed), checked(checked) {
     }
     QoreRegisteredGraphMarker(const QoreRegisteredGraphMarker&) = delete;
@@ -3947,8 +3947,9 @@ private:
         if (!visited.insert(obj).second) {
             return true;
         }
-        // a checked walk marks no object that a governed registration would refuse (qore#7882)
-        if (checked && !opriv->isRegistered() && !passesRegistrationTest(QoreValue(obj), obj)) {
+        // a checked walk marks or reads no object that a governed registration would refuse, also one that another
+        // walk marked and left pending, which it would make done (qore#7882)
+        if (checked && !passesRegistrationTest(QoreValue(obj), obj)) {
             return false;
         }
         // an object that holds nothing that the walk reads (no members, and private data whose contents it does not
