@@ -12602,6 +12602,8 @@ void SseAction::execute(QoreValue output, ExceptionSink* xsink) {
             queue->pushAndTakeRef(QoreValue());  // sentinel
             pushed = true;
         }
+        // the stream has ended for the consumer: its end, or an error that follows, adds no second sentinel
+        ended = true;
     }
 
     if (pushed) {
@@ -24450,14 +24452,22 @@ void SocketHttp2ClientMultiplexPollOperation::onStreamComplete(int32_t stream_id
     // the partial body bubble up as a successful short response (observed as
     // FUTURE-TIMEOUT with a Content-Length mismatch, because the H1 body
     // reader would otherwise spin waiting for the declared byte count).
-    if (stream->reset && stream->error_code != 0) {
+    // A stream that the peer closed with RST_STREAM(NO_ERROR) before its END_STREAM is reset as well: the response
+    // is incomplete; RST_STREAM(NO_ERROR) leaves a response complete only after END_STREAM (RFC 9113 section 8.1),
+    // which then completed the stream before the reset closed it (issue #8101)
+    bool reset_no_error = stream->state == Http2StreamState::Closed && !stream->error_code
+        && !stream->end_stream_received;
+    if ((stream->reset && stream->error_code != 0) || reset_no_error) {
         // REFUSED_STREAM: the peer did not process the request, which can be sent again on another connection; see
         // Http2Session::raiseStreamReset()
         bool refused = stream->error_code == NGHTTP2_REFUSED_STREAM;
-        char errbuf[96];
+        char errbuf[128];
         if (refused) {
             snprintf(errbuf, sizeof(errbuf), "HTTP/2 stream %d was refused by the peer without being processed "
                 "(REFUSED_STREAM)", stream_id);
+        } else if (reset_no_error) {
+            snprintf(errbuf, sizeof(errbuf), "HTTP/2 stream %d reset by peer before the end of the response "
+                "(error_code=0)", stream_id);
         } else {
             snprintf(errbuf, sizeof(errbuf), "HTTP/2 stream %d reset by peer "
                 "(error_code=%u)", stream_id, stream->error_code);

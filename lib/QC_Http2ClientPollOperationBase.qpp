@@ -955,7 +955,16 @@ QoreHashNode* Http2ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
         const bool streaming_consumer = action && action->isStreaming();
 
         if (action) {
-            if (is_end && action->isStreaming()) {
+            if (output->getKeyValue("err").getType() == NT_STRING) {
+                // a stream that failed (reset by the peer, refused, or canceled because its response body exceeded
+                // the maximum response body size) fails the request instead of resolving it with the error hash as
+                // if it were a response; a streaming consumer gets the error instead of the end of the stream, so
+                // that a stream that the peer reset is not taken for a complete one (issue #8101): an SSE or AWS
+                // event-stream Queue gets an error item and then NOTHING, a channel the error hash
+                QoreStringValueHelper err(output->getKeyValue("err"));
+                QoreStringValueHelper desc(output->getKeyValue("desc"));
+                action->executeError(err->c_str(), desc->c_str(), xsink);
+            } else if (is_end && action->isStreaming()) {
                 // Streaming (ChannelAction) with end_stream: split body + end marker
                 // for readData() consumer, then close the channel
                 QoreValue body_val = output->getKeyValue("body");
@@ -982,13 +991,6 @@ QoreHashNode* Http2ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
                     action->execute(output->hashRefSelf(), xsink);
                 }
                 action->complete(xsink);
-            } else if (!action->isStreaming() && output->getKeyValue("err").getType() == NT_STRING) {
-                // a stream that failed (reset by the peer, or canceled because its response body exceeded the
-                // maximum response body size) fails the request instead of resolving it with the error hash as
-                // if it were a response
-                QoreStringValueHelper err(output->getKeyValue("err"));
-                QoreStringValueHelper desc(output->getKeyValue("desc"));
-                action->executeError(err->c_str(), desc->c_str(), xsink);
             } else {
                 // Non-streaming (PromiseAction) or intermediate streaming data:
                 // send complete output to action
