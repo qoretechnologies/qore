@@ -70,6 +70,13 @@ public hashdecl OnnxQuantizationOptions {
     bool dry_run = False;
     #! Allow overwriting the output file
     bool force = False;
+    #! Optional directory that the inspection of the source and the quantized model is confined to (qore#6943)
+    /** The models are opened with a file-system root of the directory (see
+        @ref Qore::SandboxManager::callWithFilesystemRoot() "SandboxManager::callWithFilesystemRoot()"), so that the
+        external data that a model names is read only from it; the model registry confines it to the scratch directory
+        of its operation
+    */
+    *string inspection_root;
     #! Load the produced model with ML::OnnxModel after quantization
     bool validate = True;
 }
@@ -159,11 +166,18 @@ public class OnnxQuantizer {
         @return dependency status including the selected executable, ONNX
         Runtime version when available, captured diagnostics, and an
         installation hint when dependencies are missing
+
+        @throw PERMISSION-DENIED the calling code is restricted from running external processes (the Python program
+            runs with the module's access; see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
     static hash<OnnxPythonDependencyInfo> checkPythonDependencies(
             *hash<OnnxQuantizationOptions> options) {
         hash<OnnxQuantizationOptions> opts = normalizeOptions(options);
         string python = resolvePython(opts);
+        # the program runs with the module's access: not for code restricted from running external processes
+        # (qore#6943)
+        check_caller_domain_access(DOM_EXTERNAL_PROCESS, sprintf("running the Python program %y", python));
         int rc;
         string out = backquote(sprintf("%s -c %s 2>&1",
             shellQuote(python), shellQuote(DependencyCheckCode)), \rc);
@@ -222,6 +236,10 @@ public class OnnxQuantizer {
 
         @throw PERMISSION-DENIED the calling code is restricted from the file system (see @ref sandbox_caller_domains,
             <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
+
+        @throw PERMISSION-DENIED the calling code is restricted from running external processes (the Python program
+            runs with the module's access; see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
     static hash<OnnxQuantizationResult> quantize(string input_path, string output_path,
             *hash<OnnxQuantizationOptions> options) {
@@ -252,7 +270,7 @@ public class OnnxQuantizer {
             "command": command,
             "dependency": dep,
             "calibration_fingerprint": makeCalibrationFingerprint(opts),
-            "source_model": inspectModel(input_path),
+            "source_model": inspectModel(input_path, opts.inspection_root),
         };
 
         if (opts.dry_run) {
@@ -275,6 +293,8 @@ public class OnnxQuantizer {
         result.shell_command = shell_command;
 
         int rc;
+        check_caller_domain_access(DOM_EXTERNAL_PROCESS, sprintf("running the Python program %y",
+            resolvePython(opts)));
         string out = backquote(shell_command, \rc);
         result.executed = True;
         result.rc = rc;
@@ -290,7 +310,7 @@ public class OnnxQuantizer {
         }
 
         if (opts.validate) {
-            result.quantized_model = inspectModel(output_path);
+            result.quantized_model = inspectModel(output_path, opts.inspection_root);
         }
         return result;
     }
@@ -566,7 +586,15 @@ public class OnnxQuantizer {
         return join("\n", lines) + "\n";
     }
 
-    private static hash<auto> inspectModel(string path) {
+    private static hash<auto> inspectModel(string path, *string root) {
+        if (root) {
+            return SandboxManager::callWithFilesystemRoot(root, QSEC_READ, \OnnxQuantizer::inspectModelIntern(),
+                (path,));
+        }
+        return OnnxQuantizer::inspectModelIntern(path);
+    }
+
+    private static hash<auto> inspectModelIntern(string path) {
         hash<auto> rv = {
             "path": path,
             "size": hstat(path).size,
