@@ -5909,22 +5909,38 @@ int QuicSession::cancelStream(int64_t stream_id, uint64_t app_error_code, Except
         }
     }
 
+#ifdef DEBUG
+    // dbg_quic_next_cancel_resets_send_no_error(): only the sending side is reset, with H3_NO_ERROR, as by a peer
+    // that ends its response with RESET_STREAM(H3_NO_ERROR) before the FIN (issue #8105)
+    bool dbg_send_only = qore_dbg_quic_next_cancel_resets_send_no_error.exchange(false);
+    if (dbg_send_only) {
+        app_error_code = NGHTTP3_H3_NO_ERROR;
+    }
+#else
+    constexpr bool dbg_send_only = false;
+#endif
+
     // Notify HTTP/3 layer first (must happen before ngtcp2 shutdown)
     if (h3_conn_) {
         nghttp3_conn_shutdown_stream_write(h3_conn_, stream_id);
-        int rv = nghttp3_conn_shutdown_stream_read(h3_conn_, stream_id);
-        if (rv != 0 && rv != NGHTTP3_ERR_STREAM_NOT_FOUND) {
-            xsink->raiseException("QUIC-HTTP3-ERROR",
-                "nghttp3_conn_shutdown_stream_read failed: %s", nghttp3_strerror(rv));
-            return -1;
+        if (!dbg_send_only) {
+            int rv = nghttp3_conn_shutdown_stream_read(h3_conn_, stream_id);
+            if (rv != 0 && rv != NGHTTP3_ERR_STREAM_NOT_FOUND) {
+                xsink->raiseException("QUIC-HTTP3-ERROR",
+                    "nghttp3_conn_shutdown_stream_read failed: %s", nghttp3_strerror(rv));
+                return -1;
+            }
         }
     }
 
     // a cancelled body is not charged to its client any more (qore#7653)
     eraseBoundBody(stream_id);
 
-    // Shutdown stream at QUIC transport layer (sends RESET_STREAM + STOP_SENDING)
-    int rv = ngtcp2_conn_shutdown_stream(conn_, 0, stream_id, app_error_code);
+    // Shutdown stream at QUIC transport layer (sends RESET_STREAM + STOP_SENDING, or RESET_STREAM alone for the
+    // debug hook above)
+    int rv = dbg_send_only
+        ? ngtcp2_conn_shutdown_stream_write(conn_, 0, stream_id, app_error_code)
+        : ngtcp2_conn_shutdown_stream(conn_, 0, stream_id, app_error_code);
     if (rv != 0 && rv != NGTCP2_ERR_STREAM_NOT_FOUND) {
         xsink->raiseException("QUIC-ERROR",
             "ngtcp2_conn_shutdown_stream failed: %s", ngtcp2_strerror(rv));
@@ -6322,6 +6338,19 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
 #if NGTCP2_VERSION_NUM < 0x011800
             session->recordPeerStreamReset(stream_id, app_error_code);
 #endif
+        } else if (!session->is_server_) {
+            // a response that the peer reset with H3_NO_ERROR before its FIN is incomplete: it ends with an error, not
+            // as a complete response (issue #8105); a reset without an error after the FIN, which a server may send
+            // after its complete response to a request it did not read to the end (RFC 9114 section 4.1.2), leaves
+            // the response complete
+            auto sit = session->streams_.find(stream_id);
+            if (sit != session->streams_.end() && sit->second->peer_reset_received && !sit->second->fin_received
+                    && sit->second->error_message.empty()) {
+                char buf[128];
+                snprintf(buf, sizeof(buf), "peer reset stream before the end of the response (HTTP/3 error code "
+                    "0x%llx)", (unsigned long long)NGHTTP3_H3_NO_ERROR);
+                sit->second->error_message = buf;
+            }
         }
 
         // Record that this stream is fully closed (all data ACKed by peer).
@@ -7564,6 +7593,9 @@ int QuicSession::h3EndStreamCallback(nghttp3_conn* /* conn */, int64_t stream_id
             it->second->state = QuicStreamState::Closed;
             it->second->body_complete = true;
             if (!session->is_server_) {
+                // the peer ended the tunnel with its FIN: a reset that follows leaves it ended (see
+                // streamCloseCallback())
+                it->second->fin_received = true;
                 // This is the terminal response event.  Clear the long-lived
                 // tunnel flags before queueing so takeCompletedStream() moves
                 // and erases the stream instead of keeping a closed client
@@ -7708,6 +7740,15 @@ int QuicSession::streamResetCallback(ngtcp2_conn* /* conn */, int64_t stream_id,
     // the peer reset the response: it received the request (see setPeerResponseTimeout())
     if (!session->is_server_) {
         session->endPeerResponseWaitLocked(stream_id);
+    }
+    // the peer's sending side is reset, also with H3_NO_ERROR, which ends a response before its FIN with an error
+    // (see streamCloseCallback(); issue #8105)
+    {
+        std::lock_guard<std::recursive_mutex> lock(session->mtx_);
+        auto it = session->streams_.find(stream_id);
+        if (it != session->streams_.end()) {
+            it->second->peer_reset_received = true;
+        }
     }
     // RFC 9114 §4.1.2: a reset QUIC stream abandons the HTTP/3 message on it.
     // Tell nghttp3 so it releases its stream state instead of waiting for data

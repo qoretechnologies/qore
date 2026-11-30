@@ -333,6 +333,9 @@ DLLLOCAL extern std::atomic<int64_t> qore_dbg_h2_connection_window_updates[2];
 DLLLOCAL extern std::atomic<bool> qore_dbg_h2_default_connection_window;
 //! Use equally small connection and request-stream windows for new QUIC clients in receive-credit tests.
 DLLLOCAL extern std::atomic<bool> qore_dbg_quic_small_client_stream_window;
+//! the next QuicSession::cancelStream() in the process resets only the sending side of its stream, with H3_NO_ERROR
+//! (RESET_STREAM without STOP_SENDING; issue #8105); see dbg_quic_next_cancel_resets_send_no_error()
+DLLLOCAL extern std::atomic<bool> qore_dbg_quic_next_cancel_resets_send_no_error;
 //! the TLS writes of HTTP/2 client sessions still to be refused as when a TLS read retry is pending: the write waits
 //! for SOCK_POLLIN without writing (qore#8058); see dbg_http2_client_tls_write_waits_read()
 DLLLOCAL extern std::atomic<int> qore_dbg_h2_client_tls_write_waits_read;

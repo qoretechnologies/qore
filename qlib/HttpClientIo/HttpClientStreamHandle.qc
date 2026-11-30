@@ -1700,8 +1700,24 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
           open (ex: a server that answers an interactive stream with its status and waits for the client); see also
           @ref getResponse()
         - \c hash with \c "end_stream": \c True: signals that the stream is complete
-        - \c hash with \c "error": stream error information
+        - \c hash with \c "error": stream error information: a hash with \c err (the error code) and \c desc (the
+          description)
         - \c NOTHING: timeout (no data within \c timeout_ms)
+
+        A stream ends with either the \c "end_stream" hash or the \c "error" hash, after the data received before
+        it; the \c "error" hash tells a truncated stream from a complete one (with HTTP/2 also for an extended
+        CONNECT tunnel): \c HTTP2-STREAM-RESET (the server reset the HTTP/2 stream with \c RST_STREAM before
+        \c END_STREAM, whatever the error code, or with an error code other than \c NO_ERROR before the end of the
+        stream was delivered; \c RST_STREAM(NO_ERROR) after \c END_STREAM leaves the stream complete, RFC 9113
+        section 8.1), \c HTTP2-STREAM-REFUSED (the server refused the stream, also with a \c GOAWAY frame whose last
+        stream ID excludes it), \c QUIC-STREAM-RESET (the server reset an HTTP/3 stream whose client side is closed,
+        whatever the error code, before its \c FIN), \c HTTP3-REQUEST-REJECTED (the server reset the HTTP/3 stream
+        with \c H3_REQUEST_REJECTED), or an error of the connection.
+
+        @note An HTTP/3 stream whose client side is still open (an extended CONNECT tunnel, or a request started with
+        \c body_streaming = \c True) is not ended for its reader by a \c RESET_STREAM of the server alone (without
+        \c STOP_SENDING); a \c FIN sent after it (writesDone()) does not end it either: the reader waits until the
+        stream is cancelled or the connection fails (issue #8113).
 
         @param timeout_ms timeout for waiting for data; if not specified, blocks indefinitely
 
@@ -1798,7 +1814,7 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
     #! Installs a WebSocket frame-state decoder for this CONNECT tunnel stream
     /** Swaps the stream's completion action from the default ChannelAction
         (which pushes raw response hashes into the handle's \c data_channel)
-        to a FrameStateAction that decodes WebSocket frames in pure C++ and
+        to a frame state that decodes WebSocket frames in pure C++ and
         pushes typed frame hashes to @a msg_queue instead.  After this call,
         @ref readData() is no longer valid on this handle; the caller reads
         WebSocket messages from @a msg_queue directly.
@@ -1810,6 +1826,16 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
         headers+body event so the extended-CONNECT handshake can validate the
         response, and defers that body to the next read — a read the WebSocket
         client never makes, because it installs the frame state instead.
+
+        The end of the stream is signaled in @a msg_queue once, after the messages received before it: a stream
+        that the server ended (HTTP/2 \c END_STREAM, also when the server then resets the stream with
+        \c RST_STREAM(NO_ERROR), or the \c FIN of an HTTP/3 stream) pushes \c NOTHING alone; a stream that ended
+        otherwise pushes an untyped hash with the keys \c err and \c desc and no \c type, and then \c NOTHING:
+        \c HTTP2-STREAM-RESET, \c HTTP2-STREAM-REFUSED, \c QUIC-STREAM-RESET, \c HTTP3-REQUEST-REJECTED or an error
+        of the connection, as for @ref readData() (an HTTP/3 stream whose client side is still open is not ended by
+        a \c RESET_STREAM of the server alone; see @ref readData()).  A stream queue registration of the same Queue on an HTTP/2 connection
+        (\c registerStreamQueue()) adds no end of its own; when the connection fails, it adds a hash with \c error and
+        \c end_stream set before the frame state's error.
 
         @param msg_queue Queue that will receive typed frame hashes
         @param initial_body optional body bytes already consumed by the caller,
@@ -1913,7 +1939,8 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
           This tells a truncated stream from a complete one: \c HTTP2-STREAM-RESET (the server reset the HTTP/2
           stream with \c RST_STREAM, whatever the error code, before \c END_STREAM), \c HTTP2-STREAM-REFUSED (the
           server refused the stream, also with a \c GOAWAY frame whose last stream ID excludes it),
-          \c QUIC-STREAM-RESET (the server reset the HTTP/3 stream), \c HTTP2-CONNECTION-CLOSED (the HTTP/2
+          \c QUIC-STREAM-RESET (the server reset the HTTP/3 stream, whatever the error code, before its \c FIN),
+          \c HTTP2-CONNECTION-CLOSED (the HTTP/2
           connection was closed before the stream ended, also after a \c GOAWAY frame), \c SOCKET-CLOSED (the
           HTTP/1.1 connection was closed before the end of a chunked or \c Content-Length body), another error of
           the connection, or \c SSE-EVENT-TOO-LARGE (an event exceeded the maximum event size)
