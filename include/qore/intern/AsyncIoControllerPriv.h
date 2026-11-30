@@ -3931,9 +3931,10 @@ private:
     }
 
     //! Get socket and poll info from a SocketPollInfo hash
-    /** @return the object waited for, if any; \a sock_hash is left empty with no exception if the object was deleted
-        or is a Socket whose socket was torn down, which the caller re-polls, so that the operation is ended for it
-        (see makeSocketWaitGenerationException()); a live object that is not pollable raises an exception (qore#8092)
+    /** @return the object waited for, if any; \a sock_hash is left empty with no exception if the object was deleted,
+        is being deleted (its destructor runs, and its builtin class has freed its private data, qore#8116) or is a
+        Socket whose socket was torn down, which the caller re-polls, so that the operation is ended for it (see
+        makeSocketWaitGenerationException()); a live object that is not pollable raises an exception (qore#8092)
     */
     DLLLOCAL static QoreObject* getSocketFromPollInfo(QoreHashNode* poll_info, std::string& sock_hash,
         int& events, ExceptionSink* xsink);

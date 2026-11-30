@@ -2153,6 +2153,16 @@ void AsyncIoControllerPriv::snapshotSocketWaitGeneration(PollInfo& pinfo, QoreHa
     }
 }
 
+//! Returns true if an object that provides no pollable private data is gone, rather than not pollable
+/** The private data of a builtin class is freed by the class's destructor, which runs after the object is marked as
+    being deleted: an object that is current (isCurrent() is false for a deleted object and for one whose destructor
+    is running, qore#8116) and is no Socket (whose socket an abrupt drop can tear down while the object lives) never
+    had pollable private data, and is not pollable
+*/
+static bool is_pollable_object_gone(const QoreObject* obj) {
+    return !obj->isCurrent() || obj->validInstanceOf(CID_SOCKET);
+}
+
 // Builds the terminal SOCKET-CLOSED exception hash delivered when the socket object backing a registered
 // operation has been deleted (or, in a DEBUG build, simulated deleted by the test hook); the operation then ends
 // through the normal completion-and-eviction path.  See design/async-io-deleted-socket.md.
@@ -2202,6 +2212,20 @@ QoreHashNode* AsyncIoControllerPriv::makeSocketWaitGenerationException(PollInfo&
             // a deleted object, or a live Socket-class object whose socket private data is gone: terminal
             pinfo.socket_wait_generation_valid = false;
             return makeSocketObjectDeletedException(xsink);
+        }
+        // a pollable object that is not a Socket (an EventNotifier, a File) whose destructor is running, and whose
+        // builtin class has freed its private data, is gone as a deleted object is, and no event comes for it
+        // (qore#8116); isCurrent() is true for a live object, so a healthy operation makes no lookup for this
+        if (!obj->isCurrent()) {
+            AbstractPrivateData* pd = obj->getReferencedPrivateDataIfExists(CID_ABSTRACTPOLLABLEIOOBJECTBASE);
+            if (!pd) {
+                pinfo.socket_wait_generation_valid = false;
+                return makeSocketObjectDeletedException(xsink);
+            }
+            pd->deref(&local_xsink);
+            if (local_xsink) {
+                local_xsink.clear();
+            }
         }
         // not a Socket (e.g. an EventNotifier pollable): nothing to check here
         return nullptr;
@@ -14510,7 +14534,7 @@ QoreObject* AsyncIoControllerPriv::getSocketFromPollInfo(QoreHashNode* poll_info
     if (s) {
         sock_hash = getSocketHash(s);
         s->deref(xsink);
-    } else if (obj->isValid() && !obj->validInstanceOf(CID_SOCKET)) {
+    } else if (!is_pollable_object_gone(obj)) {
         // a live object that is not pollable: the operation's error, which is raised
         s = static_cast<AbstractPollableIoObjectBase*>(
             obj->getReferencedPrivateData(CID_ABSTRACTPOLLABLEIOOBJECTBASE, xsink));
