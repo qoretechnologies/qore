@@ -375,9 +375,12 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
   refused by the check or submitted before the cancellation, which cancels it: none is submitted after a stop
   cancelled the connection's operations and closed its socket, or into a deleted controller (the destructor's stop
   waits too). A stop that a submission runs in its own thread (from code that the submission calls), of any
-  controller, does not wait (the thread-local depth `submitting_conn_op`): it would wait for itself, or, if a stop in
-  another thread waits for this thread's submission, both would wait forever; it does not wait for the other threads'
-  submissions then either. A wait that is interrupted (the stopping thread is cancelled) is logged, and the stop goes
+  controller, releases the counts of the thread's submissions while it runs (the thread-local list
+  `submitting_conn_counts`, which `stop()` decrements on entry and increments again when it returns): the thread makes
+  no submission until its stop has returned, so no stop waits for a thread whose own stop waits, whether for a
+  submission (two stops in submissions of each other's controllers), for the controller's handler pool (a stop in a
+  pool task waits for the pool's other active tasks, `peers.waitForZero()`) or for the callbacks of the async I/O
+  controller (a stop in a callback); such a submission can be made after the stop's cancellation. A wait that is interrupted (the stopping thread is cancelled) is logged, and the stop goes
   on with its other steps, each of which handles its own error (in a cancelled thread these are interrupted too, as
   before). Other submissions of the controller (accepts, TLS handshakes) are
   covered by the stop's cancellation by listener and its second pass, as before.

@@ -70,9 +70,14 @@ class StopHandler inherits AbstractHttpRequestHandler {
         Queue stopped();
         #! called in the request on /stop after the stop
         *code after_stop;
+        #! the TID of the thread that runs the handler of the last request on /b
+        int b_tid;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.path == "b") {
+            b_tid = gettid();
+        }
         if (hdr.path == "stop") {
             entered.push("entered");
             release.waitForZero(HangTimeout);
@@ -150,6 +155,8 @@ class ListenerTarget inherits HttpAsyncTarget {
         HttpAsyncTarget d;
         #! receives the listener of each request when it is prepared
         Queue listener();
+        #! True: no request is answered inline (on the callback dispatcher): every request runs in the handler pool
+        bool no_inline;
     }
 
     constructor(HttpAsyncTarget d) {
@@ -161,6 +168,9 @@ class ListenerTarget inherits HttpAsyncTarget {
     }
 
     *hash<HttpRequestResultInfo> tryInlineRequest(hash<HttpConnectionInfo> info) {
+        if (no_inline) {
+            return;
+        }
         return d.tryInlineRequest(info);
     }
 
@@ -273,6 +283,8 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         addTestCase("h1: a first stop waits for a submission that passed its check", \firstStopTest());
         addTestCase("h1: stops of two controllers in submissions of each other do not wait for each other",
             \crossedStopTest());
+        addTestCase("h1: a stop in a pool task does not wait for a submission whose thread stops the controller",
+            \nestedPoolStopTest());
         set_return_value(main());
     }
 
@@ -625,9 +637,72 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         # both stops return
         list<string> stopped = (events.get(HangTimeout), events.get(HangTimeout));
         assertEq(("c1 stopped", "c2 stopped"), sort(stopped), "both stops return");
-        assertEq(0, waited.size(), "no stop in a submission waits");
         AsyncIoController::flushCallbacks();
         assertEq(0, c1.getStats().connections, "the first controller has no connection");
         assertEq(0, c2.getStats().connections, "the second controller has no connection");
+    }
+
+    nestedPoolStopTest() {
+        StopHandler h();
+        hash<auto> s = startServer(h);
+        TestServer srv = s.srv;
+        on_exit stopServer(srv);
+        PoolController ctl = s.ctl;
+        # request B runs in the handler pool
+        srv.lt.no_inline = True;
+
+        # T2: the submission of request B's result (in B's pool task) waits until T1's stop waits for it, then stops
+        # the controller; T2's stop waits for the pool's other active tasks, of which T1 is one until its own stop
+        # gets there
+        Queue held();
+        Queue t1_waiting();
+        Queue t2_returned();
+        bool armed;
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionSubmitHook",
+            sub (HttpAsyncSocketIoController c, string uh) {
+                if (c == ctl && armed && gettid() == h.b_tid) {
+                    armed = False;
+                    held.push(uh);
+                    t1_waiting.get(HangTimeout);
+                    ctl.stop();
+                    t2_returned.push("returned");
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionSubmitHook");
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopSubmitWaitHook",
+            sub (HttpAsyncSocketIoController c) {
+                if (c == ctl) {
+                    t1_waiting.push("waiting");
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopSubmitWaitHook");
+        on_exit {
+            # the hook does not wait for a stop that never comes
+            if (!t1_waiting.size()) {
+                t1_waiting.push("end");
+            }
+        }
+
+        # T1: request A, in the pool, waits in its handler
+        Socket a();
+        on_exit a.close();
+        a.connect("127.0.0.1:" + s.stop_port, HangTimeout);
+        a.send("GET /stop HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assertEq("entered", h.entered.get(HangTimeout), "the handler of request A runs");
+        # T2: the submission of request B's result is held after its check
+        armed = True;
+        Socket b();
+        on_exit b.close();
+        b.connect("127.0.0.1:" + s.port, HangTimeout);
+        b.send("GET /b HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        held.get(HangTimeout);
+
+        # request A stops the controller (T1), whose stop waits for B's submission; B's thread stops the controller
+        # too (T2): both stops return
+        h.release.dec();
+        assertEq(Type::Int, h.stopped.get(HangTimeout).type(), "the stop of request A returns");
+        assertEq("returned", t2_returned.get(HangTimeout), "the stop in the submission of request B returns");
+        AsyncIoController::flushCallbacks();
+        assertEq(0, ctl.getStats().connections, "the stopped controller has no connection");
     }
 }

@@ -1142,6 +1142,17 @@ public class HttpAsyncSocketIoController {
         closes their connections; nothing is registered after it until the controller is started again (qore#8088)
     */
     stop() {
+        # a stop that a submission of a connection operation runs in its thread (from code that the submission calls)
+        # releases the counts of the thread's submissions while it runs: a stop waits for the counted submissions (see
+        # waitConnectionSubmissions()), and this thread, which runs a stop, does not make its submissions until the
+        # stop has returned, so no stop waits for it, and no two stops wait for each other (qore#8097)
+        *list<Counter> held = Priv::submitting_conn_counts;
+        if (held) {
+            map $1.dec(), held;
+        }
+        on_exit if (held) {
+            map $1.inc(), held;
+        }
         # the number of stops of the stopped controller before this stop (see below)
         int repeated_before;
         try {
@@ -4902,11 +4913,9 @@ public class HttpAsyncSocketIoController {
     private:internal submitCountedConnectionOp(string uh, hash<HttpActiveConnectionInfo> cinfo) {
         # a local reference: the count ends also if the submission raises an exception
         Counter count = submitting;
-        # this thread is in a submission: a stop that it runs (from code that the submission calls), of any
-        # controller, does not wait, so that no wait of a stop can wait for a thread that waits itself (two stops
-        # waiting for each other's submissions); a depth, for a submission made by code that another submission calls
-        int outer = Priv::submitting_conn_op ?? 0;
-        Priv::submitting_conn_op = outer + 1;
+        # the counts of the submissions that this thread is in, which a stop that the thread runs (from code that a
+        # submission calls) releases while it runs (see stop())
+        push Priv::submitting_conn_counts, count;
         try {
             # test hook (a debug build of the library only, qore#8097)
             if (Option::HAVE_LIBRARY_DEBUGGING && dbg_connection_submit_hook) {
@@ -4914,28 +4923,25 @@ public class HttpAsyncSocketIoController {
             }
             submitConnectionOpIntern(uh, cinfo);
         } catch (hash<ExceptionInfo> ex) {
-            Priv::submitting_conn_op = outer;
+            pop Priv::submitting_conn_counts;
             count.dec();
             rethrow;
         }
-        Priv::submitting_conn_op = outer;
+        pop Priv::submitting_conn_counts;
         count.dec();
     }
 
     #! Waits for the counted submissions of connection operations (see submitCountedConnectionOp()); called by a stop
     #! after it set its flag, with no lock held
     /** A stop that a submission runs in its own thread (from code that the submission calls, of this or another
-        controller) does not wait: it would wait for itself, or, with a stop that waits for this thread's submission
-        in the other thread, wait forever; it does not wait for the other threads' submissions either, which are
-        cancelled by the stop's second pass only (a first stop) or not at all (a stop of a stopped controller).  A
-        wait that is interrupted (the stopping thread is cancelled) is logged, and the stop goes on with its other
+        controller) released the counts of the thread's submissions (see stop()), so that it does not wait for
+        itself, and that no stop waits for a thread whose own stop waits (for a submission, for the controller's
+        handler pool or for the callbacks of the async I/O controller); such a submission can be made after the
+        cancellation.  A wait that is interrupted (the stopping thread is cancelled) is logged, and the stop goes on with its other
         steps, each of which handles its own error (a submission that is still pending can then be made after the
         cancellation).  Raises no exception
     */
     private:internal waitConnectionSubmissions() {
-        if (Priv::submitting_conn_op) {
-            return;
-        }
         if (!submitting.getCount()) {
             return;
         }
@@ -8329,9 +8335,10 @@ thread_local *string running_stream_conn;
 #! that never took its work item, qore#7784); set in the calling thread only around that call
 thread_local *hash<ExceptionInfo> aborting_dispatch;
 
-#! The number of submissions of connection operations that the current thread is in, which stops wait for (see
+#! The counts of the submissions of connection operations that the current thread is in, which stops wait for, and
+#! which a stop that the thread runs releases while it runs (see HttpAsyncSocketIoController::stop() and
 #! HttpAsyncSocketIoController::submitCountedConnectionOp(), qore#8097)
-thread_local *int submitting_conn_op;
+thread_local *list<Counter> submitting_conn_counts;
 
 #! Returns the character sets and the media type of a request for its header information
 /** HTTP/1.x requests get them from Socket::readHTTPHeader() (\c "charset", \c "body-content-type" and
