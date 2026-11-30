@@ -589,8 +589,9 @@ and filter lists the objects that the list holds already), test `qore_object_is_
 held and start again if the object was registered meanwhile, so that the walk of the member write finds only objects
 that are marked and read already.  A residual window remains: a registration of the logger or appender by host
 code that lands after that test, while the setter holds its lock, fails (its visitor finds the lock held) and leaves
-the object pending, and the member write then walks with the setter's lock held (the on-demand read for governed code,
-the marking walk for host code); a destructor that such a walk runs, if it releases a last reference that another
+the object pending; for host code, the member write then walks with the setter's lock held (its marking walk), while
+governed code is refused with the error of a pending object (the C++ member-write API reads no pending object); a
+destructor that such a walk runs, if it releases a last reference that another
 thread replaced meanwhile, runs with that lock held.  It needs host code that registers a logger while it changes the
 logger's appenders, filters or layout concurrently.  They decide the refusals that they can (`Appender already exists`, `Appender is
 opened`) before the mark, so that a refused change marks nothing; only a change that another thread makes between
@@ -667,7 +668,11 @@ Further rules of the generic path:
   what it visited, it keeps a reference to each value that it read until it ends, so that no address is reused for a
   value that another thread stores meanwhile), so that governed code never registers an object or code that governed code created,
   whichever walk left the object pending (a failed host store, or a governed registration that was refused): such an
-  object stays pending until a store of host code that reaches it marks it.  The change is refused if that walk
+  object stays pending until a store of host code that reaches it marks it.  That is the host's remedy: any store of
+  host code whose walk reaches the object completes it, such as assigning the same value to the member that holds it
+  again (`r.v = r.v`), or registering it again.  An object whose graph holds an object that is refused for good (the
+  private data of an `AbstractPollableIoObjectBase` that is not a `File`, a `Logger` with a deleted appender or
+  parent) cannot be completed by any walk, so the governed changes of it stay refused.  The change is refused if that walk
   cannot finish: the builtin mutators (`qore_check_registered_object_change()`, called
   first with no lock held; also for the object values of the change), a member write of an lvalue (read with the
   object's lock released, once the lvalue ends, as for the waits of the walk of host code), and the merges whose

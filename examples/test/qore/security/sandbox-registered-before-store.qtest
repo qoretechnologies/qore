@@ -225,6 +225,11 @@ code sub tenant_closure() {
     return sub () { return 'tenant'; };
 }
 
+#! the tenant removes the event queue of a file
+string sub remove_event_queue(object f) {
+    return run(sub () { f.setEventQueue(); });
+}
+
 sub forget(string key) {
     remove kept{key};
 }
@@ -303,6 +308,8 @@ int sub decision_of(code c) {
         addTestCase("a closure whose captured variable another thread holds", \closureBusyTest());
         addTestCase("a governed push to a queue that a failed store marked", \pendingQueuePushTest());
         addTestCase("the event queue of a file registered meanwhile", \fileRegisteredMeanwhileTest());
+        addTestCase("the removal of the event queue of a file registered meanwhile",
+            \fileRemoveRegisteredMeanwhileTest());
         addTestCase("a logger whose lock another thread holds", \loggerBusyTest());
         addTestCase("an object that holds nothing that the walk reads", \fastPathTest());
         addTestCase("a governed assignment of a member of an object that a failed store marked",
@@ -848,6 +855,28 @@ int sub decision_of(code c) {
         assertTrue(SandboxManager::isRegisteredObject(arg), "the event argument");
     }
 
+    fileRemoveRegisteredMeanwhileTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the registration hook is only available in debug builds");
+        }
+        Program p = tenant();
+        File f();
+        Queue q();
+        f.setEventQueue(q);
+        string fk = key("file-remove-meanwhile");
+        # the file is registered after the tenant's removal of its event queue was checked (the file was not
+        # registered) and before the queue is removed: the removal is checked again, and refused, as what a registered
+        # file uses is not removed by code that a sandbox governs
+        call_function("dbg_registration_mark_hook", sub () { set_app_registry(fk, f); });
+        on_exit call_function("dbg_registration_mark_hook");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("remove_event_queue", f));
+        assertTrue(SandboxManager::isRegisteredObject(f));
+        # the file still has its event queue
+        f.open2("/dev/null");
+        f.close();
+        assertTrue(q.size() > 0, "the events of the file are queued");
+    }
+
     #! checks that a host store of \a o is refused while another thread holds the lock that its visitor try-locks,
     #! and is made once it is released
     private loggerBusyCheck(string name, object o) {
@@ -1132,6 +1161,27 @@ int sub decision_of(code c) {
         call_function("dbg_registered_write_wait_hook", sub () {
             runInThread(sub () {
                 set_app_registry(k2, NOTHING);
+                remove cyc_holder;
+            });
+        });
+        cyc_holder.v = (new HostBox(),);
+        assertNothing(cyc_holder);
+
+        # the same with a cycle of two objects: the object and the other one refer to each other
+        string k3 = key("cyclic-wait-two");
+        {
+            HostCycle c1();
+            HostCycle c2();
+            c1.self_ref = c2;
+            c2.self_ref = c1;
+            c1.v = 1;
+            set_app_registry(k3, c1);
+            cyc_holder = c1;
+        }
+        call_function("dbg_registration_walk_busy");
+        call_function("dbg_registered_write_wait_hook", sub () {
+            runInThread(sub () {
+                set_app_registry(k3, NOTHING);
                 remove cyc_holder;
             });
         });

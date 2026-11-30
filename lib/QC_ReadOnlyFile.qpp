@@ -1155,12 +1155,24 @@ nothing ReadOnlyFile::setEventQueue() {
     if (check_system_object_change(self, "ReadOnlyFile::setEventQueue", xsink))
         return QoreValue();
 
-    // removes the event queue of a file that a process-wide registration accepted (qore#7882)
-    if (check_registered_file_attach(self, nullptr, "remove the event queue of", xsink)) {
-        return QoreValue();
+    // removes the event queue of a file that a process-wide registration accepted (qore#7882): checked again, under
+    // the lock of the event queue, if a registration accepted the file since the check
+    while (true) {
+        bool was_registered = qore_object_is_registered(self);
+        if (check_registered_file_attach(self, nullptr, "remove the event queue of", xsink)) {
+            return QoreValue();
+        }
+#ifdef DEBUG
+        // a test registers the file here, after the check and before the event queue is removed
+        qore_dbg_run_registration_mark_hook(xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+#endif
+        if (!qore_file_ops(f).setEventQueueMarked(xsink, nullptr, QoreValue(), false, self, was_registered)) {
+            break;
+        }
     }
-
-    qore_file_ops(f).setEventQueue(xsink, nullptr, QoreValue(), false);
 }
 
 //! Returns a @ref stat_list about the file's status or throws an exception if any errors occur
