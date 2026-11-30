@@ -3205,6 +3205,9 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - @ref datastreamclientintro "DataStreamClient" now includes the HTTP response status in \c ex.arg.status_code
+      when rethrowing a server-defined error (issue #8114)
+
     - @ref HttpServer::HttpServer::stopListener() "HttpServer::stopListener()" and the other methods that find a
       listener by its name or bind address find the first listener of a server (ID 0), and the stop of a listener
       added on a random port releases its bind address, so that the port can be bound again
