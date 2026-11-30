@@ -1,0 +1,51 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ListStripCopyFailureTest
+
+#! a conversion of a typed list to a plain list that fails for lack of memory releases what it copied (qore#7950)
+/** cast<list>() of a typed list makes a plain copy of it, with plain copies of its typed entries; an allocation of
+    the copy of an entry can fail (debug builds: dbg_fail_allocation()) after other entries were copied.  The new list
+    and its entries were then lost (valgrind: definitely lost); they are released before the exception goes on
+*/
+class ListStripCopyFailureTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ListStripCopyFailure", "1.0", \ARGV) {
+        addTestCase("the copy of a typed entry fails", \entryCopyFails());
+        addTestCase("the copy succeeds", \copySucceeds());
+        set_return_value(main());
+    }
+
+    #! returns a list of three lists of 3000 integers: the storage of the copy of each takes more than 16 KiB
+    private static list<list<int>> makeList() {
+        list<int> child = map $1, xrange(3000);
+        list<list<int>> l = (child, child + (), child + ());
+        return l;
+    }
+
+    entryCopyFails() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() is only in debug builds of the library");
+        }
+        list<list<int>> l = makeList();
+        # the copy of the second entry fails, after the copy of the first one was made
+        call_function("dbg_fail_allocation", 2, 16384);
+        on_exit call_function("dbg_fail_allocation", 0);
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () { list plain = cast<list>(l); });
+        call_function("dbg_fail_allocation", 0);
+        assertEq(3, l.size(), "the list is unchanged");
+        assertEq(3000, l[1].size(), "its entries are unchanged");
+    }
+
+    copySucceeds() {
+        list<list<int>> l = makeList();
+        list plain = cast<list>(l);
+        assertEq("list", plain.fullType(), "a plain list");
+        assertEq(l, plain, "with the same values");
+    }
+}
