@@ -158,9 +158,18 @@ class AsyncIoDeletedSocketWaitRegistrationTest inherits QUnit::Test {
         assertEq(0, deleted.waitForZero(HangTimeout), "the socket is deleted");
 
         # the operation ends with the deletion of its socket, as no event can come for the deleted socket
-        auto result = q.get(HangTimeout);
-        assertEq("SOCKET-CLOSED", result.ex.err, "the operation ends because its socket was deleted");
-        # the registration left no exception pending
+        *hash<auto> result;
+        *string timeout_err;
+        try {
+            result = q.get(HangTimeout);
+        } catch (hash<ExceptionInfo> ex) {
+            # the operation never ended (qore#8043); checked after the log, which shows why
+            timeout_err = sprintf("%s: %s", ex.err, ex.desc);
+        }
+        # the registration left no exception pending (qore#8092: "discarding an exception left pending by a Phase 3
+        # cache update or result delivery: OBJECT-ALREADY-DELETED")
         assertEq((), mlog.matching("discarding an exception|ALREADY-DELETED"), "no exception is left pending");
+        assertNothing(timeout_err, "the operation ends");
+        assertEq("SOCKET-CLOSED", result.ex.err, "the operation ends because its socket was deleted");
     }
 }
