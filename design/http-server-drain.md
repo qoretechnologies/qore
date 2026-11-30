@@ -355,10 +355,23 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
   flag set also when such a stop runs in another thread while the first stop ends); a result handled after such a
   stop is not answered: its connection is closed. Before, such a result registered its keep-alive connection and its
   fused send+read operation in the stopped controller, which no later stop cancelled: the connection stayed open
-  after the stop and the deletion of the controller. Not covered: a WebSocket or SSE result handled after the stop
-  (a queued task of the pool that `stopWait()` runs) is registered and served until a stop of the stopped controller
-  or its deletion cancels it; and, as in the full stop's second pass, a submission that passed the `stopping` check
-  just before the flag was set can submit its operation after the cancellation of a stop of the stopped controller.
+  after the stop and the deletion of the controller.
+- a stopped controller serves no stream (qore#8097): a WebSocket or SSE request handled after the stop (a task of the
+  pool that was queued at the stop, which the pool's `stopWait()` runs after `stop()` returned) is refused, as
+  `registerH1WebSocketConnection()` and the streaming path of `handleRequestResult()` check `has_been_stopped` too:
+  the connection is closed (a WebSocket connection after its `101` response), the WebSocket operation is completed so
+  that its handler does not wait for it, and the SSE stream's close callback runs (`dispatchSseStreamEnd()`), as a
+  stop ends the streams that it finds.
+- the stopping check of a connection operation and its submission are atomic with respect to a stop (qore#8097):
+  `submitConnectionOp()`, and `handleIdleDataReady()` for `submitConnectionOpUnlocked()`, count a submission that
+  passes the check in `submitting` under the lock of the check, and `submitCountedConnectionOp()` ends the count when
+  the operation is submitted (or the submission fails); every stop, after it set its flag under the lock, waits for
+  the count (`waitConnectionSubmissions()`) before it cancels the connections' operations. An operation is thus either
+  refused by the check or submitted before the cancellation, which cancels it: none is submitted after a stop
+  cancelled the connection's operations and closed its socket, or into a deleted controller (the destructor's stop
+  waits too). A stop that a submission runs in its own thread (from code that the submission calls) does not wait
+  for it (the thread-local `submitting_conn_op`). Other submissions of the controller (accepts, TLS handshakes) are
+  covered by the stop's cancellation by listener and its second pass, as before.
 - a task that is still queued when the controller stops is run: the controller stops its pool with `stopWait()`,
   whose manager gives every queued task to a worker and, when no worker can be started (a thread limit), waits and
   retries instead of cancelling (`ThreadPool::worker()` leaves its loop on a failed start only with `stopflag`, which
@@ -446,3 +459,7 @@ another thread, restarts the controller, or deletes it (qore#7784).
 and checks that the request is answered with `Connection: close`, that a later stop of the stopped controller, or its
 deletion, leaves no connection and no I/O operation (`getListenerConnectionCount()`,
 `AsyncIoController::getCacheSize()`), and that a restarted controller keeps connections again (qore#8088).
+`examples/test/qlib/HttpServer/HttpServerStoppedControllerStreamSubmit.qtest` runs a WebSocket and an SSE request that
+were queued in the held pool after a request stopped the controller, and holds the submission of a request's result
+after its stopping check (`HttpAsyncSocketIoController::dbgSetConnectionSubmitHook()`) while the controller is
+deleted, whose stop waits for it (`HttpAsyncSocketIoController::dbgSetStopSubmitWaitHook()`, qore#8097).

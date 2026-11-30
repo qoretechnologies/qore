@@ -156,6 +156,20 @@ public class HttpAsyncSocketIoController {
         #! dbgSetRunningDispatchEndHook()): not readable by subclasses
         static *code<nothing(HttpAsyncSocketIoController, string)> dbg_running_dispatch_end_hook;
 
+        #! the test hook that the submission of a connection operation calls after its stopping check, before the
+        #! operation is submitted (see dbgSetConnectionSubmitHook()): not readable by subclasses
+        static *code<nothing(HttpAsyncSocketIoController, string)> dbg_connection_submit_hook;
+
+        #! the test hook that a stop calls when it waits for the submissions of connection operations that passed
+        #! their stopping check (see dbgSetStopSubmitWaitHook()): not readable by subclasses
+        static *code<nothing(HttpAsyncSocketIoController)> dbg_stop_submit_wait_hook;
+
+        #! The submissions of connection operations that passed their stopping check and have not been made yet
+        /** A stop waits for them after it sets its flag, before it cancels the connections' operations, so that an
+            operation is either refused by the check or submitted before the cancellation (qore#8097)
+        */
+        Counter submitting();
+
         #! Thread pool configuration for recreation after stop(); internal, as it selects functionality such as the
         #! reverse lookup of peers (qore#7056)
         hash<auto> pool_opts;
@@ -526,6 +540,53 @@ public class HttpAsyncSocketIoController {
                 "restricted process control";
         }
         dbg_running_dispatch_end_hook = hook;
+    }
+
+    #! Sets the test hook that the submission of a connection operation calls after its stopping check, before the
+    #! operation is submitted (debug builds of the library only)
+    /** For tests: the hook runs in the submitting thread, so that a test can have a stop run while a submission that
+        passed its check is pending (qore#8097).  It is process-wide (it is called by every controller in the
+        process), so only trusted code with process control can set it, and the method exists only in a debug build of
+        the library
+
+        @param hook the hook, called with the controller and the unique hash of the connection, or @ref nothing to
+        remove it; an exception that it raises is ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetConnectionSubmitHook(*code<nothing(HttpAsyncSocketIoController, string)> hook)
+            [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistration("set the connection submission hook of HTTP servers");
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the connection submission hook of HTTP servers from a context "
+                "with restricted process control";
+        }
+        dbg_connection_submit_hook = hook;
+    }
+
+    #! Sets the test hook that a stop calls when it waits for the pending submissions of connection operations
+    #! (debug builds of the library only)
+    /** For tests: the hook runs in the stopping thread after the stop set its flag, before it waits for the
+        submissions that passed their stopping check (qore#8097); it is not called when there is none.  It is
+        process-wide (it is called by every controller in the process), so only trusted code with process control can
+        set it, and the method exists only in a debug build of the library
+
+        @param hook the hook, called with the controller, or @ref nothing to remove it; an exception that it raises is
+        ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetStopSubmitWaitHook(*code<nothing(HttpAsyncSocketIoController)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistration("set the stop submission wait hook of HTTP servers");
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the stop submission wait hook of HTTP servers from a context with "
+                "restricted process control";
+        }
+        dbg_stop_submit_wait_hook = hook;
     }
     #! @endcond
 %endif
@@ -1215,6 +1276,9 @@ public class HttpAsyncSocketIoController {
                 accept_counts = {};
             }
         }
+        # the submissions that passed their stopping check before the flag was set are made before the operations are
+        # cancelled below, so that none is submitted after the cancellation (qore#8097)
+        waitConnectionSubmissions();
         if (repeated) {
             if (left_connections) {
                 cancelLeftConnections(left_connections);
@@ -3037,7 +3101,11 @@ public class HttpAsyncSocketIoController {
         hash<HttpActiveConnectionInfo> cinfo;
         {
             AutoWriteLock al(m);
-            if (stopping) {
+            # a stopped controller keeps no WebSocket connection, which no stop would cancel: a request that is handled
+            # after the stop (a queued task of the handler pool that its stop runs) has its connection closed
+            # (qore#8097)
+            if (stopping || has_been_stopped) {
+                try { sock.close(); } catch () {}
                 # Signal the poll op as completed so the handler thread
                 # doesn't block forever in done.waitForZero()
                 poll_op.onComplete(<SocketPollResultInfo>{});
@@ -4631,9 +4699,10 @@ public class HttpAsyncSocketIoController {
         }
     }
 
-    #! Submits a connection operation, skipping the stopping check (caller already verified)
+    #! Submits a connection operation, skipping the stopping check (caller already verified, and counted the
+    #! submission in \c submitting under the same lock, see submitCountedConnectionOp())
     private submitConnectionOpUnlocked(string uh, hash<HttpActiveConnectionInfo> cinfo) {
-        submitConnectionOpIntern(uh, cinfo);
+        submitCountedConnectionOp(uh, cinfo);
     }
 
     #! Returns @ref True "True" if the result body must be produced on a handler-pool thread
@@ -4809,6 +4878,9 @@ public class HttpAsyncSocketIoController {
                     cinfo.stream_op.onComplete(<SocketPollResultInfo>{});
                 }
                 stopped_conn = True;
+            } else {
+                # a stop waits for the submission (see submitCountedConnectionOp(), qore#8097)
+                submitting.inc();
             }
         }
         if (stopped_conn) {
@@ -4817,7 +4889,57 @@ public class HttpAsyncSocketIoController {
             endConnectionSseStream(uh, cinfo);
             return;
         }
-        submitConnectionOpIntern(uh, cinfo);
+        submitCountedConnectionOp(uh, cinfo);
+    }
+
+    #! Submits a connection operation whose submission passed the stopping check and was counted in \c submitting
+    /** The check and the submission are atomic with respect to a stop: a stop sets its flag, then waits for the
+        counted submissions (waitConnectionSubmissions()) before it cancels the connections' operations, so that an
+        operation is either refused by the check or submitted before the cancellation, which cancels it; none is
+        submitted after it, also when the controller is deleted (qore#8097)
+    */
+    private:internal submitCountedConnectionOp(string uh, hash<HttpActiveConnectionInfo> cinfo) {
+        # a local reference: the count ends also if the submission raises an exception
+        Counter count = submitting;
+        # this thread is in a submission: a stop that it runs (from code that the submission calls) does not wait for
+        # it; restored afterwards, for a submission made by code that another submission calls
+        *bool outer = Priv::submitting_conn_op;
+        Priv::submitting_conn_op = True;
+        try {
+            # test hook (a debug build of the library only, qore#8097)
+            if (Option::HAVE_LIBRARY_DEBUGGING && dbg_connection_submit_hook) {
+                HttpAsyncSocketIoController::callConnectionSubmitHook(self, uh);
+            }
+            submitConnectionOpIntern(uh, cinfo);
+        } catch (hash<ExceptionInfo> ex) {
+            Priv::submitting_conn_op = outer;
+            count.dec();
+            rethrow;
+        }
+        Priv::submitting_conn_op = outer;
+        count.dec();
+    }
+
+    #! Waits for the counted submissions of connection operations (see submitCountedConnectionOp()); called by a stop
+    #! after it set its flag, with no lock held
+    /** A stop that a submission runs in its own thread (from code that the submission calls) does not wait, as it
+        would wait for itself
+    */
+    private:internal waitConnectionSubmissions() {
+        if (Priv::submitting_conn_op) {
+            return;
+        }
+        if (!submitting.getCount()) {
+            return;
+        }
+        # test hook (a debug build of the library only, qore#8097)
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_stop_submit_wait_hook) {
+            try {
+                dbg_stop_submit_wait_hook(self);
+            } catch () {
+            }
+        }
+        submitting.waitForZero();
     }
 
     #! Returns @ref True "True" if removeListener() has removed \a listener (see \c removed_listeners)
@@ -5999,6 +6121,18 @@ public class HttpAsyncSocketIoController {
         }
     }
 
+    #! Calls the test hook of the submission of a connection operation (see dbgSetConnectionSubmitHook()); an
+    #! exception that it raises is ignored
+    private:internal static callConnectionSubmitHook(HttpAsyncSocketIoController ctrl, string uh) {
+        *code<nothing(HttpAsyncSocketIoController, string)> hook = dbg_connection_submit_hook;
+        if (hook) {
+            try {
+                hook(ctrl, uh);
+            } catch () {
+            }
+        }
+    }
+
     #! Ends an HTTP/1.1 dispatch of a controller that was deleted (qore#7784)
     /** A task of a handler pool that outlived its controller (the controller was stopped in a task of its own pool,
         and the thread that stops the pool could not be started) runs, or is canceled, after the controller was
@@ -6642,6 +6776,14 @@ public class HttpAsyncSocketIoController {
         }
 
         if (result.streaming) {
+            # a stopped controller serves no stream, which no stop would cancel: the connection of a request that is
+            # handled after the stop (a queued task of the handler pool that its stop runs) is closed, and its stream
+            # ends, as a stop ends the streams that it finds (qore#8097)
+            if (has_been_stopped) {
+                try { sock.close(); } catch () {}
+                dispatchSseStreamEnd(target, result.stream_operation, uh);
+                return;
+            }
             # For H1 SSE/WS: send HTTP response headers via async poll operation
             # before entering streaming mode
             string stream_state = result.stream_type;
@@ -6753,6 +6895,8 @@ public class HttpAsyncSocketIoController {
             hash<HttpActiveConnectionInfo> conn_info = cast<hash<HttpActiveConnectionInfo>>(connections{uh});
             conn_info.state = HttpConnectionState::ReadHeader;
             cinfo = (connections{uh} @= (draining ? withDrainToken(uh, conn_info) : conn_info));
+            # a stop waits for the submission (qore#8097)
+            submitting.inc();
         }
 
         submitConnectionOpUnlocked(uh, cinfo);
@@ -8173,6 +8317,10 @@ thread_local *string running_stream_conn;
 #! (see HttpAsyncSocketIoController::runDispatchBody(), qore#7769, and HttpHandlerHandoff::abortDispatch(), for a task
 #! that never took its work item, qore#7784); set in the calling thread only around that call
 thread_local *hash<ExceptionInfo> aborting_dispatch;
+
+#! Set while the current thread submits a connection operation that a stop waits for (see
+#! HttpAsyncSocketIoController::submitCountedConnectionOp(), qore#8097)
+thread_local *bool submitting_conn_op;
 
 #! Returns the character sets and the media type of a request for its header information
 /** HTTP/1.x requests get them from Socket::readHTTPHeader() (\c "charset", \c "body-content-type" and
