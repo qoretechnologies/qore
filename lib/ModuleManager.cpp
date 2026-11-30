@@ -3690,6 +3690,9 @@ int QoreModuleManager::registerAOTStaticModuleIntern(ExceptionSink& xsink, QoreP
         }
         // restore info hash for the descriptor handoff
         mod_info.info = info_holder.release();
+        // the dependencies are searched with the Program of the scope, whose directories, and whether they are the
+        // choice of code that is not trusted, the search takes by that Program (qore#7908)
+        assert(!path_scope || path_scope->program() == tpgm);
         // the dependencies are loaded with the restrictions that the module's code gives them (qore#6406)
         mi = loadBinaryModuleFromDesc(xsink, nullptr, mod_info, path, feature, false,
             nullptr, tpgm, QMLO_NONE, nullptr, &aot_info.dependency_restrictions);
@@ -7763,7 +7766,10 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& x
         // the dependencies are loaded with the restrictions that the module's code gives them (qore#6406); those of a
         // module loaded as library code that its source requires after its header inherit the restrictions of the
         // Program loading it without the domains that it declares in its header, as those of its source do, which its
-        // Program loads after the header has removed them (qore#6351)
+        // Program loads after the header has removed them (qore#6351); they are searched with the Program of the
+        // scope, whose directories, and whether they are the choice of code that is not trusted, the search takes by
+        // that Program (qore#7908)
+        assert(!path_scope || path_scope->program() == path_pgm);
         if (loadAOTBinaryModuleDependencies(xsink, aot_info.dependencies, path_pgm,
                 &aot_info.dependency_restrictions, trusted ? aot_info.declared_domains : 0,
                 &aot_info.post_header_dependencies, aot_info.restricted_domains)) {

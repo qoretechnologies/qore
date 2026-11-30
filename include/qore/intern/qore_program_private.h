@@ -9095,8 +9095,21 @@ public:
 
     DLLLOCAL ~QoreModulePathScope();
 
+    //! returns the Program whose lists the scope adds to
+    /** The module search takes the directories of a scope, and whether they are directories that code that is not
+        trusted added, by this Program (the \c ctx_pgm of QoreModuleManager::loadModuleIntern()), both in the same way:
+        a search for another Program gets neither, so the directories of a tenant scope are never searched unmarked.
+        The dependencies of the scope's module are searched with this Program
+    */
+    DLLLOCAL const QoreProgram* program() const {
+        return pgm;
+    }
+
     QoreModulePathScope(const QoreModulePathScope&) = delete;
     QoreModulePathScope& operator=(const QoreModulePathScope&) = delete;
+
+private:
+    const QoreProgram* pgm;
 };
 
 //! sets the execution mode requested for the process (the qore binary's --exec-mode): the mode of the Programs that
