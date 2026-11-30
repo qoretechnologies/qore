@@ -15,7 +15,12 @@
     <tt>RestrictedBuiltinProbe::</tt><em>name</em> to the namespace of the calling Program, which owns it (qore#7540),
     with the static methods \c touch() (\c UNCONTROLLED_API) and \c fsTouch() (\c FILESYSTEM), which return
     @ref True: a call of a static method of the class, also through a call reference that another Program calls, is
-    decided against the options of that Program (qore#8053).
+    decided against the options of that Program (qore#8053).  <tt>RestrictedBuiltinProbe::addOwnedClass(string
+    name)</tt> adds such a class with a constructor without arguments (\c UNCONTROLLED_API), one with an \c int
+    argument (\c FILESYSTEM), a copy method, the methods \c touch() and \c fsTouch() and the static methods
+    \c staticTouch() and \c staticFsTouch(), in the same domains: a call through the reflection API is decided
+    against the options of that Program as well (qore#8073).  <tt>RestrictedBuiltinProbe::makeOwned(string
+    name)</tt> returns an object of such a class of the calling Program that has no Program of its own.
 
     Qore Programming Language
 
@@ -127,6 +132,77 @@ QoreValue f_addStatic(const void* ptr, const QoreListNode* args, RuntimeConfig& 
     return QoreValue();
 }
 
+//! the constructor of the class that addOwnedClass() creates: gives the object its private data
+void OwnedClass_constructor(const QoreMethod& meth, const void* ptr, QoreObject* self, const QoreListNode* args,
+        RuntimeConfig& rc, ExceptionSink* xsink) {
+    self->setPrivate(meth.getClass()->getID(), new ProbeData);
+}
+
+//! the copy method of the class that addOwnedClass() creates: gives the copy its private data
+void OwnedClass_copy(const QoreClass& thisclass, const void* ptr, QoreObject* self, QoreObject* old,
+        AbstractPrivateData* private_data, RuntimeConfig& rc, ExceptionSink* xsink) {
+    self->setPrivate(thisclass.getID(), new ProbeData);
+}
+
+//! adds a builtin class with constructors, methods and static methods to the namespace of the calling Program,
+//! which owns it (qore#8073)
+QoreValue f_addOwnedClass(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreStringNode* name = get_param_value(args, 0).get<const QoreStringNode>();
+    QoreProgram* pgm = getProgram();
+    if (!pgm) {
+        xsink->raiseException("RESTRICTED-BUILTIN-PROBE-ERROR", "there is no calling Program");
+        return QoreValue();
+    }
+    QoreNamespace* ns = pgm->getRootNS()->findCreateNamespacePathAll("RestrictedBuiltinProbe");
+    if (ns->findLocalClass(name->c_str())) {
+        xsink->raiseException("RESTRICTED-BUILTIN-PROBE-ERROR", "class %s exists already", name->c_str());
+        return QoreValue();
+    }
+    std::string path = "RestrictedBuiltinProbe::";
+    path += name->c_str();
+    // no source Program: the class is owned by the Program of the namespace that it is added to; the holder deletes
+    // the class if it is not added to the namespace
+    QoreClassHolder cls(new QoreBuiltinClass(name->c_str(), path.c_str()));
+    QoreClass* c = cls;
+    // the constructor without arguments is in the UNCONTROLLED_API domain, the one with an int argument in the
+    // FILESYSTEM domain
+    c->addConstructor(nullptr, (q_external_constructor_t)OwnedClass_constructor, Public, QCF_NO_FLAGS,
+        QDOM_UNCONTROLLED_API);
+    c->addConstructor(nullptr, (q_external_constructor_t)OwnedClass_constructor, Public, QCF_NO_FLAGS,
+        QDOM_FILESYSTEM, {bigIntTypeInfo}, {QoreValue()}, {"i"});
+    c->setCopy(nullptr, OwnedClass_copy);
+    c->addMethod(nullptr, "touch", (q_external_method_t)ProbeClass_touch, Public, QCF_NO_FLAGS,
+        QDOM_UNCONTROLLED_API, boolTypeInfo);
+    c->addMethod(nullptr, "fsTouch", (q_external_method_t)ProbeClass_fsTouch, Public, QCF_NO_FLAGS, QDOM_FILESYSTEM,
+        boolTypeInfo);
+    c->addStaticMethod(nullptr, "staticTouch", OwnedStatic_touch, Public, QCF_NO_FLAGS, QDOM_UNCONTROLLED_API,
+        boolTypeInfo);
+    c->addStaticMethod(nullptr, "staticFsTouch", OwnedStatic_touch, Public, QCF_NO_FLAGS, QDOM_FILESYSTEM,
+        boolTypeInfo);
+    c->initializeBuiltin();
+    // the namespace takes the class, which the Program of the namespace owns
+    ns->addSystemClass(cls.release());
+    return QoreValue();
+}
+
+//! returns an object without a Program of its own of a class that addOwnedClass() added to the namespace of the
+//! calling Program (qore#8073)
+QoreValue f_makeOwned(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreStringNode* name = get_param_value(args, 0).get<const QoreStringNode>();
+    QoreProgram* pgm = getProgram();
+    if (!pgm) {
+        xsink->raiseException("RESTRICTED-BUILTIN-PROBE-ERROR", "there is no calling Program");
+        return QoreValue();
+    }
+    QoreNamespace* ns = pgm->getRootNS()->findCreateNamespacePathAll("RestrictedBuiltinProbe");
+    QoreClass* cls = ns->findLocalClass(name->c_str());
+    if (!cls) {
+        xsink->raiseException("RESTRICTED-BUILTIN-PROBE-ERROR", "class %s does not exist", name->c_str());
+        return QoreValue();
+    }
+    return new QoreObject(cls, nullptr, new ProbeData);
+}
+
 void restrictedbuiltinprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
     ProbeNs.addBuiltinVariant(nullptr, "make", f_make, QCF_NO_FLAGS, QDOM_DEFAULT, objectTypeInfo);
     // a builtin class of the module, which no Program owns, with a method in the UNCONTROLLED_API domain
@@ -136,6 +212,10 @@ void restrictedbuiltinprobe_module_init(QoreModuleInitContext& ctx, ExceptionSin
         QDOM_UNCONTROLLED_API, boolTypeInfo);
     ProbeNs.addSystemClass(StaticProbeClass);
     ProbeNs.addBuiltinVariant(nullptr, "addStatic", f_addStatic, QCF_NO_FLAGS, QDOM_DEFAULT, nothingTypeInfo, 1,
+        stringTypeInfo, QORE_PARAM_NO_ARG, "name");
+    ProbeNs.addBuiltinVariant(nullptr, "addOwnedClass", f_addOwnedClass, QCF_NO_FLAGS, QDOM_DEFAULT,
+        nothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "name");
+    ProbeNs.addBuiltinVariant(nullptr, "makeOwned", f_makeOwned, QCF_NO_FLAGS, QDOM_DEFAULT, objectTypeInfo, 1,
         stringTypeInfo, QORE_PARAM_NO_ARG, "name");
 }
 
