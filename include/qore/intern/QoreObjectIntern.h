@@ -75,10 +75,12 @@ class LValueHelper;
 typedef std::map<qore_classid_t, QoreHashNode*> cdmap_t;
 
 //! the private:internal members of an object, one hash for each class context that has any (qore#6929)
-/** The hash of the first class context is kept inline: most objects with private:internal members have them in one
-    class of their hierarchy, and need no map then; the map holds the hashes of the other class contexts.  The hashes
-    are owned; the object's lock guards the set.  Design from hoppy/qore's branch perf/6929-inline-internal-data,
-    keyed by the class ID (qore#7036).
+/** The hash of the first class context is kept in the set itself: most objects with private:internal members have
+    them in one class of their hierarchy, and need no map then; the map holds the hashes of the other class contexts.
+    The hashes are owned.  An object allocates its set when it gets its first private:internal member and holds it
+    with one pointer (qore_object_private::internal_data), so that an object without any is laid out and deleted as
+    before; the object's lock guards the set.  Design from hoppy/qore's branch perf/6929-inline-internal-data, keyed
+    by the class ID (qore#7036).
 */
 class QoreInternalDataSet {
 public:
@@ -158,29 +160,6 @@ public:
         }
         return !first_done && f(first_id, first);
     }
-
-    //! the hashes of a set taken from it (detach()), which release() releases; no destructor, so that a deletion of
-    //! an object, which takes them, costs nothing more for an object without private:internal members
-    struct Detached {
-        //! the class ID of the class context of first
-        qore_classid_t first_id;
-        //! the hash of the first class context, or nullptr if the set was empty
-        QoreHashNode* first;
-        //! the hashes of the other class contexts, or nullptr
-        cdmap_t* more;
-    };
-
-    //! takes the hashes of the set, which must not be empty, leaving it empty
-    DLLLOCAL Detached detach() {
-        assert(first);
-        Detached rv{first_id, first, more};
-        first = nullptr;
-        more = nullptr;
-        return rv;
-    }
-
-    //! clears and releases the hashes taken from a set with detach()
-    DLLLOCAL static void release(const Detached& d, ExceptionSink* xsink);
 
     //! clears and releases the hashes (the members of a deleted object)
     /** inline for the empty set, as every deleted object releases its set, and most have no private:internal member
@@ -462,8 +441,9 @@ public:
     //! of a class that trusted code declared is not formatted, serialized or set by deserialization for code
     //! restricted from such a domain (see QoreSerializationCaller::restricts()); never read by calls
     bool lent_state = false;
-    //! the private:internal members by class context (qore#6929)
-    QoreInternalDataSet internal_data;
+    //! the private:internal members by class context, or nullptr if the object has none (qore#6929); a set that the
+    //! object holds is never empty
+    QoreInternalDataSet* internal_data = nullptr;
 
     // used for garbage collection
     mutable unsigned obj_count = 0;
@@ -985,12 +965,12 @@ public:
 
     // must be called in the object read lock
     DLLLOCAL const QoreHashNode* getInternalData(const qore_class_private* class_ctx) const {
-        return internal_data.find(class_ctx->classID);
+        return internal_data ? internal_data->find(class_ctx->classID) : nullptr;
     }
 
     // must be called in the object read lock
     DLLLOCAL QoreHashNode* getInternalData(const qore_class_private* class_ctx) {
-        return internal_data.find(class_ctx->classID);
+        return internal_data ? internal_data->find(class_ctx->classID) : nullptr;
     }
 
     // must be called in the object write lock
@@ -1451,10 +1431,9 @@ public:
     /** Called without the object's lock, once the object is marked deleted and the storage is detached from it with the
         lock held
     */
-    //! releases the private data \a pd, the members \a td and the private:internal members \a tid (whose first is
-    //! nullptr if the object had none) of a deleted object
-    DLLLOCAL void cleanup(ExceptionSink* xsink, KeyList* pd, QoreHashNode* td,
-        const QoreInternalDataSet::Detached& tid);
+    //! releases the private data \a pd, the members \a td and the private:internal members \a tid (if any) of a
+    //! deleted object
+    DLLLOCAL void cleanup(ExceptionSink* xsink, KeyList* pd, QoreHashNode* td, QoreInternalDataSet* tid);
 
 #ifdef DEBUG
     //! Test hook run by cleanup() once the private data of a deleted object is freed, before its members are released

@@ -344,7 +344,7 @@ qore_object_private::~qore_object_private() {
         sandbox_provenance->deref();
     }
     //printd(5, "qore_object_private::~qore_object_private() this: %p obj: %p '%s' pgm: %p\n", this, obj, theclass ? theclass->getName() : "<n/a>", pgm);
-    assert(internal_data.empty());
+    assert(!internal_data);
     assert(!data);
     assert(!privateData);
     assert(!rset.load(std::memory_order_relaxed));
@@ -371,12 +371,8 @@ void qore_object_private::obliterateMembers(ExceptionSink* xsink) {
     // detached with the lock held, as in doDeleteIntern()
     KeyList* pd = privateData;
     privateData = nullptr;
-    // the private:internal members are taken in the lock, only from an object that has any, as most have none
-    // (qore#6929)
-    QoreInternalDataSet::Detached tid{0, nullptr, nullptr};
-    if (!internal_data.empty()) {
-        tid = internal_data.detach();
-    }
+    QoreInternalDataSet* tid = internal_data;
+    internal_data = nullptr;
     QoreHashNode* td = data;
     data = nullptr;
     removeInvalidateRSetIntern();
@@ -400,15 +396,6 @@ void QoreInternalDataSet::releaseIntern(ExceptionSink* xsink) {
     more = nullptr;
 }
 
-void QoreInternalDataSet::release(const Detached& d, ExceptionSink* xsink) {
-    // a set that holds the hashes again releases them in the order of the class IDs (releaseIntern())
-    QoreInternalDataSet s;
-    s.first_id = d.first_id;
-    s.first = d.first;
-    s.more = d.more;
-    s.releaseIntern(xsink);
-}
-
 void QoreInternalDataSet::copyFrom(const QoreInternalDataSet& old) {
     assert(empty());
     old.forEach([this] (qore_classid_t id, QoreHashNode* h) -> bool {
@@ -421,8 +408,7 @@ void QoreInternalDataSet::copyFrom(const QoreInternalDataSet& old) {
     });
 }
 
-void qore_object_private::cleanup(ExceptionSink* xsink, KeyList* pd, QoreHashNode* td,
-        const QoreInternalDataSet::Detached& tid) {
+void qore_object_private::cleanup(ExceptionSink* xsink, KeyList* pd, QoreHashNode* td, QoreInternalDataSet* tid) {
     // the private data was detached from the object with its lock held, when the object was marked deleted: a thread
     // that takes the lock later finds none, also while it is freed here
     assert(!privateData);
@@ -442,8 +428,9 @@ void qore_object_private::cleanup(ExceptionSink* xsink, KeyList* pd, QoreHashNod
         td->deref(xsink);
     }
 
-    if (tid.first) {
-        QoreInternalDataSet::release(tid, xsink);
+    if (tid) {
+        tid->release(xsink);
+        delete tid;
     }
 }
 
@@ -522,7 +509,11 @@ int qore_object_private::copyData(ExceptionSink* xsink, const qore_object_privat
         data->priv->is_obj = true;
 #endif
         // issue #3901: perform a shallow copy of internal members when executing a copy method
-        internal_data.copyFrom(old.internal_data);
+        if (old.internal_data) {
+            std::unique_ptr<QoreInternalDataSet> id(new QoreInternalDataSet);
+            id->copyFrom(*old.internal_data);
+            internal_data = id.release();
+        }
     }
     // copy obj_count from old object
     obj_count = old.obj_count;
@@ -685,8 +676,10 @@ QoreHashNode* qore_object_private::getSlice(const QoreListNode* l, ExceptionSink
 
 // must be called in the object write lock
 QoreHashNode* qore_object_private::getCreateInternalData(const qore_class_private* class_ctx) {
-    if (QoreHashNode* id = internal_data.find(class_ctx->classID)) {
-        return id;
+    if (internal_data) {
+        if (QoreHashNode* id = internal_data->find(class_ctx->classID)) {
+            return id;
+        }
     }
 
     // the first class context needs no map (qore#6929); a hash that cannot be added is released
@@ -694,7 +687,14 @@ QoreHashNode* qore_object_private::getCreateInternalData(const qore_class_privat
 #ifdef DEBUG
     qore_hash_private::get(**id)->is_obj = true;
 #endif
-    internal_data.insert(class_ctx->classID, *id);
+    if (!internal_data) {
+        // the set is created with its first hash, so that the object never holds an empty set
+        std::unique_ptr<QoreInternalDataSet> set(new QoreInternalDataSet);
+        set->insert(class_ctx->classID, *id);
+        internal_data = set.release();
+    } else {
+        internal_data->insert(class_ctx->classID, *id);
+    }
     return id.release();
 }
 
@@ -754,7 +754,7 @@ bool qore_object_private::scanMembers(RSetHelper& rsh) {
             return true;
         }
         // scan internal members
-        if (internal_data.forEach([this, &rsh] (qore_classid_t, QoreHashNode* h) -> bool {
+        if (internal_data && internal_data->forEach([this, &rsh] (qore_classid_t, QoreHashNode* h) -> bool {
                 return scanMembersIntern(rsh, h);
             })) {
             return true;
@@ -939,7 +939,7 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(qore_object_privat
         }
 
         if (class_ctx && src_ctx) {
-            if (QoreHashNode* id = o.internal_data.find(class_ctx->classID)) {
+            if (QoreHashNode* id = o.internal_data ? o.internal_data->find(class_ctx->classID) : nullptr) {
                 // see if the current object supports this class's data: the class itself, by identity (qore#7036)
                 ClassAccess access;
                 if (theclass->priv->getAccessClass(*class_ctx, access)) {
@@ -1857,7 +1857,7 @@ QoreListNode* qore_object_private::getRuntimeMemberList(ExceptionSink* xsink) co
             makeAccessDeletedObjectException(xsink, theclass->getName());
             return nullptr;
         }
-        if (internal_data.empty()) {
+        if (!internal_data) {
             return data->getKeys();
         }
     }
@@ -1887,7 +1887,7 @@ QoreListNode* qore_object_private::getRuntimeMemberListSlow(ExceptionSink* xsink
         }
         // and the members that its class has a storage of (qore#7180): a member of the same name that is public
         // is listed already, with the value of the storage
-        if (storage_ctx && !internal_data.empty()) {
+        if (storage_ctx && internal_data) {
             std::vector<ContextStorageMember> sm;
             getContextStorageMembers(storage_ctx, sm);
             for (const auto& m : sm) {
@@ -1932,7 +1932,7 @@ int64 qore_object_private::getRuntimeMemberCount() const {
         if (status == OS_DELETED) {
             return 0;
         }
-        if (internal_data.empty()) {
+        if (!internal_data) {
             return data->size();
         }
     }
@@ -1960,7 +1960,7 @@ int64 qore_object_private::getRuntimeMemberCountSlow() const {
             }
         }
         // and the members that its class has a storage of (qore#7180), see getRuntimeMemberListSlow()
-        if (storage_ctx && !internal_data.empty()) {
+        if (storage_ctx && internal_data) {
             std::vector<ContextStorageMember> sm;
             getContextStorageMembers(storage_ctx, sm);
             for (const auto& m : sm) {
@@ -2026,7 +2026,7 @@ bool qore_object_private::hasRuntimeMembers() const {
         if (status == OS_DELETED) {
             return false;
         }
-        if (internal_data.empty()) {
+        if (!internal_data) {
             return !data->empty();
         }
     }
@@ -2040,7 +2040,7 @@ bool qore_object_private::hasRuntimeMembers() const {
         return true;
     }
     // the members that a class context with no private access has a storage of (qore#7180)
-    if (!class_ctx && storage_ctx && !internal_data.empty()) {
+    if (!class_ctx && storage_ctx && internal_data) {
         std::vector<ContextStorageMember> sm;
         getContextStorageMembers(storage_ctx, sm);
         return !sm.empty();
@@ -2053,7 +2053,7 @@ void qore_object_private::getContextStorageMembers(const qore_class_private* sto
     assert(storage_ctx);
     // the storage that a class context has for a member is in the object's internal data: an object with no internal
     // data has no member of that kind
-    if (internal_data.empty()) {
+    if (!internal_data) {
         return;
     }
     const qore_class_private* theclass_priv = qore_class_private::get(*theclass);
@@ -2144,7 +2144,7 @@ QoreHashNode* qore_object_private::getRuntimeMemberHash(ExceptionSink* xsink, co
     // code with no private access to the object's class also gets the declared members that its class has a storage
     // of, with the values that a direct access finds there: they replace a public member of the same name that a
     // subclass declares (issue #7180)
-    if (storage_ctx && !internal_data.empty()) {
+    if (storage_ctx && internal_data) {
         std::vector<ContextStorageMember> sm;
         getContextStorageMembers(storage_ctx, sm);
         for (auto& m : sm) {
@@ -2666,7 +2666,7 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeDataToHashIntern(QoreHa
 
     // code with no private access to the object's class also gets the declared members that its class has a storage
     // of (issue #7180)
-    if (storage_ctx && !internal_data.empty()) {
+    if (storage_ctx && internal_data) {
         std::vector<ContextStorageMember> sm;
         getContextStorageMembers(storage_ctx, sm);
         for (auto& m : sm) {
@@ -3405,8 +3405,7 @@ void qore_object_private::doDeleteIntern(ExceptionSink* xsink, bool ref_taken) {
     }
 
     KeyList* pd;
-    // taken only from an object that has private:internal members, as most have none (qore#6929)
-    QoreInternalDataSet::Detached tid{0, nullptr, nullptr};
+    QoreInternalDataSet* tid;
     QoreHashNode* td;
     {
         QoreAutoVarRWWriteLocker al(rml);
@@ -3419,9 +3418,8 @@ void qore_object_private::doDeleteIntern(ExceptionSink* xsink, bool ref_taken) {
         pd = privateData;
         privateData = nullptr;
 
-        if (!internal_data.empty()) {
-            tid = internal_data.detach();
-        }
+        tid = internal_data;
+        internal_data = nullptr;
 
         td = data;
         data = nullptr;
