@@ -84,6 +84,19 @@ DLLLOCAL bool qore_registered_value_passes(const QoreValue v, bool attach, std::
 //! \a new_value: qore_registered_value_passes() for \a new_value, and no object or code that \a old_value held is
 //! dropped, unless \a new_value is itself a registered object (an attach-class change); else sets \a desc
 DLLLOCAL bool qore_registered_change_passes(const QoreValue old_value, const QoreValue new_value, std::string* desc);
+//! As qore_registered_value_passes() for \a count values in one check, which visits each list and hash once and
+//! bounds the values together (QoreRegisteredValueCheck::MaxValues); with \a xsink, the limits of the calling code's
+//! sandbox and the cancellation of the thread are checked every 4096 values (qore#7882)
+/** @return 0 if the values pass, -1 if not (\a desc says why), -2 if a limit or a cancellation stopped the check (its
+    exception was raised in \a xsink)
+*/
+DLLLOCAL int qore_registered_values_check(const QoreValue* values, size_t count, bool attach, std::string* desc,
+        ExceptionSink* xsink);
+//! As qore_registered_change_passes() for \a count members changed together (a merge), in one check: what the old
+//! values hold must be held by the new values together, unless the new value of its member is a registered object;
+//! returns as qore_registered_values_check() (qore#7882)
+DLLLOCAL int qore_registered_changes_check(const QoreValue* old_values, const QoreValue* new_values, size_t count,
+        std::string* desc, ExceptionSink* xsink);
 struct QoreRegisteredObjectList;
 
 //! the results of qore_object_private::getMemberValuesForCheck() that are not 0 (qore#7882)
@@ -756,9 +769,10 @@ public:
     /** \a may_walk: no lock of an lvalue is held, so that the contents of an object that are still to be read can be
         read first (completePendingForGoverned())
     */
-    //! Returns true if the values of \a h pass the check of a governed merge against the members that they replace;
-    //! \a desc says why not otherwise; called with the object's lock held (qore#7882)
-    DLLLOCAL bool registeredMergeValuesPass(const QoreHashNode* h, std::string& desc) const;
+    //! Checks the values of \a h as a governed merge against the members that they replace, with the object's lock
+    //! held (qore#7882): returns 0 if they pass, -1 if not (\a desc says why), -2 if a limit of the caller's sandbox
+    //! or a cancellation stopped the check (its exception was raised in \a xsink)
+    DLLLOCAL int registeredMergeValuesCheck(const QoreHashNode* h, std::string& desc, ExceptionSink* xsink) const;
 
     DLLLOCAL QORE_INTERN_NOINLINE int checkSharedMergeChange(const QoreHashNode* h, ExceptionSink* xsink,
             bool may_walk = false) const;

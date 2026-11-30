@@ -332,6 +332,7 @@ int sub decision_of(code c) {
             \checkedReadBoundTest());
         addTestCase("the read on demand for governed code keeps the queue contents that it read",
             \checkedReadQueueHeldTest());
+        addTestCase("the read on demand for governed code counts each value once", \checkedReadCountTest());
         addTestCase("a write to an object in a recursive set that waits", \cyclicWaitTest());
         addTestCase("a governed write to an object in a recursive set that a failed store marked",
             \cyclicPendingMemberTest());
@@ -1045,6 +1046,25 @@ int sub decision_of(code c) {
         assertTrue(call_function("dbg_registered_pending", t), "the tenant's object is pending");
         assertRegex("^SANDBOX-REGISTRATION-ERROR: .*it is an object of class 'TBox'",
             p.callFunction("set_desc", "checked-self", "v", 1));
+    }
+
+    checkedReadCountTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        Program p = tenant();
+        # 450,000 objects with one member each are within the bound of a governed registration (each object and its
+        # member count once)
+        assertEq("changed", p.callFunction("call", sub () {
+            set_app_registry(key("checked-count-reg"), map new HostBox(), xrange(450000));
+        }));
+        # the same shape in a pending object: the read on demand counts each value once too, and passes
+        HostHolder hobj();
+        hobj.v = map new HostBox(), xrange(450000);
+        p.callFunction("keep", "checked-count", hobj);
+        makePending(hobj, "checked-count");
+        assertEq("changed", p.callFunction("set_desc", "checked-count", "n", 5));
+        assertEq(5, hobj.n);
     }
 
     checkedReadQueueHeldTest() {

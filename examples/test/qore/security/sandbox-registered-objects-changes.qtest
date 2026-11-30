@@ -588,6 +588,8 @@ public namespace %s {
         addTestCase("a value replaced while the registration check reads its object", \replacedValueTest());
         addTestCase("the check of a registration is linear in the objects", \linearCheckTest());
         addTestCase("a governed change of a member whose value shares its lists", \sharedListsChangeTest());
+        addTestCase("a governed merge is bounded in one check", \mergeBudgetTest());
+        addTestCase("a governed merge stops at the limits of its sandbox", \mergeLimitTest());
         addTestCase("host code that cannot mark what it adds", \hostMarkFailureTest());
         addTestCase("a refused change marks nothing", \overMarkTest());
         addTestCase("host code attaches an object whose child another thread locks", \attachLockedChildTest());
@@ -628,7 +630,7 @@ public namespace %s {
         return sm;
     }
 
-    private static Program tenant(bool trusted = True) {
+    private static Program tenant(bool trusted = True, *int wall_time_ms) {
         Program p(PO_NEW_STYLE);
         foreach string f in (("host_new", "host_holder", "host_scoped", "host_queue", "host_appender_queue",
                 "host_appender", "host_file_logger", "host_lazy", "host_registry_get", "host_set_v",
@@ -637,7 +639,11 @@ public namespace %s {
             p.importFunction(f);
         }
         p.importClass("HostHolder");
-        p.setSandboxManager(manager(trusted));
+        SandboxManager sm = manager(trusted);
+        if (wall_time_ms) {
+            sm.setWallTimeLimit(wall_time_ms);
+        }
+        p.setSandboxManager(sm);
         p.parse(TenantSource, "tenant");
         return p;
     }
@@ -880,12 +886,45 @@ public namespace %s {
 
     linearCheckTest() {
         Program p = tenant();
-        # the check of a registration visits each object once, at a constant cost: four times the objects take about
-        # four times as long (the ratio, not the time, is checked, so that a slow run, such as under valgrind, does not
-        # matter); a check whose cost grows with the square of the objects takes about sixteen times as long
+        # the check of a registration visits each object once, at a constant cost: eight times the objects take about
+        # eight times as long (the ratio, not the time, is checked, so that a slow run, such as under valgrind, does not
+        # matter); a check whose cost grows with the square of the objects takes about sixty-four times as long
         float small = registrationTime(p, 10000).durationMicroseconds();
-        float large = registrationTime(p, 40000).durationMicroseconds();
-        assertLt(10.0, large / (small ?: 1.0), sprintf("the check is linear (%d us, %d us)", small, large));
+        float large = registrationTime(p, 80000).durationMicroseconds();
+        # linear: about 8; quadratic: about 64
+        assertLt(24.0, large / (small ?: 1.0), sprintf("the check is linear (%d us, %d us)", small, large));
+    }
+
+    mergeBudgetTest() {
+        Program p = tenant();
+        string k = key("merge-budget");
+        registerIn(p, k, "host_holder");
+        HostHolder h = get_app_registry(k);
+        # a governed merge is checked in one check for all its values, bounded as the value of a registration is: 400
+        # members of 3,000 values each are too many together (one check for each member would pass each of them)
+        hash<auto> m = map {"m" + $1: map $1, xrange(3000)}, xrange(400);
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("merge_into", k, m));
+        assertNothing(h.m0, "not merged");
+        # 400 members that share one list of 900,000 values: the list is checked once, and the merge is made
+        list<int> big = map $1, xrange(900000);
+        hash<auto> shared = map {"s" + $1: big}, xrange(400);
+        assertEq("\"changed\"", p.callFunction("merge_into", k, shared));
+        assertEq(900000, h.s399.size());
+    }
+
+    mergeLimitTest() {
+        # the check of a governed merge stops at the limits of the caller's sandbox: refused with the limit's error,
+        # and not merged
+        Program rp = tenant();
+        string k = key("merge-limit");
+        registerIn(rp, k, "host_holder");
+        HostHolder h = get_app_registry(k);
+        Program p = tenant(True, 5);
+        assertEq("\"kept\"", p.callFunction("keep", k));
+        hash<auto> m = map {"m" + $1: map $1, xrange(3000)}, xrange(300);
+        string rv = p.callFunction("merge_into", k, m);
+        assertRegex("^error: ", rv);
+        assertNothing(h.m0, "not merged");
     }
 
     sharedListsChangeTest() {

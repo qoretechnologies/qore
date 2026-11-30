@@ -3367,7 +3367,7 @@ private:
     ValueList held;
 
     //! moves the values of \a v to held, and returns the index of the first one there; may throw std::bad_alloc (the
-    //! values are then left in \a v)
+    //! values not moved yet are then left in \a v, which releases them)
     size_t hold(std::vector<QoreValue>& v) {
         size_t start = held.values.size();
         // pushed one by one, with the vector's geometric growth (an exact reserve for each object would copy the
@@ -4350,14 +4350,17 @@ private:
             }
             // private data with no rule cannot be read: a checked walk refuses it, as a governed registration does
             if (!rule && checked) {
+                bool recorded = fail.reason == QRMR_NONE;
                 setFailure(QRMR_NO_RULE, obj);
-                // the builtin class too, as the check of a registration names it
-                try {
-                    const QoreClass* pc = obj->getClass()->getClass(i.first);
-                    fail.class_name += "' (builtin class '";
-                    fail.class_name += pc ? pc->getName() : "<unknown>";
-                    fail.class_name += "')";
-                } catch (...) {
+                // the builtin class too, as the check of a registration names it, if this is the failure recorded
+                if (recorded) {
+                    try {
+                        const QoreClass* pc = obj->getClass()->getClass(i.first);
+                        fail.class_name += "' (builtin class '";
+                        fail.class_name += pc ? pc->getName() : "<unknown>";
+                        fail.class_name += "')";
+                    } catch (...) {
+                    }
                 }
                 return -1;
             }
@@ -4581,16 +4584,31 @@ public:
     static constexpr size_t MaxDepth = 256;
     static constexpr size_t MaxValues = 1000000;
 
-    QoreRegisteredValueCheck(std::string* desc) : desc(desc) {
+    //! \a xsink: if not nullptr, the limits of the calling code's sandbox and the cancellation of the thread are
+    //! checked every 4096 values, and a stop raises its exception there (see stopped())
+    QoreRegisteredValueCheck(std::string* desc, ExceptionSink* xsink = nullptr) : desc(desc), xsink(xsink) {
     }
 
-    //! returns true if \a v passes as data
+    //! true if a limit or a cancellation stopped the check (its exception was raised)
+    bool stopped() const {
+        return stopped_by_limit;
+    }
+
+    //! returns true if \a v passes as data; each list and hash is visited once over all the values that the check is
+    //! given (the caller keeps them referenced while it runs), and MaxValues bounds them all together
     bool check(const QoreValue v, size_t depth) {
         if (depth > MaxDepth || ++count > MaxValues) {
             return fail("a value that is nested too deeply or holds too many values to be checked");
         }
+        if (xsink && !(count % 4096) && qore_check_cancel(xsink, "registered object change check")) {
+            stopped_by_limit = true;
+            return fail("a value whose check was stopped");
+        }
         switch (v.getType()) {
             case NT_LIST: {
+                if (!visited.insert(v.getInternalNode()).second) {
+                    return true;
+                }
                 ConstListIterator i(v.get<const QoreListNode>());
                 while (i.next()) {
                     if (!check(i.getValue(), depth + 1)) {
@@ -4600,6 +4618,9 @@ public:
                 return true;
             }
             case NT_HASH: {
+                if (!visited.insert(v.getInternalNode()).second) {
+                    return true;
+                }
                 ConstHashIterator i(v.get<const QoreHashNode>());
                 while (i.next()) {
                     if (!check(i.get(), depth + 1)) {
@@ -4665,7 +4686,11 @@ public:
 
 private:
     std::string* desc;
+    ExceptionSink* xsink;
     size_t count = 0;
+    bool stopped_by_limit = false;
+    //! the lists and hashes visited
+    std::unordered_set<const void*> visited;
 
     bool fail(const char* what) {
         if (desc) {
@@ -4686,7 +4711,14 @@ private:
 */
 class QoreRegisteredHeldCollector {
 public:
-    QoreRegisteredHeldCollector(std::unordered_set<const void*>& nodes) : nodes(nodes) {
+    //! \a xsink: for the exception of a limit or a cancellation that stops the collection, if not nullptr
+    QoreRegisteredHeldCollector(std::unordered_set<const void*>& nodes, ExceptionSink* xsink = nullptr)
+            : nodes(nodes), xsink(xsink) {
+    }
+
+    //! true if a limit or a cancellation stopped the collection (its exception was raised if there was a sink)
+    bool stoppedByLimit() const {
+        return stopped_by_limit;
     }
 
     void collect(const QoreValue v, size_t depth) {
@@ -4695,9 +4727,10 @@ public:
             stopped = true;
             return;
         }
-        if (!(count % 4096) && qore_check_cancel(nullptr, "registered object change check")) {
+        if (!(count % 4096) && qore_check_cancel(xsink, "registered object change check")) {
             nodes.insert(nullptr);
             stopped = true;
+            stopped_by_limit = true;
             return;
         }
         switch (v.getType()) {
@@ -4749,15 +4782,12 @@ public:
 
 private:
     std::unordered_set<const void*>& nodes;
+    ExceptionSink* xsink;
     std::unordered_set<const void*> visited;
     size_t count = 0;
     bool stopped = false;
+    bool stopped_by_limit = false;
 };
-
-void qore_registered_collect_held(const QoreValue v, std::unordered_set<const void*>& nodes) {
-    QoreRegisteredHeldCollector c(nodes);
-    c.collect(v, 0);
-}
 
 #ifdef DEBUG
 //! the code that the next registration check of the thread runs between its walk and its mark, or the next walk of
@@ -4788,46 +4818,92 @@ int qore_registered_caller_decision() {
     return 1;
 }
 
-bool qore_registered_value_passes(const QoreValue v, bool attach, std::string* desc) {
-    QoreRegisteredValueCheck check(desc);
-    if (attach) {
-        if (v.getType() != NT_OBJECT) {
-            if (desc) {
-                *desc = v.isNothing() ? "no value" : "a value that is not an object";
+int qore_registered_values_check(const QoreValue* values, size_t count, bool attach, std::string* desc,
+        ExceptionSink* xsink) {
+    // one check for all the values, which visits each list and hash once and bounds them all together
+    QoreRegisteredValueCheck check(desc, xsink);
+    for (size_t i = 0; i < count; ++i) {
+        const QoreValue& v = values[i];
+        bool ok;
+        if (attach) {
+            if (v.getType() != NT_OBJECT) {
+                if (desc) {
+                    *desc = v.isNothing() ? "no value" : "a value that is not an object";
+                }
+                return -1;
             }
-            return false;
+            ok = check.checkObject(v.get<const QoreObject>());
+        } else {
+            ok = check.check(v, 0);
         }
-        return check.checkObject(v.get<const QoreObject>());
+        if (!ok) {
+            return check.stopped() ? -2 : -1;
+        }
     }
-    return check.check(v, 0);
+    return 0;
 }
 
-bool qore_registered_change_passes(const QoreValue old_value, const QoreValue new_value, std::string* desc) {
-    // the new value: plain data, or registered (detached) objects
-    if (!qore_registered_value_passes(new_value, false, desc)) {
-        return false;
+bool qore_registered_value_passes(const QoreValue v, bool attach, std::string* desc) {
+    return !qore_registered_values_check(&v, 1, attach, desc, nullptr);
+}
+
+int qore_registered_changes_check(const QoreValue* old_values, const QoreValue* new_values, size_t count,
+        std::string* desc, ExceptionSink* xsink) {
+    // the new values: plain data, or registered (detached) objects
+    if (int rc = qore_registered_values_check(new_values, count, false, desc, xsink)) {
+        return rc;
     }
-    // an object, or code, that the old value held and that the new value drops is detached from the registered
-    // object: an attach-class change, which passes only if the new value is itself a registered object
+    // an object, or code, that an old value held and that the new values drop is detached from the registered object:
+    // an attach-class change, which passes only if the new value of its member is itself a registered object.  What
+    // the old values hold is collected over all of them, and so is what the new values hold, each list and hash once,
+    // so that a value whose lists are shared, or that several members share, is visited once (an object that a change
+    // moves from one member to another stays held)
     std::unordered_set<const void*> old_nodes;
-    qore_registered_collect_held(old_value, old_nodes);
-    if (old_nodes.empty()) {
-        return true;
+    {
+        QoreRegisteredHeldCollector c(old_nodes, xsink);
+        for (size_t i = 0; i < count; ++i) {
+            const QoreValue& nv = new_values[i];
+            if (nv.getType() == NT_OBJECT && qore_object_private::get(*nv.get<const QoreObject>())->isRegistered()) {
+                continue;
+            }
+            c.collect(old_values[i], 0);
+            if (c.stoppedByLimit()) {
+                return -2;
+            }
+        }
     }
-    if (new_value.getType() == NT_OBJECT && qore_object_private::get(*new_value.get<const QoreObject>())->isRegistered()) {
-        return true;
+    if (old_nodes.empty()) {
+        return 0;
     }
     std::unordered_set<const void*> new_nodes;
-    qore_registered_collect_held(new_value, new_nodes);
+    {
+        QoreRegisteredHeldCollector c(new_nodes, xsink);
+        for (size_t i = 0; i < count; ++i) {
+            c.collect(new_values[i], 0);
+            if (c.stoppedByLimit()) {
+                return -2;
+            }
+        }
+    }
     for (const void* n : old_nodes) {
-        if (!n || new_nodes.find(n) == new_nodes.end()) {
+        if (!n) {
+            if (desc) {
+                *desc = "a value that is nested too deeply or holds too many values to be compared with the new value";
+            }
+            return -1;
+        }
+        if (new_nodes.find(n) == new_nodes.end()) {
             if (desc) {
                 *desc = "a value that drops an object or code that the member held";
             }
-            return false;
+            return -1;
         }
     }
-    return true;
+    return 0;
+}
+
+bool qore_registered_change_passes(const QoreValue old_value, const QoreValue new_value, std::string* desc) {
+    return !qore_registered_changes_check(&old_value, &new_value, 1, desc, nullptr);
 }
 
 void qore_private_data_values_busy() {

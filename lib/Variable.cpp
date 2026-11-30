@@ -3663,7 +3663,12 @@ void LValueHelper::finishRegisteredWrite() {
                 ok = false;
                 rw.governed_raised = true;
             } else {
-                ok = qore_registered_change_passes(*rw.slot, rw.temp, &desc);
+                int rc = qore_registered_changes_check(rw.slot, &rw.temp, 1, &desc, vl.xsink);
+                ok = !rc;
+                // -2: a limit of the caller's sandbox or a cancellation stopped the check (raised)
+                if (rc == -2) {
+                    rw.governed_raised = true;
+                }
             }
         } else {
             ok = !markRegisteredWrite(rw);
@@ -3878,8 +3883,14 @@ bool LValueHelper::checkRegisteredGateWrite() {
         }
         std::string desc;
         // rw.temp holds the value that the getter gave when the lvalue was bound (see setMemberWriteGateLValue())
-        if (qore_registered_change_passes(rw.temp, *member_lvalue->value, &desc)) {
+        QoreValue nv = *member_lvalue->value;
+        int rc = qore_registered_changes_check(&rw.temp, &nv, 1, &desc, vl.xsink);
+        if (!rc) {
             return false;
+        }
+        // -2: a limit of the caller's sandbox or a cancellation stopped the check (raised)
+        if (rc == -2) {
+            return true;
         }
         std::string what = "change member '" + rw.member + "' of";
         rw.obj->raiseRegisteredChangeError(what.c_str(), desc.c_str(), vl.xsink);

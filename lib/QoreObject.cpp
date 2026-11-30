@@ -1233,8 +1233,12 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
             }
             if (governed_recheck) [[unlikely]] {
                 std::string desc;
-                if (!registeredMergeValuesPass(h, desc)) {
-                    raiseRegisteredChangeError("merge members into", desc.c_str(), xsink);
+                int rc = registeredMergeValuesCheck(h, desc, xsink);
+                if (rc) {
+                    // -2: a limit of the caller's sandbox or a cancellation stopped the check (raised)
+                    if (rc == -1) {
+                        raiseRegisteredChangeError("merge members into", desc.c_str(), xsink);
+                    }
                     return;
                 }
             }
@@ -1317,20 +1321,19 @@ int qore_object_private::checkSharedMergeChange(const QoreHashNode* h, Exception
         }
     }
     // trusted (governed) code: each value replaces the current value of its member, which it must not detach an
-    // object or code from; checked again with the object's write lock held, under which the merge is made (see
-    // mergeImpl())
-    std::string desc;
-    {
-        QoreSafeVarRWReadLocker sl(rml);
-        if (registeredMergeValuesPass(h, desc)) {
-            return 0;
-        }
-    }
-    raiseRegisteredChangeError("merge members into", desc.c_str(), xsink);
-    return -1;
+    // object or code from: checked once, with the object's write lock held, under which the merge is made (see
+    // mergeImpl()), as another thread can change a member before then
+    return 0;
 }
 
-bool qore_object_private::registeredMergeValuesPass(const QoreHashNode* h, std::string& desc) const {
+int qore_object_private::registeredMergeValuesCheck(const QoreHashNode* h, std::string& desc,
+        ExceptionSink* xsink) const {
+    // the members are checked together, in one check that visits each list and hash once (a value that several
+    // members share, or whose lists are shared, is visited once) and that the limits of the caller stop
+    std::vector<QoreValue> old_values;
+    std::vector<QoreValue> new_values;
+    old_values.reserve(h->size());
+    new_values.reserve(h->size());
     ConstHashIterator hi(h);
     while (hi.next()) {
         QoreValue old_value;
@@ -1347,11 +1350,10 @@ bool qore_object_private::registeredMergeValuesPass(const QoreHashNode* h, std::
                 }
             }
         }
-        if (!qore_registered_change_passes(old_value, hi.get(), &desc)) {
-            return false;
-        }
+        old_values.push_back(old_value);
+        new_values.push_back(hi.get());
     }
-    return true;
+    return qore_registered_changes_check(old_values.data(), new_values.data(), old_values.size(), &desc, xsink);
 }
 
 void qore_object_private::merge(const QoreHashNode* h, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink) {
@@ -1572,13 +1574,15 @@ int qore_object_private::checkRegisteredChange(int kind, const QoreValue* values
             vxs.clear();
         }
     }
+    // one check for all the values (QRCK_DATA and QRCK_MEMBER_DATA alike), which visits each list and hash once and
+    // which the limits of the caller stop
     std::string desc;
-    for (size_t i = 0; i < count; ++i) {
-        if (!qore_registered_value_passes(values[i], kind == QRCK_ATTACH, &desc)) {
-            // qore_registered_value_passes() for QRCK_DATA and QRCK_MEMBER_DATA alike
+    int rc = qore_registered_values_check(values, count, kind == QRCK_ATTACH, &desc, xsink);
+    if (rc) {
+        if (rc == -1) {
             raiseRegisteredChangeError(what, desc.c_str(), xsink);
-            return -1;
         }
+        return -1;
     }
     return 0;
 }
@@ -2135,8 +2139,11 @@ int qore_registered_object_mark_store(const QoreObject* parent, const QoreValue 
     }
     try {
         std::string desc;
-        if (!qore_registered_value_passes(value, false, &desc)) {
-            ppriv->raiseRegisteredChangeError("store a value in", desc.c_str(), xsink);
+        int rc = qore_registered_values_check(&value, 1, false, &desc, xsink);
+        if (rc) {
+            if (rc == -1) {
+                ppriv->raiseRegisteredChangeError("store a value in", desc.c_str(), xsink);
+            }
             return -1;
         }
     } catch (const std::bad_alloc&) {
@@ -4174,12 +4181,16 @@ void qore_object_private::setValueIntern(const qore_class_private* class_ctx, co
         // the member's value with plain data or registered objects only, and drops no object or code that it held
         if (registered == 1) [[unlikely]] {
             std::string desc;
-            if (!qore_registered_change_passes(odata->getKeyValue(key), val, &desc)) {
+            QoreValue ov = odata->getKeyValue(key);
+            int rc = qore_registered_changes_check(&ov, &val, 1, &desc, xsink);
+            if (rc) {
                 unused_val = val;
-                std::string what = "change member '";
-                what += key;
-                what += "' of";
-                raiseRegisteredChangeError(what.c_str(), desc.c_str(), xsink);
+                if (rc == -1) {
+                    std::string what = "change member '";
+                    what += key;
+                    what += "' of";
+                    raiseRegisteredChangeError(what.c_str(), desc.c_str(), xsink);
+                }
                 return;
             }
         }
