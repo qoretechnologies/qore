@@ -4173,6 +4173,17 @@ private:
                 work.push_back(keepCaptured(c));
             }
             if (rc) {
+                // a checked walk reads the references too: a captured reference makes the read fail, as it makes the
+                // check of a governed registration fail, which it reports the same way
+                if (checked) {
+                    setFailure(QRMR_NOT_DETACHED, nullptr);
+                    try {
+                        fail.class_name = "a closure whose captured values cannot be read now (a reference, or a "
+                            "variable whose lock the thread holds)";
+                    } catch (...) {
+                    }
+                    return -1;
+                }
                 setFailure(QRMR_CLOSURE_LOCKED, nullptr);
                 return -1;
             }

@@ -992,7 +992,8 @@ int sub decision_of(code c) {
         checkedRefusal(p, "checked-closure", p.callFunction("tenant_closure"), "it holds a closure");
         # a reference that a closure of the host captured
         int i = 0;
-        checkedRefusal(p, "checked-reference", host_ref_closure(\i, new HostBox()), "it holds a reference");
+        checkedRefusal(p, "checked-reference", host_ref_closure(\i, new HostBox()),
+            "it holds a closure whose captured values cannot be read now \\(a reference");
         # private data with no rule
         checkedRefusal(p, "checked-no-rule", new HostSocket(), "'HostSocket' has no rule");
         # the tenant's own object, pending itself
