@@ -96,7 +96,6 @@ class StopHandler inherits AbstractHttpRequestHandler {
     }
 }
 
-#! Forwards to the server's async target and gives the test the listener of the request on /req
 #! A target whose callbacks are never called: the target of a task that is released with nothing done
 class NoTarget inherits HttpAsyncTarget {
     hash<HttpRequestResultInfo> onHttpRequest(hash<HttpConnectionInfo> info) {
@@ -115,6 +114,7 @@ class NoTarget inherits HttpAsyncTarget {
     }
 }
 
+#! Forwards to the server's async target and gives the test the listener of the request on /req
 class ListenerTarget inherits HttpAsyncTarget {
     public {
         HttpAsyncTarget d;
@@ -340,10 +340,10 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         TmpDir tmp("pool-outlives-controller-");
         string err_path = tmp.path + "/stderr.txt";
         string script = get_script_path();
-        # the test's own arguments (QUnit options, case names) are given to the child; a compiled test has no
-        # interpreter options, and its child runs the script with the interpreter in the default execution mode
+        # a compiled test has no interpreter options, and its child runs the script with the interpreter in the
+        # default execution mode; the QUNIT_* variables of the environment (QUNIT_INCLUDE etc) select the child's cases
         list<string> cmd = (TestInterpreter::qore_interpreter(),) + TestInterpreter::interpreter_options(script)
-            + (script,) + (ARGV ?? ());
+            + (script,);
         string command = sprintf("%s=1 %s 2>%s", ChildEnv, (map shell_quote($1), cmd).join(" "),
             shell_quote(err_path));
         int rc;
@@ -354,6 +354,8 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         # QUnit exits with the number of the cases that failed, and reports each on a line of its own
         assertEq(0, rc, "the exit status of the child: " + out + err);
         assertEq((), (select out.split("\n"), $1 =~ /^(FAILURE|ERROR): /), "no case failed: " + out);
+        # at least one case ran, and every case that ran succeeded
+        assertRegex("(^|\\n)Ran ([1-9][0-9]*) test cases?, \\2 succeeded", out, "the cases ran: " + out);
     }
 
     #! returns the string quoted for the shell
@@ -596,6 +598,11 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
             s.b.close();
         }
         ThreadPool pool = s.pool;
+        # the pool is released and stopped also when an assertion fails before; stopWait() runs its queued tasks
+        on_exit {
+            qore_test_thread_pool_hold_dispatch(pool, False);
+            pool.stopWait();
+        }
         HttpServer::HttpListenerInterface al = s.a_listener;
         assertEq(0, al.dispatch_counter.waitForZero(HangTimeout), "the count of request A ends");
         # the pool runs its queued tasks: request B's, which ends its count, and the controller's task
