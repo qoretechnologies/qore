@@ -1923,6 +1923,10 @@ static BinaryNode* parse_base64_intern(ExceptionSink* xsink, const char* buf, in
 
         // check special cases
         ++pos;
+        // line breaks can come before the padding as before every character (RFC-2045; qore#8164)
+        while (buf[pos] == '\n' || buf[pos] == '\r') {
+            ++pos;
+        }
         if (buf[pos] == '=' || (url && !buf[pos])) {
             break;
         }
@@ -1941,6 +1945,10 @@ static BinaryNode* parse_base64_intern(ExceptionSink* xsink, const char* buf, in
 
         // check special cases
         ++pos;
+        // line breaks can come before the padding as before every character (RFC-2045; qore#8164)
+        while (buf[pos] == '\n' || buf[pos] == '\r') {
+            ++pos;
+        }
         if (buf[pos] == '=' || (url && !buf[pos])) {
             break;
         }

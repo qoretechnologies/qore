@@ -3205,6 +3205,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - @ref Qore::parse_base64_string() "parse_base64_string()" accepts a line break directly before the padding, as
+      @ref Qore::make_base64_string() "make_base64_string()" writes with a maximum line length, and
+      @ref Qore::parse_base64_url_string() "parse_base64_url_string()" a line break at the end of the data
+      (<a href="https://github.com/qoretechnologies/qore/issues/8164">issue 8164</a>)
     - @ref HttpServer::HttpServer::stopListener() "HttpServer::stopListener()" and the other methods that find a
       listener by its name or bind address find the first listener of a server (ID 0), and the stop of a listener
       added on a random port releases its bind address, so that the port can be bound again
