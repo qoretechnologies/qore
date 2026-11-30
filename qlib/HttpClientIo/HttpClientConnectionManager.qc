@@ -1749,6 +1749,7 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
                     int left_us = header_deadline - clock_get_monotonic_us();
                     slice = left_us > 0 ? (left_us + 999) / 1000 : 0;
                     if (slice <= 0) {
+                        HttpClientIoSocketAccess::retireTimedOutStream(sh);
                         throw "HTTPCLIENT-TIMEOUT", sprintf("no response received from %y within %d ms",
                             rf.getRequestUrl(), wait);
                     }
@@ -1756,6 +1757,7 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
                 if (opts.io_timeout > 0) {
                     int io_ms = opts.io_timeout - sh.getInactiveTimeSince(sent) / 1000;
                     if (io_ms <= 0) {
+                        HttpClientIoSocketAccess::retireTimedOutStream(sh);
                         throw "HTTPCLIENT-TIMEOUT", sprintf("no data received from %y for %d ms (io_timeout)",
                             rf.getRequestUrl(), opts.io_timeout);
                     }
@@ -6183,6 +6185,10 @@ printf("%d connection(s) migrated\n", migrated);
         @param conn the connection of the request that timed out
     */
     private closeTimedOutConnection(HttpClientConnection conn) {
+        # The HTTP/2 stream has already retired its connection. Let the other streams finish.
+        if (conn.isDraining() && conn.getProtocol() == "h2") {
+            return;
+        }
         recordClose(conn, "a request timed out on the reused connection");
         try {
             conn.close();

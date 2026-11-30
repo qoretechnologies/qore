@@ -414,6 +414,9 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
                 # again on another connection if the connection manager decides so, as for its synchronous
                 # requests: for example a request that the server refused without processing it, or one that failed
                 # on a connection that closed; failed connection attempts are bounded in the connecting state
+                if (ex.err == "HTTPCLIENT-TIMEOUT" && !done) {
+                    HttpClientIoSocketAccess::retireTimedOutStream(stream);
+                }
                 if (stream && !done && rf
                         && mgr.resendRequest(rf.getOrigin(), rf.getMethod(), stream, ex, \resend)) {
                     cancelStream();
@@ -501,6 +504,9 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         AutoLock al(m);
         if (done) {
             return;
+        }
+        if (!result.canceled && (!result.ex || result.ex.err == "HTTPCLIENT-TIMEOUT")) {
+            HttpClientIoSocketAccess::retireTimedOutStream(stream);
         }
         cancelStream();
         state = ST_ABORTED;

@@ -851,6 +851,7 @@ public class HttpClientStreamHandle {
                     if (deadline_bound) {
                         request_deadline_expired = True;
                     }
+                    HttpClientIoSocketAccess::retireTimedOutStream(self);
                     cancel();
                     throw "HTTPCLIENT-TIMEOUT", sprintf("request timed out after %d ms", wait_timeout);
                 }
@@ -858,6 +859,7 @@ public class HttpClientStreamHandle {
             if (io_timeout > 0) {
                 int io_us = io_timeout * 1000 - getInactiveTimeSince(submitted);
                 if (io_us <= 0) {
+                    HttpClientIoSocketAccess::retireTimedOutStream(self);
                     cancel();
                     throw "HTTPCLIENT-TIMEOUT", sprintf("no data received for %d ms (io_timeout)", io_timeout);
                 }
@@ -896,7 +898,8 @@ public class HttpClientStreamHandle {
         @note Other requests can wait for the same connection while it connects (see
         @ref HttpClientConnectionManager::acquireStream()), each with its own timeout: a request whose time runs out
         gives up only its own stream, and the connection is not closed: it keeps connecting, bounded by its connect
-        timeout, and once ready, it is used by later requests
+        timeout, and once ready, it is used by later requests. After submission, an HTTP/2 response timeout
+        retires the connection from the pool. Other active streams can finish on that connection (qore#7053).
     */
     hash<auto> request(string method, string path, *hash<auto> headers, *data body,
             *timeout timeout_ms) {
