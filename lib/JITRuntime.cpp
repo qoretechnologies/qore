@@ -5073,21 +5073,23 @@ static void qore_rt_store_global_impl(Var* var, uint64_t value, ExceptionSink* x
         });
 }
 
-extern "C" DLLEXPORT void qore_rt_store_global(Var* var, uint64_t value, ExceptionSink* xsink) {
+// a store that fails for lack of memory raises MEMORY-ALLOCATION-ERROR, as in the interpreters; the helper of the
+// store keeps the value until its locks are released (qore#8081)
+extern "C" DLLEXPORT void qore_rt_store_global(Var* var, uint64_t value, ExceptionSink* xsink) try {
     qore_rt_store_global_impl(var, value, xsink, false);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE()
 
 extern "C" DLLEXPORT uint64_t qore_rt_store_global_mode(Var* var, uint64_t value, int32_t mode,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink) try {
     QoreValue converted;
     qore_rt_store_global_impl(var, value, xsink, false, qore_rt_store_mode(mode), &converted);
     return qore_rt_store_converted_result(converted, xsink);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 extern "C" DLLEXPORT void qore_rt_store_global_eval_weak(Var* var, uint64_t value,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink) try {
     qore_rt_store_global_impl(var, value, xsink, true);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE()
 
 extern "C" DLLEXPORT uint64_t qore_rt_load_closure(ClosureVarValue* var, ExceptionSink* xsink) {
     if (!var) {
@@ -21595,13 +21597,13 @@ static uint64_t qore_rt_lv_path_compound_impl(QoreIRLValuePathInstruction* inst,
 
 extern "C" DLLEXPORT uint64_t qore_rt_lv_path_compound(
         QoreIRLValuePathInstruction* inst, uint64_t* dyn_vals,
-        uint64_t rhs_bits, ExceptionSink* xsink) {
+        uint64_t rhs_bits, ExceptionSink* xsink) try {
     if (*xsink) {
         return toBits(QoreValue());
     }
     ValueHolder rhs_holder(fromBits(rhs_bits).refSelf(), xsink);
     return qore_rt_lv_path_compound_impl(inst, dyn_vals, rhs_holder, xsink);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 //! Applies a compound assignment to an lvalue path, taking over the caller's reference to the value
 /** As qore_rt_lv_path_compound(), except that the value's reference passes to this function in every case, as with
@@ -21611,14 +21613,14 @@ extern "C" DLLEXPORT uint64_t qore_rt_lv_path_compound(
 */
 extern "C" DLLEXPORT uint64_t qore_rt_lv_path_compound_consume(
         QoreIRLValuePathInstruction* inst, uint64_t* dyn_vals,
-        uint64_t rhs_bits, ExceptionSink* xsink) {
+        uint64_t rhs_bits, ExceptionSink* xsink) try {
     // owns the value from here on, whatever happens
     ValueHolder rhs_holder(fromBits(rhs_bits), xsink);
     if (*xsink) {
         return toBits(QoreValue());
     }
     return qore_rt_lv_path_compound_impl(inst, dyn_vals, rhs_holder, xsink);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 //! Makes an integer compound assignment to an element of a list<int> that a local variable holds in place
 /** The change is made only where the generic lvalue path (qore_rt_lv_path_compound_impl()) would change the same
     element of the same list and store the same value: the variable is on the current thread's local variable stack
@@ -21729,13 +21731,13 @@ static uint64_t qore_rt_self_member_compound_impl(const char* member_name, int32
 
 extern "C" DLLEXPORT uint64_t qore_rt_self_member_compound(
         const char* member_name, int32_t compound_op, uint64_t rhs_bits,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink) try {
     if (*xsink) {
         return toBits(QoreValue());
     }
     ValueHolder rhs_holder(fromBits(rhs_bits).refSelf(), xsink);
     return qore_rt_self_member_compound_impl(member_name, compound_op, rhs_holder, xsink);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 //! As qore_rt_self_member_compound(), taking over the caller's reference to the value; see
 //! qore_rt_lv_path_compound_consume()
@@ -21744,7 +21746,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_self_member_compound_consume(
         ExceptionSink* xsink) {
     // owns the value from here on, whatever happens
     ValueHolder rhs_holder(fromBits(rhs_bits), xsink);
-    return qore_rt_self_member_compound_impl(member_name, compound_op, rhs_holder, xsink);
+    // a failure for lack of memory raises MEMORY-ALLOCATION-ERROR, as for qore_rt_self_member_compound() (qore#8081)
+    try {
+        return qore_rt_self_member_compound_impl(member_name, compound_op, rhs_holder, xsink);
+    } QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 }
 
 // documented in JITRuntime.h
@@ -21792,14 +21797,13 @@ extern "C" DLLEXPORT uint64_t qore_rt_self_member_update(
 // container's type (NT_HASH or NT_OBJECT); `last_step` is the terminal
 // HashKeySlice step with `slice_values` populated.
 //! hands a value that a slice removal removed to \a lvh, which releases it after the lvalue locks, when the removal is
-//! left with an exception (qore#7763); if the helper cannot keep it, the value is released here
+//! left with an exception (qore#7763); the helper keeps it also when it cannot save it (qore#8081)
 static __attribute__((noinline, cold)) void qore_lv_save_removed_temp(LValueHelper& lvh, QoreValue v,
         ExceptionSink* xsink) {
     try {
         lvh.saveTemp(v);
-    } catch (...) {
-        // saveTemp() took the node only in its own copy of the value
-        v.discard(xsink);
+    } catch (std::bad_alloc&) {
+        // the helper keeps the value all the same and releases it after the locks (qore#8081)
     }
 }
 
