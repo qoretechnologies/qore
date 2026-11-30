@@ -4137,11 +4137,15 @@ public class HttpAsyncSocketIoController {
         return True;
     }
 
-    #! Refuses the dispatch of a request whose connection's entry is gone (the controller stopped after the entry was
-    #! read: qore#8128) or of a listener whose connections were closed (qore#7692): the entry is removed and the socket
-    #! is closed; the lock must be held; only called while #have_removed_listeners is set, so that the request path
-    #! pays only that test
-    private bool dispatchRefusedUnlocked(string uh, *HttpServer::HttpListenerInterface listener, Socket sock) {
+    #! Refuses the dispatch of an HTTP/1.1 request whose connection's entry is gone (the controller stopped after the
+    #! entry was read: qore#8128) or of a listener whose connections were closed (qore#7692): the entry is removed and
+    #! the socket is closed; the lock must be held; only called while #have_removed_listeners is set, so that the
+    #! request path pays only that test
+    /** The entry's key is the socket's unique hash, which is computed here, so that the request path passes nothing
+        more than before
+    */
+    private bool dispatchRefusedUnlocked(*HttpServer::HttpListenerInterface listener, Socket sock) {
+        string uh = sock.uniqueHash();
         if (connections.hasKey(uh) && !listenerClosedUnlocked(listener)) {
             return False;
         }
@@ -6460,7 +6464,7 @@ public class HttpAsyncSocketIoController {
             }
             # a request whose connection's entry is gone (a stop of the controller removed it after it was read for
             # this dispatch, qore#8128), or of a listener whose connections were closed (qore#7692), is not dispatched
-            if (have_removed_listeners && dispatchRefusedUnlocked(dispatch_uh, cinfo.listener, cinfo.sock)) {
+            if (have_removed_listeners && dispatchRefusedUnlocked(cinfo.listener, cinfo.sock)) {
                 m.writeUnlock();
                 return;
             }
@@ -7112,7 +7116,7 @@ public class HttpAsyncSocketIoController {
             }
             # a request whose connection's entry is gone (a stop of the controller removed it after it was read for
             # this dispatch, qore#8128), or of a listener whose connections were closed (qore#7692), is not dispatched
-            if (have_removed_listeners && dispatchRefusedUnlocked(dispatch_uh, cinfo.listener, cinfo.sock)) {
+            if (have_removed_listeners && dispatchRefusedUnlocked(cinfo.listener, cinfo.sock)) {
                 m.writeUnlock();
                 return;
             }
