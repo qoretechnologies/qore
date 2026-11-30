@@ -59,6 +59,11 @@ public class Vault {
         self.secret = secret;
     }
 
+    #! calls the given code in a method of the object: a callback of the class's public interface
+    auto apply(code c) {
+        return c();
+    }
+
     #! returns the secret of the object
     string peek() {
         return secret ?? "";
@@ -74,9 +79,21 @@ public class Vault {
         return secret;
     }
 
+    #! returns the secret with a prefix: a method with a parameter for the class's hierarchy
+    private string tagged(string prefix) {
+        return prefix + (secret ?? "");
+    }
+
     #! returns the internal secret: a method of the class's own code
     private:internal string getInternalSecret() {
         return internal_secret;
+    }
+}
+
+#! a subclass of the library, whose objects inherit the private methods of the library's class
+public class VaultChild inherits Vault {
+    #! creates the object with its secret
+    constructor(string secret) : Vault(secret) {
     }
 }
 }

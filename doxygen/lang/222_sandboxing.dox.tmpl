@@ -1110,21 +1110,19 @@ authenticate();
     \c qore_caller_owns_object() and \c qore_check_caller_owns_object() (\c QORE_HAVE_SANDBOX_OBJECT_OWNER_CHECK).
 
     @anchor sandbox_lent_object_private_access
-    The same rules apply, without a sandbox, to the code of a class that code restricted from a functional domain that
-    a host grant lends (the file system, the network or external information) declared, also when only its parse
-    options restrict it (such as @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM",
-    @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK" or @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"), for an object
-    of a class that trusted code declared that the host lends it (see @ref sandbox_lent_objects; also an object that
-    such an object's methods create, and a copy of one): its subclass of the object's class cannot read, write or
-    change a non-public member of the object, read it with the object's other members or format it, or call a
-    non-public method of the object, through its private access to the class (\c SANDBOX-OBJECT-ACCESS-ERROR, or the
-    public members only), in every execution mode; a call reference to such a method that the code of its subclass
-    creates is called as the subclass's call wherever it is called from.  The objects that the restricted code creates
-    itself, of its class
-    and of the trusted class, are not lent and are unchanged, as are the trusted class's own code, the code of the
-    classes of trusted code and of unrestricted code, and the code of a class restricted only from other domains.  A
-    library module that restricted code loads first takes its restrictions, so the classes of such a module are
-    restricted code for this rule as well.
+    The same rules apply, without a sandbox, to the code of a class that code restricted from a functional domain that a
+    host grant lends (the file system, the network or external information) declared, also when only its parse options
+    restrict it (such as @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM", @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK" or
+    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"), for an object of a class that trusted code declared that the
+    host lends it (see @ref sandbox_lent_objects; also an object that such an object's methods create, and a copy of
+    one): its subclass of the object's class cannot read, write or change a non-public member of the object, read it
+    with the object's other members or format it, or call a non-public method of the object, through its private access
+    to the class (\c SANDBOX-OBJECT-ACCESS-ERROR, or the public members only), in every execution mode; a call reference
+    to such a method that the code of its subclass creates is called as the subclass's call wherever it is called from.
+    The objects that the restricted code creates itself, of its class and of the trusted class, are not lent and are
+    unchanged, as are the trusted class's own code, the code of the classes of trusted code and of unrestricted code,
+    and the code of a class restricted only from other domains.  A library module that restricted code loads first takes
+    its restrictions, so the classes of such a module are restricted code for this rule as well.
 
     Trusted code that changes state of an object that other code relies on for its caller can decide in the same way
     for the code that calls it: @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()" refuses a sandboxed

@@ -146,6 +146,16 @@ class Sub inherits LentVault::Vault {
     code refOfUntyped(object v) {
         return \\v.getSecret();
     }
+
+    #! a call reference to the private method of the object that takes an argument
+    code refNamed(LentVault::Vault v) {
+        return \\v.tagged();
+    }
+
+    #! a call reference to the private method of the object, which the object's own public method calls
+    string applyOf(LentVault::Vault v) {
+        return classify(v.apply(\\v.getSecret()));
+    }
 }
 
 #! returns an object of the subclass, for the host
@@ -190,7 +200,10 @@ hash<string, string> sub access_all(string prefix, LentVault::Vault v) {
 #! accesses the lent objects, the borrower's own objects and the library's code for the borrower
 /** @param fp a lent provider for each form, which its creator confined to its root
 */
-hash<string, string> sub run_all(LentVault::Vault w, hash<string, FileDataProvider::FileDataProvider> fp, int count) {
+/** @param wc a lent object of a subclass of the library's class, which inherits the class's private methods
+*/
+hash<string, string> sub run_all(LentVault::Vault w, hash<string, FileDataProvider::FileDataProvider> fp, int count,
+        LentVault::Vault wc) {
     hash<string, string> rv;
     for (int i = 0; i < count; ++i) {
         # the lent providers, and the borrower's own provider
@@ -209,7 +222,11 @@ hash<string, string> sub run_all(LentVault::Vault w, hash<string, FileDataProvid
         rv.lent_ref = run(string sub () { return classify(sub_obj.refOf(w)()); });
         rv.lent_ref_untyped = run(string sub () { return classify(sub_obj.refOfUntyped(w)()); });
         rv.lent_ref_args = run(string sub () { return classify(call_function_args(sub_obj.refOf(w))); });
+        rv.lent_ref_inherited = run(string sub () { return classify(sub_obj.refOfUntyped(wc)()); });
+        rv.lent_ref_named = run(string sub () { return classify(sub_obj.refNamed(w)(prefix: \"x-\")); });
+        rv.lent_ref_apply = run(string sub () { return sub_obj.applyOf(w); });
         rv.own_ref = run(string sub () { return classify(sub_obj.refOf(sub_obj)()); });
+        rv.own_ref_apply = run(string sub () { return sub_obj.applyOf(sub_obj); });
         # the borrower's own objects: of its class, and of the library's class, which it creates
         rv += access_all(\"own_sub_\", new Sub(\"tok-own\"));
         rv += access_all(\"own_base_\", new LentVault::Vault(\"tok-own\"));
@@ -449,7 +466,9 @@ class LentObjectPrivateAccessTest inherits QUnit::Test {
             $1: new FileDataProvider::FileDataProvider({"root": tmp_root, "lock": True, "readonly": True})
         }, ProviderForms;
         # tiered code is promoted after many calls
-        hash<string, string> rv = p.callFunction("run_all", w, fp, count ?? (mode == "tiered" ? 300 : 2));
+        # a lent object of the library's subclass
+        LentVault::VaultChild wc("tok-secret");
+        hash<string, string> rv = p.callFunction("run_all", w, fp, count ?? (mode == "tiered" ? 300 : 2), wc);
         # the call references that the subclass's code makes, called by the host's code (a callback)
         list<code> refs = p.callFunction("refs_of", w);
         rv.host_ref = callRef(refs[0]);
@@ -495,6 +514,10 @@ class LentObjectPrivateAccessTest inherits QUnit::Test {
             "library_call": "secret",
             "library_write": "secret",
             "own_ref": "secret",
+            "own_ref_apply": "secret",
+            # a reference to a private method that the object's class inherits from a class that the subclass's code
+            # has private access to is refused when it is created, for every borrower
+            "lent_ref_inherited": "ILLEGAL-CALL-REFERENCE",
             "host_after": "tok-secret",
         };
         return rv;
@@ -521,6 +544,8 @@ class LentObjectPrivateAccessTest inherits QUnit::Test {
             "lent_ref": "SANDBOX-OBJECT-ACCESS-ERROR",
             "lent_ref_untyped": "SANDBOX-OBJECT-ACCESS-ERROR",
             "lent_ref_args": "SANDBOX-OBJECT-ACCESS-ERROR",
+            "lent_ref_named": "SANDBOX-OBJECT-ACCESS-ERROR",
+            "lent_ref_apply": "SANDBOX-OBJECT-ACCESS-ERROR",
             "host_ref": "SANDBOX-OBJECT-ACCESS-ERROR",
             "host_ref_untyped": "SANDBOX-OBJECT-ACCESS-ERROR",
             "provider_reference": "PRIVATE-MEMBER",
@@ -545,6 +570,8 @@ class LentObjectPrivateAccessTest inherits QUnit::Test {
             "lent_ref": "secret",
             "lent_ref_untyped": "secret",
             "lent_ref_args": "secret",
+            "lent_ref_named": "secret",
+            "lent_ref_apply": "secret",
             "host_ref": "secret",
             "host_ref_untyped": "secret",
             "provider_read": sprintf("%s:True:True", root),

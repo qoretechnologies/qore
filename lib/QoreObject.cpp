@@ -2989,9 +2989,18 @@ int qore_object_private::checkSandboxedMethodCallIntern(const QoreObject& obj, c
         return 0;
     }
     const qore_class_private* class_ctx = runtime_get_class();
-    // no class context (no access to non-public methods besides a call of self), or a call of self
-    if (!class_ctx || &obj == runtime_get_stack_object()) {
+    // no class context (no access to non-public methods besides a call of self)
+    if (!class_ctx) {
         return 0;
+    }
+    // a call of self by the code of the object's class or of a parent class of it; the class context alone is the
+    // creator's for a call through a method call reference that the code of a lent-gated class created
+    // (qore_call_ref_lent_ctx(), qore#8007), whose stack object is the one of the code that calls the reference
+    if (&obj == runtime_get_stack_object()) {
+        ClassAccess access = Public;
+        if (qore_class_private::get(*priv->theclass)->getClassIntern(class_ctx->classID, access, true)) {
+            return 0;
+        }
     }
     // the call can have entered the Program of the method already (CodeEvaluationHelper); the code that makes it is
     // the code of class_ctx, whose sandboxes are decided in the Program of that class
