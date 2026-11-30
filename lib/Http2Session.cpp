@@ -2315,12 +2315,16 @@ bool Http2Session::takeStreamingUndelivered(int32_t stream_id, std::unique_ptr<H
         std::vector<char>& body) {
     std::lock_guard<std::recursive_mutex> lg(m);
     auto it = streams.find(stream_id);
-    if (it == streams.end() || !it->second->streaming || it->second->is_connect) {
+    if (it == streams.end() || (!it->second->streaming && !it->second->is_connect)) {
         return false;
     }
     Http2StreamInfo& info = *it->second;
-    // the header precedes the data, as in the read pass (see takeStreamingHeadersReadyCopy())
-    if (info.headers_complete && !info.headers_streamed) {
+    // a tunnel that is completed has not been dispatched: markStreamComplete() does not complete a dispatched one
+    assert(!info.is_connect || !info.dispatched);
+    // the header precedes the data, as in the read pass (see takeHeadersReadyConnectStreamCopy() and
+    // takeStreamingHeadersReadyCopy())
+    if (info.headers_complete
+            && (info.is_connect ? (!info.dispatched && !info.fast_served) : !info.headers_streamed)) {
         // the body is not copied: it is taken below
         std::vector<char> tmp;
         tmp.swap(info.body);
@@ -2331,11 +2335,19 @@ bool Http2Session::takeStreamingUndelivered(int32_t stream_id, std::unique_ptr<H
             throw;
         }
         info.body.swap(tmp);
-        info.headers_streamed = true;
+        if (info.is_connect) {
+            info.dispatched = true;
+        } else {
+            info.headers_streamed = true;
+        }
         printd(5, "takeStreamingUndelivered(%d) header\n", stream_id);
     }
     body.clear();
     body.swap(info.body);
+    // the caller ends the tunnel with its error: takeStreamingEndStream() does not end it a second time (qore#8139)
+    if (info.is_connect) {
+        info.end_stream_emitted = true;
+    }
     printd(5, "takeStreamingUndelivered(%d) body: %zu bytes\n", stream_id, body.size());
     return true;
 }
