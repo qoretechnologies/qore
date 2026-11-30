@@ -739,6 +739,9 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_pop_native_call_frame", reinterpret_cast<void*>(&qore_rt_pop_native_call_frame) },
     { "qore_rt_push_native_function_context_v1",
         reinterpret_cast<void*>(&qore_rt_push_native_function_context_v1) },
+    { "qore_rt_try_enter_native_method_jit_v1",
+        reinterpret_cast<void*>(&qore_rt_try_enter_native_method_jit_v1) },
+    { "qore_rt_leave_native_method_v1", reinterpret_cast<void*>(&qore_rt_leave_native_method_v1) },
     { "qore_rt_push_native_static_method_context_v1",
         reinterpret_cast<void*>(&qore_rt_push_native_static_method_context_v1) },
     { "qore_rt_pop_native_function_context_v1", reinterpret_cast<void*>(&qore_rt_pop_native_function_context_v1) },
@@ -15952,6 +15955,71 @@ extern "C" DLLEXPORT int qore_rt_try_enter_native_method_v1(void* storage, QoreA
         }
     }
     new (storage) QoreNativeMethodContext(obj, method, uvb, pgm, receiver_ti, xsink);
+    return 1;
+}
+
+#ifdef DEBUG
+//! Debug-only: the number of methods of objects that this thread entered through qore_rt_try_enter_native_method_jit_v1()
+//! (qore#8154)
+static thread_local int64 method_fast_entries = 0;
+
+//! Debug-only: returns the number of methods of objects that this thread called through their fast entries; for the
+//! tests that check that native code took the fast entry of a method
+int64 qore_rt_dbg_method_fast_entry_count() {
+    return method_fast_entries;
+}
+#endif
+
+//! JIT: enters the object and class context of a method whose fast entry JIT code calls (qore#8154)
+/** As qore_rt_try_enter_native_method_v1(), for a call that JIT code makes on a receiver of the class of the call
+    (\a qc) of a method of its own Program.  A refusal (0) leaves the caller intact: the call is then made through the
+    runtime helper, which dispatches the method by the object's class, refuses or raises as the AST interpreter does and
+    takes the arguments that need binding.  The object is entered as the helper paths enter it, reading its status once
+    (qore_object_private::checkFastCallEntry()): the caller holds a reference to the receiver for the call.
+
+    @param receiver the NaN-boxed receiver of the call
+    @param qc the class of the call: the receiver must be an object of exactly this class
+    @return 1 if the context was entered, which qore_rt_leave_native_method_v1() restores; 0 otherwise
+*/
+extern "C" DLLEXPORT int qore_rt_try_enter_native_method_jit_v1(void* storage, uint64_t receiver,
+        const QoreClass* qc, const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink) {
+    const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
+    const MethodVariantBase* method = variant ? variant->getMethodVariantBase() : nullptr;
+    if (!method || !uvb || !qc || method->method()->isStatic() || !method->isStaticallyFastMethodCallEligible()
+            || qore_rt_debugger_attached(uvb)) {
+        return 0;
+    }
+    QoreValue value = fromBits(receiver);
+    if (value.getType() != NT_OBJECT) {
+        return 0;
+    }
+    QoreObject* obj = value.get<QoreObject>();
+    // an override or a subclass takes the dispatch of the runtime; a copy() makes an object
+    if (obj->getClass() != qc || method->method()->getNameStr() == "copy") {
+        return 0;
+    }
+    // an object that is deleted or being destroyed by another thread, or that has a sandbox provenance
+    if (qore_object_private::checkFastCallEntry(obj) || qore_object_private::get(*obj)->sandbox_provenance) {
+        return 0;
+    }
+    QoreProgram* pgm = getProgram();
+    if (!pgm || pgm != uvb->pgm || qore_program_private::isSandboxed(pgm)
+            || (qore_program_private::hasThreadEntryHandlers(*pgm) && thread_entry_pending(pgm))) {
+        return 0;
+    }
+    QoreSourceProgramHolder holder(nullptr);
+    QoreProgram* owner = qore_get_method_pgm_context(*qc, holder);
+    if ((owner && owner != pgm) || holder.sourceDeleted()) {
+        return 0;
+    }
+    const QoreTypeInfo* receiver_ti = qore_get_object_receiver_type_info(obj);
+    if (QoreTypeInfo::getParameterizedClassType(receiver_ti)) {
+        return 0;
+    }
+    new (storage) QoreNativeMethodContext(obj, method, uvb, pgm, receiver_ti, xsink);
+#ifdef DEBUG
+    ++method_fast_entries;
+#endif
     return 1;
 }
 

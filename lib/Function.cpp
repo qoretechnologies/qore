@@ -9649,6 +9649,33 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                         callee_name = sdirect->method->getName();
                         static_method = true;
                     }
+                } else if (inst->opcode == QoreIROpcode::DotEvalMethodDirect) {
+                    // a method of an object, called through its fast entry on a receiver of the class of the call
+                    // (qore#8154)
+                    const auto* dot = static_cast<const QoreIRDotEvalMethodDirectInstruction*>(inst.get());
+                    if (!dot->pseudo && dot->method && dot->qc && dot->variant && !dot->method->isStatic()
+                            && dot->method->getClass() == dot->qc && !dot->explicit_type_param_inst
+                            && dot->method->getNameStr() != "copy") {
+                        if (!callee_pgms.holdVariant(dot->variant)) {
+                            continue;
+                        }
+                        variant = dot->variant;
+                        callee_name = dot->method->getName();
+                        static_method = true;
+                    }
+                } else if (inst->opcode == QoreIROpcode::InvokeDotEvalMethodDirect) {
+                    // the form of the call inside a try block (qore#8154)
+                    const auto* dot = static_cast<const QoreIRInvokeDotEvalMethodDirectInstruction*>(inst.get());
+                    if (!dot->pseudo && dot->method && dot->qc && dot->variant && !dot->method->isStatic()
+                            && dot->method->getClass() == dot->qc && !dot->explicit_type_param_inst
+                            && dot->method->getNameStr() != "copy") {
+                        if (!callee_pgms.holdVariant(dot->variant)) {
+                            continue;
+                        }
+                        variant = dot->variant;
+                        callee_name = dot->method->getName();
+                        static_method = true;
+                    }
                 } else if (inst->opcode == QoreIROpcode::Invoke) {
                     const auto* inv = static_cast<const QoreIRInvokeInstruction*>(inst.get());
                     if (inv->invoke_opcode == QoreIROpcode::CallStaticDirect) {
