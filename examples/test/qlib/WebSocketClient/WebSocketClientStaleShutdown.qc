@@ -1429,8 +1429,9 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
                 continue;
             }
             try {
-                return server.addListener(cast<hash<HttpListenerOptionInfo>>({"node": "127.0.0.1", "service": port}
-                    + opts)).port;
+                hash<HttpListenerOptionInfo> listener = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": port};
+                listener += opts;
+                return server.addListener(listener).port;
             } catch (hash<ExceptionInfo> ex) {
                 # the port is used on 127.0.0.1: another one is tried
             }
