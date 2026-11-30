@@ -627,7 +627,11 @@ Further rules of the generic path:
   `ShareRegisteredPending`) before what it holds is read (mark-first), so that a change that governed code makes to
   it from then on is checked, and the pending bits of the objects that it read are cleared only once it has marked
   the whole graph: an object counts as registered and done only when everything below it is done too, and another
-  walk that reaches a pending object reads it again rather than taking it as done.  The change is made only if the
+  walk that reaches a pending object reads it again rather than taking it as done.  A governed registration marks
+  the objects of its first walk pending and checks the value again; an object that the second walk finds that the
+  first did not (attached meanwhile) is marked pending too and the value checked again, until a walk finds only
+  objects that were marked before it read them (refused after 8 more walks); only then are the objects done, and a
+  refused registration leaves them pending.  The change is made only if the
   walk finishes; otherwise it is refused with `SANDBOX-REGISTRATION-ERROR` ("was not made"), which names the class
   and the reason:
   - the thread holds the lock of an object of the value itself, or of a variable that a closure of it captured
@@ -655,8 +659,13 @@ Further rules of the generic path:
   governs cannot use such an object as a registered object (attach it
   to a registered object, store it in one: the registered-value check refuses an object whose contents are still to
   be read as one that is not registered).  A governed change of such an object first reads it on demand, with a walk
-  that the governed caller's sandbox limits stop (`qore_object_private::completePendingForGoverned()`), and is
-  refused only if that walk cannot finish: the builtin mutators (`qore_check_registered_object_change()`, called
+  that the governed caller's sandbox limits stop (`qore_object_private::completePendingForGoverned()`) and that
+  applies the tests of a governed registration to every object that it marks or reads (no sandbox provenance, no code
+  of a sandboxed Program, no reference, private data that can be walked, and the contents of a queue in full;
+  `QRMR_NOT_DETACHED` otherwise), so that governed code never registers an object or code that governed code created,
+  whichever walk left the object pending (a failed host store, or a governed registration that was refused): such an
+  object stays pending until a store of host code that reaches it marks it.  The change is refused if that walk
+  cannot finish: the builtin mutators (`qore_check_registered_object_change()`, called
   first with no lock held; also for the object values of the change), a member write of an lvalue (read with the
   object's lock released, once the lvalue ends, as for the waits of the walk of host code), and the merges whose
   lvalue holds no lock.  The C++ member-write API does not read it (a builtin class can call it with a lock of its
