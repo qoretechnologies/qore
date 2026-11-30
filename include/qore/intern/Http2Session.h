@@ -968,12 +968,16 @@ public:
     */
     DLLLOCAL void setStreamStreaming(int32_t stream_id);
 
-    //! Returns true if there's a CONNECT stream with headers ready and not yet dispatched
-    /** Lightweight check to avoid calling takeHeadersReadyStreamCopy() unconditionally,
-        which marks the stream as dispatched and would break non-CONNECT response processing.
+    //! Atomically finds a CONNECT stream whose headers are ready and not yet dispatched, copies it, and marks it
+    //! dispatched
+    /** As takeHeadersReadyStreamCopy(), but only for a CONNECT stream (an RFC 8441 tunnel of a client): another
+        stream marked dispatched would no longer be completed by markStreamComplete(), so that its response would never
+        be delivered (issue #8105)
+
+        @return a copy of the stream info (with empty body), or nullptr if no such stream exists
         @since %Qore 3.0
     */
-    DLLLOCAL bool hasHeadersReadyConnectStream();
+    DLLLOCAL std::unique_ptr<Http2StreamInfo> takeHeadersReadyConnectStreamCopy();
 
     //! Check if any streaming client streams have body data available
     /** Used by client multiplex to deliver intermediate body data for streaming streams.
@@ -999,18 +1003,39 @@ public:
         Caller invariant: drain pending body data via takeStreamData()/hasStreamingData()
         first; this method only signals end-of-stream once @c body is empty so the body /
         end-marker order is preserved on the wire to the consumer.
+        A stream that the peer reset (RST_STREAM, also with NO_ERROR before END_STREAM) or that a GOAWAY excluded
+        ends with the error that getStreamEndError() gives (issue #8105).
+
         @param stream_id [out] set to the stream ID whose end-of-stream is pending, if found
         @param trailers_out [out] set to a heap-allocated copy of the trailers hash, or nullptr
             if no trailers were sent
+        @param err [out] set to the error code of a stream that did not end with END_STREAM, cleared otherwise
+        @param desc [out] set to the description of the error, if any
         @return true if a stream with pending end-of-stream was found and marked
         @since %Qore 3.0
     */
-    DLLLOCAL bool takeStreamingEndStream(int32_t& stream_id, QoreHashNode** trailers_out);
+    DLLLOCAL bool takeStreamingEndStream(int32_t& stream_id, QoreHashNode** trailers_out, std::string& err,
+            std::string& desc);
+
+    //! Returns the error of a stream that ended without its END_STREAM: reset by the peer, or excluded by a GOAWAY
+    /** A stream closed with RST_STREAM(NO_ERROR) before its END_STREAM is reset as well: RST_STREAM(NO_ERROR) leaves
+        a response complete only after END_STREAM (RFC 9113 section 8.1).
+
+        @param stream the stream, whose end (END_STREAM or its close) has been received
+        @param err [out] \c HTTP2-STREAM-REFUSED for a stream that the peer did not process (REFUSED_STREAM, also as
+        given by a GOAWAY), \c HTTP2-STREAM-RESET for a stream that the peer reset
+        @param desc [out] the description of the error
+
+        @return true if the stream ended with an error, false if it ended with END_STREAM (or is still open)
+
+        @since %Qore 3.0
+    */
+    DLLLOCAL static bool getStreamEndError(const Http2StreamInfo& stream, std::string& err, std::string& desc);
 
     //! Take a copy of a non-CONNECT streaming stream whose headers are ready but have not yet
     //! been dispatched via a headers-only event.  Marks the original stream
     //! @c headers_streamed=true atomically so the next call skips it.
-    /** The CONNECT path dispatches headers separately via takeHeadersReadyStreamCopy() (which
+    /** The CONNECT path dispatches headers separately via takeHeadersReadyConnectStreamCopy() (which
         sets @c dispatched=true); non-CONNECT streaming streams need the same headers-first
         ordering so callers that rely on the header callback (e.g. ds_get_recv, per-chunk
         body decoders in send_internal_conn_mgr) see status_code + content-type before the

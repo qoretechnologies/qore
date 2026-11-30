@@ -2290,7 +2290,7 @@ std::unique_ptr<Http2StreamInfo> Http2Session::takeStreamingHeadersReadyCopy() {
     for (auto& [id, info] : streams) {
         // Non-CONNECT streaming streams that received response headers but haven't
         // yet had a headers-only event dispatched.  CONNECT streams are handled
-        // via takeHeadersReadyStreamCopy (which flips @c dispatched).  Using a
+        // via takeHeadersReadyConnectStreamCopy (which flips @c dispatched).  Using a
         // separate flag here (@c headers_streamed) lets markStreamComplete still
         // fire the completion callback on END_STREAM — @c dispatched would
         // suppress it (see markStreamComplete @ line 1191).
@@ -2467,14 +2467,21 @@ void Http2Session::releaseStream(int32_t stream_id) {
     }
 }
 
-bool Http2Session::hasHeadersReadyConnectStream() {
+std::unique_ptr<Http2StreamInfo> Http2Session::takeHeadersReadyConnectStreamCopy() {
     std::lock_guard<std::recursive_mutex> lg(m);
     for (auto& [id, info] : streams) {
-        if (info->headers_complete && !info->dispatched && info->is_connect) {
-            return true;
+        // only a CONNECT stream: a stream marked dispatched is not completed by markStreamComplete(), so a normal
+        // stream taken here would never deliver its response (issue #8105)
+        if (info->is_connect && info->headers_complete && !info->dispatched && !info->fast_served) {
+            auto copy = std::make_unique<Http2StreamInfo>(*info);
+            // the data that arrived with the headers stays in the original, for takeStreamData()
+            copy->body.clear();
+            info->dispatched = true;
+            printd(5, "takeHeadersReadyConnectStreamCopy(%d)\n", id);
+            return copy;
         }
     }
-    return false;
+    return nullptr;
 }
 
 void Http2Session::setStreamStreaming(int32_t stream_id) {
@@ -2513,12 +2520,40 @@ size_t Http2Session::dbgStreamingDataCount() {
 }
 #endif
 
-bool Http2Session::takeStreamingEndStream(int32_t& out_stream_id, QoreHashNode** trailers_out) {
+bool Http2Session::getStreamEndError(const Http2StreamInfo& stream, std::string& err, std::string& desc) {
+    // a stream that the peer closed with RST_STREAM(NO_ERROR) before its END_STREAM is reset as well: the response
+    // is incomplete; RST_STREAM(NO_ERROR) leaves a response complete only after END_STREAM (RFC 9113 section 8.1)
+    bool reset_no_error = stream.state == Http2StreamState::Closed && !stream.error_code
+        && !stream.end_stream_received;
+    if (!(stream.reset && stream.error_code) && !reset_no_error) {
+        return false;
+    }
+    // REFUSED_STREAM: the peer did not process the request, which can be sent again on another connection; see
+    // raiseStreamReset()
+    bool refused = stream.error_code == NGHTTP2_REFUSED_STREAM;
+    char errbuf[128];
+    if (refused) {
+        snprintf(errbuf, sizeof(errbuf), "HTTP/2 stream %d was refused by the peer without being processed "
+            "(REFUSED_STREAM)", stream.stream_id);
+    } else if (reset_no_error) {
+        snprintf(errbuf, sizeof(errbuf), "HTTP/2 stream %d reset by peer before the end of the response "
+            "(error_code=0)", stream.stream_id);
+    } else {
+        snprintf(errbuf, sizeof(errbuf), "HTTP/2 stream %d reset by peer (error_code=%u)", stream.stream_id,
+            stream.error_code);
+    }
+    err = refused ? "HTTP2-STREAM-REFUSED" : "HTTP2-STREAM-RESET";
+    desc = errbuf;
+    return true;
+}
+
+bool Http2Session::takeStreamingEndStream(int32_t& out_stream_id, QoreHashNode** trailers_out, std::string& err,
+        std::string& desc) {
     std::lock_guard<std::recursive_mutex> lg(m);
     for (auto& [id, info] : streams) {
-        // Surface end-of-stream once peer END_STREAM has arrived (marked_complete) AND
+        // Surface end-of-stream once peer END_STREAM, or the close of the stream, has arrived (marked_complete) AND
         // - the multiplex op headers-dispatched the stream (CONNECT tunnel via
-        //   takeHeadersReadyStreamCopy → dispatched=true), and
+        //   takeHeadersReadyConnectStreamCopy → dispatched=true), and
         // - all buffered body bytes have been delivered via takeStreamData()
         //   (body.empty()) — body must precede the end marker on the wire.
         // markStreamComplete() returns early for dispatched streams without invoking the
@@ -2528,6 +2563,12 @@ bool Http2Session::takeStreamingEndStream(int32_t& out_stream_id, QoreHashNode**
                 && info->body.empty()) {
             info->end_stream_emitted = true;
             out_stream_id = id;
+            // a tunnel that the peer reset or a GOAWAY excluded ends with its error, not as one that the peer ended
+            // with END_STREAM (issue #8105)
+            if (!getStreamEndError(*info, err, desc)) {
+                err.clear();
+                desc.clear();
+            }
             if (trailers_out) {
                 *trailers_out = info->trailers.empty()
                     ? nullptr

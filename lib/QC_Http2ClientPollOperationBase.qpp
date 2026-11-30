@@ -1778,6 +1778,12 @@ void Http2ClientPollOperationPriv::dbgReleaseDrainStreamEnd() {
 }
 #endif
 
+bool Http2ClientPollOperationPriv::hasStreamAction(int32_t stream_id) const {
+    std::string sid = std::to_string(stream_id);
+    AutoLocker al(stream_lock);
+    return stream_actions.find(sid) != stream_actions.end();
+}
+
 void Http2ClientPollOperationPriv::drainStreamQueuesLocked(std::vector<StreamQueueInfo>& released,
         ExceptionSink* xsink) {
     // Apply pending registrations from app threads (under sq_lock briefly)
@@ -1926,6 +1932,16 @@ void Http2ClientPollOperationPriv::drainStreamQueuesLocked(std::vector<StreamQue
         if (stream_end != qore_socket_object_private::Http2StreamEnd::Open) {
             if (stream_end == qore_socket_object_private::Http2StreamEnd::ConnectionClosed) {
                 pushStreamFailureMarker(info, xsink);
+            } else if (info.frame_state) {
+                // the queue of a frame state gets the end of the stream from the frame state, which the stream's
+                // action ends: with NOTHING, or with the error of a stream that the peer reset and then NOTHING; the
+                // registration only notifies the stream's listener, so it adds no second end (issue #8105); it is
+                // kept until the end has been dispatched to the action, which can follow in a later pass (the
+                // stream's last data and its end are dispatched after the stream has closed), so that the listener
+                // is notified of it
+                if (hasStreamAction(stream_id)) {
+                    continue;
+                }
             } else {
                 // Push NOTHING sentinel so the handler thread knows the stream is done; it is pushed even if the
                 // queue is full, after the stream's data; a queue that refuses it ends the registration all the

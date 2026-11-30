@@ -24452,37 +24452,22 @@ void SocketHttp2ClientMultiplexPollOperation::onStreamComplete(int32_t stream_id
     // the partial body bubble up as a successful short response (observed as
     // FUTURE-TIMEOUT with a Content-Length mismatch, because the H1 body
     // reader would otherwise spin waiting for the declared byte count).
-    // A stream that the peer closed with RST_STREAM(NO_ERROR) before its END_STREAM is reset as well: the response
-    // is incomplete; RST_STREAM(NO_ERROR) leaves a response complete only after END_STREAM (RFC 9113 section 8.1),
-    // which then completed the stream before the reset closed it (issue #8101)
-    bool reset_no_error = stream->state == Http2StreamState::Closed && !stream->error_code
-        && !stream->end_stream_received;
-    if ((stream->reset && stream->error_code != 0) || reset_no_error) {
-        // REFUSED_STREAM: the peer did not process the request, which can be sent again on another connection; see
-        // Http2Session::raiseStreamReset()
-        bool refused = stream->error_code == NGHTTP2_REFUSED_STREAM;
-        char errbuf[128];
-        if (refused) {
-            snprintf(errbuf, sizeof(errbuf), "HTTP/2 stream %d was refused by the peer without being processed "
-                "(REFUSED_STREAM)", stream_id);
-        } else if (reset_no_error) {
-            snprintf(errbuf, sizeof(errbuf), "HTTP/2 stream %d reset by peer before the end of the response "
-                "(error_code=0)", stream_id);
-        } else {
-            snprintf(errbuf, sizeof(errbuf), "HTTP/2 stream %d reset by peer "
-                "(error_code=%u)", stream_id, stream->error_code);
+    // A stream that the peer closed with RST_STREAM(NO_ERROR) before its END_STREAM is reset as well (issue #8101);
+    // see Http2Session::getStreamEndError()
+    {
+        std::string err, desc;
+        if (Http2Session::getStreamEndError(*stream, err, desc)) {
+            response->setKeyValue("err", new QoreStringNode(err), xsink);
+            response->setKeyValue("desc", new QoreStringNode(desc), xsink);
+            response->setKeyValue("stream_id", stream_id, xsink);
+            // Also mark the stream as ended so the waiter stops polling.
+            response->setKeyValue("end_stream", true, xsink);
+            {
+                AutoLocker al(response_lock);
+                completed_responses.push_back(response.release());
+            }
+            return;
         }
-        response->setKeyValue("err", new QoreStringNode(refused ? "HTTP2-STREAM-REFUSED" : "HTTP2-STREAM-RESET"),
-            xsink);
-        response->setKeyValue("desc", new QoreStringNode(errbuf), xsink);
-        response->setKeyValue("stream_id", stream_id, xsink);
-        // Also mark the stream as ended so the waiter stops polling.
-        response->setKeyValue("end_stream", true, xsink);
-        {
-            AutoLocker al(response_lock);
-            completed_responses.push_back(response.release());
-        }
-        return;
     }
 
     response->setKeyValue("stream_id", stream_id, xsink);
@@ -24660,14 +24645,13 @@ QoreHashNode* SocketHttp2ClientMultiplexPollOperation::continuePoll(ExceptionSin
                 // Deliver headers as output so the caller knows the CONNECT
                 // was accepted — without this, streaming CONNECT responses
                 // would never be visible to getOutput().
-                // NOTE: only check if there are actually CONNECT streams
-                // pending — takeHeadersReadyStreamCopy() marks the stream as
-                // dispatched, which would break normal (non-CONNECT) response
-                // processing if called unconditionally.
-                if (h2_session->hasHeadersReadyConnectStream()) {
-                    std::unique_ptr<Http2StreamInfo> hdr_stream =
-                        h2_session->takeHeadersReadyStreamCopy();
-                    if (hdr_stream && hdr_stream->is_connect) {
+                // NOTE: only a CONNECT stream is taken here: a stream marked dispatched is not completed by
+                // markStreamComplete(), so a normal response taken for a CONNECT response would never be delivered
+                // (issue #8105)
+                {
+                    std::unique_ptr<Http2StreamInfo> hdr_stream = h2_session->takeHeadersReadyConnectStreamCopy();
+                    if (hdr_stream) {
+                        assert(hdr_stream->is_connect);
                         ReferenceHolder<QoreHashNode> resp(new QoreHashNode(autoTypeInfo), xsink);
                         resp->setKeyValue("stream_id", (int64)hdr_stream->stream_id, xsink);
                         resp->setKeyValue("status_code", (int64)hdr_stream->status_code, xsink);
@@ -24699,7 +24683,7 @@ QoreHashNode* SocketHttp2ClientMultiplexPollOperation::continuePoll(ExceptionSin
                 // (ds_get_recv, send_internal_conn_mgr's per-chunk recv_callback, SSE
                 // parsers) see status_code + Content-Type before any body bytes.  The
                 // CONNECT handshake path above handles CONNECT streams via
-                // takeHeadersReadyStreamCopy (which flips `dispatched`); non-CONNECT
+                // takeHeadersReadyConnectStreamCopy (which flips `dispatched`); non-CONNECT
                 // streaming streams use a separate flag (`headers_streamed`) so
                 // markStreamComplete still fires on END_STREAM to deliver the
                 // terminal event with trailers.
@@ -24788,7 +24772,8 @@ QoreHashNode* SocketHttp2ClientMultiplexPollOperation::continuePoll(ExceptionSin
                 {
                     int32_t end_id = 0;
                     QoreHashNode* trailers_raw = nullptr;
-                    while (h2_session->takeStreamingEndStream(end_id, &trailers_raw)) {
+                    std::string end_err, end_desc;
+                    while (h2_session->takeStreamingEndStream(end_id, &trailers_raw, end_err, end_desc)) {
                         // Wrap trailers immediately so a `new` bad_alloc or any
                         // setKeyValue throw between takeStreamingEndStream and
                         // resp->setKeyValue("trailers", ...) doesn't leak it.
@@ -24797,6 +24782,12 @@ QoreHashNode* SocketHttp2ClientMultiplexPollOperation::continuePoll(ExceptionSin
                         ReferenceHolder<QoreHashNode> resp(new QoreHashNode(autoTypeInfo), xsink);
                         resp->setKeyValue("stream_id", end_id, xsink);
                         resp->setKeyValue("end_stream", true, xsink);
+                        // a tunnel that the peer reset, or that a GOAWAY excluded, ends with its error, which its
+                        // action gets instead of the end of the stream (issue #8105)
+                        if (!end_err.empty()) {
+                            resp->setKeyValue("err", new QoreStringNode(end_err), xsink);
+                            resp->setKeyValue("desc", new QoreStringNode(end_desc), xsink);
+                        }
                         if (*trailers) {
                             resp->setKeyValue("trailers", trailers.release(), xsink);
                         }
