@@ -78,6 +78,36 @@ detected without raising, with one non-raising fetch that covers both:
 `return` from the controller's own frame was never the issue; these four functions are the only ones that queried
 the socket object's private data on the hot path.
 
+## A socket deleted before its wait is registered (qore#8092, qore#8043)
+
+The eviction above needs the operation to run again: Phase 2 checks only the operations that it steps.  An operation
+whose socket is registered runs again when the socket is deleted, as the deletion closes the descriptor that the
+registration holds, and the close wakes the operation (see `addSocketFd()`).  An operation whose step asked to wait
+for a socket that another thread then deleted, before the I/O thread registered the wait (in Phase 3 for a step on
+the I/O thread, or when it processes the `ContinuePollResult` command of a step on a callback worker), has no
+registration yet, and no close wakes it.
+
+The registration resolved the socket with the raising `getReferencedPrivateData()`: the `OBJECT-ALREADY-DELETED`
+exception was left pending, to be logged as "discarding an exception left pending by a Phase 3 cache update or result
+delivery", and the operation was neither registered nor run again, so it never completed (the listening socket of an
+HTTP listener deleted right after `addListener()`: its accept operations ended only with the controller's stop).
+
+The registration path now resolves the object without raising:
+
+- `getSocketFromPollInfo()` leaves the socket hash empty, with no exception, for a deleted object or a Socket whose
+  socket was torn down (a live object that is not pollable still raises, as the operation's error); both of its
+  callers then queue the operation as a new entry (`new_entry_ids`), so that Phase 2 ends it with `SOCKET-CLOSED`;
+- an object deleted after that lookup, before its descriptor was registered, is seen by
+  `updateEventLoopRegistration()`, `updateEventLoopRegistrationIntern()` and `applyEventUnion()` with
+  `getReferencedPrivateDataIfExists()`, and its socket hash is woken (`wake_socket_hashes`), with the same result.
+
+Coverage: `examples/test/qlib/AsyncSocketIo/DeletedSocketWaitRegistration.qtest` (an operation implemented in Qore,
+whose step runs on a callback worker: its step deletes the socket, or the test deletes it while the I/O thread waits
+before the registration) and the case "the listening socket is deleted after an accept asked to wait for it" of
+`examples/test/qlib/HttpServer/HttpServerDeletedListenerObjects.qtest` (the C++ accept operation, whose step runs on
+the I/O thread).  The pause is the DEBUG-only `dbg_async_io_pause_wait_registration()` test hook
+(`AsyncIoControllerPriv::dbgPauseWaitRegistration()`).
+
 ## Relation to the DatasourcePool delete-in-use fix (ba2611c2)
 
 This is the same lifecycle class as `ba2611c2` ("deleting a DatasourcePool in use released its configuration

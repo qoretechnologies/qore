@@ -27411,6 +27411,43 @@ static QoreValue f_dbg_async_io_wait_cancel_point(const QoreListNode* params, Ru
         static_cast<int>(get_param_value(params, 1).getAsBigInt()));
 }
 
+//! Debug-only: makes the next async I/O thread that registers the wait of an operation whose key contains the given
+//! string, after a step of the operation asked to wait again, pause before it looks up the object waited for, or ends
+//! that pause (qore#8092)
+/** Tests use this to delete the object (a listening socket, for example) between the step that returned it and the
+    registration of its wait, deterministically.  With a string, the next such registration pauses; with no value,
+    the pause is ended (or cancelled if not taken yet), and the function returns True if a thread took it.  A test
+    must end the pause (also when it fails), or the I/O thread waits until the process exits.
+*/
+static QoreValue f_dbg_async_io_pause_wait_registration(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    // the string can be an inline short string, which has no node (issue #7038)
+    QoreValue v = get_param_value(params, 0);
+    if (v.isNothing()) {
+        return AsyncIoControllerPriv::dbgPauseWaitRegistration(nullptr);
+    }
+    QoreStringDataHelper key_part(v);
+    AsyncIoControllerPriv::dbgPauseWaitRegistration(key_part ? key_part.c_str() : "");
+    return QoreValue();
+}
+
+//! Debug-only: waits until an I/O thread has taken the pause requested with dbg_async_io_pause_wait_registration();
+//! returns False if none did when the timeout elapsed (qore#8092)
+static QoreValue f_dbg_async_io_wait_wait_registration_paused(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return AsyncIoControllerPriv::dbgWaitWaitRegistrationPaused(
+        static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+}
+
+//! Debug-only: waits until a close of a socket waits for the async I/O thread that took the pause requested with
+//! dbg_async_io_pause_wait_registration(), as the destructor of a deleted socket does; returns False if none did when
+//! the timeout elapsed (qore#8092)
+static QoreValue f_dbg_async_io_wait_wait_registration_close(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return AsyncIoControllerPriv::dbgWaitWaitRegistrationCloseWaits(
+        static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+}
+
 //! Debug-only: advances the QUIC test clock of the process; see qore_quic_test_advance_clock()
 static QoreValue f_dbg_quic_advance_clock(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     int64_t total = qore_quic_test_advance_clock(get_param_value(params, 0).getAsBigInt(), xsink);
@@ -41824,6 +41861,13 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_async_io_wait_cancel_point", f_dbg_async_io_wait_cancel_point,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolOrNothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "point",
         timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_async_io_pause_wait_registration", f_dbg_async_io_pause_wait_registration,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolOrNothingTypeInfo, 1, stringOrNothingTypeInfo, QORE_PARAM_NO_ARG,
+        "key_part");
+    qns.addBuiltinVariant("dbg_async_io_wait_wait_registration_paused", f_dbg_async_io_wait_wait_registration_paused,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_async_io_wait_wait_registration_close", f_dbg_async_io_wait_wait_registration_close,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_quic_advance_clock", f_dbg_quic_advance_clock,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "ms");
