@@ -5440,17 +5440,21 @@ static QoreParseOptions get_masked_module_parse_options(QoreProgram* p, const Qo
 
     @param trusted true for library code, which takes none
     @param restrictions set to the restrictions
+    @param positive set to the positive options that every Program whose restrictions count has (see
+    q_module_strip_caller_capabilities())
     @param xsink the exception if the calling code cannot be resolved (fails closed)
 
     @return 0 for success, -1 if an exception was raised
 */
-static int q_module_caller_restrictions(bool trusted, QoreParseOptions& restrictions, ExceptionSink& xsink) {
+static int q_module_caller_restrictions(bool trusted, QoreParseOptions& restrictions, QoreParseOptions& positive,
+        ExceptionSink& xsink) {
     restrictions = QoreParseOptions();
+    positive = QoreParseOptions();
     if (trusted) {
         return 0;
     }
     bool lock;
-    if (qore_caller_program_creation_restrictions(restrictions, lock)) {
+    if (qore_caller_program_creation_restrictions(restrictions, lock, positive)) {
         xsink.raiseException("PROGRAM-ERROR", "the restrictions of the code that loads a module could not be "
             "resolved, so the module cannot be loaded");
         return -1;
@@ -5465,6 +5469,27 @@ static int q_module_caller_restrictions(bool trusted, QoreParseOptions& restrict
 static void q_module_lock_caller_restrictions(QoreProgram& mpgm, const QoreParseOptions& restrictions,
         bool was_locked) {
     qore_program_private::lockModuleCallerRestrictions(mpgm, restrictions, was_locked);
+}
+
+//! removes the positive options that give capabilities that the restricted code on the call stack does not have
+//! from \a po, the options of the Program of a module that is not library code (qore#8119, qore#7860)
+/** The module's Program does not get a capability from the Program that it takes its options from (library code
+    that restricted code calls, or a container) that the restricted code lacks, as a Program that restricted code
+    creates does not get the positive options that its creator lacks (see
+    qore_program_private_base::restrictForCreator()): of the positive options that the lock of the module's Program
+    refuses its own code (all but those in moduleLockMaySet(), which change only syntax), only those that every
+    Program whose restrictions count has (\a positive) are kept; a restriction that comes from code that is not one
+    Program keeps none (see qore_caller_program_creation_restrictions())
+
+    @param po the options of the module's Program
+    @param restrictions the restrictions of the code on the call stack; nothing is removed if there are none
+    @param positive the positive options that every Program whose restrictions count has
+*/
+static void q_module_strip_caller_capabilities(QoreParseOptions& po, const QoreParseOptions& restrictions,
+        const QoreParseOptions& positive) {
+    if (restrictions) {
+        po &= ~(QoreParseOptions::POSITIVE_OPTIONS & ~qore_program_private::moduleLockMaySet() & ~positive);
+    }
 }
 
 class QoreModuleMaskAddedClearHelper {
@@ -5592,10 +5617,13 @@ QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink,
 
     // a module that is not library code has the restrictions of the code on the call stack, locked (qore#7860)
     QoreParseOptions caller_restrictions;
-    if (q_module_caller_restrictions(trusted, caller_restrictions, xsink)) {
+    QoreParseOptions caller_positive;
+    if (q_module_caller_restrictions(trusted, caller_restrictions, caller_positive, xsink)) {
         return nullptr;
     }
     parseOptions |= caller_restrictions;
+    // and none of the capabilities of the Program that it takes its options from that that code lacks (qore#8119)
+    q_module_strip_caller_capabilities(parseOptions, caller_restrictions, caller_positive);
 
     if (mpgm) {
         // a container Program that was locked before keeps its lock of all options
@@ -6964,10 +6992,13 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
 
     // a module that is not library code has the restrictions of the code on the call stack, locked (qore#7860)
     QoreParseOptions caller_restrictions;
-    if (q_module_caller_restrictions(trusted, caller_restrictions, xsink)) {
+    QoreParseOptions caller_positive;
+    if (q_module_caller_restrictions(trusted, caller_restrictions, caller_positive, xsink)) {
         return nullptr;
     }
     po |= caller_restrictions;
+    // and none of the capabilities of the Program that it takes its options from that that code lacks (qore#8119)
+    q_module_strip_caller_capabilities(po, caller_restrictions, caller_positive);
 
     if (mpgm) {
         // a container Program that was locked before keeps its lock of all options
@@ -7137,10 +7168,13 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromSource(ExceptionSink& x
 
     // a module that is not library code has the restrictions of the code on the call stack, locked (qore#7860)
     QoreParseOptions caller_restrictions;
-    if (q_module_caller_restrictions(false, caller_restrictions, xsink)) {
+    QoreParseOptions caller_positive;
+    if (q_module_caller_restrictions(false, caller_restrictions, caller_positive, xsink)) {
         return nullptr;
     }
     po |= caller_restrictions;
+    // and none of the capabilities of the Program that it takes its options from that that code lacks (qore#8119)
+    q_module_strip_caller_capabilities(po, caller_restrictions, caller_positive);
 
     if (mpgm) {
         // a container Program that was locked before keeps its lock of all options

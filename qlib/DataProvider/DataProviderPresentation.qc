@@ -699,9 +699,14 @@ public class DataProviderPresentation {
             file.
 
         @since %DataProvider 3.7
+
+        @throw PERMISSION-DENIED the discovery options name a catalog search path (\c search_path or \c override_path)
+            and the calling code is restricted from the file system (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     static list<string> discoverCatalogLocales(string domain,
             *hash<auto> discovery_opts = NOTHING) {
+        check_catalog_search_path(discovery_opts);
         # Reuse the native domain-validation authority without performing any
         # filesystem access.
         list<string> unused = I18n::discover_catalog_files(domain,
@@ -795,10 +800,15 @@ public class DataProviderPresentation {
             are also reported.
 
         @since %DataProvider 3.7
+
+        @throw PERMISSION-DENIED the discovery options name a catalog search path (\c search_path or \c override_path)
+            and the calling code is restricted from the file system (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     static hash<auto> inspectTranslationCatalogs(string domain,
             hash<auto> root_messages,
             *hash<auto> discovery_opts = NOTHING) {
+        check_catalog_search_path(discovery_opts);
         int translation_count = 0;
         list<hash<auto>> issues = ();
         hash<string, hash<string, bool>> message_ids_by_locale;
@@ -1386,10 +1396,15 @@ public class DataProviderPresentationCatalog {
         @note To build catalogs for several locales of one domain, use
             @ref buildDomainCatalogs(), which parses the files the locales
             share, such as @c root.json, only once.
+
+        @throw PERMISSION-DENIED the discovery options name a catalog search path (\c search_path or \c override_path)
+            and the calling code is restricted from the file system (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     constructor(string domain, string requested_locale,
             *hash<auto> discovery_opts = NOTHING,
             *I18n::CatalogDiscoveryIndex discovery_index = NOTHING) {
+        check_catalog_search_path(discovery_opts);
         self.domain = domain;
         self.discovery_opts = discovery_opts;
         locale = canonicalRequestedLocale(requested_locale);
@@ -1461,10 +1476,15 @@ public class DataProviderPresentationCatalog {
         @endcode
 
         @since %DataProvider 3.9
+
+        @throw PERMISSION-DENIED the discovery options name a catalog search path (\c search_path or \c override_path)
+            and the calling code is restricted from the file system (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     static list<string> getEffectiveCatalogFiles(string domain,
             string requested_locale, *hash<auto> discovery_opts = NOTHING,
             *I18n::CatalogDiscoveryIndex discovery_index = NOTHING) {
+        check_catalog_search_path(discovery_opts);
         return discoverEffectiveCatalogFiles(domain,
             canonicalRequestedLocale(requested_locale), discovery_opts,
             discovery_index);
@@ -1584,11 +1604,16 @@ public class DataProviderPresentationCatalog {
             at a time with @ref forEachDomainCatalog()
 
         @since %DataProvider 3.7
+
+        @throw PERMISSION-DENIED the discovery options name a catalog search path (\c search_path or \c override_path)
+            and the calling code is restricted from the file system (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     static list<DataProviderPresentationCatalog> buildDomainCatalogs(
             string domain, list<string> requested_locales,
             *hash<auto> discovery_opts = NOTHING,
             *I18n::CatalogDiscoveryIndex discovery_index = NOTHING) {
+        check_catalog_search_path(discovery_opts);
         list<DataProviderPresentationCatalog> rv = ();
         forEachDomainCatalog(domain, requested_locales,
             sub (DataProviderPresentationCatalog catalog) {
@@ -1634,11 +1659,16 @@ public class DataProviderPresentationCatalog {
         @endcode
 
         @since %DataProvider 3.7
+
+        @throw PERMISSION-DENIED the discovery options name a catalog search path (\c search_path or \c override_path)
+            and the calling code is restricted from the file system (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     static forEachDomainCatalog(string domain, list<string> requested_locales,
             code<nothing(DataProviderPresentationCatalog)> consumer,
             *hash<auto> discovery_opts = NOTHING,
             *I18n::CatalogDiscoveryIndex discovery_index = NOTHING) {
+        check_catalog_search_path(discovery_opts);
         if (!discovery_index) {
             discovery_index = new I18n::CatalogDiscoveryIndex();
         }
@@ -2024,8 +2054,13 @@ public class DataProviderPresentationEmbeddingCatalog {
         DataProviderPresentationEmbeddingCatalog embedding(app);
         hash<auto> info = embedding.projectAction(action);
         @endcode
+
+        @throw PERMISSION-DENIED the discovery options name a catalog search path (\c search_path or \c override_path)
+            and the calling code is restricted from the file system (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     constructor(hash<auto> app, *hash<auto> discovery_opts = NOTHING) {
+        check_catalog_search_path(discovery_opts);
         # Validate the identity before retaining the record.
         DataProviderPresentation::appCatalogDomain(app);
         self.app = app;
