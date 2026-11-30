@@ -2229,6 +2229,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
 
     // now add hashdecls
     hashdeclStatInfo = init_hashdecl_StatInfo(qns);
+    init_hashdecl_GetOptOptionInfo(qns);
     hashdeclDirStatInfo = init_hashdecl_DirStatInfo(qns);
     hashdeclFilesystemInfo = init_hashdecl_FilesystemInfo(qns);
     preinitTimeZoneClass();

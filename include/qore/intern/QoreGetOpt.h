@@ -4,7 +4,7 @@
 
   Qore Programming Language
 
-  Copyright (C) 2003 - 2023 David Nichols
+  Copyright (C) 2003 - 2026 David Nichols
 
   Permission is hereby granted, free of charge, to any person obtaining a
   copy of this software and associated documentation files (the "Software"),
@@ -52,6 +52,11 @@
 
 #define QGO_OPT_LIST_OR_ADD (QGO_OPT_ADDITIVE|QGO_OPT_LIST)
 
+//! the smallest line width of a GetOpt usage text (qore#1664)
+#define QGO_USAGE_MIN_WIDTH 20
+//! the line width of a GetOpt usage text when none is given and no terminal width is known (qore#1664)
+#define QGO_USAGE_DEFAULT_WIDTH 80
+
 class QoreGetOptNode {
 public:
    std::string name;
@@ -59,9 +64,13 @@ public:
    std::string long_opt;
    qore_type_t argtype;
    int option;
+   //! the option's description for the usage text, in UTF-8 (qore#1664)
+   std::string description;
 
-   DLLLOCAL QoreGetOptNode(const char* n, char so, const char* lo, qore_type_t at = -1, int o = QGO_OPT_NONE) :
-           name(n ? n : ""), short_opt(so), long_opt(lo ? lo : ""), argtype(at), option(o) {
+   DLLLOCAL QoreGetOptNode(const char* n, char so, const char* lo, qore_type_t at = -1, int o = QGO_OPT_NONE,
+           const char* desc = nullptr) :
+           name(n ? n : ""), short_opt(so), long_opt(lo ? lo : ""), argtype(at), option(o),
+           description(desc ? desc : "") {
    }
 
    DLLLOCAL ~QoreGetOptNode() {
@@ -93,8 +102,13 @@ public:
 
    DLLLOCAL ~QoreGetOpt();
    // returns 0 for OK
-   DLLLOCAL int add(const char* name, char short_opt, const char* long_opt, qore_type_t argtype = -1, int option = QGO_OPT_NONE);
+   DLLLOCAL int add(const char* name, char short_opt, const char* long_opt, qore_type_t argtype = -1,
+      int option = QGO_OPT_NONE, const char* description = nullptr);
    DLLLOCAL QoreHashNode* parse(QoreListNode* l, bool modify, ExceptionSink* xsink, bool leading_only = false);
+
+   //! returns the usage text of the options in the order that they were added, in UTF-8, for a line width of
+   //! \a width columns (qore#1664); the width must be at least QGO_USAGE_MIN_WIDTH
+   DLLLOCAL std::string getUsage(int width) const;
 };
 
 #endif // _QORE_QOREGETOPT_H
