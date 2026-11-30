@@ -1116,6 +1116,25 @@ RunTimeResolvedMethodReferenceNode::~RunTimeResolvedMethodReferenceNode() {
     obj->tDeref();
 }
 
+// inline in the calls of the reference (defined before them); the exceptions are raised out of line
+QORE_INTERN_ALWAYS_INLINE int RunTimeResolvedMethodReferenceNode::checkObject(ExceptionSink* xsink) const {
+    if (!obj) {
+        return 0;
+    }
+    const qore_object_private* opriv = qore_object_private::get(*obj);
+    // the status is read inline, without the exported call of QoreObject::isValid() (#5692)
+    if (opriv->status == OS_DELETED) {
+        // the method of the reference, as the call names it (qore_object_private::startCall())
+        opriv->raiseDeletedCall(qore_class_private::get(*method->getClass()), method->getName(), xsink);
+        return -1;
+    }
+    // the call is decided as a direct call through the object, which looks the method up in the object's class
+    // (qore_class_private::getMethodForEval()): refused once the Program that owns that class has been deleted
+    // (qore#8098)
+    const qore_class_private* cls = qore_class_private::get(*opriv->theclass);
+    return cls->runtimeObjectCallOwnerLive() ? 0 : cls->runtimeCheckObjectCallOwner(*method, xsink);
+}
+
 QoreValue RunTimeResolvedMethodReferenceNode::dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const {
     if (check_background_creator(this, xsink)) {
         return QoreValue();
@@ -1591,17 +1610,6 @@ QoreProgram* RunTimeObjectMethodReferenceNode::getProgram() const {
 
 const QoreMethod* RunTimeObjectMethodReferenceNode::findMethod() const {
     return obj ? obj->getClass()->findMethod(method.c_str()) : nullptr;
-}
-
-int RunTimeResolvedMethodReferenceNode::checkObject(ExceptionSink* xsink) const {
-    // the status is read inline, without the exported call of QoreObject::isValid() (#5692)
-    if (obj && qore_object_private::get(*obj)->status == OS_DELETED) {
-        // the method of the reference, as the call names it (qore_object_private::startCall())
-        qore_object_private::get(*obj)->raiseDeletedCall(qore_class_private::get(*method->getClass()),
-            method->getName(), xsink);
-        return -1;
-    }
-    return 0;
 }
 
 int RunTimeObjectMethodReferenceNode::checkObject(ExceptionSink* xsink) const {

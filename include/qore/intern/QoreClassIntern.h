@@ -6344,6 +6344,29 @@ public:
     DLLLOCAL const QoreMethod* getMethodForEval(const char* nme, QoreProgram* pgm,
         const qore_class_private* class_ctx, ExceptionSink* xsink) const;
 
+    //! Returns true if a call of a method through an object of this class can be made without further checks
+    /** True for a class held by its source Program (one pointer test) and for a class with a namespace that no source
+        Program has released (two more); otherwise runtimeCheckObjectCallOwner() decides the call.  A source Program
+        that is being deleted in another thread is not checked here (a direct call checks it while it holds the Program
+        for the lookup).
+    */
+    DLLLOCAL bool runtimeObjectCallOwnerLive() const {
+        // as getMethodForEval(): a source Program first, then a released class before the namespace
+        return spgm.load(std::memory_order_acquire) || (ns && !released_spgm_id.load(std::memory_order_acquire));
+    }
+
+    //! Decides a call of method \a m through an object of this class, as getMethodForEval() decides a direct call
+    /** A direct call through the object is refused once the Program that owns the class has been deleted (qore#8098);
+        called when runtimeObjectCallOwnerLive() is false
+
+        @return 0 if the call can be made, -1 if not, with PROGRAM-ERROR raised
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE int runtimeCheckObjectCallOwner(const QoreMethod& m, ExceptionSink* xsink) const;
+
+    //! raises the PROGRAM-ERROR of a call of method \a nme once the Program that owns the class has been deleted
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD void raiseDeletedOwnerMethodCall(const char* nme,
+            ExceptionSink* xsink) const;
+
     // allow_abstract = true if only for other languages that have inherited this class and have implemented
     // the abstract methods
     // tmp_args = true if args is a temporary list with one reference, whose values the constructor takes over
