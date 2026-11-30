@@ -574,11 +574,12 @@ public class HttpAsyncSocketIoController {
     #! Sets the test hook that an HTTP/1.1 completion calls before it updates the entry of its connection (debug builds
     #! of the library only)
     /** For tests: the hook runs in the thread of the completion, after the completion has read the connection's entry
-        and before it takes the lock to update it: when the headers of a streaming response (SSE) were sent, before
-        the stream starts (\c "stream-start"), and when the read-header operation of a connection (which reads the
-        connection's first request when the listener has no fast routes) has read a request's header, before the
-        request is handled, which registers the read of its body (\c "header-read"), so that a test can have another
-        thread remove the entry there, as the close of a listener's connections or a stop of the controller does
+        and before it takes the lock to update or remove it: when the headers of a streaming response (SSE) were sent,
+        before the stream starts (\c "stream-start"), and when the read-header operation of a connection (in the
+        ReadHeader state, as a connection's first request is read when the listener has no fast routes) has read a
+        request's header, before the request is handled, which registers the read of a body that is read before the
+        dispatch, or removes the entry for the dispatch (\c "header-read"), so that a test can have another thread
+        remove the entry there, as the close of a listener's connections or a stop of the controller does
         (qore#8044).  It is process-wide (it is called by every controller in the process), so only trusted code with
         process control can set it, and the method exists only in a debug build of the library
 
@@ -5811,8 +5812,8 @@ public class HttpAsyncSocketIoController {
                     break;
                 }
                 # test hook (a debug build of the library only): another thread can remove the entry here, which
-                # handleHeaderComplete() updates (qore#8044); not in handleHeaderComplete() itself, whose optimization
-                # the hook's call would cost on every request even where it is folded away
+                # handleHeaderComplete() updates or removes (qore#8044); not in handleHeaderComplete() itself, whose
+                # optimization the hook's call would cost on every request even where it is folded away
                 if (Option::HAVE_LIBRARY_DEBUGGING && dbg_conn_update_hook) {
                     callConnectionUpdateHook("header-read", uh);
                 }
