@@ -2364,11 +2364,21 @@ public class HttpAsyncSocketIoController {
         hash<auto> socket_info = listener.getSocketInfo(False);
         string http_listener_hash = http_listener.uniqueHash();
         # the connection entry of the listener's requests (see handleHttp3Request()), with the target, which a
-        # request copies as it is, also when another thread has deleted the target (qore#8067)
+        # request copies as it is, also when another thread has deleted the target (qore#8067); its stream_op is set
+        # when the listener's operation is created (submitQuicAcceptOp()); its context is the listener's
         hash<HttpActiveConnectionInfo> h3_conn = <HttpActiveConnectionInfo>{
             "sock": listener,
             "listener": http_listener,
-            "cx": {},
+            "cx": cast<hash>({
+                "peer": {
+                    "address": "quic",
+                    "address_desc": "quic",
+                    "port": 0,
+                    "family": AF_INET,
+                    "familystr": "ipv4",
+                },
+                "socket": socket_info,
+            }),
             "target": target,
             "state": HttpConnectionState::Http3,
             "is_http2": False,
@@ -4110,6 +4120,8 @@ public class HttpAsyncSocketIoController {
             AutoWriteLock al(m);
             if (listeners{owner}) {
                 listeners{owner}.h3op = h3op;
+                # the operation of the listener's requests (see handleHttp3Request())
+                listeners{owner}.h3_conn.stream_op = h3op;
             }
         }
         controller.submit(<SocketPollOperationInfo>{
@@ -4248,7 +4260,8 @@ public class HttpAsyncSocketIoController {
         @param old_uh the key of the listener's entry in \c connections, or the listener's hash for its first request
 
         The request's connection entry is a copy of the listener's (HttpListenerInfo::h3_conn), with the listener's
-        async target.  A target that was deleted (by a handler's code, for example) is no value for its class type
+        async target, operation and context; the request's own context is given to the target with the request.  A
+        target that was deleted (by a handler's code, for example) is no value for its class type
         (qore#7760): a target that refuses the request takes its place, and the listener stops accepting, which is
         logged once (see Priv::DeletedTargetRefusal, qore#8016).  The target is never assigned from a value that
         another thread can delete after it was tested, which raised an exception that ended the listener's operation
@@ -4307,24 +4320,23 @@ public class HttpAsyncSocketIoController {
                 "familystr": "ipv4",
             },
         });
-        # the request's entry is a copy of the listener's, whose target the copy keeps as it is, also when another
-        # thread has deleted it, while an initialization or an assignment of the entry's target raises an exception
-        # for a deleted target, which no test before it can exclude (qore#8067); the target's type is not nullable,
-        # so that its calls below (submitToHandlerPool(), for example) do not check it at runtime
-        hash<HttpActiveConnectionInfo> new_cinfo = linfo.h3_conn;
-        new_cinfo.cx = cx;
-        new_cinfo.stream_op = h3op;
-        # a deleted target serves no request: the operation goes on with a target that refuses them (qore#8016)
-        if (!new_cinfo.target) {
-            new_cinfo.target = new Priv::DeletedTargetRefusal(self, base_uh);
-        }
+        # the request's entry is the listener's (a copy, which is not changed below): the copy keeps the target as it
+        # is, also when another thread has deleted it, while an initialization or an assignment of the entry's target
+        # raises an exception for a deleted target, which no test before it can exclude (qore#8067); the target's
+        # type is not nullable, so that its calls below (submitToHandlerPool(), for example) do not check it at
+        # runtime; a deleted target serves no request: the operation goes on with an entry whose target refuses them
+        # (qore#8016)
+        hash<HttpActiveConnectionInfo> new_cinfo = linfo.h3_conn.target
+            ? linfo.h3_conn
+            : getH3ConnectionOfDeletedTarget(linfo.h3_conn, base_uh);
+        @assert(new_cinfo.stream_op == h3op, "the listener's entry has another operation");
         # test hook (a debug build of the library only): another thread can delete the target here (qore#8067)
         if (Option::HAVE_LIBRARY_DEBUGGING && dbg_h3_target_hook) {
             callH3TargetHook("request", base_uh);
         }
-        *Future peer_info_future = startPeerInfoFuture(new_cinfo.cx.peer);
+        *Future peer_info_future = startPeerInfoFuture(cx.peer);
         if (exists peer_info_future) {
-            new_cinfo.cx{"peer-info-future"} = peer_info_future;
+            cx{"peer-info-future"} = peer_info_future;
         }
 
         {
@@ -4497,7 +4509,7 @@ public class HttpAsyncSocketIoController {
                 "resume_body_streaming": NOTHING,
             },
             "listener": linfo.http_listener,
-            "cx": new_cinfo.cx,
+            "cx": cx,
             "keep_alive": True,
             "ssl": True,  # QUIC always uses TLS
         };
@@ -4664,6 +4676,21 @@ public class HttpAsyncSocketIoController {
                 } catch () {}
             }
         }
+    }
+
+    #! Returns the connection entry of a request of an HTTP/3 listener whose target was deleted (qore#8016)
+    /** A method of its own, so that its code is out of the path of every request (see handleHttp3Request())
+
+        @param conn the listener's connection entry (HttpListenerInfo::h3_conn)
+        @param owner the hash that the listener is registered with
+
+        @return the entry, with a target that refuses the listener's requests and stops its accepts (see
+        Priv::DeletedTargetRefusal)
+    */
+    private:internal hash<HttpActiveConnectionInfo> getH3ConnectionOfDeletedTarget(
+            hash<HttpActiveConnectionInfo> conn, string owner) {
+        conn.target = new Priv::DeletedTargetRefusal(self, owner);
+        return conn;
     }
 
     #! Refuses an HTTP/3 request whose listener's target was deleted after the request tested it (qore#8067)
@@ -9161,12 +9188,14 @@ hashdecl HttpListenerInfo {
     */
     *Http3ServerPollOperation h3op;
 
-    #! The connection entry that each request of a QUIC listener copies (QUIC listeners only)
+    #! The connection entry of the requests of a QUIC listener, which each request copies (QUIC listeners only)
     /** It holds the listener's target, so that a request does not assign the target to its entry: a copy of an entry
         keeps a target that another thread has deleted, while its assignment raises an exception, which ended the
-        listener's operation (qore#8067)
+        listener's operation (qore#8067).  Its \c stream_op is the listener's current operation (see
+        submitQuicAcceptOp()), and its \c cx is the listener's context: the entry is the listener's, not that of a
+        request, whose context is given with the request
     */
-    *hash<HttpActiveConnectionInfo> h3_conn;
+    hash<HttpActiveConnectionInfo> h3_conn;
 }
 
 #! Internal hashdecl for active connection info
