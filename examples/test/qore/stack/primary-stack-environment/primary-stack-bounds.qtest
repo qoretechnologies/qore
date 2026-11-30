@@ -238,6 +238,21 @@ class PrimaryStackBoundsTest inherits QUnit::Test {
         # no mapping below: no gap applies
         assertEq(<StackBounds>{"top": StackTop, "size": 8 * MB}, bounds(stack + "\n", pos, 8 * MB, True),
             "no mapping below");
+        # larger pages: the default gap is 256 native pages (4 MB with 16 KB pages, 16 MB with 64 KB pages)
+        near = sprintf("%x-%x rw-p 00000000 00:00 0", StackTop - 5 * MB, StackTop - 4 * MB);
+        maps = (LowMapping, near, stack).join("\n") + "\n";
+        foreach int page in (16384, 65536) {
+            # the default gap reaches the stack's mapped part from a mapping 4 MB below the top
+            assertEq(<StackBounds>{"top": StackTop, "size": StackTop - StackFrom},
+                bounds(maps, pos, 8 * MB, True, NOTHING, 0, 0, page), sprintf("4 MB below, %d byte pages", page));
+        }
+        near = sprintf("%x-%x rw-p 00000000 00:00 0", near_end - MB, near_end);
+        maps = (LowMapping, near, stack).join("\n") + "\n";
+        # 32 MB below: an eighth of the distance is about 4 MB, just less than 256 16 KB pages
+        assertEq(<StackBounds>{"top": StackTop, "size": 32 * MB - 4 * MB},
+            bounds(maps, pos, 64 * MB, True, NOTHING, 0, 0, 16384), "32 MB below, 16 KB pages");
+        assertEq(<StackBounds>{"top": StackTop, "size": 32 * MB - 16 * MB},
+            bounds(maps, pos, 64 * MB, True, NOTHING, 0, 0, 65536), "32 MB below, 64 KB pages");
         # a stack that does not grow needs no gap
         int from = 0x7f1000800000;
         int to = 0x7f1000a00000;
@@ -304,11 +319,20 @@ class PrimaryStackBoundsTest inherits QUnit::Test {
         assertEq(8 * MB, noMaps(8 * MB, 0, large_gap), "no mapping found");
         # the size limit is the limit
         assertEq(100 * KB, noMaps(100 * KB, below, Gap), "the size limit");
+        # larger pages, with a gap that is not known: the default gap of 256 native pages
+        assertEq(StackTop - StackFrom, noMaps(8 * MB, below, NOTHING, 16384),
+            "an unknown gap, 4 MB below, 16 KB pages");
+        assertEq(StackTop - StackFrom, noMaps(8 * MB, below, NOTHING, 65536),
+            "an unknown gap, 4 MB below, 64 KB pages");
+        assertEq(32 * MB - 4 * MB, noMaps(64 * MB, far, NOTHING, 16384), "an unknown gap, 32 MB below, 16 KB pages");
+        assertEq(32 * MB - 16 * MB, noMaps(64 * MB, far, NOTHING, 65536), "an unknown gap, 32 MB below, 64 KB pages");
+        # a known gap does not depend on the page size
+        assertEq(4 * MB - Gap, noMaps(8 * MB, below, Gap, 65536), "the known gap of 1 MB, 64 KB pages");
     }
 
     #! returns the room without the mappings (dbg_primary_stack_no_maps()); no gap: not known
-    private int noMaps(int size, int below_end, *int gap) {
-        *int rv = call_function("dbg_primary_stack_no_maps", StackTop, size, StackFrom, below_end, gap, Page);
+    private int noMaps(int size, int below_end, *int gap, int page = Page) {
+        *int rv = call_function("dbg_primary_stack_no_maps", StackTop, size, StackFrom, below_end, gap, page);
         assertEq(Type::Int, rv.type(), "room determined");
         return rv ?? -1;
     }
@@ -320,15 +344,15 @@ class PrimaryStackBoundsTest inherits QUnit::Test {
 
     #! returns the bounds from the given mappings, or nothing (dbg_primary_stack_bounds()); no gap: not known
     private static *hash<auto> rawBounds(string maps, int pos, int size, bool main_thread, *int gap, int attr_base,
-            int attr_top) {
+            int attr_top, int page = Page) {
         return call_function("dbg_primary_stack_bounds", maps, pos, size, main_thread, gap, attr_base, attr_top,
-            Page);
+            page);
     }
 
     #! returns the bounds from the given mappings, thread kind, gap and attributes
     private hash<StackBounds> bounds(string maps, int pos, int size, bool main_thread, *int gap, int attr_base = 0,
-            int attr_top = 0) {
-        *hash<auto> h = rawBounds(maps, pos, size, main_thread, gap, attr_base, attr_top);
+            int attr_top = 0, int page = Page) {
+        *hash<auto> h = rawBounds(maps, pos, size, main_thread, gap, attr_base, attr_top, page);
         assertEq(Type::Hash, h.type(), "bounds determined");
         return <StackBounds>{
             "top": h.top ?? -1,

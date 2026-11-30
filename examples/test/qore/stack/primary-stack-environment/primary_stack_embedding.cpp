@@ -13,9 +13,9 @@
 //                              initializes the library in a thread whose stack is <size> KB of storage that the
 //                              program provides, with <hole> KB that are not mapped right below it
 //   saturate                   checks that q_thread_stack_remaining() gives 0 for a position past the stack limit
-// prints "REMAINING: <bytes>" (q_thread_stack_remaining() when the library has initialized), "RESULT: <error>
-// <depth>" (the error that stopped the recursion and the depth that it reached) or "PARSE: <error>", then
-// "STATUS: done"
+// prints "PAGE: <bytes>" (the page size), "REMAINING: <bytes>" (q_thread_stack_remaining() when the library has
+// initialized), "RESULT: <error> <depth>" (the error that stopped the recursion and the depth that it reached) or
+// "PARSE: <error>", then "STATUS: done"
 #include <qore/Qore.h>
 
 #include <cerrno>
@@ -174,6 +174,8 @@ int main(int argc, char** argv) {
         mode = QEM_TIERED;
     }
     std::string test_case = argv[2];
+    // the native page size, which sets the kernel's default stack guard gap (256 pages)
+    std::printf("PAGE: %ld\n", sysconf(_SC_PAGESIZE));
     auto kb_arg = [&](int i) -> size_t {
         return i < argc ? std::strtoul(argv[i], nullptr, 10) : 0;
     };
