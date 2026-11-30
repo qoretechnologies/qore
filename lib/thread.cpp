@@ -916,7 +916,14 @@ static size_t q_linux_stack_guard_gap(size_t page_size, bool& known) {
         }
     }
     // a kernel's command line has at least one parameter; one that has none was replaced (bound to an empty file)
-    known = cmdline.find_first_not_of(" \t\n") != std::string::npos;
+    known = false;
+    for (char c : cmdline) {
+        // the whitespace of the command line's parser (q_linux_stack_guard_gap_from_cmdline())
+        if (!isspace(static_cast<unsigned char>(c))) {
+            known = true;
+            break;
+        }
+    }
     return q_linux_stack_guard_gap_from_cmdline(cmdline.c_str(), page_size);
 }
 
@@ -950,6 +957,28 @@ static size_t q_linux_estimated_stack_lower(size_t prev_end, size_t from, size_t
         gap = eighth;
     }
     return prev_end > SIZE_MAX - gap ? SIZE_MAX : prev_end + gap;
+}
+
+//! Returns the lowest address that the main thread's stack, mapped down to \a from, can use above a mapping that
+//! ends at \a prev_end
+/** With a known stack guard gap: the end of the mapping plus the gap; with a gap that is not known: the bounded
+    estimate of q_linux_estimated_stack_lower().  The mapped part of the stack is always usable, so the result is at
+    most \a from
+
+    @param prev_end the end of the mapping below the stack
+    @param from the lowest address of the stack mapped so far
+    @param gap the stack guard gap, if known
+    @param gap_known true if the gap is known (see q_linux_stack_guard_gap())
+    @param page_size the page size
+*/
+static size_t q_linux_stack_lower(size_t prev_end, size_t from, size_t gap, bool gap_known, size_t page_size) {
+    size_t lower;
+    if (gap_known) {
+        lower = prev_end > SIZE_MAX - gap ? SIZE_MAX : prev_end + gap;
+    } else {
+        lower = prev_end < from ? q_linux_estimated_stack_lower(prev_end, from, page_size) : from;
+    }
+    return lower > from ? from : lower;
 }
 
 //! Finds the mapping that holds the given stack position in the mappings of the process (\c /proc/self/maps)
@@ -1036,13 +1065,7 @@ static int q_primary_stack_bounds(size_t pos, size_t& size, bool main_thread, co
         if (m->prev_end) {
             // with a gap that is not known, the stack's growth is a bounded estimate; its mapped part is usable
             // without growth
-            size_t lower = gap_known
-                ? (m->prev_end > SIZE_MAX - gap ? SIZE_MAX : m->prev_end + gap)
-                : (m->prev_end < m->from ? q_linux_estimated_stack_lower(m->prev_end, m->from, page_size)
-                    : m->from);
-            if (lower > m->from) {
-                lower = m->from;
-            }
+            size_t lower = q_linux_stack_lower(m->prev_end, m->from, gap, gap_known, page_size);
             size_t room = top > lower ? top - lower : 0;
             if (room < size) {
                 size = room;
@@ -1113,31 +1136,64 @@ static const char* q_linux_execfn(size_t page, size_t& top) {
     return execfn;
 }
 
-//! The most of the main thread's stack size limit for which q_linux_estimate_primary_stack() checks pages below the
-//! stack; a larger limit is checked as this size, and is not reduced
+//! The most of the main thread's stack size limit, and of the stack guard gap, for which
+//! q_linux_estimate_primary_stack() checks pages below the stack; a larger limit is not reduced, but the check does
+//! not cover the space below the stack that it would need
 #define QORE_PRIMARY_STACK_SCAN_MAX (64 * 1024 * 1024)
 
+//! Limits the estimated room below the main thread's stack by a mapping found below it, when the mappings of the
+//! process cannot be read (no \c /proc)
+/** @param top the top of the stack
+    @param stack_bottom the lowest address of the stack mapped so far
+    @param below_end the end of the mapping found below the stack, or 0 if none was found
+    @param gap the stack guard gap, if known
+    @param gap_known true if the gap is known (see q_linux_stack_guard_gap())
+    @param page_size the page size
+    @param size the stack size limit; set to the room that the thread can use below \a top
+*/
+static void q_linux_no_maps_room(size_t top, size_t stack_bottom, size_t below_end, size_t gap, bool gap_known,
+        size_t page_size, size_t& size) {
+    if (!below_end) {
+        return;
+    }
+    size_t lower = q_linux_stack_lower(below_end, stack_bottom, gap, gap_known, page_size);
+    if (top - lower < size) {
+        size = top - lower;
+    }
+}
+
 //! Estimates the room below the main thread's stack when its mappings cannot be read (no \c /proc): an ESTIMATE
-/** Without \c /proc, the kernel's stack guard gap is not known, and \c mincore() shows where pages are mapped, not
-    whether the kernel lets the stack grow: the size limit below the top of the stack is an estimate (as on a platform
-    with no interface for the bounds of a stack; see qore#8103), bounded by the first mapping found below the stack
-    (pages that \c mincore() finds mapped below a page that is not), less the bounded estimate of the gap that
-    q_linux_estimated_stack_lower() gives.  The pages are checked down to twice the size limit and the default gap
-    below the top, which covers any mapping that the estimate of the gap lets limit the stack.  A mapping placed
-    right below the stack (with \c MAP_FIXED), which leaves no unmapped page between them, cannot be told from the
-    stack so.
+/** Without the mappings, \c mincore() shows where pages are mapped, not whether the kernel lets the stack grow: the
+    size limit below the top of the stack is an estimate (as on a platform with no interface for the bounds of a
+    stack; see qore#8103), bounded by the first mapping found below the stack (pages that \c mincore() finds mapped
+    below a page that is not), less the stack guard gap where it is known (the kernel's command line can be readable
+    without the mappings), or else the bounded estimate of q_linux_estimated_stack_lower(); see
+    q_linux_no_maps_room().
+
+    The pages are checked down to twice the size limit plus the gap (the default gap, or the known gap if larger)
+    below the top, which covers any mapping that can limit the stack; QORE_PRIMARY_STACK_SCAN_MAX caps the size limit
+    and the gap that the check covers, so a mapping further below is not found (a larger limit is not reduced).  A
+    mapping placed right below the stack (with \c MAP_FIXED), which leaves no unmapped page between them, cannot be
+    told from the stack so.
 
     @param pos the current stack position
     @param top the top of the stack
     @param size the stack size limit; set to the estimated size that the thread can use below \a top
+    @param gap the stack guard gap, if known
+    @param gap_known true if the gap is known
 */
-static void q_linux_estimate_primary_stack(size_t pos, size_t top, size_t& size) {
+static void q_linux_estimate_primary_stack(size_t pos, size_t top, size_t& size, size_t gap, bool gap_known) {
     size_t page = q_primary_stack_page_size();
     size_t scan_size = size > QORE_PRIMARY_STACK_SCAN_MAX ? QORE_PRIMARY_STACK_SCAN_MAX : size;
-    size_t reach = 2 * scan_size + QORE_LINUX_DEFAULT_STACK_GUARD_GAP_PAGES * page;
+    size_t scan_gap = QORE_LINUX_DEFAULT_STACK_GUARD_GAP_PAGES * page;
+    if (gap_known && gap > scan_gap) {
+        scan_gap = gap > QORE_PRIMARY_STACK_SCAN_MAX ? QORE_PRIMARY_STACK_SCAN_MAX : gap;
+    }
+    size_t reach = 2 * scan_size + scan_gap;
     size_t target = top > reach ? top - reach : 0;
     // the lowest page of the stack mapped so far
     size_t stack_bottom = pos & ~(page - 1);
+    size_t below_end = 0;
     bool in_stack = true;
     unsigned char vec;
     for (size_t p = stack_bottom; p >= page && p - page >= target; ) {
@@ -1148,14 +1204,8 @@ static void q_linux_estimate_primary_stack(size_t pos, size_t top, size_t& size)
                 continue;
             }
             // another mapping, ending at p + page
-            size_t lower = q_linux_estimated_stack_lower(p + page, stack_bottom, page);
-            if (lower > stack_bottom) {
-                lower = stack_bottom;
-            }
-            if (top - lower < size) {
-                size = top - lower;
-            }
-            return;
+            below_end = p + page;
+            break;
         }
         if (errno != ENOMEM) {
             // the pages cannot be checked: the size limit
@@ -1163,6 +1213,7 @@ static void q_linux_estimate_primary_stack(size_t pos, size_t top, size_t& size)
         }
         in_stack = false;
     }
+    q_linux_no_maps_room(top, stack_bottom, below_end, gap, gap_known, page, size);
 }
 #endif // #ifdef QORE_HAVE_AT_EXECFN
 #endif // #ifdef __linux__
@@ -1246,8 +1297,9 @@ static size_t q_get_primary_stack_top(size_t pos, size_t& size) {
         return top;
     }
 #ifdef QORE_HAVE_AT_EXECFN
-    // without /proc, for the main thread: the top of the stack from the program's file name, and an ESTIMATE of the
-    // room below it, as the stack guard gap is not known (see q_linux_estimate_primary_stack())
+    // without the mappings, for the main thread: the top of the stack from the program's file name, and an ESTIMATE
+    // of the room below it, bounded by a mapping found below the stack less the known or estimated stack guard gap
+    // (see q_linux_estimate_primary_stack())
     if (main_thread && !have_mapping && execfn && execfn_top > pos) {
         top = execfn_top;
         if (top - pos >= size) {
@@ -1256,7 +1308,7 @@ static size_t q_get_primary_stack_top(size_t pos, size_t& size) {
                 (unsigned long long)pos, (unsigned long long)top);
             return q_primary_stack_exhausted(pos, size);
         }
-        q_linux_estimate_primary_stack(pos, top, size);
+        q_linux_estimate_primary_stack(pos, top, size, gap, gap_known);
         if (top - pos >= size) {
             return q_primary_stack_exhausted(pos, size);
         }
@@ -1380,6 +1432,27 @@ static size_t q_primary_stack_size_limit(bool have, uint64_t cur, bool infinite)
         return QORE_PRIMARY_STACK_DEFAULT_SIZE;
     }
     return cur > SIZE_MAX ? SIZE_MAX : static_cast<size_t>(cur);
+}
+
+//! Test hook of dbg_primary_stack_no_maps(): the room below the main thread's stack without its mappings, from a
+//! mapping found below it; see q_linux_no_maps_room()
+/** @return 0 if \a size was set, -1 where it is not determined so (not Linux)
+*/
+DLLLOCAL int q_dbg_primary_stack_no_maps(size_t top, size_t stack_bottom, size_t below_end, size_t gap,
+        bool gap_known, size_t page_size, size_t& size) {
+#if defined(QORE_PRIMARY_STACK_FROM_TOP) && defined(__linux__) && defined(QORE_HAVE_AT_EXECFN)
+    q_linux_no_maps_room(top, stack_bottom, below_end, gap, gap_known, page_size, size);
+    return 0;
+#else
+    (void)top;
+    (void)stack_bottom;
+    (void)below_end;
+    (void)gap;
+    (void)gap_known;
+    (void)page_size;
+    (void)size;
+    return -1;
+#endif
 }
 
 //! Test hook of dbg_primary_stack_size_limit(); see q_primary_stack_size_limit()

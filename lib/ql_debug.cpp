@@ -41257,6 +41257,8 @@ DLLLOCAL int q_dbg_stack_guard_gap(const char* cmdline, size_t page_size, size_t
 DLLLOCAL int q_dbg_primary_stack_bounds(const char* maps, size_t maps_len, size_t pos, size_t& size,
     bool main_thread, size_t gap, bool gap_known, size_t page_size, size_t attr_base, size_t attr_top, size_t& top);
 DLLLOCAL size_t q_dbg_primary_stack_size_limit(bool have, uint64_t cur, bool infinite);
+DLLLOCAL int q_dbg_primary_stack_no_maps(size_t top, size_t stack_bottom, size_t below_end, size_t gap,
+    bool gap_known, size_t page_size, size_t& size);
 
 //! returns the stack guard gap in bytes that the given Linux kernel command line sets, or nothing where it is not
 //! determined so (qore#8031)
@@ -41310,6 +41312,39 @@ static QoreValue f_dbg_primary_stack_bounds(const QoreListNode* params, RuntimeC
     return h.release();
 }
 
+//! returns the room below the main thread's stack, without the mappings of the process, that a mapping found below
+//! the stack leaves (no gap: not known), or nothing where it is not determined so (qore#8031)
+static QoreValue f_dbg_primary_stack_no_maps(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreValue gap_value = get_param_value(params, 4);
+    bool gap_known = gap_value.getType() != NT_NOTHING;
+    int64 args[] = {
+        HARD_QORE_VALUE_INT(params, 0),
+        HARD_QORE_VALUE_INT(params, 1),
+        HARD_QORE_VALUE_INT(params, 2),
+        HARD_QORE_VALUE_INT(params, 3),
+        gap_known ? gap_value.getAsBigInt() : 0,
+        HARD_QORE_VALUE_INT(params, 5),
+    };
+    for (int64 a : args) {
+        if (a < 0) {
+            xsink->raiseException("DEBUG-ERROR", "the addresses and sizes must not be negative; got %lld", a);
+            return QoreValue();
+        }
+    }
+    if (args[2] > args[0] || args[3] > args[2] || !args[5]) {
+        xsink->raiseException("DEBUG-ERROR", "expecting below_end <= stack_bottom <= top and a page size");
+        return QoreValue();
+    }
+    size_t size = static_cast<size_t>(args[1]);
+    if (q_dbg_primary_stack_no_maps(static_cast<size_t>(args[0]), static_cast<size_t>(args[2]),
+            static_cast<size_t>(args[3]), static_cast<size_t>(args[4]), gap_known, static_cast<size_t>(args[5]),
+            size)) {
+        return QoreValue();
+    }
+    return static_cast<int64>(size > static_cast<size_t>(std::numeric_limits<int64>::max())
+        ? std::numeric_limits<int64>::max() : size);
+}
+
 //! returns the stack size limit of the initial thread that the given stack resource limit gives (qore#8031)
 static QoreValue f_dbg_primary_stack_size_limit(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -41356,6 +41391,10 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "size", boolTypeInfo, QORE_PARAM_NO_ARG, "main_thread",
         bigIntOrNothingTypeInfo, QORE_PARAM_NO_ARG, "gap", bigIntTypeInfo, QORE_PARAM_NO_ARG, "attr_base",
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "attr_top", bigIntTypeInfo, QoreValue((int64)0), "page_size");
+    qns.addBuiltinVariant("dbg_primary_stack_no_maps", f_dbg_primary_stack_no_maps, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntOrNothingTypeInfo, 6, bigIntTypeInfo, QORE_PARAM_NO_ARG, "top", bigIntTypeInfo, QORE_PARAM_NO_ARG, "size",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "stack_bottom", bigIntTypeInfo, QORE_PARAM_NO_ARG, "below_end",
+        bigIntOrNothingTypeInfo, QORE_PARAM_NO_ARG, "gap", bigIntTypeInfo, QORE_PARAM_NO_ARG, "page_size");
     qns.addBuiltinVariant("dbg_primary_stack_size_limit", f_dbg_primary_stack_size_limit, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 3, boolTypeInfo, QORE_PARAM_NO_ARG, "have", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "cur", boolTypeInfo, QORE_PARAM_NO_ARG, "infinite");

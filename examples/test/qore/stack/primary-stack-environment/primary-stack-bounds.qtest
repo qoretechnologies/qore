@@ -74,6 +74,7 @@ class PrimaryStackBoundsTest inherits QUnit::Test {
         addTestCase("a stack guard gap that is not known", \unknownGapTest());
         addTestCase("the pathname of the process's stack", \stackPathnameTest());
         addTestCase("the stack size limit from RLIMIT_STACK", \sizeLimitTest());
+        addTestCase("a mapping below the stack without the mappings of the process", \noMapsTest());
         set_return_value(main());
     }
 
@@ -248,7 +249,8 @@ class PrimaryStackBoundsTest inherits QUnit::Test {
     #! only a mapping whose pathname is exactly "[stack]" is the process's stack, which grows
     stackPathnameTest() {
         int pos = StackTop - 64 * KB;
-        foreach string path in ("/usr/lib/x[stack]", "/usr/lib/[stack]", "[stack]x", "[stack:1234]", "[stack] (deleted)") {
+        foreach string path in ("/usr/lib/x[stack]", "/usr/lib/[stack]", "[stack]x", "[stack:1234]",
+                "[stack] (deleted)") {
             string line = sprintf("%x-%x rw-p 00000000 08:01 99                         %s", StackFrom, StackTop,
                 path);
             string maps = (LowMapping, line).join("\n") + "\n";
@@ -277,6 +279,38 @@ class PrimaryStackBoundsTest inherits QUnit::Test {
         int pos = StackTop - 64 * KB;
         assertEq(<StackBounds>{"top": pos, "size": 0}, bounds(stack + "\n", pos,
             call_function("dbg_primary_stack_size_limit", True, 0, False), True, Gap), "exhausted with a limit of 0");
+    }
+
+    #! without the mappings of the process (no /proc/self/maps), a mapping found below the stack limits the estimated
+    #! size: by the known gap where the kernel's command line is readable, else by the bounded estimate of the gap;
+    #! the mapped part of the stack is always usable
+    noMapsTest() {
+        int below = StackTop - 4 * MB;
+        # a known gap larger than the distance of the mapping: the mapped part of the stack, not the estimate
+        int large_gap = gap("ro stack_guard_gap=4096", Page);
+        assertEq(4096 * Page, large_gap);
+        assertEq(StackTop - StackFrom, noMaps(8 * MB, below, large_gap), "a known gap of 16 MB");
+        # a known gap of 2 MB, larger than the estimate (the default gap here)
+        assertEq(2 * MB, noMaps(8 * MB, below, gap("stack_guard_gap=512", Page)), "a known gap of 2 MB");
+        # the known default gap
+        assertEq(4 * MB - Gap, noMaps(8 * MB, below, Gap), "the known default gap");
+        # a gap that is not known: the bounded estimate (the default gap, and an eighth of the distance)
+        assertEq(4 * MB - Gap, noMaps(8 * MB, below), "an unknown gap, 4 MB below");
+        int far = StackTop - 32 * MB;
+        assertEq(StackTop - (far + (StackFrom - far) / 8), noMaps(64 * MB, far), "an unknown gap, 32 MB below");
+        # a known gap smaller than the estimate is the gap
+        assertEq(32 * MB - Gap, noMaps(64 * MB, far, Gap), "the known default gap, 32 MB below");
+        # no mapping found: the size limit
+        assertEq(8 * MB, noMaps(8 * MB, 0, large_gap), "no mapping found");
+        # the size limit is the limit
+        assertEq(100 * KB, noMaps(100 * KB, below, Gap), "the size limit");
+    }
+
+    #! returns the room without the mappings (dbg_primary_stack_no_maps()); no gap: not known
+    private int noMaps(int size, int below_end, *int gap) {
+        *int rv = call_function("dbg_primary_stack_no_maps", StackTop, size, StackFrom, below_end, gap, Page);
+        assertEq(Type::Int, rv.type(), "room determined");
+        return rv ?? -1;
     }
 
     #! returns the stack guard gap that the kernel command line sets (dbg_stack_guard_gap())

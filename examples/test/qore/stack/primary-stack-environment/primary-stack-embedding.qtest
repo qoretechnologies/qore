@@ -88,11 +88,28 @@ class PrimaryStackEmbeddingTest inherits QUnit::Test {
         #! the most that q_thread_stack_remaining() may give in the caller of the initialization on an exhausted stack
         const ExhaustedRemainingMax = 16 * 1024;
 
+        #! the most that q_thread_stack_remaining() may give when only the mapped part of the stack is used
+        const KnownGapRemainingMax = 512 * 1024;
+
         #! the errors that the recursion, or the parse of its code, fails with on a stack that is exhausted
         const StackError = "^(PARSE: )?(PARSE-STACK-LIMIT-EXCEEDED|STACK-LIMIT-EXCEEDED)$";
 
         #! the shell command that replaces \c /proc with an empty file system in a mount namespace of its own
         const HideProc = "mount -t tmpfs none /proc";
+
+        #! the stack guard gap in pages of the kernel command line that the known-gap case gives without the mappings:
+        #! 16 MB with 4 KB pages, more than the distance of the mapping below the stack
+        const LargeGapPages = 4096;
+
+        #! the shell command that gives an empty file system with only a kernel command line as \c /proc: the
+        #! mappings of the process cannot be read, and the stack guard gap is LargeGapPages (the kernel's own gap is
+        #! not changed: only the stack limit that the library derives is checked)
+        const CmdlineOnlyProc = "mount -t tmpfs none /proc && echo 'ro stack_guard_gap=" + LargeGapPages
+            + "' > /proc/cmdline";
+
+        #! the shell command that gives a \c /proc of a PID namespace of its own whose kernel command line is empty:
+        #! the mappings can be read, and the stack guard gap is not known
+        const MapsOnlyProc = "mount -t proc proc /proc && mount --bind /dev/null /proc/cmdline";
     }
 
     private {
@@ -101,6 +118,8 @@ class PrimaryStackEmbeddingTest inherits QUnit::Test {
         string libdir;
         *string compile_error;
         bool can_hide_proc = False;
+        bool can_hide_cmdline = False;
+        bool can_write_cmdline = False;
     }
 
     constructor() : QUnit::Test("primary stack embedding", "1.0", \ARGV) {
@@ -109,6 +128,8 @@ class PrimaryStackEmbeddingTest inherits QUnit::Test {
         addTestCase("an exhausted stack", \exhaustedTest());
         addTestCase("a mapping below the stack", \mappingBelowTest());
         addTestCase("a stack size limit of 0", \zeroLimitTest());
+        addTestCase("a known stack guard gap without the mappings", \knownGapNoMapsTest());
+        addTestCase("the mappings without the stack guard gap", \mapsNoGapTest());
         addTestCase("a thread with stack storage of the program", \threadStorageTest());
         addTestCase("q_thread_stack_remaining() past the limit", \saturateTest());
         set_return_value(main());
@@ -143,6 +164,12 @@ class PrimaryStackEmbeddingTest inherits QUnit::Test {
             string check = trim(backquote(sprintf("unshare -r -m sh -c %s 2>/dev/null", quote(HideProc
                 + " && ls /proc | wc -l")), \status));
             can_hide_proc = !status && check == "0";
+            check = trim(backquote(sprintf("unshare -r -m sh -c %s 2>/dev/null", quote(CmdlineOnlyProc
+                + " && cat /proc/cmdline")), \status));
+            can_write_cmdline = !status && check == sprintf("ro stack_guard_gap=%d", LargeGapPages);
+            check = trim(backquote(sprintf("unshare -r -m -p -f sh -c %s 2>/dev/null", quote(MapsOnlyProc
+                + " && wc -c < /proc/cmdline && test -r /proc/self/maps && echo maps")), \status));
+            can_hide_cmdline = !status && check == "0\nmaps";
         }
     }
 
@@ -201,6 +228,51 @@ class PrimaryStackEmbeddingTest inherits QUnit::Test {
                 assertLt(ExhaustedRemainingMax, r.remaining, label + ": remaining");
                 assertRegex(StackError, r.err, label);
             }
+        }
+    }
+
+    #! the kernel's command line is readable, but the mappings are not: a mapping found below the stack limits the
+    #! stack by the known gap (16 MB here, more than the distance of the mapping), so only the mapped part of the stack
+    #! is used, and the code fails with a stack error
+    knownGapNoMapsTest() {
+        if (!can_write_cmdline) {
+            testSkip("a mount namespace with a /proc that has only a kernel command line cannot be created");
+        }
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string label = sprintf("known gap, no mappings (%s)", mode);
+            *hash<EmbeddingResult> r = runIn(mode, "mapping-below " + MappingBelowKb, label, "-r -m",
+                CmdlineOnlyProc);
+            if (r) {
+                assertLt(KnownGapRemainingMax, r.remaining, label + ": remaining");
+                assertRegex(StackError, r.err, label);
+            }
+            # without a mapping below, the size limit
+            label = sprintf("known gap, no mappings, no mapping below (%s)", mode);
+            r = runIn(mode, "deep 0", label, "-r -m", CmdlineOnlyProc);
+            if (r) {
+                assertEq("STACK-LIMIT-EXCEEDED", r.err, label);
+                assertGt(StackKb * 1024 / 2, r.remaining, label + ": remaining");
+            }
+        }
+    }
+
+    #! the mappings are readable, but the kernel's command line is empty: the stack's growth down to the mapping
+    #! below it is a bounded estimate (the default gap of 1 MB, as the mapping is 4 MB below the top)
+    mapsNoGapTest() {
+        if (!can_hide_cmdline) {
+            testSkip("a PID and mount namespace with an empty kernel command line cannot be created");
+        }
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string label = sprintf("mappings, no gap (%s)", mode);
+            *hash<EmbeddingResult> r = runIn(mode, "mapping-below " + MappingBelowKb, label, "-r -m -p -f",
+                MapsOnlyProc);
+            if (!r) {
+                continue;
+            }
+            assertEq("STACK-LIMIT-EXCEEDED", r.err, label);
+            assertLt(MappingBelowKb * 1024, r.remaining, label + ": remaining");
+            # more than the mapped part of the stack: the estimate lets the stack grow
+            assertGt(MappingBelowKb * 1024 / 2, r.remaining, label + ": remaining");
         }
     }
 
@@ -273,10 +345,17 @@ class PrimaryStackEmbeddingTest inherits QUnit::Test {
     /** @return the results, or @ref nothing if the run failed (with a failed assertion) or was skipped
     */
     private *hash<EmbeddingResult> run(string mode, string args, string label, *bool hide_proc) {
+        return runIn(mode, args, label, hide_proc ? "-r -m" : NOTHING, hide_proc ? HideProc : NOTHING);
+    }
+
+    #! runs the fixture, in namespaces of its own (\c unshare with the given options) set up with the given command if
+    #! any, and returns its results
+    private *hash<EmbeddingResult> runIn(string mode, string args, string label, *string unshare_opts,
+            *string setup) {
         string cmd = sprintf("ulimit -s %d && LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s %s %s", StackKb,
             quote(libdir), quote(libdir), quote(exe), mode, args);
-        if (hide_proc) {
-            cmd = sprintf("unshare -r -m sh -c %s", quote(HideProc + " && " + cmd));
+        if (unshare_opts) {
+            cmd = sprintf("unshare %s sh -c %s", unshare_opts, quote((setup ? setup + " && " : "") + cmd));
         }
         hash<ExecModeHarness::ModeRunResult> rv = ExecModeHarness::run_command(cmd);
         # a signal gives an exit status of 128 + the signal (SIGSEGV: 139)
