@@ -1230,6 +1230,38 @@ qore_external_user_module(\"qlib/OptParen.qm\" \"\")
             "stamp");
         assertTrue(is_file(optional_stamp + ".list"), "the check writes the generation of the candidate list again");
 
+        # a damaged generation, one that cannot be counted up among them, is replaced; the build does not fail
+        write(optional_stamp + ".list", "damaged\n99999999999999999999\n");
+        build = runBuild(tmp.path, sprintf("cmake --build %s; echo RC=$?", shellQuote(build_dir)));
+        assertRegex("RC=0", build, "a damaged generation of the candidate list does not fail the build");
+        assertEq(7, compiles(), "a build with a damaged generation of the candidate list recompiles nothing");
+        assertEq(stamped, stamp_state(), "a build with a damaged generation of the candidate list does not rewrite "
+            "the stamp");
+        assertFalse(read(optional_stamp + ".list") =~ /damaged/, "the damaged generation is replaced");
+
+        # the stamp of an earlier version of the check (the time of the candidate list to the second) and no
+        # generation, as in a build tree that the check of this version sees first: a module installed again after
+        # the qmod was compiled without it recompiles the qmod, and nothing else does (the stamp keeps its time, so
+        # that only its content can make the qmod out of date)
+        unlink(candidate);
+        touchFile(src_dir + "/qlib/OptFixture.qm");
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(8, compiles(), "a changed source recompiles the qmod once more");
+        date stamp_time = fileTime(optional_stamp);
+        write(optional_stamp, sprintf("%d\n%s\n", get_epoch_seconds(listed_at), candidate));
+        TestFileTime::set_file_times(stamp_time, optional_stamp, False);
+        unlink(optional_stamp + ".list");
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(8, compiles(), "the stamp of an earlier version without the module recompiles nothing");
+        write(candidate, "the optional module again\n");
+        build = runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(9, compiles(), "the module installed again after the stamp of an earlier version recompiles the "
+            "qmod: " + build);
+        stamped = stamp_state();
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(9, compiles(), "the build after it recompiles nothing");
+        assertEq(stamped, stamp_state(), "the build after it does not rewrite the stamp");
+
         # the real qcc lists the paths where a module of a failed %try-module directive could be installed
         string real_qcc = qore_build_dir + "/qcc";
         if (!is_executable(real_qcc)) {
