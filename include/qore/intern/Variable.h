@@ -1891,6 +1891,21 @@ public:
     //! (std::bad_alloc), to release after the locks (qore#8081)
     DLLLOCAL void keepFailedInput(QoreValue& n) noexcept;
 
+    //! Keeps \a n (see keepFailedInput()) and passes on the std::bad_alloc that is being handled; called from a
+    //! handler only, out of line and cold
+    [[noreturn]] DLLLOCAL void rethrowKeepingInput(QoreValue& n);
+
+    //! Makes room in tvec for one more save, as reserveTemp() does, keeping \a n, which the caller owns and has not
+    //! stored, if it cannot (qore#8081); \a n is given by value, so that the caller's value stays in registers
+    DLLLOCAL void reserveTempKeeping(QoreValue n) {
+        if (tvec.capacity() == tvec.size()) [[unlikely]] {
+            growTempsKeeping(n);
+        }
+    }
+
+    //! Grows tvec for one more save; keeps \a n and passes on the std::bad_alloc if it cannot; out of line and cold
+    DLLLOCAL void growTempsKeeping(QoreValue n);
+
     //! Keeps a value of the helper that tvec could not take in pending_release (see saveTemp())
     DLLLOCAL void keepPendingRelease(AbstractQoreNode* n) noexcept;
 
@@ -2361,7 +2376,7 @@ public:
     //! assignment designates the container assigned (qore#7237), and both refuse a value that the lvalue's type
     //! converts to a copy (qore#7572); a parameter of the template, so that a normal assignment has no code for it
     template <bool Lexical, bool Native = false, bool WeakOrOpaque = false>
-    DLLLOCAL int assignImpl(QoreValue& val, const char* desc, bool check_types, AssignmentMode mode,
+    DLLLOCAL int assignImpl(QoreValue val, const char* desc, bool check_types, AssignmentMode mode,
             LexicalSemanticPolicy policy);
 
     //! checks the value of an assignment whose target's type can bind a reference, or whose cached byte is not known

@@ -35,6 +35,7 @@ our int dtors;
 our list<auto> gl;
 our hash<auto> gh;
 our auto g;
+our hash<auto!> th;
 
 class Reader {
     destructor() {
@@ -133,6 +134,17 @@ hash<auto> sub self_member_minus() {
     return run(sub () { o.minusA(); }) + {\"keys\": keys o.h};
 }
 
+# the type of the lvalue converts the value to a copy (hash<auto!> strips the type of a hash that another holder
+# holds), whose save fails in the conversion: the value given to the assignment is released after the lock, and the
+# container when it is removed
+hash<auto> sub conversion_copy() {
+    # hash<string, object<Reader>>
+    hash<auto> h = {\"a\": new Reader()};
+    hash<auto> r = run(sub () { th = h; });
+    remove h;
+    return r + {\"dtors_after\": dtors, \"th\": th.size()};
+}
+
 # the value assigned is released after the lock when the assignment fails: its destructor reads the lvalue
 hash<auto> sub input_released_after_lock() {
     gh = {\"sizes\": ()};
@@ -149,6 +161,8 @@ const Expected = {
     "hash_minus": {"dtors": 1, "err": "MEMORY-ALLOCATION-ERROR", "keys": ("b",)},
     "member_assign": {"dtors": 0, "err": "MEMORY-ALLOCATION-ERROR", "kept": True},
     "number_plus": {"dtors": 0, "err": "MEMORY-ALLOCATION-ERROR", "f": 1.5n},
+    # the value of a conversion that fails: released after the lock (held by the source until it is removed)
+    "conversion_copy": {"dtors": 0, "err": "MEMORY-ALLOCATION-ERROR", "dtors_after": 1, "th": 0},
     "input_released_after_lock": {"dtors": 1, "err": "MEMORY-ALLOCATION-ERROR", "sizes": (2,), "size": 2},
     # the source and the value of the weak assignment are released after the lock; the container when it is removed
     "weak_assign": {"dtors": 0, "err": "MEMORY-ALLOCATION-ERROR", "dtors_after": 1},
@@ -187,7 +201,7 @@ public class LvalueSaveAllocFailureTest inherits QUnit::Test {
             }
         }
         # the globals hold no objects when the program ends
-        f.write("g = NOTHING;\ngl = ();\ngh = {};\n");
+        f.write("g = NOTHING;\ngl = ();\ngh = {};\nth = {};\n");
         f.close();
         for (int i = 0; i < 2; ++i) {
             foreach hash<auto> c in (Expected.pairIterator()) {

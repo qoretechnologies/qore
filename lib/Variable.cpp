@@ -5083,34 +5083,32 @@ void LValueHelper::keepFailedInput(QoreValue& n) noexcept {
     }
 }
 
-// an assignment that fails for lack of memory (std::bad_alloc) keeps the value that it was given until the locks are
-// released (qore#8081)
-int LValueHelper::assign(QoreValue n, const char* desc, bool check_types, AssignmentMode mode) {
+__attribute__((cold, noinline)) void LValueHelper::rethrowKeepingInput(QoreValue& n) {
+    keepFailedInput(n);
+    throw;
+}
+
+__attribute__((cold, noinline)) void LValueHelper::growTempsKeeping(QoreValue n) {
     try {
-        return assignImpl<false>(n, desc, check_types, mode, {});
+        growTemps(1);
     } catch (std::bad_alloc&) {
+        // n is the caller's copy of the value that it owns: nothing holds it but the helper after the failure
         keepFailedInput(n);
         throw;
     }
+}
+
+int LValueHelper::assign(QoreValue n, const char* desc, bool check_types, AssignmentMode mode) {
+    return assignImpl<false>(n, desc, check_types, mode, {});
 }
 
 int LValueHelper::assign(QoreValue n, const char* desc, LexicalSemanticPolicy policy, bool check_types,
         AssignmentMode mode) {
-    try {
-        return assignImpl<true>(n, desc, check_types, mode, policy);
-    } catch (std::bad_alloc&) {
-        keepFailedInput(n);
-        throw;
-    }
+    return assignImpl<true>(n, desc, check_types, mode, policy);
 }
 
 int LValueHelper::assignNative(QoreValue n, const char* desc) {
-    try {
-        return assignImpl<false, true>(n, desc, true, AssignmentMode::Normal, {});
-    } catch (std::bad_alloc&) {
-        keepFailedInput(n);
-        throw;
-    }
+    return assignImpl<false, true>(n, desc, true, AssignmentMode::Normal, {});
 }
 
 QoreValue qore_weak_assignment_source_borrowed(const QoreValue& v, ExceptionSink* xsink) {
@@ -5166,7 +5164,7 @@ void LValueHelper::lockWeakAssignmentSource(QoreValue& n) {
 }
 
 template <bool Lexical, bool Native, bool WeakOrOpaque>
-int LValueHelper::assignImpl(QoreValue& n, const char* desc, bool check_types, AssignmentMode mode,
+int LValueHelper::assignImpl(QoreValue n, const char* desc, bool check_types, AssignmentMode mode,
         LexicalSemanticPolicy policy) {
     // a weak or opaque assignment takes the instantiation that refuses a value converted to a copy (qore#7572); the
     // test is here, where the arguments are in place for the call, so that a normal assignment pays only for it (the
@@ -5178,6 +5176,10 @@ int LValueHelper::assignImpl(QoreValue& n, const char* desc, bool check_types, A
     }
     // a weak or opaque assignment runs in its own instantiation
     assert(WeakOrOpaque == (mode == AssignmentMode::Weak || mode == AssignmentMode::Opaque));
+    // an assignment that fails for lack of memory (std::bad_alloc) keeps the value that it was given, or what is left
+    // of it, until the locks are released (qore#8081): n is the frame's own value, which each step that gives it up
+    // clears; each step that can fail for lack of memory before it is stored is caught with rethrowKeepingInput(), so
+    // that the normal path pays for no owner
     // the container of the lvalue's weak reference is changed in place, never replaced (see viewWeakContainer()):
     // no operation assigns through a helper that designates it
     assert(!weak_target_view);
@@ -5191,7 +5193,11 @@ int LValueHelper::assignImpl(QoreValue& n, const char* desc, bool check_types, A
     // changed if another thread released it meanwhile (qore#7163)
     if constexpr (WeakOrOpaque) {
         if (mode == AssignmentMode::Weak) {
-            lockWeakAssignmentSource(n);
+            try {
+                lockWeakAssignmentSource(n);
+            } catch (std::bad_alloc&) {
+                rethrowKeepingInput(n);
+            }
         }
     }
 
@@ -5239,56 +5245,61 @@ int LValueHelper::assignImpl(QoreValue& n, const char* desc, bool check_types, A
                 break;
         }
     }
-    if (check_types) {
-        // a type that can bind a reference element, or whose cached byte is not known yet, is checked out of line:
-        // references are not bound under the lvalue lock that this helper holds (qore#7391).  The normal path is one
-        // test of the cached byte; the policy is given only by the lexical instantiation, so that the others take no
-        // use of it and keep their specialized clones
-        if (QoreTypeInfo::mayBindReferenceCached(typeInfo)) [[unlikely]] {
-            int rc;
-            if constexpr (Lexical) {
-                rc = checkTypesMayBind<Lexical, Native>(n, desc, policy, weak_source, mode);
-            } else {
-                rc = checkTypesMayBind<Lexical, Native>(n, desc, LexicalSemanticPolicy(), weak_source, mode);
-            }
-            if (rc) {
-                // the reference of a weakly assigned container is released after the locks, as the value is
-                if constexpr (WeakOrOpaque) {
-                    if (weak_source.hasNode()) {
-                        saveTempRef(weak_source);
-                    }
+    try {
+        if (check_types) {
+            // a type that can bind a reference element, or whose cached byte is not known yet, is checked out of line:
+            // references are not bound under the lvalue lock that this helper holds (qore#7391).  The normal path is
+            // one test of the cached byte; the policy is given only by the lexical instantiation, so that the others
+            // take no use of it and keep their specialized clones
+            if (QoreTypeInfo::mayBindReferenceCached(typeInfo)) [[unlikely]] {
+                int rc;
+                if constexpr (Lexical) {
+                    rc = checkTypesMayBind<Lexical, Native>(n, desc, policy, weak_source, mode);
+                } else {
+                    rc = checkTypesMayBind<Lexical, Native>(n, desc, LexicalSemanticPolicy(), weak_source, mode);
                 }
-                return -1;
-            }
-        } else {
-            // check type for assignment; the conversion of a weak or opaque assignment refuses to wrap the value in a
-            // new list (qore#7619)
-            if constexpr (Native) {
-                QoreTypeInfo::acceptAssignmentNative(typeInfo, desc, n, vl.xsink, this);
-            } else if constexpr (WeakOrOpaque && Lexical) {
-                QoreTypeInfo::acceptAssignmentWeak(typeInfo, desc, n, vl.xsink, policy, mode == AssignmentMode::Weak,
-                    this);
-            } else if constexpr (WeakOrOpaque) {
-                QoreTypeInfo::acceptAssignmentWeak(typeInfo, desc, n, vl.xsink, mode == AssignmentMode::Weak, this);
-            } else if constexpr (Lexical) {
-                QoreTypeInfo::acceptAssignment(typeInfo, desc, n, vl.xsink, policy, this);
-            } else {
-                QoreTypeInfo::acceptAssignment(typeInfo, desc, n, vl.xsink, this);
-            }
-            if (*vl.xsink) {
-                //printd(5, "LValueHelper::assign() this: %p saving type-rejected value: %p '%s'\n", this, n,
-                //    get_type_name(n));
-                if constexpr (WeakOrOpaque) {
-                    if (weak_source.hasNode()) {
-                        saveTempRef(weak_source);
+                if (rc) {
+                    // the reference of a weakly assigned container is released after the locks, as the value is
+                    if constexpr (WeakOrOpaque) {
+                        if (weak_source.hasNode()) {
+                            saveTempRef(weak_source);
+                        }
                     }
+                    return -1;
                 }
-                saveTempRef(n);
-                // the containers navigated to reach the target must not keep the entries created for this assignment
-                rollbackVivification();
-                return -1;
+            } else {
+                // check type for assignment; the conversion of a weak or opaque assignment refuses to wrap the value
+                // in a new list (qore#7619)
+                if constexpr (Native) {
+                    QoreTypeInfo::acceptAssignmentNative(typeInfo, desc, n, vl.xsink, this);
+                } else if constexpr (WeakOrOpaque && Lexical) {
+                    QoreTypeInfo::acceptAssignmentWeak(typeInfo, desc, n, vl.xsink, policy,
+                        mode == AssignmentMode::Weak, this);
+                } else if constexpr (WeakOrOpaque) {
+                    QoreTypeInfo::acceptAssignmentWeak(typeInfo, desc, n, vl.xsink, mode == AssignmentMode::Weak, this);
+                } else if constexpr (Lexical) {
+                    QoreTypeInfo::acceptAssignment(typeInfo, desc, n, vl.xsink, policy, this);
+                } else {
+                    QoreTypeInfo::acceptAssignment(typeInfo, desc, n, vl.xsink, this);
+                }
+                if (*vl.xsink) {
+                    //printd(5, "LValueHelper::assign() this: %p saving type-rejected value: %p '%s'\n", this, n,
+                    //    get_type_name(n));
+                    if constexpr (WeakOrOpaque) {
+                        if (weak_source.hasNode()) {
+                            saveTempRef(weak_source);
+                        }
+                    }
+                    saveTempRef(n);
+                    // the containers navigated to reach the target must not keep the entries created for this
+                    // assignment
+                    rollbackVivification();
+                    return -1;
+                }
             }
         }
+    } catch (std::bad_alloc&) {
+        rethrowKeepingInput(n);
     }
 
     // a weakly designated container is assigned as a copy of its own (qore#7342): to a local variable while another
@@ -5296,7 +5307,11 @@ int LValueHelper::assignImpl(QoreValue& n, const char* desc, bool check_types, A
     // it, and an opaque one keeps the reference
     if constexpr (!WeakOrOpaque) {
         if ((val && val == local_var_lvalue ? qore_weak_shared_local(n) : qore_weak_shared(n))) [[unlikely]] {
-            n = qore_weak_share_copy(n, vl.xsink);
+            try {
+                n = qore_weak_share_copy(n, vl.xsink);
+            } catch (std::bad_alloc&) {
+                rethrowKeepingInput(n);
+            }
         }
     }
 
@@ -5313,29 +5328,40 @@ int LValueHelper::assignImpl(QoreValue& n, const char* desc, bool check_types, A
     }
 
     // Strip narrowed type from hash/list when assigning to hash<auto!>/list<auto!> variables
-    // (shared with parameter binding — see QoreTypeInfo::applyNoNarrowCoercion())
-    QoreTypeInfo::applyNoNarrowCoercion(typeInfo, n, vl.xsink, this);
+    // (shared with parameter binding — see QoreTypeInfo::applyNoNarrowCoercion()); the type is tested inline, so that
+    // the conversion, which can copy the value, and its failure for lack of memory (qore#8081) are off the normal path
+    if (QoreTypeInfo::isNoNarrowContainer(typeInfo)) [[unlikely]] {
+        try {
+            QoreTypeInfo::applyNoNarrowCoercion(typeInfo, n, vl.xsink, this);
+        } catch (std::bad_alloc&) {
+            rethrowKeepingInput(n);
+        }
+    }
 
     // a weak or opaque assignment whose value the lvalue's type converted to a copy is refused (qore#7572): every
     // copy, also one that only strips the container's type, which qore#7237 kept the container assigned in place of;
     // a container without a type of its own that the lvalue copied only to tag it is kept in place of the copy
     if constexpr (WeakOrOpaque) {
-        if (weak_source.hasNode()) {
-            if (!*vl.xsink && qore_weak_assignment_conversion(weak_source, n, mode == AssignmentMode::Weak, typeInfo,
-                    vl.xsink) > 0) {
-                // the copy is released as it is held, and the container assigned takes its place; n holds no value
-                // if the save fails (qore#8081)
-                saveTempRef(n);
-                n = weak_source;
-                weak_source.clear();
-            } else {
-                saveTempRef(weak_source);
+        try {
+            if (weak_source.hasNode()) {
+                if (!*vl.xsink && qore_weak_assignment_conversion(weak_source, n, mode == AssignmentMode::Weak,
+                        typeInfo, vl.xsink) > 0) {
+                    // the copy is released as it is held, and the container assigned takes its place; n holds no value
+                    // if the save fails (qore#8081)
+                    saveTempRef(n);
+                    n = weak_source;
+                    weak_source.clear();
+                } else {
+                    saveTempRef(weak_source);
+                }
+                if (*vl.xsink) [[unlikely]] {
+                    saveTempRef(n);
+                    rollbackVivification();
+                    return -1;
+                }
             }
-            if (*vl.xsink) [[unlikely]] {
-                saveTempRef(n);
-                rollbackVivification();
-                return -1;
-            }
+        } catch (std::bad_alloc&) {
+            rethrowKeepingInput(n);
         }
     }
 
@@ -5345,46 +5371,51 @@ int LValueHelper::assignImpl(QoreValue& n, const char* desc, bool check_types, A
     // opaque representation, and releasing it as a plain node would leave its registration with the opaque target
     // registry (see design/dgc.md, "Opaque references")
     if constexpr (WeakOrOpaque) {
-        // room for the saves first: the value is replaced by its weak or opaque form before it is saved (qore#8081)
-        reserveTemp(2);
-        QoreValue old = n;
-        if (mode == AssignmentMode::Weak) {
-            if (n.getType() == NT_OBJECT) {
-                n = new WeakReferenceNode(n.get<QoreObject>());
-                saveTemp(old);
-            } else if (n.getType() == NT_HASH || n.getType() == NT_LIST) {
-                // the container that the weak reference designates: pinned, or a pinned copy of the container of an
-                // expression, which the helper holds until the caller has taken it as the value of the assignment
-                // (qore#7318)
-                // n no longer holds the value once it is saved, so that a failure that follows does not keep it again
-                saveTempRef(n);
-                QoreValue target = qore_weak_source_container(old);
-                saveTemp(target);
-                n = target.getType() == NT_HASH
-                    ? QoreValue(new WeakHashReferenceNode(target.get<QoreHashNode>()))
-                    : QoreValue(new WeakListReferenceNode(target.get<QoreListNode>()));
+        try {
+            // room for the saves first: the value is replaced by its weak or opaque form before it is saved (qore#8081)
+            reserveTemp(2);
+            QoreValue old = n;
+            if (mode == AssignmentMode::Weak) {
+                if (n.getType() == NT_OBJECT) {
+                    n = new WeakReferenceNode(n.get<QoreObject>());
+                    saveTemp(old);
+                } else if (n.getType() == NT_HASH || n.getType() == NT_LIST) {
+                    // the container that the weak reference designates: pinned, or a pinned copy of the container of an
+                    // expression, which the helper holds until the caller has taken it as the value of the assignment
+                    // (qore#7318)
+                    // n no longer holds the value once it is saved, so that a failure that follows does not keep it
+                    // again
+                    saveTempRef(n);
+                    QoreValue target = qore_weak_source_container(old);
+                    saveTemp(target);
+                    n = target.getType() == NT_HASH
+                        ? QoreValue(new WeakHashReferenceNode(target.get<QoreHashNode>()))
+                        : QoreValue(new WeakListReferenceNode(target.get<QoreListNode>()));
+                }
+            } else {
+                // an opaque reference keeps the strong reference the value already carries but stores it in
+                // a representation the DGC scanner does not follow; the reference taken by the make*()
+                // calls replaces the one held by "n"
+                if (n.getType() == NT_OBJECT) {
+                    n = QoreValue::makeOpaqueObject(n.get<QoreObject>());
+                    saveTemp(old);
+                } else if (n.getType() == NT_HASH) {
+                    n = QoreValue::makeOpaqueHash(n.get<QoreHashNode>());
+                    saveTemp(old);
+                } else if (n.getType() == NT_LIST) {
+                    n = QoreValue::makeOpaqueList(n.get<QoreListNode>());
+                    saveTemp(old);
+                }
             }
-        } else {
-            // an opaque reference keeps the strong reference the value already carries but stores it in
-            // a representation the DGC scanner does not follow; the reference taken by the make*()
-            // calls replaces the one held by "n"
-            if (n.getType() == NT_OBJECT) {
-                n = QoreValue::makeOpaqueObject(n.get<QoreObject>());
-                saveTemp(old);
-            } else if (n.getType() == NT_HASH) {
-                n = QoreValue::makeOpaqueHash(n.get<QoreHashNode>());
-                saveTemp(old);
-            } else if (n.getType() == NT_LIST) {
-                n = QoreValue::makeOpaqueList(n.get<QoreListNode>());
-                saveTemp(old);
-            }
+        } catch (std::bad_alloc&) {
+            rethrowKeepingInput(n);
         }
     }
 
-    // perform assignment; room for the save of the value replaced first, if it holds a reference, so that a failure
-    // changes nothing (qore#8081); an immediate value needs none
-    if (val ? val->getInternalNode() != nullptr : qv->isReferenceCounted()) {
-        reserveTemp();
+    // perform assignment; room for the save of the value replaced first, if it holds a node (the value that
+    // takeIfNode() gives), so that a failure changes nothing (qore#8081); an immediate value needs none; tested inline
+    if (val ? val->getInternalNode() != nullptr : qv->isPointer()) {
+        reserveTempKeeping(n);
     }
     if (val) {
         saveTemp(val->assignAssume(n));
