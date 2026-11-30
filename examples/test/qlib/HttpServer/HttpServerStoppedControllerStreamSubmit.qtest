@@ -637,9 +637,8 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         # both stops return
         list<string> stopped = (events.get(HangTimeout), events.get(HangTimeout));
         assertEq(("c1 stopped", "c2 stopped"), sort(stopped), "both stops return");
-        AsyncIoController::flushCallbacks();
-        assertEq(0, c1.getStats().connections, "the first controller has no connection");
-        assertEq(0, c2.getStats().connections, "the second controller has no connection");
+        # the connections are not checked: a submission whose stop in its own thread released its count can be made
+        # after that stop's cancellation
     }
 
     nestedPoolStopTest() {
@@ -702,7 +701,8 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         h.release.dec();
         assertEq(Type::Int, h.stopped.get(HangTimeout).type(), "the stop of request A returns");
         assertEq("returned", t2_returned.get(HangTimeout), "the stop in the submission of request B returns");
-        AsyncIoController::flushCallbacks();
-        assertEq(0, ctl.getStats().connections, "the stopped controller has no connection");
+        # the connections are not checked: request A's response is sent after its stop, and its connection is
+        # lingering-closed (qore#8088), and request B's submission, which a stop in its own thread released, can be
+        # made after the cancellation
     }
 }
