@@ -24,7 +24,7 @@ CGROW_VERBOSE=1 CGROW_DECIMALS=2 tools/perf/cgrows/cgmin.sh build tools/perf/cgr
 
 # the standard rows of a build in ast, ir and jit
 tools/perf/cgrows/rows.sh ~/tmp/qa/build
-# every row of the list below, of a build and a base build, with the deltas, 8 cells at a time in count slots
+# the standard and batch rows (ROWS=all), of a build and a base build, with the deltas, 8 cells at a time in count slots
 ROWS=all P=8 CGROW_WRAP="qbuild --count --" tools/perf/cgrows/rows.sh ~/tmp/qb/build ~/tmp/qa/build
 # chosen rows and modes
 ROWS="bench-member.q:mr bench-member.q:pi" MODES="ir jit" tools/perf/cgrows/rows.sh ~/tmp/qb/build ~/tmp/qa/build
@@ -135,7 +135,7 @@ When a delta of a row in one mode decides something, check its per-layout values
 
 |Variable|Default|Meaning|
 |---|---|---|
-|`ROWS`|`standard`|the rows as `<script>:<row>` words, or `standard` (the standard rows) or `all` (the standard rows and those of the batch rows: `mse mmse pv pl pt mr mw pr pi` and `bench-cf.q`'s `cf cfa`)|
+|`ROWS`|`standard`|the rows as `<script>:<row>` words, or `standard` (the standard rows) or `all` (the standard rows and those of the batch rows: `mse mmse pv pl pt mr mw pr pi`, `bench-cf.q`'s `cf cfa` and `bench-implicit.q`'s `mi ms si`)|
 |`MODES`|`ast ir jit`|the modes|
 |`P`|4|the number of cells run at a time|
 |`CGROW_WRAP`|unset|a command prefix for each `cgmin.sh` run, ex: `qbuild --count --`|
@@ -170,6 +170,7 @@ A row is named by its script and loop (`bench-func.q:fc`); names repeat between 
 | `bench-owning.q` | `sf_try_w` `s_try_w` `m_try_w` `mf_try_w` `sf_w` `sf_try_r` | a call that owns a temporary list argument that the method writes: a final static, a static, an instance and a final instance method in a try block, a final static method outside one, a final static method that only reads it (qore#7043, #6860) |
 | `bench-listmut.q` | `lm` `lms` `lp` | a `list<int>` local built with `push` and changed with `+=` and with `-=` on the element pushed, as in the `list_mutate` kernel of `bench/runtime-comparison`, and the same loop reading the element without changing it (qore#5578) |
 | `bench-floatacc.q` | `fl` `fi` `fd` `fs` `fr` | `+=` on a `float` local (qore#5578) with a `float` local, an `int`, a `float` function's call and a `float` static method's call as operand, which native code adds natively, and a `code<float()>` call reference's result, which takes the lvalue path |
+| `bench-implicit.q` | `mi` `ms` `si` | `map` of an int list and of a string list, `select` of an int list, over 4 elements, whose expressions read `$2` (`NOTHING` for `map` and `select`), so that each element pushes and pops a list of implicit arguments in the compiled modes, which do so only when an expression needs the list (the AST interpreter always does; qore#7917) |
 
 A new bench script follows the same form, which `examples/test/runner/test_cgrows_tool.py` checks: its first line is
 `%modern`; it defines `int sub f(int a)` (which the dead statements call); each loop function starts with
