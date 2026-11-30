@@ -1013,7 +1013,7 @@ string sub weak_swap(string key) {
         h.v = b;
         assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("weak_swap", k));
         remove b;
-        assertNotNothing(h.v, "the member still holds the object strongly");
+        assertTrue(exists h.v, "the member still holds the object strongly");
     }
 
     sharedListsChangeTest() {
