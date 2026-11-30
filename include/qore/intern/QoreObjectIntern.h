@@ -74,6 +74,126 @@ class LValueHelper;
 */
 typedef std::map<qore_classid_t, QoreHashNode*> cdmap_t;
 
+//! the private:internal members of an object, one hash for each class context that has any (qore#6929)
+/** The hash of the first class context is kept inline: most objects with private:internal members have them in one
+    class of their hierarchy, and need no map then; the map holds the hashes of the other class contexts.  The hashes
+    are owned; the object's lock guards the set.  Design from hoppy/qore's branch perf/6929-inline-internal-data,
+    keyed by the class ID (qore#7036).
+*/
+class QoreInternalDataSet {
+public:
+    DLLLOCAL QoreInternalDataSet() = default;
+
+    QoreInternalDataSet(const QoreInternalDataSet&) = delete;
+    QoreInternalDataSet& operator=(const QoreInternalDataSet&) = delete;
+
+    DLLLOCAL ~QoreInternalDataSet() {
+        // released with release() first (the members of a deleted object)
+        assert(!first);
+        assert(!more);
+    }
+
+    //! returns true if there are no hashes
+    DLLLOCAL bool empty() const {
+        return !first;
+    }
+
+    //! returns the hash of the class context with the given class ID, or nullptr
+    DLLLOCAL QoreHashNode* find(qore_classid_t id) const {
+        if (!first) {
+            return nullptr;
+        }
+        if (first_id == id) {
+            return first;
+        }
+        if (more) {
+            cdmap_t::const_iterator i = more->find(id);
+            if (i != more->end()) {
+                return i->second;
+            }
+        }
+        return nullptr;
+    }
+
+    //! adds the hash of a class context that has none; takes its reference only when it returns
+    /** can throw std::bad_alloc when it allocates the map of further class contexts or its node; the set is then
+        unchanged (an empty map that it allocated is kept), and the caller still owns the hash
+    */
+    DLLLOCAL void insert(qore_classid_t id, QoreHashNode* h) {
+        assert(!find(id));
+        if (!first) {
+            first_id = id;
+            first = h;
+            return;
+        }
+        if (!more) {
+            more = new cdmap_t;
+        }
+        more->insert(cdmap_t::value_type(id, h));
+    }
+
+    //! calls f(id, hash) for each hash in the order of the class IDs; stops and returns true when f returns true
+    /** the order is that of a map of all the hashes, as before the first one was kept inline: it is the order in
+        which the members of a deleted object are released, which a script sees in the order of the destructors of
+        their values
+    */
+    template <typename F>
+    DLLLOCAL bool forEach(F f) const {
+        if (!first) {
+            return false;
+        }
+        bool first_done = false;
+        if (more) {
+            for (auto& i : *more) {
+                if (!first_done && first_id < i.first) {
+                    first_done = true;
+                    if (f(first_id, first)) {
+                        return true;
+                    }
+                }
+                if (f(i.first, i.second)) {
+                    return true;
+                }
+            }
+        }
+        return !first_done && f(first_id, first);
+    }
+
+    //! moves the hashes to the empty set \a dst, leaving this set empty
+    DLLLOCAL void moveTo(QoreInternalDataSet& dst) {
+        assert(dst.empty());
+        dst.first_id = first_id;
+        dst.first = first;
+        dst.more = more;
+        first = nullptr;
+        more = nullptr;
+    }
+
+    //! clears and releases the hashes (the members of a deleted object)
+    /** inline for the empty set, as every deleted object releases its set, and most have no private:internal member
+    */
+    DLLLOCAL void release(ExceptionSink* xsink) {
+        if (first) {
+            releaseIntern(xsink);
+        }
+        assert(!more);
+    }
+
+    //! makes this empty set a shallow copy of \a old (issue #3901: the copy method of an object)
+    DLLLOCAL void copyFrom(const QoreInternalDataSet& old);
+
+private:
+    //! clears and releases the hashes of a set that has any
+    DLLLOCAL void releaseIntern(ExceptionSink* xsink);
+
+    //! the class ID of the class context of first
+    qore_classid_t first_id = 0;
+    //! the hash of the first class context, or nullptr if the set is empty
+    QoreHashNode* first = nullptr;
+    //! the hashes of the other class contexts, or nullptr
+    cdmap_t* more = nullptr;
+};
+
 /*
   Qore internal class data is stored against the object with this data structure
   against its qore_classid_t (class ID).  In a class hierarchy, for private data
@@ -329,7 +449,8 @@ public:
     //! of a class that trusted code declared is not formatted, serialized or set by deserialization for code
     //! restricted from such a domain (see QoreSerializationCaller::restricts()); never read by calls
     bool lent_state = false;
-    cdmap_t* cdmap = nullptr;
+    //! the private:internal members by class context (qore#6929)
+    QoreInternalDataSet internal_data;
 
     // used for garbage collection
     mutable unsigned obj_count = 0;
@@ -851,18 +972,12 @@ public:
 
     // must be called in the object read lock
     DLLLOCAL const QoreHashNode* getInternalData(const qore_class_private* class_ctx) const {
-        if (!cdmap)
-            return nullptr;
-        cdmap_t::const_iterator i = cdmap->find(class_ctx->classID);
-        return i != cdmap->end() ? i->second : nullptr;
+        return internal_data.find(class_ctx->classID);
     }
 
     // must be called in the object read lock
     DLLLOCAL QoreHashNode* getInternalData(const qore_class_private* class_ctx) {
-        if (!cdmap)
-            return nullptr;
-        cdmap_t::iterator i = cdmap->find(class_ctx->classID);
-        return i != cdmap->end() ? i->second : nullptr;
+        return internal_data.find(class_ctx->classID);
     }
 
     // must be called in the object write lock
@@ -1323,7 +1438,7 @@ public:
     /** Called without the object's lock, once the object is marked deleted and the storage is detached from it with the
         lock held
     */
-    DLLLOCAL void cleanup(ExceptionSink* xsink, KeyList* pd, QoreHashNode* td, cdmap_t* cdm);
+    DLLLOCAL void cleanup(ExceptionSink* xsink, KeyList* pd, QoreHashNode* td, QoreInternalDataSet& tid);
 
 #ifdef DEBUG
     //! Test hook run by cleanup() once the private data of a deleted object is freed, before its members are released
