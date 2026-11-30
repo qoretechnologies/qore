@@ -1,0 +1,162 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# JitMethodFastEntryLifetime.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+# the outcome of a call of a method of an object while another thread drops its last reference, or deletes it
+# explicitly, is the same in every execution mode and in AOT code (qore#8154)
+#
+# The fast paths that call a method of an object (the runtime's fast method call, the IR interpreter's inline calls, the
+# native method entries of AOT code) enter the object without qore_object_private::startCall(), reading its status once
+# (checkFastCallEntry(): the caller holds a reference to the object for the call).  The AST interpreter takes the
+# object's call reference.  This test pins the observable outcome of the two interleavings of another thread with a
+# running method; it is deterministic: the method parks itself on a queue (no sleep, no timeout), and the other thread
+# acts while it is parked:
+# - the other thread drops the last reference that is not the call's (a global is set to NOTHING): the destructor must
+#   not run while the method runs; the events are "dropped", "body-end", "destructor", and the method returns its value
+# - the other thread deletes the object explicitly: the delete does not wait for the method; the destructor runs at
+#   once, and the method gets OBJECT-ALREADY-DELETED at its next access of a member
+# The same output is expected from ast, ir, tiered and jit and from qcc executables at -O0 and -O3.
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+%requires FsUtil
+
+TmpDir tmp("qore-jit-method-fast-entry-lifetime-");
+
+sub test_exit(int rc) {
+    remove_tree(tmp.path);
+    exit(rc);
+}
+
+string qore_bin = TestInterpreter::qore_interpreter();
+string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
+    ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
+if (!is_file(qcc_bin)) {
+    qcc_bin = "qcc";
+}
+
+string code = "%modern
+%no-child-restrictions
+
+our Queue events();
+
+class K {
+    public {
+        int v = 5;
+    }
+
+    destructor() {
+        events.push(\"destructor\");
+    }
+
+    # parks itself until the other thread has acted, and then reads a member
+    int m(Queue inside, Queue go) {
+        inside.push(1);
+        go.get();
+        events.push(\"body-end\");
+        return v;
+    }
+}
+
+our *K o;
+our Queue inside();
+our Queue go();
+our Queue res();
+
+sub run_call() {
+    try {
+        res.push(o.m(inside, go));
+    } catch (hash<ExceptionInfo> ex) {
+        res.push(\"ex:\" + ex.err);
+    }
+}
+
+sub drop_last_reference() {
+    o = new K();
+    background run_call();
+    inside.get();
+    # the assignment is complete when it returns: a destructor that ran because of it has pushed its event first
+    o = NOTHING;
+    events.push(\"dropped\");
+    go.push(1);
+    list<string> ev;
+    string r = res.get().toString();
+    ev += events.get();
+    ev += events.get();
+    ev += events.get();
+    printf(\"drop: result %s; events %s\\n\", r, ev.join(\",\"));
+}
+
+sub delete_explicitly() {
+    o = new K();
+    background run_call();
+    inside.get();
+    background sub () {
+        events.push(\"delete-start\");
+        delete o;
+        events.push(\"delete-returned\");
+    }();
+    # the delete does not wait for the method: its events come while the method is parked
+    list<string> ev;
+    ev += events.get();
+    ev += events.get();
+    ev += events.get();
+    go.push(1);
+    string r = res.get().toString();
+    # the destructor ran in the deleting thread: nothing more
+    printf(\"delete: result %s; events %s\\n\", r, ev.join(\",\"));
+}
+
+drop_last_reference();
+delete_explicitly();
+";
+
+string script_path = tmp.path + "/script.qr";
+File f();
+f.open2(script_path, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+f.write(code);
+f.close();
+
+string expected = "drop: result 5; events dropped,body-end,destructor\n"
+    "delete: result ex:OBJECT-ALREADY-DELETED; events delete-start,destructor,delete-returned\n";
+
+int failures = 0;
+
+foreach string mode in ("ast", "ir", "tiered", "jit") {
+    string actual = ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=%s %s",
+        libqore_dir, qore_bin, mode, script_path));
+    if (actual != expected) {
+        printf("mismatch in %s\nexpected:\n%sactual:\n%s", mode, expected, actual);
+        ++failures;
+    }
+}
+
+foreach string opt in ("-O0", "-O3") {
+    string exe_path = tmp.path + "/script-exe" + opt;
+    string compile_out = backquote(sprintf("LD_LIBRARY_PATH=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, opt,
+        exe_path, script_path));
+    if (!is_file(exe_path)) {
+        printf("AOT compile (%s) failed:\n%s", opt, compile_out);
+        ++failures;
+        continue;
+    }
+    string aot = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s %s", libqore_dir, exe_path), NOTHING,
+        "QORE_JIT_TIMING=1").out;
+    if (aot != expected) {
+        printf("mismatch in AOT %s\nexpected:\n%sactual:\n%s", opt, expected, aot);
+        ++failures;
+    }
+}
+
+if (failures) {
+    printf("%d check(s) failed\n", failures);
+    test_exit(1);
+}
+printf("OK\n");
+test_exit(0);
