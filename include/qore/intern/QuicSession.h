@@ -187,6 +187,12 @@ struct QuicStreamInfo {
         issue #8105)
     */
     bool peer_reset_received = false;
+    //! The error code of the peer's RESET_STREAM, if @ref peer_reset_received
+    /** The error with which a client stream whose response the peer reset ends: ngtcp2 reports the first error code
+        of a stream when it closes, which can be that of a STOP_SENDING from the peer or of this side's own reset
+        (QuicSession::streamCloseCallback(), issue #8113)
+    */
+    uint64_t peer_reset_error_code = 0;
 
     //! Local-side shutdown signal for blocked @ref QuicSession::takeStreamData callers
     /** Set by @ref QuicSession::shutdownStreamReads() when the owning

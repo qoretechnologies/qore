@@ -3765,6 +3765,26 @@ int QuicSession::submitTrailers(int64_t stream_id, const qore_http_header_pairs_
         return -1;
     }
 
+    // trailers are sent on the stream as its data is, so a stream that the peer reset or stopped reading reports it
+    // as sendStreamData() does: QUIC-STREAM-RESET for a reset with an error, QUIC-STREAM-CLOSED for a stream that
+    // the peer closed for sending without an error, as with STOP_SENDING(H3_NO_ERROR) after its complete response
+    // (RFC 9114 section 4.1.2); the stream can be gone from nghttp3 then, which failed with ERR_STREAM_NOT_FOUND
+    // (issue #8113)
+    {
+        auto pit = peer_reset_streams_.find(stream_id);
+        if (pit != peer_reset_streams_.end() && pit->second != NGHTTP3_H3_NO_ERROR) {
+            xsink->raiseException("QUIC-STREAM-RESET", "stream %" PRId64 " was reset by peer (error code %" PRIu64
+                ")", stream_id, pit->second);
+            return -1;
+        }
+        auto sit = streams_.find(stream_id);
+        if (pit != peer_reset_streams_.end() || (sit != streams_.end() && sit->second->peer_stop_sending)) {
+            xsink->raiseException("QUIC-STREAM-CLOSED", "cannot send trailers on stream %" PRId64 ": the stream is "
+                "closed", stream_id);
+            return -1;
+        }
+    }
+
     // Signal EOF on the streaming body data so the data reader callback
     // returns 0 bytes with EOF flag, then submit trailers
     auto it = streaming_body_data_.find(stream_id);
@@ -3777,6 +3797,11 @@ int QuicSession::submitTrailers(int64_t stream_id, const qore_http_header_pairs_
     }
 
     int rv = nghttp3_conn_submit_trailers(h3_conn_, stream_id, nva.data(), nva.size());
+    if (rv == NGHTTP3_ERR_STREAM_NOT_FOUND && isClosedStreamLocked(stream_id)) {
+        xsink->raiseException("QUIC-STREAM-CLOSED", "cannot send trailers on stream %" PRId64 ": the stream is closed",
+            stream_id);
+        return -1;
+    }
     if (rv != 0) {
         xsink->raiseException("QUIC-HTTP3-ERROR", "nghttp3_conn_submit_trailers failed: %s",
                               nghttp3_strerror(rv));
@@ -6302,6 +6327,19 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
             }
         }
 
+        // the error code of a client stream whose response the peer reset is the code of its RESET_STREAM: ngtcp2
+        // reports the first error code of the stream, which can be that of a STOP_SENDING that the peer sent before,
+        // as a server that does not read the request does with H3_NO_ERROR (RFC 9114 section 4.1.2), or that of this
+        // side's own reset (issue #8113)
+        uint64_t reset_code = app_error_code;
+        if (!session->is_server_) {
+            auto sit = session->streams_.find(stream_id);
+            if (sit != session->streams_.end() && sit->second->peer_reset_received) {
+                reset_code = sit->second->peer_reset_error_code;
+                peer_reset = reset_code != NGHTTP3_H3_NO_ERROR;
+            }
+        }
+
         // If the peer reset the stream with an error code, record the error
         // so the poll operation dispatches an error to the Promise/Future
         // instead of an empty "successful" response.  Without this, client
@@ -6311,7 +6349,7 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
             auto sit = session->streams_.find(stream_id);
             if (sit != session->streams_.end() && sit->second->error_message.empty()) {
                 char buf[128];
-                if (!session->is_server_ && app_error_code == NGHTTP3_H3_REQUEST_REJECTED) {
+                if (!session->is_server_ && reset_code == NGHTTP3_H3_REQUEST_REJECTED) {
                     // the peer did not process the request (RFC 9114 section 4.1.1), so it can be sent again
                     snprintf(buf, sizeof(buf), "the peer rejected the request on stream %lld without processing it "
                         "(H3_REQUEST_REJECTED)", (long long)stream_id);
@@ -6319,7 +6357,7 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
                 } else {
                     snprintf(buf, sizeof(buf),
                         "peer reset stream (HTTP/3 error code 0x%llx)",
-                        (unsigned long long)app_error_code);
+                        (unsigned long long)reset_code);
                 }
                 sit->second->error_message = buf;
             }
@@ -7743,11 +7781,20 @@ int QuicSession::streamResetCallback(ngtcp2_conn* /* conn */, int64_t stream_id,
     }
     // the peer's sending side is reset, also with H3_NO_ERROR, which ends a response before its FIN with an error
     // (see streamCloseCallback(); issue #8105)
+    // a client whose own side of the stream is still open (an extended CONNECT tunnel, or a request whose body is
+    // streamed) resets its side too, as RFC 9114 section 4.1.1 asks of an endpoint that cancels a request: its data
+    // and FIN after the reset are not sent (sendStreamData()), and ngtcp2 closes a stream only when both directions
+    // are closed, so the stream stayed open until it was cancelled or the connection failed, and a reader of a
+    // response reset before its FIN was never told (issue #8113); the stream now closes (streamCloseCallback()),
+    // which ends it for its reader with the reset and releases its records
+    bool reset_send = false;
     {
         std::lock_guard<std::recursive_mutex> lock(session->mtx_);
         auto it = session->streams_.find(stream_id);
         if (it != session->streams_.end()) {
             it->second->peer_reset_received = true;
+            it->second->peer_reset_error_code = app_error_code;
+            reset_send = !session->is_server_ && !it->second->fin_written;
         }
     }
     // RFC 9114 §4.1.2: a reset QUIC stream abandons the HTTP/3 message on it.
@@ -7760,6 +7807,23 @@ int QuicSession::streamResetCallback(ngtcp2_conn* /* conn */, int64_t stream_id,
         }
     }
     session->recordPeerStreamReset(stream_id, app_error_code);
+    if (reset_send) {
+        // the peer's error code is sent back, as ngtcp2 does when it answers a STOP_SENDING, and as RFC 9114 section
+        // 4.1.1 allows for H3_REQUEST_REJECTED; nghttp3 is told first, so that it produces no more data for the stream.
+        // This callback runs on the I/O thread in ngtcp2_conn_read_pkt(), with mtx_ held (readPacketLocked(),
+        // readPacketBatch()), which protects both connection objects; the stream is not closed here, but when the
+        // peer acknowledges the RESET_STREAM frame
+        assert(session->conn_);
+        if (session->h3_conn_) {
+            nghttp3_conn_shutdown_stream_write(session->h3_conn_, stream_id);
+        }
+        int rv = ngtcp2_conn_shutdown_stream_write(session->conn_, 0, stream_id, app_error_code);
+        if (rv != 0 && rv != NGTCP2_ERR_STREAM_NOT_FOUND) {
+            return NGTCP2_ERR_CALLBACK_FAILURE;
+        }
+        // the RESET_STREAM frame is sent by the I/O thread
+        session->pending_write_.store(true, std::memory_order_release);
+    }
     return 0;
 }
 
