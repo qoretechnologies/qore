@@ -389,7 +389,7 @@ private:
     (see design/qore-module-structure.md)
 */
 static int qore_module_load_check_stack(ExceptionSink& xsink) {
-    if (!q_thread_stack_reserve_exceeded(QORE_PARSE_STACK_RESERVE)) {
+    if (!q_thread_parse_stack_reserve_exceeded()) {
         return 0;
     }
     // the error is located at the directive of the nearest module load in progress made by a parse directive with a

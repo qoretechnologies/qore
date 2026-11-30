@@ -15791,7 +15791,7 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v3(
     // the module is loaded in the stack of the code that loads it, as a source module is parsed in it, and loads its
     // dependencies in turn: the load stops while the parse stack reserve remains (issue #6047; see
     // QoreModuleManager::parseLoadModule())
-    if (q_thread_stack_reserve_exceeded(QORE_PARSE_STACK_RESERVE)) {
+    if (q_thread_parse_stack_reserve_exceeded()) {
         AOTThreadStackError e;
         e.err = QORE_PARSE_STACK_ERR;
         e.desc = QORE_PARSE_STACK_DESC;
