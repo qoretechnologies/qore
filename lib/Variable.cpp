@@ -1025,7 +1025,7 @@ void QoreReferenceBindPairList::release(ExceptionSink* xsink) {
 
 void QoreReferenceBindPairList::releaseWith(LValueHelper& lvh) {
     while (!pairs.empty()) {
-        // the pair is removed once the helper holds the reference: if saveTemp() fails, the list still releases it
+        // the helper owns the reference from here on: saveTemp() never fails (qore#8081)
         lvh.saveTemp(QoreValue(pairs.back().ref));
         pairs.pop_back();
     }
@@ -1489,6 +1489,11 @@ LValueHelper::LValueHelper(LValueHelper&& o) : vl(std::move(o.vl)), tvec(std::mo
         buffer_lvalue_value(o.buffer_lvalue_value), val(o.val), qv(o.qv), typeInfo(o.typeInfo),
         bind_retry(nullptr) {
     o.qv = nullptr;
+    // the nodes parked for lack of memory belong to the new helper (qore#8081)
+    if (o.cold_flags & ColdParkedTemps) [[unlikely]] {
+        adoptParkedTemps(o);
+        o.cold_flags &= ~ColdParkedTemps;
+    }
     // the retry of the store belongs to the new helper (qore#7391)
     if (o.cold_flags & BindRetrySet) {
         bind_retry = o.bind_retry;
@@ -1827,7 +1832,8 @@ LValueHelper::~LValueHelper() {
     // Whether the write removed no value that a recursive set can count: then its scan can be handed to a member
     // of the root's set that has real references (RObject::deferScanToPinnedMember()).  Decided before the removed
     // values are released: a value that needs a scan qualifies only if it is an object in no recursive set.
-    bool insertion_only = removal_objects.empty();
+    // (a node parked for lack of memory counts as a removed value, qore#8081)
+    bool insertion_only = removal_objects.empty() && !(cold_flags & ColdParkedTemps);
     for (nvec_t::iterator i = tvec.begin(), e = tvec.end(); insertion_only && i != e; ++i) {
         if (needs_scan(*i) && ((*i)->getType() != NT_OBJECT
             || qore_object_private::get(*static_cast<QoreObject*>(*i))->rset.load(std::memory_order_acquire))) {
@@ -1892,9 +1898,9 @@ LValueHelper::~LValueHelper() {
                 }
                 // the values that an assignment replaced are not tracked as removed; the objects they hold are
                 // scanned the same way
-                for (AbstractQoreNode* n : tvec) {
+                auto scan_replaced = [this] (AbstractQoreNode* n) {
                     if (!n) {
-                        continue;
+                        return;
                     }
                     // a replaced object, the common case, is tested here; a list or hash is walked
                     if (n->getType() == NT_OBJECT) {
@@ -1908,6 +1914,13 @@ LValueHelper::~LValueHelper() {
                     } else if (needs_scan(n)) {
                         qore_scan_removed_value_objects(QoreValue(n), robj, vl.xsink);
                     }
+                };
+                for (AbstractQoreNode* n : tvec) {
+                    scan_replaced(n);
+                }
+                // the nodes parked for lack of memory are replaced values as well (qore#8081)
+                if (cold_flags & ColdParkedTemps) [[unlikely]] {
+                    forEachParkedTemp(scan_replaced);
                 }
             }
         }
@@ -1938,6 +1951,10 @@ LValueHelper::~LValueHelper() {
     // only makes it look held from outside while the scan runs.
     for (nvec_t::iterator i = tvec.begin(), e = tvec.end(); i != e; ++i) {
         discard(*i, vl.xsink);
+    }
+    // the nodes that tvec could not take for lack of memory, released as those in tvec (qore#8081)
+    if (cold_flags & ColdParkedTemps) [[unlikely]] {
+        releaseParkedTemps();
     }
 
     for (RObject* o : removal_objects) {
@@ -2578,9 +2595,27 @@ QoreHashNode* LValueHelper::getWeakRemovalHash() {
     return h;
 }
 
-void LValueHelper::saveTempNode(QoreValue& val) {
-    // the vector grows before the node is taken from the value: a value that cannot be saved (std::bad_alloc) is
-    // released here, with the lock held, as it would otherwise have no owner; the exception is passed on (qore#8081)
+namespace {
+//! a node that an lvalue helper could not save in its vector for lack of memory, with the helper that owns it
+struct QoreParkedTemp {
+    const LValueHelper* owner;
+    AbstractQoreNode* node;
+};
+//! the most nodes that the lvalue helpers of a thread can have parked at once: a failed save fails no operation, and
+//! the next allocation of the operation fails as well, so a helper parks few (qore#8081)
+constexpr unsigned QORE_PARKED_TEMP_MAX = 64;
+//! the nodes parked by the lvalue helpers of the thread; no allocation
+thread_local QoreParkedTemp qore_parked_temps[QORE_PARKED_TEMP_MAX];
+thread_local unsigned qore_parked_temp_count = 0;
+
+//! ends the process as a failed allocation in code that cannot fail with a Qore exception does
+[[noreturn]] void qore_parked_temps_full() noexcept {
+    // the exception leaves a function that cannot throw: std::terminate() with it, whose handler reports it
+    qore_throw_bad_alloc();
+}
+}
+
+void LValueHelper::saveTempNode(QoreValue& val) noexcept {
     try {
 #ifdef DEBUG
         // as if the vector could not grow (qore#8034)
@@ -2589,12 +2624,57 @@ void LValueHelper::saveTempNode(QoreValue& val) {
         }
 #endif
         tvec.push_back(nullptr);
-    } catch (...) {
-        val.discard(vl.xsink);
-        throw;
+    } catch (std::bad_alloc&) {
+        // the helper owns the node from here on, as it would in tvec: it is released after the locks (qore#8081)
+        parkTempNode(val.takeNode());
+        return;
     }
     // save for dereferencing later
     tvec.back() = val.takeNode();
+}
+
+__attribute__((cold, noinline)) void LValueHelper::parkTempNode(AbstractQoreNode* n) noexcept {
+    if (qore_parked_temp_count == QORE_PARKED_TEMP_MAX) {
+        qore_parked_temps_full();
+    }
+    qore_parked_temps[qore_parked_temp_count++] = {this, n};
+    cold_flags |= ColdParkedTemps;
+}
+
+template <typename F>
+void LValueHelper::forEachParkedTemp(F f) const {
+    for (unsigned i = 0; i < qore_parked_temp_count; ++i) {
+        if (qore_parked_temps[i].owner == this) {
+            f(qore_parked_temps[i].node);
+        }
+    }
+}
+
+__attribute__((cold, noinline)) void LValueHelper::releaseParkedTemps() {
+    // taken from the store first: a destructor that runs when a node is released can park nodes of its own helpers
+    AbstractQoreNode* nodes[QORE_PARKED_TEMP_MAX];
+    unsigned count = 0;
+    unsigned j = 0;
+    for (unsigned i = 0; i < qore_parked_temp_count; ++i) {
+        if (qore_parked_temps[i].owner == this) {
+            nodes[count++] = qore_parked_temps[i].node;
+        } else {
+            qore_parked_temps[j++] = qore_parked_temps[i];
+        }
+    }
+    qore_parked_temp_count = j;
+    cold_flags &= ~ColdParkedTemps;
+    for (unsigned i = 0; i < count; ++i) {
+        discard(nodes[i], vl.xsink);
+    }
+}
+
+void LValueHelper::adoptParkedTemps(const LValueHelper& o) noexcept {
+    for (unsigned i = 0; i < qore_parked_temp_count; ++i) {
+        if (qore_parked_temps[i].owner == &o) {
+            qore_parked_temps[i].owner = this;
+        }
+    }
 }
 
 void LValueHelper::saveTemp(QoreValue val) {

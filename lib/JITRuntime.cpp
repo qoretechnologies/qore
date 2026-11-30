@@ -21140,15 +21140,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_self_member_update(
 // container's type (NT_HASH or NT_OBJECT); `last_step` is the terminal
 // HashKeySlice step with `slice_values` populated.
 //! hands a value that a slice removal removed to \a lvh, which releases it after the lvalue locks, when the removal is
-//! left with an exception (qore#7763); if the helper cannot keep it, the value is released here
+//! left with an exception (qore#7763); saveTemp() never fails (qore#8081)
 static __attribute__((noinline, cold)) void qore_lv_save_removed_temp(LValueHelper& lvh, QoreValue v,
         ExceptionSink* xsink) {
-    try {
-        lvh.saveTemp(v);
-    } catch (...) {
-        // saveTemp() took the node only in its own copy of the value
-        v.discard(xsink);
-    }
+    lvh.saveTemp(v);
 }
 
 QoreValue executeLVHashKeySliceRemove(LValueHelper& lvh, qore_type_t ct,

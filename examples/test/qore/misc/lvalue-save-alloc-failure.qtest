@@ -1,16 +1,17 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-exec-mode: children - runs its code in child processes of the ast and ir execution modes
+# test-exec-mode: children - runs its code in child processes of every execution mode and qcc executables
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-# A value that an lvalue helper saves to release after its lock (LValueHelper::saveTemp()), such as the value that
-# an assignment replaces, is released also when it cannot be saved (issue #8081): the dbg_fail_allocation() hook
-# (debug builds of the library only) makes the save fail as if the vector of saved values could not grow, which left
-# the value with no owner (its destructor never ran); the operation still fails with MEMORY-ALLOCATION-ERROR.  The
-# interpreters are checked (ast and ir): in native code (jit, tiered, qcc), the save is made in runtime helpers that
-# cannot fail with a Qore exception, where a failed allocation ends the process (see the alloc-failure tests), so no
-# value is left without an owner there.
+# A value that an lvalue helper saves to release after its lock (LValueHelper::saveTemp()) is released after the
+# lock also when the vector of saved values cannot grow (issue #8081): the dbg_fail_allocation() hook (debug builds of
+# the library only) makes the growth fail; the value was left with no owner (its destructor never ran), and a fix that
+# released it at once released a value still installed in its slot (a dangling slot) or ran a destructor with the
+# lock held.  The save now never fails: the value is parked without an allocation and released after the lock, so the
+# operation succeeds.  Checked: values that the caller detached (an assignment, a list assignment, hash -=, a member
+# assignment), a value still installed in its slot when it is saved (number +=), and a destructor that reads the
+# lvalue whose lock released its object, in every execution mode and in qcc executables.
 
 %modern
 %no-child-restrictions
@@ -24,11 +25,14 @@
 %exec-class LvalueSaveAllocFailureTest
 
 #! the code checked in every execution mode and compiled with qcc
-/** Each function returns the number of destructors of the replaced values that ran and the exception of the
-    operation
+/** Each function returns the number of destructors of the saved values that ran and the exception of the operation,
+    if any
 */
 const Code = "%modern
 our int dtors;
+our list<auto> gl;
+our hash<auto> gh;
+our auto g;
 
 class Reader {
     destructor() {
@@ -36,8 +40,13 @@ class Reader {
     }
 }
 
-our list<auto> gl;
-our hash<auto> gh;
+# reads the list that held it: the lock of the list is released when the object is destroyed
+class LockReader {
+    destructor() {
+        ++dtors;
+        push gh.sizes, gl.size();
+    }
+}
 
 # makes the next save of a value by an lvalue helper in this thread fail
 sub arm() {
@@ -63,8 +72,6 @@ hash<auto> sub run(code c) {
     return {\"dtors\": dtors, \"err\": err};
 }
 
-our auto g;
-
 hash<auto> sub assign() {
     g = new Reader();
     return run(sub () { g = 1; });
@@ -84,14 +91,28 @@ hash<auto> sub member_assign() {
     g = {\"a\": new Reader(), \"b\": 1};
     return run(sub () { g.a = 1; });
 }
+
+# the number is still installed in the member when it is saved: it must stay valid there if the save fails
+hash<auto> sub number_plus() {
+    gh = {\"f\": 1.5n};
+    return run(sub () { gh.f += 1n; }) + {\"f\": gh.f};
+}
+
+hash<auto> sub dtor_reads_lvalue() {
+    gh = {\"sizes\": ()};
+    gl = (new LockReader(), 1);
+    return run(sub () { gl = (1,); }) + {\"sizes\": gh.sizes};
+}
 ";
 
-#! the result of each function of the code: the replaced value released, once, and the failure of the save
+#! the result of each function of the code: every saved value released once, after the lock, and no exception
 const Expected = {
-    "assign": {"dtors": 1, "err": "MEMORY-ALLOCATION-ERROR"},
-    "list_assign": {"dtors": 1, "err": "MEMORY-ALLOCATION-ERROR"},
-    "hash_minus": {"dtors": 1, "err": "MEMORY-ALLOCATION-ERROR"},
-    "member_assign": {"dtors": 1, "err": "MEMORY-ALLOCATION-ERROR"},
+    "assign": {"dtors": 1, "err": NOTHING},
+    "list_assign": {"dtors": 1, "err": NOTHING},
+    "hash_minus": {"dtors": 1, "err": NOTHING},
+    "member_assign": {"dtors": 1, "err": NOTHING},
+    "number_plus": {"dtors": 0, "err": NOTHING, "f": 2.5n},
+    "dtor_reads_lvalue": {"dtors": 1, "err": NOTHING, "sizes": (1,)},
 };
 
 public class LvalueSaveAllocFailureTest inherits QUnit::Test {
@@ -102,11 +123,12 @@ public class LvalueSaveAllocFailureTest inherits QUnit::Test {
     }
 
     constructor() : Test("lvalue save allocation failure", "1.0", \ARGV) {
-        foreach string m in (("ast", "ir")) {
+        foreach string m in (ExecModeHarness::ExecModes) {
             # a variable of each iteration: the closure keeps it
             string mode = m;
             addTestCase("lvalue save allocation failure: " + mode, sub () { checkMode(mode); });
         }
+        addTestCase("lvalue save allocation failure: qcc", \checkQcc());
         set_return_value(main());
     }
 
@@ -140,11 +162,36 @@ public class LvalueSaveAllocFailureTest inherits QUnit::Test {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("dbg_fail_allocation() is only in debug builds of the library");
         }
+        # native compilation is synchronous with the harness's environment, so the functions run native code in the
+        # jit and tiered modes
         hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s --exec-mode=%s %s",
             shellQuote(TestInterpreter::qore_interpreter()), mode, shellQuote(src)));
         assertEq(0, r.rc, mode + ": exit status: " + r.out);
         assertEq(expected, r.stdout, mode);
         assertEq("", r.stderr, mode + ": stderr");
+    }
+
+    private checkQcc() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() is only in debug builds of the library");
+        }
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
+        if (!is_file(qcc_bin)) {
+            qcc_bin = "qcc";
+        }
+        foreach int opt in ((0, 3)) {
+            string program = sprintf("%s/lvalue-save-alloc-failure-O%d", dir, opt);
+            string output = backquote(sprintf("%s -O%d -o %s %s 2>&1", shellQuote(qcc_bin), opt,
+                shellQuote(program), shellQuote(src)));
+            assertTrue(is_file(program), sprintf("-O%d: compiled: %s", opt, output));
+            # the program runs in its default environment; a warning of the module loader on stderr is not its output
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(shellQuote(program), NOTHING,
+                "QORE_JIT_TIMING=1");
+            assertEq(0, r.rc, sprintf("qcc -O%d", opt) + ": exit status: " + r.out);
+            assertEq(expected, r.stdout, sprintf("qcc -O%d", opt));
+            assertEq("", r.stderr, sprintf("qcc -O%d", opt) + ": stderr");
+        }
     }
 
     private static string shellQuote(string value) {

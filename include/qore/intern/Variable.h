@@ -1092,8 +1092,11 @@ private:
         //! bind_retry was allocated by this helper for a store site that has a retry, when its store recorded
         //! references; it is released after the locks if the store site does not take it (qore#7391)
         ColdBindRetryAllocated = 2,
+        //! a value that the helper could not save in tvec for lack of memory is parked in the thread's store of
+        //! parked values, which the destructor releases with tvec, after the locks (qore#8081)
+        ColdParkedTemps = 16,
         //! the work of the destructor: the bits above, tested with one instruction
-        ColdDestructorWork = ColdHoldsWeakLocks | ColdBindRetryAllocated,
+        ColdDestructorWork = ColdHoldsWeakLocks | ColdBindRetryAllocated | ColdParkedTemps,
         //! the store site has a retry (enableBindRetry()); no work of the destructor (qore#7391)
         BindRetryEnabled = 4,
         //! bind_retry was given by the store site (setBindRetry()); no work of the destructor (qore#7391)
@@ -1855,9 +1858,25 @@ public:
 
     DLLLOCAL void saveTemp(QoreValue n);
 
-    //! Saves the node of a reference-counted value to release after the lock; the value is released if it cannot be
-    //! saved, and the exception is passed on (qore#8081)
-    DLLLOCAL void saveTempNode(QoreValue& val);
+    //! Saves the node of a reference-counted value to release after the locks; never fails (qore#8081)
+    /** The helper owns the node from then on: if tvec cannot grow, the node is parked in the thread's store of parked
+        values, which needs no allocation, and released with tvec after the locks; only a full store ends the process,
+        as a failed allocation in code that cannot fail with a Qore exception does
+    */
+    DLLLOCAL void saveTempNode(QoreValue& val) noexcept;
+
+    //! Parks a node that tvec could not take (see saveTempNode()); out of line and cold
+    DLLLOCAL void parkTempNode(AbstractQoreNode* n) noexcept;
+
+    //! Calls \a f with each node that this helper parked (see parkTempNode())
+    template <typename F>
+    DLLLOCAL void forEachParkedTemp(F f) const;
+
+    //! Releases the nodes that this helper parked, after the locks (see parkTempNode()); out of line and cold
+    DLLLOCAL void releaseParkedTemps();
+
+    //! Gives the nodes that \a o parked to this helper (the move constructor)
+    DLLLOCAL void adoptParkedTemps(const LValueHelper& o) noexcept;
 
     //! Returns the list of the weak reference that the lvalue holds, with a reference that the helper holds until it
     //! is destroyed, or a new empty list that cannot be changed if the list was freed (qore#7198)
