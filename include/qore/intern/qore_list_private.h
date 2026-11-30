@@ -480,11 +480,15 @@ struct qore_list_private {
         reused (see prepareReuse()); its type is reset to that of a new list (\c autoTypeInfo), which the values pushed
         to it change as they change a new list's.
 
+        @param max_allocated the largest storage, in entries, of a list that is kept: that of a new list's
+        (LIST_PAD + 1) by default; a list that code grew beyond it is freed (qore#8056)
+
         @return true if the list was emptied for reuse; false if it cannot be reused, and the caller releases it: it
         is left unchanged, or it was emptied and code that a destructor ran while its values were released took a
         reference to it
     */
-    DLLLOCAL static bool releaseForReuse(QoreListNode& list, ExceptionSink* xsink);
+    DLLLOCAL static bool releaseForReuse(QoreListNode& list, ExceptionSink* xsink,
+            size_t max_allocated = LIST_PAD + 1);
 
     //! Prepares a list that releaseForReuse() emptied to be pushed to again: its storage is charged as the storage of
     //! a new list would be
