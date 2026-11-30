@@ -109,6 +109,43 @@ receive operations of a plain `Socket`, whose steps run on the I/O thread, which
 The pause is the DEBUG-only `dbg_async_io_pause_wait_registration()` test hook
 (`AsyncIoControllerPriv::dbgPauseWaitRegistration()`).
 
+## A pollable object that is not a Socket, being deleted (qore#8116)
+
+The private data of a builtin class is freed by the class's destructor, and the object is marked deleted
+(`OS_DELETED`) only after all of its destructors have run: while the destructor of a class inherited ahead of the
+builtin class runs, the object has no pollable private data, but `isValid()` is still true.  `getSocketFromPollInfo()`
+told a gone object from one that is not pollable with `isValid()` and `validInstanceOf(CID_SOCKET)`, which covers a
+Socket, but an `EventNotifier` or a `File` in that state was taken for a live object that is not pollable and looked
+up with the raising lookup: `OBJECT-ALREADY-DELETED` was left pending, and the operation was neither registered nor
+run again.
+
+`is_pollable_object_gone()` now tells them apart with `isCurrent()`, which is false for a deleted object and for one
+whose destructor is running: an object without pollable private data is gone if it is not current, or is a Socket.
+`makeSocketWaitGenerationException()` likewise ends the operation of a non-Socket object that is not current and has
+no pollable private data, so that the operation, run again, ends with `SOCKET-CLOSED` while the destructor still runs,
+instead of stepping until the object is deleted; `isCurrent()` is one atomic load for a live object, so a healthy
+operation makes no extra lookup.
+
+Coverage: `examples/test/qlib/AsyncSocketIo/DeletedPollableWaitRegistration.qtest` (an `EventNotifier` and a `File`
+whose class inherits a class with a destructor that holds, ahead of the builtin class; a plain `EventNotifier` deleted
+during the pause, which the #8092 change already ended, guards the deleted case).
+
+## The result of a step on a callback worker (qore#8116)
+
+When the I/O thread processes the `ContinuePollResult` command of an operation that still waits, it polls the
+operation again at once if its object has data buffered above the kernel (`hasPendingData()`: TLS, HTTP/2).  It used
+to find that out with a lookup of its own ahead of the registration: a probe for an `EventNotifier` with the raising
+`getReferencedPrivateData(CID_EVENTNOTIFIER)`, which raised `OBJECT-INCOMPATIBLE`, with a call stack, for every step
+on a Socket, then a raising lookup of the pollable private data, and both raised `OBJECT-ALREADY-DELETED` for a
+deleted object.  `getSocketFromPollInfo()` now returns `hasPendingData()` with the lookup that registers the wait,
+which does not raise for a pollable object; the `EventNotifier` probe is gone, as an `EventNotifier` never has pending
+data (`QoreEventNotifier` does not override `hasPendingData()`).  The io_uring setup after a Phase 3 registration
+looks the Socket up with `getReferencedPrivateDataIfExists()` too.
+
+Coverage: `examples/test/qore/classes/AsyncIoController/asyncio_step_result_pollable_lookup.qtest` counts the private
+data lookups that raised (the DEBUG-only `dbg_object_raised_private_data_lookups()`) while an operation steps on a
+readable Socket, and while the I/O thread processes a step result whose `EventNotifier` was deleted after the step.
+
 ## Relation to the DatasourcePool delete-in-use fix (ba2611c2)
 
 This is the same lifecycle class as `ba2611c2` ("deleting a DatasourcePool in use released its configuration

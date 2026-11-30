@@ -1894,6 +1894,13 @@ DLLLOCAL void qore_aot_runtime_init_once();
 //! QoreEnvironmentValue), for tests (dbg_environment_lookups(); qore#7086)
 DLLLOCAL extern std::atomic<uint64_t> qore_env_lookup_count;
 
+#ifdef DEBUG
+//! the number of private data lookups of objects that raised an exception (a deleted object, or one of another class:
+//! qore_object_private::getReferencedPrivateData() and tryGetReferencedPrivateData()), for tests
+//! (dbg_object_raised_private_data_lookups(); qore#8116)
+DLLLOCAL extern std::atomic<uint64_t> qore_raised_private_data_lookup_count;
+#endif
+
 //! the number of resolutions of the type of an AOT instanceof (qore_rt_instanceof_by_type_path()), for tests
 //! (dbg_aot_instanceof_resolves(); qore#7416)
 DLLLOCAL extern std::atomic<uint64_t> qore_aot_instanceof_resolve_count;
