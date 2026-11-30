@@ -334,14 +334,14 @@ string sub lazy_replaced_value() {
     HostHolder b = detached(sub () { return host_holder(); });
     HostHolder c = detached(sub () { return host_holder(); });
     HostHolder w = detached(sub () { return host_holder(); });
-    a.v = {"x": 1};
+    a.v = {'x': 1};
     w.v = (a, c, b);
     LazySharedValue lv(auto sub () { return w; });
     host_set_check_hook(sub (object o) {
         if (o == a) {
             a.v = 2;
         } else if (o == c) {
-            b.v = {"t": t};
+            b.v = {'t': t};
         }
     });
     on_exit host_set_check_hook();
