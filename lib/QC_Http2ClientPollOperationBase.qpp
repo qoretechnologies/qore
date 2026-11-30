@@ -3190,6 +3190,14 @@ nothing Http2ClientPollOperationBase::sendStreamData(int stream_id, data data,
     the Queue has no room for are kept until the connection is closed (or, for a CONNECT stream, until the stream
     is reset)
 
+    @note The Queue gets the stream's data and then one end item: \c NOTHING when the stream has ended, or a hash
+    with \c error and \c end_stream set when the connection fails (also for the registrations that
+    clearStreamQueues() ends).  \c NOTHING is pushed for a stream that the server ended with \c END_STREAM, and also
+    for one that it reset with \c RST_STREAM or that a \c GOAWAY excluded: the Queue does not tell them apart; the
+    stream's response (or the stream handle's \c readData()) gives the error of a reset or refused stream.  A Queue
+    that a frame state decodes the stream into (installFrameState()) gets the end of the stream from the frame state
+    instead, which tells a reset stream from a complete one: the registration then adds no \c NOTHING of its own.
+
     @since %Qore 3.0
 */
 nothing Http2ClientPollOperationBase::registerStreamQueue(int stream_id,
@@ -3257,6 +3265,15 @@ int Http2ClientPollOperationBase::markFrameStateCloseSent(int stream_id) [flags=
     complete() and executeError(), and the install itself drains any items
     already buffered in the channel into the decoder before publishing the
     frame state.  No caller-side pre-swap residual is needed.
+
+    The end of the stream is pushed to @a message_queue once, after the messages received before it: \c NOTHING
+    alone for a stream that the server ended with \c END_STREAM (also when it then resets the stream with
+    \c RST_STREAM(NO_ERROR), RFC 9113 section 8.1); for a stream that ended otherwise, an untyped hash with the keys
+    \c err and \c desc (\c HTTP2-STREAM-RESET: the server reset the stream, whatever the error code, before
+    \c END_STREAM; \c HTTP2-STREAM-REFUSED: the server refused it, also with a \c GOAWAY frame whose last stream ID
+    excludes it; or an error of the connection) and then \c NOTHING.  A registration of the same Queue for the stream
+    (registerStreamQueue()) adds no end of its own; when the connection fails, it adds a hash with \c error and
+    \c end_stream set.
 
     @param stream_id the H2 stream ID returned by submitRequestStreaming()
     @param message_queue the Queue that will receive typed frame hashes
