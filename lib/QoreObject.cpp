@@ -1461,7 +1461,9 @@ int qore_object_private::completePendingForGoverned(const QoreObject* o, const c
     QoreValue v(const_cast<QoreObject*>(o));
     QoreRegisteredMarkFailure fail;
     for (int i = 0; i < 2; ++i) {
-        if (qore_sandbox_mark_registered_values(&v, 1, true, fail, xsink)) {
+        // checked: the walk marks nothing that a governed registration would refuse, so that the read of governed
+        // code never registers an object or code that governed code created (qore#7882)
+        if (qore_sandbox_mark_registered_values(&v, 1, true, fail, xsink, false, true)) {
             break;
         }
         if (!isRegisteredContentsPending()) {

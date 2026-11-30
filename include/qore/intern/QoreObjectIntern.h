@@ -116,6 +116,8 @@ enum QoreRegisteredMarkReason : int {
     QRMR_CONCURRENT,
     //! the object was registered after the lvalue that holds it took its lock, which the thread cannot release here
     QRMR_LVALUE_LOCKED,
+    //! a checked walk (the read on demand of a governed caller) found a value that a governed registration refuses
+    QRMR_NOT_DETACHED,
 };
 
 //! The reason why a marking walk could not mark the whole graph of a value (qore#7882)
@@ -165,7 +167,10 @@ public:
 
 //! Creates a marking walk; \a governed: for code that a sandbox governs, whose sandbox limits stop it (otherwise
 //! the walk is library work, which only a cancellation or an interrupt of the thread stops); may throw std::bad_alloc
-DLLLOCAL QoreRegisteredMarkWalk* qore_registered_mark_walk_new(bool governed);
+//! \a checked: every object that the walk newly marks, every call reference and every reference that it finds, and
+//! the contents of the queues that it reads, must pass the tests that a governed registration makes, or the walk fails
+//! (QRMR_NOT_DETACHED): for the reads on demand of governed code (qore#7882)
+DLLLOCAL QoreRegisteredMarkWalk* qore_registered_mark_walk_new(bool governed, bool checked = false);
 
 //! Returns the description of the reason why a marking walk could not mark a graph
 DLLLOCAL std::string qore_registered_mark_failure_desc(const QoreRegisteredMarkFailure& fail);
@@ -183,7 +188,7 @@ DLLLOCAL void qore_registered_raise_mark_error(const QoreRegisteredMarkFailure& 
     @return 0 if the graphs are marked, -1 if not (\a fail says why; the objects marked stay marked)
 */
 DLLLOCAL int qore_sandbox_mark_registered_values(const QoreValue* values, size_t count, bool governed,
-        QoreRegisteredMarkFailure& fail, ExceptionSink* xsink, bool no_wait = false) noexcept;
+        QoreRegisteredMarkFailure& fail, ExceptionSink* xsink, bool no_wait = false, bool checked = false) noexcept;
 
 //! Marks the graphs of \a values before a change stores them in a registered object of class \a class_name, or a
 //! registration registers them (\a class_name nullptr); see qore_sandbox_mark_registered_values() (qore#7882)
@@ -195,6 +200,9 @@ DLLLOCAL int qore_registered_mark_before_store(const QoreValue* values, size_t c
 #ifdef DEBUG
 //! Sets the code that the next registration check of the calling thread runs between its walk and its mark (tests)
 DLLLOCAL void qore_dbg_set_registration_mark_hook(ResolvedCallReferenceNode* hook);
+//! Sets the code that the next governed registration check of the calling thread runs after its second walk, before
+//! it marks the objects done (tests, qore#7882)
+DLLLOCAL void qore_dbg_set_registration_second_walk_hook(ResolvedCallReferenceNode* hook);
 //! Sets the code that the marking walk of registered objects of the calling thread runs with each object that it
 //! marked, before it reads what the object holds (DEBUG builds; qore#7882)
 DLLLOCAL void qore_dbg_set_registration_contents_hook(ResolvedCallReferenceNode* hook);

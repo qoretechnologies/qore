@@ -39955,6 +39955,15 @@ static QoreValue f_dbg_registration_mark_hook(const QoreListNode* params, Runtim
     qore_dbg_set_registration_mark_hook(hook ? hook->refRefSelf() : nullptr);
     return QoreValue();
 }
+
+//! Sets the code that the next governed registration check of the calling thread runs after its second walk, before
+//! it marks the objects done (tests, qore#7882)
+static QoreValue f_dbg_registration_second_walk_hook(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* hook = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    qore_dbg_set_registration_second_walk_hook(hook ? hook->refRefSelf() : nullptr);
+    return QoreValue();
+}
 #endif
 
 #ifdef DEBUG
@@ -40737,6 +40746,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
     qns.addBuiltinVariant("dbg_registration_mark_hook", f_dbg_registration_mark_hook, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");
+    qns.addBuiltinVariant("dbg_registration_second_walk_hook", f_dbg_registration_second_walk_hook, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");
     qns.addBuiltinVariant("dbg_registration_contents_hook", f_dbg_registration_contents_hook, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");

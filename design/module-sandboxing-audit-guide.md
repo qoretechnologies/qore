@@ -587,7 +587,12 @@ lock held, which no walk may run with (a destructor that a walk runs can log to 
 they store with `qore_registered_object_mark_store()` before they take the lock (the new value, and for the appender
 and filter lists the objects that the list holds already), test `qore_object_is_registered()` again with the lock
 held and start again if the object was registered meanwhile, so that the walk of the member write finds only objects
-that are marked and read already.  They decide the refusals that they can (`Appender already exists`, `Appender is
+that are marked and read already.  A residual window remains: a registration of the logger or appender by host
+code that lands after that test, while the setter holds its lock, fails (its visitor finds the lock held) and leaves
+the object pending, and the member write then walks with the setter's lock held (the on-demand read for governed code,
+the marking walk for host code); a destructor that such a walk runs, if it releases a last reference that another
+thread replaced meanwhile, runs with that lock held.  It needs host code that registers a logger while it changes the
+logger's appenders, filters or layout concurrently.  They decide the refusals that they can (`Appender already exists`, `Appender is
 opened`) before the mark, so that a refused change marks nothing; only a change that another thread makes between
 the mark and the lock (adding the same appender, opening the appender) leaves the value marked (over-marking, which
 fails closed).  A method that keeps an attached object only in its private data

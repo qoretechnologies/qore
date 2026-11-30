@@ -342,12 +342,15 @@ for (;;) {
 }
     @endcode
     Once \a parent is registered, it stays registered, so the loop runs at most twice.  For code that a sandbox
-    governs (trusted code; other governed code is refused), the value is not marked: once \a parent is registered, it
-    is checked with the rule for the data of a registered object (plain data, or objects that are registered too; see
-    qore_check_registered_object_change() with \c QRCK_DATA), and \c SANDBOX-REGISTRATION-ERROR is raised if it does
-    not pass.  So a value that governed code stores in an object registered meanwhile is checked as any change of a
-    registered object is, also when it was checked while \a parent was not registered yet: a registration that governed
-    code makes is final only because every change of governed code to what it registered is checked.
+    governs (trusted or restricted code; code under an isolation domain, and restricted code for an object that is
+    also shared, are refused), the value is not marked: once \a parent is registered, the new value is checked with
+    the rule for the data of a registered object (plain data, or objects that are registered too; see
+    qore_check_registered_object_change() with \c QRCK_DATA), and
+    \c SANDBOX-REGISTRATION-ERROR is raised if it does not pass.  So a value that governed code stores in an object
+    registered meanwhile is checked with the rule for the new values of a change of a registered object, also when it
+    was checked while \a parent was not registered yet: a registration that governed code makes is final only because
+    every change of governed code to what it registered is checked.  What the store replaces is not checked (a
+    replaced value left the registered graph before the registration, as for a store made before it).
 
     The scope of the contract, for modules that keep Qore values in a foreign runtime (such as \c jni):
     - it covers only the values that the module itself stores (through its gates, accessors and methods) or hands out
