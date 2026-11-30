@@ -44,9 +44,9 @@ class QoreValue;
     the Channel or Queue lock is never held while a session lock is taken.
 
     progress(), closeItem() and consumed() are also called with the mutex of the action that parses the stream held,
-    if it has one (SseAction, ChannelAction; FrameStateAction has none, as its calls are made on the I/O thread): the
-    order is action mutex, then the hook's own leaf mutex (released before the session is credited), then the session
-    lock; no session code takes an action's mutex.  closeItem() takes only the hook's leaf mutex.
+    if it has one (SseAction, ChannelAction, also for the data of a WebSocket frame state installed on it): the order
+    is action mutex, then the hook's own leaf mutex (released before the session is credited), then the session lock;
+    no session code takes an action's mutex.  closeItem() takes only the hook's leaf mutex.
 
     The hook is held with a std::shared_ptr by the Channel or Queue, and holds no strong reference to the session or
     socket that it reports to, so a Channel that outlives its session, and a session destroyed with an unread
