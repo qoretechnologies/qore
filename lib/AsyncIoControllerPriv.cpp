@@ -1081,6 +1081,16 @@ QoreHashNode* SocketPollOperationBase::getSocketPollInfoHash(ExceptionSink* xsin
 
 // --- PollInfo implementation ---
 
+bool AsyncIoControllerPriv::PollInfo::hasDataReadyStreams() {
+    if (data_ready_streams < 0) {
+        assert(spop_obj);
+        // with no class context, as the worker calls it
+        data_ready_streams = qore_class_private::runtimeHasCallableMethod(*spop_obj->getClass(),
+            "getAndClearDataReadyStreams") ? 1 : 0;
+    }
+    return data_ready_streams;
+}
+
 void AsyncIoControllerPriv::PollInfo::cleanup(ExceptionSink* xsink) {
 #ifdef DEBUG
     dbg_note_socket_controller_op(sock, dbg_counted, -1);
@@ -2765,7 +2775,8 @@ void QoreCallDispatcher::dispatchAsync(ResolvedCallReferenceNode* callback, Qore
 
 void QoreCallDispatcher::dispatchContinuePollAsync(QoreObject* spop_obj,
         AsyncIoControllerPriv* controller, const std::string& key, uint64_t op_id, int thread_idx,
-        const std::string& owner, AsyncIoSandboxContext sandbox_ctx, bool read_state, qore_program_id_t app_pgm_id) {
+        const std::string& owner, AsyncIoSandboxContext sandbox_ctx, bool read_state, qore_program_id_t app_pgm_id,
+        bool data_ready_streams) {
     AsyncWorkItem item{spop_obj, nullptr, nullptr, nullptr, DT_CONTINUE_POLL, controller, key};
     item.app_pgm_id = app_pgm_id;
     item.op_id = op_id;
@@ -2773,6 +2784,7 @@ void QoreCallDispatcher::dispatchContinuePollAsync(QoreObject* spop_obj,
     item.owner = owner;
     item.sandbox_ctx = std::move(sandbox_ctx);
     item.read_state = read_state;
+    item.data_ready_streams = data_ready_streams;
     enqueue(std::move(item));
 }
 
@@ -4414,10 +4426,12 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                             completed = true;
                         }
 
-                        // Dispatch stream-data-ready notifications for Http2/Http3 Qore poll ops.
-                        // Called here (on the worker) instead of the I/O thread so the I/O thread
-                        // is never blocked by Qore method invocations.
-                        if (!completed && !ex_hash) {
+                        // Dispatch stream-data-ready notifications for the operations that have a
+                        // getAndClearDataReadyStreams() method (Http3ServerPollOperation and the Qore classes that
+                        // implement it).  Called here (on the worker) instead of the I/O thread so the I/O thread
+                        // is never blocked by Qore method invocations; not called for an operation without the
+                        // method, for which it would raise a missing-method exception on every step (qore#8132)
+                        if (async_item.data_ready_streams && !completed && !ex_hash) {
                             ExceptionSink stream_xsink;
                             ValueHolder streams_val(async_item.spop_obj->evalMethod(
                                 "getAndClearDataReadyStreams", nullptr, &stream_xsink), &stream_xsink);
@@ -4451,7 +4465,12 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                                     }
                                 }
                             }
-                            // Method may not exist — that's fine, not all Qore poll ops have it
+#ifdef DEBUG
+                            if (stream_xsink) {
+                                qore_dbg_data_ready_streams_dropped.fetch_add(1, std::memory_order_relaxed);
+                            }
+#endif
+                            // an exception raised by the method is not the step's
                             stream_xsink.clear();
                         }
 
@@ -9880,7 +9899,8 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                     op.spop_obj->ref();
                     call_dispatcher.load(std::memory_order_acquire)->dispatchContinuePollAsync(
                         op.spop_obj, this, node->first, op.op_id, t.thread_idx, node->second.owner,
-                        node->second.sandbox_ctx, node->second.state_queue != nullptr, node->second.app_pgm_id);
+                        node->second.sandbox_ctx, node->second.state_queue != nullptr, node->second.app_pgm_id,
+                        node->second.hasDataReadyStreams());
                     continue;  // do NOT add to poll_results
                 }
 
@@ -10013,8 +10033,8 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                 // and no synchronous I/O on the I/O thread.  Dispatching to a
                 // worker satisfies all three constraints regardless of whether
                 // the Qore program is trusted or sandboxed.
-                // getAndClearDataReadyStreams() is called by the worker after
-                // continuePoll() (see DT_CONTINUE_POLL handler) and dispatched
+                // getAndClearDataReadyStreams(), if the operation has it, is called by the
+                // worker after continuePoll() (see DT_CONTINUE_POLL handler) and dispatched
                 // via enqueueStreamDataDispatch() without returning to the I/O thread.
                 ensureCallDispatcher();
                 {
@@ -10031,7 +10051,8 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                 op.spop_obj->ref();
                 call_dispatcher.load(std::memory_order_acquire)->dispatchContinuePollAsync(
                     op.spop_obj, this, node->first, op.op_id, t.thread_idx, node->second.owner,
-                    node->second.sandbox_ctx, node->second.state_queue != nullptr, node->second.app_pgm_id);
+                    node->second.sandbox_ctx, node->second.state_queue != nullptr, node->second.app_pgm_id,
+                    node->second.hasDataReadyStreams());
                 continue;  // do NOT add to poll_results
             }
 
