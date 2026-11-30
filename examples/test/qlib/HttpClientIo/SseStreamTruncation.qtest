@@ -27,7 +27,8 @@
     NOTHING alone, as a complete stream does, so the consumer could not tell that events were lost; a reset with
     NO_ERROR before END_STREAM was also taken for a complete response.  Such a stream now ends with an error item (a
     hash with "err" and "desc") before NOTHING, while RST_STREAM(NO_ERROR) after END_STREAM (RFC 9113 section 8.1)
-    stays a clean end.  The HTTP/1.1 and HTTP/3 cases check that those protocols end a truncated stream in the same
+    stays a clean end.  qore#8105: an HTTP/3 response that the server resets with H3_NO_ERROR before its FIN ends in
+    the same way.  The HTTP/1.1 and HTTP/3 cases check that those protocols end a truncated stream in the same
     way.
 
     Each case reads the events that the server sent before the server ends the stream, so the events are known to
@@ -171,6 +172,9 @@ public class SseStreamTruncationTest inherits QUnit::Test {
             addTestCase(proto + ": HttpServer: a reset stream ends the queue with an error", \serverResetTest(),
                 proto);
         }
+        # qore#8105: RESET_STREAM(H3_NO_ERROR) before the FIN, which a debug hook makes the server send
+        addTestCase("h3: HttpServer: RESET_STREAM(H3_NO_ERROR) before the FIN ends the queue with an error",
+            \serverResetNoErrorTest());
         # HTTP/1.1
         addTestCase("h1: the last chunk ends the queue with NOTHING", \h1ChunkedCompleteTest());
         addTestCase("h1: a connection closed between chunks ends the queue with an error",
@@ -575,6 +579,22 @@ public class SseStreamTruncationTest inherits QUnit::Test {
             ss.reset();
         }, sub (*hash<auto> err) {
             assertEq(proto == "h2" ? "HTTP2-STREAM-RESET" : "QUIC-STREAM-RESET", err.err);
+        });
+    }
+
+    serverResetNoErrorTest() {
+        # the debug hook is registered only in debug builds
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_quic_next_cancel_resets_send_no_error()");
+        }
+        serverCase("h3", sub (ServerStream ss) {
+            # the reset of the server's stream sends RESET_STREAM with H3_NO_ERROR, and no STOP_SENDING
+            call_function("dbg_quic_next_cancel_resets_send_no_error", True);
+            on_exit call_function("dbg_quic_next_cancel_resets_send_no_error", False);
+            ss.reset();
+        }, sub (*hash<auto> err) {
+            assertEq("QUIC-STREAM-RESET", err.err, "a response reset before its FIN is truncated");
+            assertRegex("before the end of the response", err.desc);
         });
     }
 
