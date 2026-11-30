@@ -82,17 +82,23 @@ class OkHandler inherits AbstractHttpRequestHandler {
 }
 
 #! A response body that deletes the request's target once it has been read whole (not I/O-thread-safe, so that the
-#! handler-pool thread sends it itself)
+#! handler-pool thread sends it itself); it can raise an exception then, so that the response's send fails
 class DeletingStream inherits InputStream {
     private {
         *HttpAsyncTarget target;
         Queue deleted;
         bool done;
+        #! the path that the target's deletion is reported with
+        string path;
+        #! raises an exception after the target was deleted
+        bool fail;
     }
 
-    constructor(HttpAsyncTarget target, Queue deleted) {
+    constructor(HttpAsyncTarget target, Queue deleted, string path, bool fail = False) {
         self.target = target;
         self.deleted = deleted;
+        self.path = path;
+        self.fail = fail;
     }
 
     *binary read(int limit) {
@@ -103,7 +109,10 @@ class DeletingStream inherits InputStream {
         *HttpAsyncTarget t = remove target;
         if (t) {
             delete t;
-            deleted.push("/stream");
+            deleted.push(path);
+            if (fail) {
+                throw "TEST-STREAM-ERROR", "the stream fails after it deleted the target";
+            }
         }
     }
 
@@ -179,13 +188,13 @@ class DeletingTarget inherits HttpAsyncTarget {
     }
 
     hash<HttpRequestResultInfo> onHttpRequest(hash<HttpConnectionInfo> info) {
-        if (info.hdr.path == "/stream") {
-            # the response is sent, then its body deletes the target
+        if (info.hdr.path == "/stream" || info.hdr.path == "/streamfail") {
+            # the response is sent, then its body deletes the target (and fails, for /streamfail)
             Queue sent = stream_sent;
             return <HttpRequestResultInfo>{
                 "code": 200,
                 "hdr": {"Content-Type": MimeTypeText, "Content-Length": "2"},
-                "input_stream": new DeletingStream(self, deleted),
+                "input_stream": new DeletingStream(self, deleted, info.hdr.path, info.hdr.path == "/streamfail"),
                 "return_to_idle": True,
                 "after_send": sub (bool ok) { sent.push(ok); },
             };
@@ -324,6 +333,8 @@ class HttpServerDeletedTargetRequestsTest inherits QUnit::Test {
             "refused", \deletedTargetTest(), ("h1", "prepare", True));
         addTestCase("h1: the target is deleted after the response was sent by the handler-pool thread; no refusal "
             "follows the response", \deletedAfterResponseTest());
+        addTestCase("h1: the target is deleted by a response whose send then fails; the failure is reported",
+            \deletedInFailedResponseTest());
         foreach string proto in (("h1", "h2", "h3")) {
             addTestCase(proto + ": the target is deleted before the request's dispatch context is saved, which raises "
                 "an exception; the request is refused", \deletedTargetTest(), (proto, "saveraise"));
@@ -575,9 +586,10 @@ class HttpServerDeletedTargetRequestsTest inherits QUnit::Test {
         sock.connect("127.0.0.1:" + port, HangTimeout);
         # a second request follows the first one, which the server does not read
         sock.send("GET /stream HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\nGET /more HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
-        # everything that the server sends until it closes the connection (a size of -1 reads what has arrived)
+        # everything that the server sends until it closes the connection (a size of -1 reads what has arrived; the
+        # read that gets the end of the connection closes the socket)
         *binary all;
-        while (True) {
+        while (sock.isOpen()) {
             try {
                 *binary b = sock.recvBinary(-1, HangTimeout);
                 if (!b) {
@@ -604,5 +616,48 @@ class HttpServerDeletedTargetRequestsTest inherits QUnit::Test {
         assertEq(Type::String, uh.type(), "the connection ends with a lingering close");
         HttpServerDeletedTargetRequestsTest::stopServer(srv);
         assertEq((), mlog.matching("was deleted: the request is refused"), "the request is not refused");
+    }
+
+    #! A target deleted by the stream of an HTTP/1.1 response whose send then fails: the response is reported as not
+    #! sent, and the connection is closed (qore#8116)
+    /** Before qore#8116, the report of the failed response raised an exception on the deleted target: the after_send
+        callback was never called, and the exception was logged as an error of the request
+    */
+    deletedInFailedResponseTest() {
+        MessageLog mlog();
+        Logger logger("deleted-target-requests", LoggerLevel::getLevelInfo());
+        logger.addAppender(mlog);
+        OkHandler h();
+        TestServer srv(<HttpServerOptionInfo>{
+            "logger": logger,
+        });
+        on_exit HttpServerDeletedTargetRequestsTest::stopServer(srv);
+        srv.setHandler("ok", "", NOTHING, h);
+        srv.setDefaultHandler("ok", h);
+        srv.waitForAsyncIo();
+        Queue deleted = srv.dt.deleted;
+        Queue stream_sent = srv.dt.stream_sent;
+        int port = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        Socket sock();
+        on_exit sock.close();
+        sock.connect("127.0.0.1:" + port, HangTimeout);
+        sock.send("GET /streamfail HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        assertEq("/streamfail", deleted.get(HangTimeout), "the target was deleted by the response's stream");
+        assertEq(False, stream_sent.get(HangTimeout), "the response is reported as not sent");
+        # the connection is closed: the read that gets its end closes the socket
+        while (sock.isOpen()) {
+            try {
+                if (!sock.recvBinary(-1, HangTimeout)) {
+                    break;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SOCKET-CLOSED", ex.err, sprintf("the connection is closed: %s", ex.desc));
+                break;
+            }
+        }
+        HttpServerDeletedTargetRequestsTest::stopServer(srv);
+        # the failed send is logged; no error of the deleted target follows it
+        assertEq(1, mlog.matching("^HTTP/1.x stream send error").size(), "the failed send is logged");
+        assertEq((), mlog.matching("^Error|not handled|" + DeletedObjectErrors), "no error of the deleted target");
     }
 }
