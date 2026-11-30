@@ -10784,6 +10784,19 @@ static int executeOnBlockExitHandlers(std::vector<IROnBlockExitHandler>& handler
 #define QORE_IR_DISPATCH_NO_LOOP_ALIGN
 #endif
 
+/** For the definition of QoreIRInterpreter::execute() only: the function starts at a 64-byte boundary (qore#8045).
+    The padding that the assembler puts before the labels that it aligns in the function to 32 bytes depends on the
+    address of the function, and code falls through into one of them in the dispatch loop: the function placed 32
+    bytes past such a boundary, because code elsewhere in the library grew, executed 3 nops more per pass (3 to 24
+    instructions per iteration of the benchmark loops) with no change of its own code.  Aligned, the padding depends
+    only on the function's code.
+*/
+#if defined(__GNUC__) || defined(__clang__)
+#define QORE_IR_DISPATCH_FUNCTION_ALIGN __attribute__((aligned(64)))
+#else
+#define QORE_IR_DISPATCH_FUNCTION_ALIGN
+#endif
+
 #ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
 
 
@@ -12409,7 +12422,7 @@ static QORE_INTERN_NOINLINE bool qore_ir_per_instruction_hooks(const QoreIRFunct
     return invalidate;
 }
 
-QORE_IR_DISPATCH_NO_LOOP_ALIGN
+QORE_IR_DISPATCH_NO_LOOP_ALIGN QORE_IR_DISPATCH_FUNCTION_ALIGN
 bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_value, ExceptionSink* xsink,
         std::vector<std::string>* cleanup_log, const std::vector<QoreValue>* args,
         const std::vector<QoreValue>* closure, const std::unordered_set<const LocalVar*>* pre_instantiated_set,
