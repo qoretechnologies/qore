@@ -15323,7 +15323,7 @@ enum class QoreRtReturnCheck {
 //! Returns the AST-visible (filtered) body locals of a variant for the JIT fast call path (excludes the IR-only
 //! locals that AST callbacks never access); the variant has a cached AOT context or IR
 /** Always inlined into execJITWithDeopt(), its only caller: as an out-of-line member of UserVariantBase, GCC stopped
-    inlining it into qore_rt_call_fast_with_target() when qore#7936 made the body of execJITWithDeopt() larger
+    inlining it into the JIT's call helpers when their translation unit grew (qore#7936, #8032)
 */
 static QORE_INTERN_ALWAYS_INLINE const std::vector<LocalVar*>& qore_rt_ast_visible_body_locals(
         const UserVariantBase* uvb) {
