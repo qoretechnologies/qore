@@ -471,6 +471,9 @@ public:
         AsyncIoSandboxContext release_ctx;
         //! For DT_CONTINUE_POLL: read the operation's state after continuePoll() for its state events
         bool read_state = false;
+        //! For DT_CONTINUE_POLL: call getAndClearDataReadyStreams() after a step that leaves the operation pending
+        //! (see PollInfo::hasDataReadyStreams())
+        bool data_ready_streams = false;
         //! For DT_CONTINUE_POLL: the ID of the operation in the I/O thread's cache; see OpCache
         uint64_t op_id = 0;
         //! For DT_ABORT: the task in native_task delivers the result after abort() (see
@@ -563,11 +566,15 @@ public:
         @param owner optional owner identifier for per-owner flush tracking
         @param read_state if true, the worker reads the operation's state with getState() after continuePoll() and
         sends it back with the result, for the operation's state events
+        @param app_pgm_id the application that the operation is for
+        @param data_ready_streams if true, the worker calls getAndClearDataReadyStreams() after a step that leaves the
+        operation pending and dispatches onStreamData() for the streams that it returns (see
+        AsyncIoControllerPriv::PollInfo::hasDataReadyStreams())
     */
     DLLLOCAL void dispatchContinuePollAsync(QoreObject* spop_obj,
         AsyncIoControllerPriv* controller, const std::string& key, uint64_t op_id, int thread_idx,
         const std::string& owner = std::string(), AsyncIoSandboxContext sandbox_ctx = AsyncIoSandboxContext(),
-        bool read_state = false, qore_program_id_t app_pgm_id = 0);
+        bool read_state = false, qore_program_id_t app_pgm_id = 0, bool data_ready_streams = false);
 
     //! Dispatch onStreamData(stream_key) asynchronously (fire-and-forget)
     /** Called by the I/O thread after stream data arrives.
@@ -1987,6 +1994,9 @@ private:
             items, so that the operations that never push items (most of them) do not pay for the lookup.
         */
         int8_t poll_complete = -1;
+        //! Whether the class of the operation has a getAndClearDataReadyStreams() method that a callback worker can
+        //! call: -1 = not looked up yet, 0 = no, 1 = yes; see hasDataReadyStreams()
+        int8_t data_ready_streams = -1;
         //! True once a terminal completion (goal/timeout/cancel/error) has been
         //! committed for delivery to \c queue / onComplete.  Enforces the
         //! deliver-exactly-once invariant: every PollInfo that owns a result
@@ -2072,6 +2082,17 @@ private:
 
         //! Clean up all references
         DLLLOCAL void cleanup(ExceptionSink* xsink);
+
+        //! Returns true if the class of the operation has a getAndClearDataReadyStreams() method that the callback
+        //! worker that runs the operation's steps can call (qore#8132)
+        /** The worker calls the method after each step that leaves the operation pending, and dispatches
+            onStreamData() for each stream key that it returns (Http3ServerPollOperation and the Qore classes that
+            implement the method).  The method is looked up as a caller outside the class hierarchy finds it (a
+            public method; see qore_class_private::runtimeFindPublicCommittedMethod()), by the I/O thread, once per
+            operation, the first time a step of the operation is dispatched to a worker, so that a step of an
+            operation without the method does not raise and drop a missing-method exception.
+        */
+        DLLLOCAL bool hasDataReadyStreams();
     };
 
     //! Shared completion state for cross-thread async I/O commands.
