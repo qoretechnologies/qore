@@ -7900,8 +7900,9 @@ int Socket::getMaxLineSize() [guard=none; flags=CONSTANT] {
 }
 
 //! Sets the maximum request body size for HTTP/2 streams (0 = unlimited)
-/** When set, HTTP/2 DATA frame accumulation exceeding this limit will cause
-    the stream to be reset with REFUSED_STREAM.
+/** When set, the rest of a request body that exceeds this limit is discarded, and the request is answered with an
+    error (HttpServer answers it with 413); the data of an extended CONNECT tunnel that exceeds it resets the tunnel
+    with \c ENHANCE_YOUR_CALM.
 
     @param max_request_body_size maximum body size in bytes; 0 means unlimited
 
@@ -9312,6 +9313,9 @@ sock.sendQuicClientTrailers(stream_id, {"x-checksum": checksum});
     @param trailers the trailer fields; names are sent in lower case
 
     @throw QUIC-ERROR if no QUIC session is active, the stream ID is invalid, or the trailers cannot be sent
+    @throw QUIC-STREAM-RESET if the server reset the stream or stopped reading it with an error
+    @throw QUIC-STREAM-CLOSED if the server stopped reading the stream (STOP_SENDING) or closed it without an error,
+    as after its complete response to a request that it did not read to the end (RFC 9114 section 4.1.2)
 
     @since %Qore 3.0
 */
