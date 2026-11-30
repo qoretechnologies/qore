@@ -14,13 +14,19 @@
     the IR tier and promoted to native code, as qcc-compiled executables (-O0, -O3) and in a qcc-compiled module; the
     expected output is undefined-arithmetic/expected.txt.  Constant expressions are checked when they are parsed.
 
-    The cases are in three parts (see addPartCase()), UndefinedArithmetic-<n>.qtest, so that each runs for a short
-    time (the whole test took 175 s in a debug build on a busy machine): part 1 runs the execution modes, part 2 the
-    qcc executables, and part 3 the qcc module and the constant expressions.
+    The cases are in five parts (see addPartCase()), UndefinedArithmetic-<n>.qtest, so that each runs for a short
+    time (the whole test took 175 s in a debug build on a busy machine): part 1 runs the AST interpreter, the IR and
+    JIT execution modes and the IR tier of tiered execution, part 2 the qcc executables, part 3 the qcc module and the
+    constant expressions, part 4 tiered execution and part 5 tiered execution promoted to native code at once.  Nearly
+    all the time of a run is the native compilation of the 783 probes in 89 functions, which each run of the JIT and
+    tiered modes does once (a JIT run took 14 s of CPU in a debug build, a tiered run 20-23 s); three of them in one
+    part took 70-140 s of CPU and exceeded the 300 s limit of run_tests.sh under load (qore#8137), so each part runs
+    at most one of them.
 */
 class UndefinedArithmeticBase inherits QUnit::Test {
     public {
-        const ExecModes = ("ast", "ir", "jit", "tiered");
+        #! the execution modes of part 1; tiered execution runs in parts 4 and 5
+        const ExecModes = ("ast", "ir", "jit");
 
         #! constant expressions: the code and the error that parsing it raises, or the value it prints
         const ConstantCases = (
@@ -67,6 +73,8 @@ class UndefinedArithmeticBase inherits QUnit::Test {
         probes = ReadOnlyFile::readTextFile(dir + "probes.q");
 
         addPartCase(1, "execution modes", \testModes());
+        addPartCase(4, "tiered execution", \testTiered());
+        addPartCase(5, "tiered execution, promoted", \testTieredPromoted());
         addPartCase(2, "qcc executables", \testExecutables());
         addPartCase(3, "qcc module", \testModule());
         addPartCase(3, "constant expressions", \testConstants());
@@ -79,18 +87,34 @@ class UndefinedArithmeticBase inherits QUnit::Test {
         }
     }
 
+    #! the AST interpreter, IR and JIT execution, and the IR tier of tiered execution
     testModes() {
         TmpDir tmp("qore-undefined-arithmetic-");
         string file = writeScript(tmp.path);
-        string env = sprintf("QORE_JIT_SYNC_COMPILE=1 QORE_JIT_THRESHOLD=2 LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s",
-            libqore_dir, libqore_dir);
         foreach string mode in (ExecModes) {
-            assertEq(expected, backquote(sprintf("%s %s --exec-mode=%s %s 2>&1", env, qore_bin, mode, file)), mode);
+            assertEq(expected, runMode(file, "--exec-mode=" + mode), mode);
         }
-        assertEq(expected, backquote(sprintf("%s %s --exec-mode=tiered --jit-ir-threshold=1 "
-            "--jit-jit-threshold=1000000 %s 2>&1", env, qore_bin, file)), "tiered, IR tier");
-        assertEq(expected, backquote(sprintf("%s %s --exec-mode=tiered --jit-ir-threshold=1 --jit-jit-threshold=1 "
-            "%s 2>&1", env, qore_bin, file)), "tiered, promoted");
+        assertEq(expected, runMode(file, "--exec-mode=tiered --jit-ir-threshold=1 --jit-jit-threshold=1000000"),
+            "tiered, IR tier");
+    }
+
+    #! tiered execution, which compiles the functions to native code once they have run twice
+    testTiered() {
+        TmpDir tmp("qore-undefined-arithmetic-");
+        assertEq(expected, runMode(writeScript(tmp.path), "--exec-mode=tiered"), "tiered");
+    }
+
+    #! tiered execution that compiles the functions to native code when they first run
+    testTieredPromoted() {
+        TmpDir tmp("qore-undefined-arithmetic-");
+        assertEq(expected, runMode(writeScript(tmp.path),
+            "--exec-mode=tiered --jit-ir-threshold=1 --jit-jit-threshold=1"), "tiered, promoted");
+    }
+
+    #! runs the probes with the given execution mode options and returns their output
+    private string runMode(string file, string mode_opts) {
+        return backquote(sprintf("QORE_JIT_SYNC_COMPILE=1 QORE_JIT_THRESHOLD=2 LD_LIBRARY_PATH=%s "
+            "DYLD_LIBRARY_PATH=%s %s %s %s 2>&1", libqore_dir, libqore_dir, qore_bin, mode_opts, file));
     }
 
     testExecutables() {
