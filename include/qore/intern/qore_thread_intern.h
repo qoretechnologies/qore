@@ -3426,6 +3426,15 @@ DLLLOCAL int qore_caller_restricted_state(qore_program_id_t* pgm_id = nullptr);
 */
 DLLLOCAL int qore_caller_program_creation_restrictions(QoreParseOptions& restrictions, bool& lock);
 
+//! qore_caller_program_creation_restrictions(), and \a positive set to the positive options that every Program whose
+//! restrictions count has (qore#8119)
+/** A restriction that comes from code that is not one Program (a record, the provenance of an object or call
+    reference, a caller that a parse hid, the restrictions that module code runs with) gives no positive options, as
+    those of its code are not known (fails closed); \a positive is meaningful only if \a restrictions is not empty
+*/
+DLLLOCAL int qore_caller_program_creation_restrictions(QoreParseOptions& restrictions, bool& lock,
+        QoreParseOptions& positive);
+
 //! returns true if the innermost module initialization barrier of the thread is that of a trusted build
 //! (SandboxManager::createTrustedBuildCall()) whose capability library code created: a module that it loads must be
 //! library code (qore#7860)

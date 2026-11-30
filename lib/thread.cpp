@@ -9357,7 +9357,7 @@ bool qore_caller_is_untrusted() {
 
 static int qore_caller_program_creation_restrictions_intern(QoreParseOptions& restrictions, bool& lock,
         bool loader_decision, bool lock_state = true, QoreProgramCreationExemptionList* exempt = nullptr,
-        bool module_code = false);
+        bool module_code = false, QoreParseOptions* positive = nullptr);
 
 bool qore_caller_is_untrusted_module_loader() {
     // code with functional-domain restrictions on the call stack, also below module or library code that loads a
@@ -10654,11 +10654,19 @@ static bool qore_dbg_fail_program_creation_restriction(bool lock_state) {
     @param module_code for a record of module code (see qore_resolve_program_creation_record()): the restrictions of a
     Program whose calls of module code pass its restrictions on count also if it may lift the restrictions of its
     children
+    @param positive if not nullptr, set to the positive options that every Program whose restrictions count has (all
+    of them if none counts); a restriction that comes from code that is not one Program (a record, the provenance of
+    an object or call reference, a caller that a parse hid, the restrictions that module code runs with) gives none,
+    as the positive options of its code are not known (fails closed; qore#8119)
 */
 static int qore_caller_program_creation_restrictions_intern(QoreParseOptions& restrictions, bool& lock,
-        bool loader_decision, bool lock_state, QoreProgramCreationExemptionList* exempt, bool module_code) {
+        bool loader_decision, bool lock_state, QoreProgramCreationExemptionList* exempt, bool module_code,
+        QoreParseOptions* positive) {
     restrictions = QoreParseOptions();
     lock = false;
+    if (positive) {
+        *positive = QoreParseOptions::POSITIVE_OPTIONS;
+    }
     ThreadData* td = thread_data.get();
     // before the library is initialized, only the embedding application runs
     if (!td) {
@@ -10686,7 +10694,7 @@ static int qore_caller_program_creation_restrictions_intern(QoreParseOptions& re
         // while that Program still may lift the restrictions of its children: its sandbox can be tightened, or one
         // added, later; and for a record of module code, the restrictions of a Program whose calls of module code
         // pass them on count, as for the module code that it calls itself; qore#7039)
-        auto add = [&rv, &rc, &restricting, td, exempt, module_code] (const QoreProgram* pgm,
+        auto add = [&rv, &rc, &restricting, td, exempt, module_code, positive] (const QoreProgram* pgm,
                 const QoreParseOptions& pgm_restrictions) {
             if (!pgm || rc < 0 || qore_program_is_library_module(pgm)) {
                 return;
@@ -10710,17 +10718,28 @@ static int qore_caller_program_creation_restrictions_intern(QoreParseOptions& re
                 }
             }
             rv |= dom;
+            if (positive) {
+                *positive &= qore_program_private::getParseOptions(*pgm) & QoreParseOptions::POSITIVE_OPTIONS;
+            }
+        };
+        // restrictions that come from code that is not one Program: the positive options of its code are not known
+        auto add_unknown = [&rv, &restricting, positive] (const QoreParseOptions& r) {
+            if (positive && (r & restricting)) {
+                *positive = QoreParseOptions();
+            }
+            rv |= r;
         };
         // the restrictions that a record gives (its own if it holds, otherwise \a fallback); for a record, the
         // exemptions of a record that holds are added to the new record's
-        auto add_record = [&rv, exempt] (const QoreProgramCreationRecord& rec, const QoreParseOptions& fallback) {
+        auto add_record = [&add_unknown, exempt] (const QoreProgramCreationRecord& rec,
+                const QoreParseOptions& fallback) {
             if (rec.holds()) {
-                rv |= rec.restrictions;
+                add_unknown(rec.restrictions);
                 if (exempt && rec.exempt) {
                     exempt->insert(exempt->end(), rec.exempt->begin(), rec.exempt->end());
                 }
             } else {
-                rv |= fallback;
+                add_unknown(fallback);
             }
         };
         auto add_pgm = [&add] (const QoreProgram* pgm) {
@@ -10767,7 +10786,7 @@ static int qore_caller_program_creation_restrictions_intern(QoreParseOptions& re
             // those that a Program that that code would create takes, if recorded, as for that code itself (the
             // code of a Program that may lift the restrictions of its children keeps that in the threads that it
             // starts; qore#7039), otherwise all of its restrictions (fails closed)
-            rv |= td->runtime_po_state.caller_restrictions;
+            add_unknown(td->runtime_po_state.caller_restrictions);
             add_record(td->thread_program_creation, td->thread_caller_restrictions | td->thread_lent_to_restrictions);
         }
         // the code of an object or call reference that restricted code created (qore#6520); not that of the code that
@@ -10786,7 +10805,7 @@ static int qore_caller_program_creation_restrictions_intern(QoreParseOptions& re
             if (mib && h->getBarrierDepth() < td->module_init_barriers.size()) {
                 break;
             }
-            rv |= h->getCallerRestrictions();
+            add_unknown(h->getCallerRestrictions());
         }
         if (rc < 0) {
             return -1;
@@ -10812,6 +10831,12 @@ static int qore_caller_program_creation_restrictions_intern(QoreParseOptions& re
 
 int qore_caller_program_creation_restrictions(QoreParseOptions& restrictions, bool& lock) {
     return qore_caller_program_creation_restrictions_intern(restrictions, lock, false);
+}
+
+int qore_caller_program_creation_restrictions(QoreParseOptions& restrictions, bool& lock,
+        QoreParseOptions& positive) {
+    return qore_caller_program_creation_restrictions_intern(restrictions, lock, false, true, nullptr, false,
+        &positive);
 }
 
 //! returns true if the calling code is sandboxed, as qore_caller_is_sandboxed() resolves it, but under a host grant
