@@ -6763,6 +6763,10 @@ bool QoreTypeSpec::acceptInputComplexHashImpl(ExceptionSink* xsink, const QoreTy
     // The resulting hash carries the selected member type, including when the declaration is a union.
     const QoreTypeInfo* complex_type = qore_get_complex_hash_type(uTi());
     if (!h->is_unique()) {
+        // room for the save first: the copy replaces the value before it is saved (qore#8081)
+        if (lvhelper) {
+            lvhelper->reserveTemp();
+        }
         AbstractQoreNode* p = n.assign(h = qore_hash_private::get(*h)->copy(complex_type));
         if (lvhelper) {
             lvhelper->saveTemp(p);
@@ -6838,6 +6842,10 @@ bool QoreTypeSpec::acceptInputComplexListImpl(ExceptionSink* xsink, const QoreTy
     qore_list_private* lp;
     if (!l->is_unique()) {
         // the copy is a list value, so it gets the list type even when the target type is a soft list
+        // room for the save first: the copy replaces the value before it is saved (qore#8081)
+        if (lvhelper) {
+            lvhelper->reserveTemp();
+        }
         AbstractQoreNode* p = n.assign(l = qore_list_private::get(*l)->copy(qore_get_complex_list_type(uTi())));
         if (lvhelper) {
             lvhelper->saveTemp(p);
@@ -6939,6 +6947,10 @@ static bool qore_type_materialize_iterator_to_list(ExceptionSink* xsink, QoreVal
         return true;
     }
 
+    // room for the save first: the list replaces the value before it is saved (qore#8081)
+    if (lvhelper) {
+        lvhelper->reserveTemp();
+    }
     AbstractQoreNode* old = n.assign(list.release());
     if (lvhelper) {
         lvhelper->saveTemp(old);
@@ -7607,6 +7619,11 @@ bool QoreTypeSpec::acceptInputImpl(ExceptionSink* xsink, const QoreTypeInfo& typ
                 bool needs_nullable_copy = false;
                 ok = qore_complex_buffer_accepts_runtime(uTi(), *b, needs_nullable_copy);
                 if (needs_nullable_copy) {
+                    // room for the save first, before the copy is made: the copy replaces the value before it is
+                    // saved (qore#8081)
+                    if (lvhelper) {
+                        lvhelper->reserveTemp();
+                    }
                     QoreBufferNode* copy = qore_buffer_node_private(b).copy(true, xsink);
                     if (!copy) {
                         return true;
@@ -9994,16 +10011,22 @@ void map_get_plain_hash_lvalue(QoreValue& n, ExceptionSink* xsink, LValueHelper*
     // issue #2889 do not pass a QoreValue to LValueHelper::saveTemp() as it will remove the node from the QoreValue
     // instead pass an AbstractQoreNode*
     QoreHashNode* h = n.get<QoreHashNode>();
-    lvhelper->saveTemp(h);
-    n.assign(copy_strip_complex_types(h));
+    // the copy is made first, and the value stays in n until the save has succeeded: a failure changes nothing
+    // (qore#8081)
+    ReferenceHolder<AbstractQoreNode> copy(copy_strip_complex_types(h), xsink);
+    lvhelper->saveTempKept(h);
+    n.assign(copy.release());
 }
 
 void map_get_plain_list_lvalue(QoreValue& n, ExceptionSink* xsink, LValueHelper* lvhelper) {
     // issue #2889 do not pass a QoreValue to LValueHelper::saveTemp() as it will remove the node from the QoreValue
     // instead pass an AbstractQoreNode*
     QoreListNode* l = n.get<QoreListNode>();
-    lvhelper->saveTemp(l);
-    n.assign(copy_strip_complex_types(l));
+    // the copy is made first, and the value stays in n until the save has succeeded: a failure changes nothing
+    // (qore#8081)
+    ReferenceHolder<AbstractQoreNode> copy(copy_strip_complex_types(l), xsink);
+    lvhelper->saveTempKept(l);
+    n.assign(copy.release());
 }
 
 void map_get_plain_hash(QoreValue& n, ExceptionSink* xsink) {
@@ -11198,6 +11221,10 @@ void QoreTypeInfo::acceptDeadValue(ExceptionSink* xsink, const char* arg_type, b
     if (!runtimeTakesNothing(this)) {
         doAcceptError(false, arg_type, obj, param_num, param_name, n, xsink);
         return;
+    }
+    // room for the save first (qore#8081)
+    if (lvhelper) {
+        lvhelper->reserveTemp();
     }
     QoreValue old = n;
     n = QoreValue();
