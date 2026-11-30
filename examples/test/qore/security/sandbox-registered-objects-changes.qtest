@@ -290,6 +290,31 @@ string sub register_attached_late(string key) {
     });
 }
 
+#! the tenant attaches a new detached object to the newest object of the value after each walk of the registration:
+#! returns the error and its description
+string sub register_growing(string key) {
+    HostHolder w = detached(sub () { return host_holder(); });
+    HostHolder x = detached(sub () { return host_holder(); });
+    kept{key} = w;
+    HostHolder tail = x;
+    host_set_mark_hook(sub () { w.v = x; });
+    host_set_second_walk_hook(sub () {
+        HostHolder o = detached(sub () { return host_holder(); });
+        tail.v = o;
+        tail = o;
+    });
+    on_exit {
+        host_set_mark_hook();
+        host_set_second_walk_hook();
+    }
+    try {
+        set_app_registry(key, w);
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+
 string sub register_changed_before_mark(string key) {
     return run(sub () {
         kept{key} = detached(sub () { return host_holder(); });
@@ -493,6 +518,7 @@ public namespace %s {
         addTestCase("a reference in a member of a registered object", \referenceTest());
         addTestCase("a change between the walk and the mark of a registration", \markRaceTest());
         addTestCase("an object attached between the walks of a registration", \lateAttachTest());
+        addTestCase("a value that keeps changing while a registration checks it", \keepsChangingTest());
         addTestCase("host code that cannot mark what it adds", \hostMarkFailureTest());
         addTestCase("a refused change marks nothing", \overMarkTest());
         addTestCase("host code attaches an object whose child another thread locks", \attachLockedChildTest());
@@ -753,6 +779,31 @@ public namespace %s {
         assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("assign_kept", k2, k));
         assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("assign_kept", k2, k + "-x"));
         assertNothing(cast<HostHolder>(get_app_registry(k2)).v);
+    }
+
+    keepsChangingTest() {
+%ifndef QoreDebug
+        testSkip("the registration hooks are only available in debug builds");
+%endif
+        Program p = tenant();
+        string k = key("keeps-changing");
+        # each walk finds an object that the one before did not: after 8 more walks the registration is refused
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: .*kept changing while it was checked.*pending",
+            p.callFunction("register_growing", k));
+        assertNothing(get_app_registry(k));
+        HostHolder w = p.getGlobalVariable("kept"){k};
+        assertTrue(call_function("dbg_registered_pending", w), "w pending");
+        # the chain that the tenant attached: every object that a walk found is pending; the last one attached is not
+        # registered
+        int pending;
+        HostHolder o = w.v;
+        while (o.v) {
+            assertTrue(call_function("dbg_registered_pending", o));
+            ++pending;
+            o = o.v;
+        }
+        assertEq(9, pending, "one object for each walk after the first");
+        assertFalse(SandboxManager::isRegisteredObject(o), "the last object, which no walk found");
     }
 
     hostMarkFailureTest() {

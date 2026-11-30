@@ -98,6 +98,20 @@ class HostCycle {
 #! released
 our *HostCycle cyc_holder;
 
+#! a queue of the host with a member, so that a marking walk reads it (it is not done at once)
+class HostQueue inherits Queue {
+    public {
+        auto m = 1;
+    }
+}
+
+#! a socket of the host with a member: its private data has no rule for the registration checks
+class HostSocket inherits Socket {
+    public {
+        auto m = 1;
+    }
+}
+
 #! a filter of the host
 class HostFilter inherits LoggerFilter {
     int eval(LoggerEvent event) {
@@ -196,6 +210,21 @@ sub keep(string key, object o) {
     kept{key} = o;
 }
 
+#! the tenant changes a member of the object that it kept; returns the error and its description if refused
+string sub set_desc(string key, string m, auto v) {
+    try {
+        kept{key}{m} = v;
+        return 'changed';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+
+#! a closure of the tenant
+code sub tenant_closure() {
+    return sub () { return 'tenant'; };
+}
+
 sub forget(string key) {
     remove kept{key};
 }
@@ -280,6 +309,10 @@ int sub decision_of(code c) {
             \pendingMemberAssignTest());
         addTestCase("a governed change of an object that a failed host store left pending, holding the tenant's object",
             \pendingTenantObjectTest());
+        addTestCase("the read on demand for governed code refuses what a governed registration refuses",
+            \checkedReadTest());
+        addTestCase("the read on demand for governed code is bounded as a governed registration is",
+            \checkedReadBoundTest());
         addTestCase("a write to an object in a recursive set that waits", \cyclicWaitTest());
         addTestCase("a governed write to an object in a recursive set that a failed store marked",
             \cyclicPendingMemberTest());
@@ -910,6 +943,102 @@ int sub decision_of(code c) {
         assertEq("changed", p.callFunction("set_n", "hobj", 5));
         assertEq(5, hobj.n);
         assertFalse(call_function("dbg_registered_pending", hobj), "read on demand");
+    }
+
+    #! makes \a hobj registered with its contents still to be read: a store of host code that reaches it fails for a
+    #! logger whose lock another thread holds
+    private makePending(object hobj, string name) {
+        HostHolder h();
+        h.v = 1;
+        set_app_registry(key(name), h);
+        Logger lg(name);
+        *hash<ExceptionInfo> err;
+        call_function("Qore::Logger::dbg_logger_with_lock", lg, sub () {
+            runInThread(sub () {
+                try {
+                    h.v = (hobj, lg);
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex;
+                }
+            });
+        });
+        assertEq("SANDBOX-REGISTRATION-ERROR", err.err, name);
+        assertTrue(call_function("dbg_registered_pending", hobj), name + ": pending");
+    }
+
+    #! a pending host object that holds \a v: the tenant's change of it is refused with a description that matches
+    #! \a regex, and the object stays pending
+    private checkedRefusal(Program p, string name, auto v, string regex) {
+        HostHolder hobj();
+        hobj.v = v;
+        p.callFunction("keep", name, hobj);
+        makePending(hobj, name);
+        string rv = p.callFunction("set_desc", name, "n", 5);
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: .*" + regex, rv, name);
+        assertEq(0, hobj.n, name);
+        assertTrue(call_function("dbg_registered_pending", hobj), name + ": still pending");
+    }
+
+    checkedReadTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        Program p = tenant();
+        # the contents of a queue
+        HostQueue q();
+        q.push(p.callFunction("make", "checked-queue-t"));
+        checkedRefusal(p, "checked-queue", q, "it holds an object of class 'TBox'");
+        # a closure of the tenant
+        checkedRefusal(p, "checked-closure", p.callFunction("tenant_closure"), "it holds a closure");
+        # a reference that a closure of the host captured
+        int i = 0;
+        checkedRefusal(p, "checked-reference", host_ref_closure(\i, new HostBox()), "it holds a reference");
+        # private data with no rule
+        checkedRefusal(p, "checked-no-rule", new HostSocket(), "'HostSocket' has no rule");
+        # the tenant's own object, pending itself
+        HostHolder hobj();
+        object t = p.callFunction("make", "checked-self");
+        hobj.v = t;
+        makePending(hobj, "checked-self-holder");
+        if (call_function("dbg_registered_pending", t)) {
+            assertRegex("^SANDBOX-REGISTRATION-ERROR: .*it is an object of class 'TBox'",
+                p.callFunction("set_desc", "checked-self", "v", 1));
+        }
+    }
+
+    checkedReadBoundTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        Program p = tenant();
+        # the contents of the queues of a pending object count toward one bound for the whole read, the bound of the
+        # values of a registration: two queues of 600,000 values each are too many
+        list<HostQueue> ql = ();
+        for (int i = 0; i < 2; ++i) {
+            list<int> l = ();
+            for (int j = 0; j < 600000; ++j) {
+                push l, j;
+            }
+            HostQueue q();
+            q.push(l);
+            push ql, q;
+        }
+        checkedRefusal(p, "checked-bound", ql, "holds too many values");
+        # and a governed registration of the same value is refused too
+        assertRegex("SANDBOX-REGISTRATION-ERROR",
+            p.callFunction("call", sub () { set_app_registry(key("checked-bound-reg"), ql); }));
+        # one queue of 600,000 values passes
+        HostQueue q();
+        list<int> l = ();
+        for (int j = 0; j < 600000; ++j) {
+            push l, j;
+        }
+        q.push(l);
+        HostHolder hobj();
+        hobj.v = q;
+        p.callFunction("keep", "checked-bound-one", hobj);
+        makePending(hobj, "checked-bound-one");
+        assertEq("changed", p.callFunction("set_desc", "checked-bound-one", "n", 5));
     }
 
     pendingTenantObjectTest() {

@@ -39956,8 +39956,8 @@ static QoreValue f_dbg_registration_mark_hook(const QoreListNode* params, Runtim
     return QoreValue();
 }
 
-//! Sets the code that the next governed registration check of the calling thread runs after its second walk, before
-//! it marks the objects done (tests, qore#7882)
+//! Sets the code that the governed registration checks of the calling thread run after each walk after the first,
+//! until it is cleared (tests, qore#7882)
 static QoreValue f_dbg_registration_second_walk_hook(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     const ResolvedCallReferenceNode* hook = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();

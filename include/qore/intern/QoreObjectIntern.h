@@ -118,13 +118,17 @@ enum QoreRegisteredMarkReason : int {
     QRMR_LVALUE_LOCKED,
     //! a checked walk (the read on demand of a governed caller) found a value that a governed registration refuses
     QRMR_NOT_DETACHED,
+    //! a checked walk found private data with no rule for the registration checks, which a governed registration refuses
+    QRMR_NO_RULE,
 };
 
 //! The reason why a marking walk could not mark the whole graph of a value (qore#7882)
 struct QoreRegisteredMarkFailure {
     QoreRegisteredMarkReason reason = QRMR_NONE;
-    //! the class of the object that could not be read, if any
+    //! the class of the object that could not be read, if any (for QRMR_NOT_DETACHED: the value refused)
     std::string class_name;
+    //! for QRMR_NOT_DETACHED: the object refused is the one that the walk was made for, not one that it holds
+    bool self = false;
 };
 
 //! The walk that marks the whole graph of values as registered, each object before it reads what it holds, before
@@ -200,8 +204,8 @@ DLLLOCAL int qore_registered_mark_before_store(const QoreValue* values, size_t c
 #ifdef DEBUG
 //! Sets the code that the next registration check of the calling thread runs between its walk and its mark (tests)
 DLLLOCAL void qore_dbg_set_registration_mark_hook(ResolvedCallReferenceNode* hook);
-//! Sets the code that the next governed registration check of the calling thread runs after its second walk, before
-//! it marks the objects done (tests, qore#7882)
+//! Sets the code that the governed registration checks of the calling thread run after each walk after the first,
+//! until it is cleared (tests, qore#7882)
 DLLLOCAL void qore_dbg_set_registration_second_walk_hook(ResolvedCallReferenceNode* hook);
 //! Sets the code that the marking walk of registered objects of the calling thread runs with each object that it
 //! marked, before it reads what the object holds (DEBUG builds; qore#7882)

@@ -3261,10 +3261,27 @@ public:
             : desc(desc), deep(true), collect(&collect) {
     }
 
+    //! Counts the values that the check visits in \a shared, which a walk shares with its other checks, so that
+    //! MaxValues bounds all of them together, and checks the limits of the calling code's sandbox and the
+    //! cancellation of the thread every 4096 values (see stopped()); for the checked marking walk (qore#7882)
+    void shareBudget(size_t* shared) {
+        shared_count = shared;
+    }
+
+    //! true if the limits of the calling code's sandbox, or a cancellation of the thread, stopped the check
+    bool stopped() const {
+        return stopped_by_limit;
+    }
+
     //! returns true if the value passes; may throw std::bad_alloc
     bool check(const QoreValue v, size_t depth) {
-        if (depth > MaxDepth || ++count > MaxValues) {
+        size_t& n = shared_count ? *shared_count : count;
+        if (depth > MaxDepth || ++n > MaxValues) {
             return fail("a value that is nested too deeply or holds too many values to be checked");
+        }
+        if (shared_count && !(n % 4096) && qore_check_cancel(nullptr, "registered object check")) {
+            stopped_by_limit = true;
+            return fail("a value whose check the limits of the sandbox of the calling code stopped");
         }
         switch (v.getType()) {
             case NT_LIST: {
@@ -3345,6 +3362,10 @@ private:
     //! the containers, objects and call references visited
     std::unordered_set<const void*> visited;
     size_t count = 0;
+    //! the count of values shared with a walk, or nullptr (see shareBudget())
+    size_t* shared_count = nullptr;
+    //! see stopped()
+    bool stopped_by_limit = false;
     //! the objects visited, referenced, if the walk collects them (qore#7882)
     std::vector<QoreObject*>* collect = nullptr;
     //! more than 0 while the values that are visited are not collected (the contents of a Queue)
@@ -3649,6 +3670,7 @@ public:
             while (!roots.empty()) {
                 std::vector<QoreValue> one;
                 one.push_back(roots.back());
+                current_root = roots.back().getInternalNode();
                 int rc = walkContents(one);
                 if (rc < 0) {
                     return -1;
@@ -3663,6 +3685,7 @@ public:
                 keep.back() = roots.back();
                 roots.pop_back();
             }
+            current_root = nullptr;
             while (!objects.empty()) {
                 if (cancelled()) {
                     return -1;
@@ -3793,6 +3816,12 @@ private:
     bool governed;
     //! true for a walk that applies the tests of a governed registration to what it newly marks
     bool checked;
+    //! for a checked walk: the check of the contents of the queues that it reads, created when the first one is read
+    std::unique_ptr<QoreDetachedValueCheck> queue_check;
+    //! the description of the value that queue_check refused
+    std::string queue_desc;
+    //! the root value whose graph the walk reads now, to tell an object that is refused itself from one that it holds
+    const void* current_root = nullptr;
 
     //! for a checked walk: returns true if the contents of the queue \a pd of \a obj pass the tests of a governed
     //! registration in full (they are channel data, which no walk marks)
@@ -3800,21 +3829,40 @@ private:
         if (!visitor) {
             return true;
         }
+        // one check for all the queues that the walk reads, which shares the walk's count of values: the bound of the
+        // values of a registration (QoreDetachedValueCheck::MaxValues) applies to the whole walk, as it does to the
+        // whole value of a registration, and the limits of the governed caller stop it (qore#7882)
+        if (!queue_check) {
+            queue_check.reset(new QoreDetachedValueCheck(&queue_desc, true));
+            queue_check->shareBudget(&steps);
+        }
         ExceptionSink xs;
-        ReferenceHolder<QoreListNode> values(visitor(pd), &xs);
+        int rc;
+        {
+            ReferenceHolder<QoreListNode> values(visitor(pd), &xs);
+            if (!values) {
+                rc = -1;
+            } else {
+                rc = queue_check->check(QoreValue(*values), 0) ? 0 : 1;
+            }
+            // the copy of the contents is released here, before the sink is cleared: an exception of a destructor
+            // that the release runs is not the walk's, as for the other values that it reads
+        }
         xs.clear();
-        if (!values) {
+        if (!rc) {
+            return true;
+        }
+        if (rc < 0) {
             setFailure(QRMR_PRIVATE_DATA, obj);
             return false;
         }
-        std::string desc;
-        QoreDetachedValueCheck check(&desc, true);
-        if (check.check(QoreValue(*values), 0)) {
-            return true;
+        if (queue_check->stopped()) {
+            setFailure(QRMR_CANCELLED, nullptr);
+            return false;
         }
         setFailure(QRMR_NOT_DETACHED, obj);
         try {
-            fail.class_name = desc;
+            fail.class_name = queue_desc;
         } catch (...) {
         }
         return false;
@@ -3831,6 +3879,8 @@ private:
         setFailure(QRMR_NOT_DETACHED, obj);
         try {
             fail.class_name = desc;
+            // the object that the walk was made for is refused itself
+            fail.self = obj && obj == current_root;
         } catch (...) {
         }
         return false;
@@ -3853,6 +3903,15 @@ private:
     //! true if the thread is cancelled or interrupted, or, for governed code, at a limit of its sandbox; checked
     //! every 4096 steps
     bool cancelled() {
+        // a checked walk is bounded as a governed registration is: by the values that it visits in all
+        if (checked && steps >= QoreDetachedValueCheck::MaxValues) {
+            setFailure(QRMR_NOT_DETACHED, nullptr);
+            try {
+                fail.class_name = "a value that holds too many values to be checked";
+            } catch (...) {
+            }
+            return true;
+        }
         if (++steps % 4096) {
             return false;
         }
@@ -4221,7 +4280,7 @@ private:
             }
             // private data with no rule cannot be read: a checked walk refuses it, as a governed registration does
             if (!rule && checked) {
-                setFailure(QRMR_PRIVATE_DATA, obj);
+                setFailure(QRMR_NO_RULE, obj);
                 return -1;
             }
             // a class with no rule (0) or a value-free class (1): nothing to read
@@ -4591,8 +4650,8 @@ void qore_registered_collect_held(const QoreValue v, std::unordered_set<const vo
 //! the code that the next registration check of the thread runs between its walk and its mark, or the next walk of
 //! what the objects that host code attaches to a registered object hold runs before it (qore#7882)
 thread_local ResolvedCallReferenceNode* qore_dbg_registration_mark_hook = nullptr;
-//! the code that the next governed registration check of the thread runs after its second walk, before it marks the
-//! objects done (tests, qore#7882)
+//! the code that the governed registration checks of the thread run after each walk after the first, before they mark
+//! the objects done or walk again, until it is cleared (tests, qore#7882)
 thread_local ResolvedCallReferenceNode* qore_dbg_registration_second_walk_hook = nullptr;
 #endif
 }
@@ -4689,9 +4748,13 @@ std::string qore_registered_mark_failure_desc(const QoreRegisteredMarkFailure& f
         case QRMR_CONCURRENT:
             return "busy: another walk marks the object now; the change can be made again";
         case QRMR_NOT_DETACHED:
-            return "it holds " + fail.class_name + ", which a registration by code that a sandbox governs does not "
-                "accept (it records the provenance of a sandbox, runs the code of a sandboxed Program, or cannot be "
-                "checked); a store of host code that reaches the object marks it";
+            return (fail.self ? "it is " : "it holds ") + fail.class_name + ", which a registration by code that a "
+                "sandbox governs does not accept (it records the provenance of a sandbox, runs the code of a sandboxed "
+                "Program, or cannot be checked); a store of host code that reaches the object marks it";
+        case QRMR_NO_RULE:
+            return "the private data of an object of class '" + fail.class_name + "' has no rule for the registration "
+                "checks, so what it holds cannot be checked, and a registration by code that a sandbox governs does "
+                "not accept it; a store of host code that reaches the object marks it";
         case QRMR_LVALUE_LOCKED:
             return "the object was registered while the change was set up, with the lock of the lvalue that holds it "
                 "taken, which the walk cannot run with; the change can be made again";
@@ -4827,9 +4890,10 @@ int qore_check_process_wide_registration_of(const char* what, const QoreValue* v
                     break;
                 }
 #ifdef DEBUG
-                if (!round && qore_dbg_registration_second_walk_hook) {
-                    ReferenceHolder<ResolvedCallReferenceNode> hook(qore_dbg_registration_second_walk_hook, xsink);
-                    qore_dbg_registration_second_walk_hook = nullptr;
+                // runs after each walk after the first, until it is cleared
+                if (qore_dbg_registration_second_walk_hook) {
+                    ReferenceHolder<ResolvedCallReferenceNode> hook(qore_dbg_registration_second_walk_hook->refRefSelf(),
+                        xsink);
                     hook->execValue(nullptr, xsink).discard(xsink);
                     if (*xsink) {
                         rc = -1;
@@ -4897,7 +4961,8 @@ int qore_check_process_wide_registration_of(const char* what, const QoreValue* v
         case 6:
             xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot %s: the value "
                 "kept changing while it was checked (objects were attached to it between %d checks); the objects "
-                "checked stay marked, and the registration can be made again once the value no longer changes", what,
+                "checked stay registered with their contents still to be read (pending), and the registration can be "
+                "made again once the value no longer changes", what,
                 QoreRegistrationMaxRounds + 1);
             return -1;
         case 5:
