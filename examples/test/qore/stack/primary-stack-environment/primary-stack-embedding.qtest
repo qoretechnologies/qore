@@ -1,0 +1,306 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - every check runs a fixture that sets its own execution mode
+# test-platform: macos - the stack bounds of the thread that initializes the library, from the OS, in an embedding
+
+/*  Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../QoreBuildTree.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class PrimaryStackEmbeddingTest
+
+#! the result of a run of the fixture
+hashdecl EmbeddingResult {
+    #! q_thread_stack_remaining() when the library had initialized
+    int remaining;
+    #! the error that stopped the recursion, or the error of the parse with "PARSE: " before it
+    string err;
+    #! the depth that the recursion reached
+    int depth;
+    #! the output of the run
+    string out;
+    #! the other lines of the output, by their label
+    hash<string, string> lines;
+}
+
+#! Tests the stack limit of the thread that initializes the library in a program that embeds it (qore#8031)
+/** The stack limit of the thread that initializes the library is derived only from bounds of its stack that are
+    verified: the top of the main thread's stack and the room below it, from its mapping or, without \c /proc, from
+    the program's file name at the top of the stack and the pages below the stack; the bounds that a thread's
+    attributes give for another thread, whose stack can be storage that the program provides in a mapping that has no
+    mapping right below it.  Where the stack cannot grow any more, the stack is exhausted: the library initializes,
+    and the code that the thread runs fails with a stack error.  The fixture initializes the library:
+    - deep in native frames of the main thread
+    - there, after it lowered the stack size limit below the depth (an exhausted stack)
+    - with a mapping below the main thread's stack, within the stack size limit
+    - in a thread whose stack is storage of the program with an unmapped gap below it
+    and runs unbounded recursion, which must raise \c STACK-LIMIT-EXCEEDED, not crash; each case on the main thread
+    also runs with an empty \c /proc where a mount namespace of its own can be created.  It also checks that
+    q_thread_stack_remaining() gives 0, not a wrapped value, past the stack limit.
+*/
+class PrimaryStackEmbeddingTest inherits QUnit::Test {
+    public {
+        #! the depth in KB at which the fixture initializes the library in the deep cases
+        const DeepKb = 2048;
+
+        #! the stack size limit in KB of the runs (\c ulimit -s)
+        const StackKb = 8192;
+
+        #! the stack size limit in KB below the depth of DeepKb that the exhausted case sets
+        const ExhaustedLimitKb = 1984;
+
+        #! the distance in KB below the top of the stack of the mapping of the mapping-below case
+        const MappingBelowKb = 4096;
+
+        #! the size in KB of the thread's stack storage, and of the gap below it, of the thread-storage case
+        const StorageKb = 2048;
+        const HoleKb = 8192;
+
+        #! the most that q_thread_stack_remaining() may give in the caller of the initialization on an exhausted stack
+        const ExhaustedRemainingMax = 16 * 1024;
+
+        #! the errors that the recursion, or the parse of its code, fails with on a stack that is exhausted
+        const StackError = "^(PARSE: )?(PARSE-STACK-LIMIT-EXCEEDED|STACK-LIMIT-EXCEEDED)$";
+
+        #! the shell command that replaces \c /proc with an empty file system in a mount namespace of its own
+        const HideProc = "mount -t tmpfs none /proc";
+    }
+
+    private {
+        TmpDir tmp("primary-stack-embedding");
+        string exe;
+        string libdir;
+        *string compile_error;
+        bool can_hide_proc = False;
+    }
+
+    constructor() : QUnit::Test("primary stack embedding", "1.0", \ARGV) {
+        exe = tmp.path + "/primary-stack-embedding";
+        addTestCase("deep native frames", \deepTest());
+        addTestCase("an exhausted stack", \exhaustedTest());
+        addTestCase("a mapping below the stack", \mappingBelowTest());
+        addTestCase("a thread with stack storage of the program", \threadStorageTest());
+        addTestCase("q_thread_stack_remaining() past the limit", \saturateTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (PlatformOS == "Windows" || !Option::HAVE_STACK_GUARD) {
+            return;
+        }
+        *string dir = QoreBuildTree::build_dir();
+        if (!dir) {
+            compile_error = QoreBuildTree::no_build_dir_message();
+            return;
+        }
+        libdir = dir;
+        string root = QoreBuildTree::source_dir(libdir) ?? realpath(get_script_dir() + "/../../../../..");
+        list<string> args = ("c++", "-std=c++17", "-pthread", "-g", "-O2", "-I" + root + "/include",
+            "-I" + libdir + "/include", get_script_dir() + "/primary_stack_embedding.cpp", "-L" + libdir,
+            "-Wl,-rpath," + libdir, "-lqore", "-o", exe);
+        *list<*string> target = (Qore::CFLAGS =~ x/(-mmacosx-version-min=\S+)/);
+        if (target) {
+            push args, target[0];
+        }
+        # a sanitizer build of libqore needs the same sanitizer in the fixture (qore#6587)
+        args += QoreBuildTree::sanitizer_flags(libdir);
+        int status;
+        string output = backquote((map quote($1), args).join(" ") + " 2>&1", \status);
+        if (status) {
+            compile_error = output;
+        }
+        if (PlatformOS == "Linux") {
+            string check = trim(backquote(sprintf("unshare -r -m sh -c %s 2>/dev/null", quote(HideProc
+                + " && ls /proc | wc -l")), \status));
+            can_hide_proc = !status && check == "0";
+        }
+    }
+
+    setUp() {
+        if (PlatformOS == "Windows") {
+            testSkip("the stack of the thread that initializes the library is not managed so on Windows");
+        }
+        if (!Option::HAVE_STACK_GUARD) {
+            testSkip("runtime built without native stack protection");
+        }
+        if (compile_error) {
+            fail("the fixture cannot be built: " + compile_error);
+        }
+        int rc;
+        string check = trim(backquote(sprintf("ulimit -s %d && echo ok", StackKb), \rc));
+        if (rc || check != "ok") {
+            testSkip(sprintf("the stack size limit cannot be set to %d KB", StackKb));
+        }
+    }
+
+    #! the library initializes deep in native frames: the recursion has the rest of the stack
+    deepTest() {
+        foreach bool hide_proc in (procVariants()) {
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                string label = sprintf("deep%s (%s)", hide_proc ? ", no /proc" : "", mode);
+                *hash<EmbeddingResult> shallow = run(mode, "deep 0", label + ", shallow", hide_proc);
+                *hash<EmbeddingResult> deep = run(mode, "deep " + DeepKb, label, hide_proc);
+                if (!shallow || !deep) {
+                    continue;
+                }
+                assertEq("STACK-LIMIT-EXCEEDED", shallow.err, label + ", shallow");
+                assertEq("STACK-LIMIT-EXCEEDED", deep.err, label);
+                # the native frames take their share of the stack
+                assertLt(shallow.remaining - (DeepKb - 64) * 1024, deep.remaining, label + ": remaining");
+                assertLt(shallow.depth, deep.depth, label + ": depth");
+            }
+        }
+    }
+
+    #! the stack size limit is below the depth where the library initializes: no stack is left, and the recursion,
+    #! or the parse of its code, fails with a stack error; the library initializes
+    exhaustedTest() {
+        if (PlatformOS != "Linux") {
+            testSkip("the stack size limit of a running process is enforced from the top of the stack on Linux only");
+        }
+        foreach bool hide_proc in (procVariants()) {
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                string label = sprintf("exhausted%s (%s)", hide_proc ? ", no /proc" : "", mode);
+                *hash<EmbeddingResult> r = run(mode, sprintf("exhausted %d %d", DeepKb, ExhaustedLimitKb), label,
+                    hide_proc);
+                if (!r) {
+                    continue;
+                }
+                # the stack limit is at the position where the library's data of the thread was created, a few frames
+                # below the caller of the initialization
+                assertLt(ExhaustedRemainingMax, r.remaining, label + ": remaining");
+                assertRegex(StackError, r.err, label);
+            }
+        }
+    }
+
+    #! a mapping lies below the main thread's stack, within the stack size limit: the stack limit is above it
+    mappingBelowTest() {
+        if (PlatformOS != "Linux") {
+            testSkip("Linux only");
+        }
+        foreach bool hide_proc in (procVariants()) {
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                string label = sprintf("mapping below%s (%s)", hide_proc ? ", no /proc" : "", mode);
+                *hash<EmbeddingResult> r = run(mode, "mapping-below " + MappingBelowKb, label, hide_proc);
+                if (!r) {
+                    continue;
+                }
+                assertEq("STACK-LIMIT-EXCEEDED", r.err, label);
+                # less than the distance of the mapping is left
+                assertLt(MappingBelowKb * 1024, r.remaining, label + ": remaining");
+            }
+        }
+    }
+
+    #! a thread whose stack is storage of the program, with no mapping right below it, initializes the library: the
+    #! stack limit is in the storage
+    threadStorageTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string label = sprintf("thread storage (%s)", mode);
+            *hash<EmbeddingResult> r = run(mode, sprintf("thread-storage %d %d", StorageKb, HoleKb), label);
+            if (!r) {
+                continue;
+            }
+            assertEq("STACK-LIMIT-EXCEEDED", r.err, label);
+            assertLt(StorageKb * 1024, r.remaining, label + ": remaining");
+            assertGt(0, r.remaining, label + ": remaining");
+        }
+    }
+
+    #! q_thread_stack_remaining() gives 0 past the stack limit
+    saturateTest() {
+        *hash<EmbeddingResult> r = run("ast", "saturate", "saturate");
+        if (r) {
+            assertEq("0", r.lines.SATURATED, "saturated");
+        }
+    }
+
+    #! returns the /proc variants of a case: with /proc, and without where it can be hidden
+    private list<bool> procVariants() {
+        return can_hide_proc ? (False, True) : (False,);
+    }
+
+    #! runs the fixture with the stack size limit of the test, and returns its results
+    /** @return the results, or @ref nothing if the run failed (with a failed assertion) or was skipped
+    */
+    private *hash<EmbeddingResult> run(string mode, string args, string label, *bool hide_proc) {
+        string cmd = sprintf("ulimit -s %d && LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s %s %s", StackKb,
+            quote(libdir), quote(libdir), quote(exe), mode, args);
+        if (hide_proc) {
+            cmd = sprintf("unshare -r -m sh -c %s", quote(HideProc + " && " + cmd));
+        }
+        hash<ExecModeHarness::ModeRunResult> rv = ExecModeHarness::run_command(cmd);
+        # a signal gives an exit status of 128 + the signal (SIGSEGV: 139)
+        assertEq(0, rv.rc, sprintf("%s: exit status (output: %s)", label, rv.out));
+        hash<string, string> lines;
+        foreach string line in (rv.stdout.split("\n")) {
+            *list<*string> m = (line =~ x/^([^:]+): (.*)$/);
+            if (m) {
+                lines{m[0]} = m[1];
+            }
+        }
+        if (lines.SKIP) {
+            testSkip(sprintf("%s: %s", label, lines.SKIP));
+        }
+        assertEq("done", lines.STATUS, sprintf("%s: the fixture completed; output:\n%s", label, rv.out));
+        if (rv.rc || lines.STATUS != "done") {
+            return;
+        }
+        string err;
+        int depth = 0;
+        if (exists lines.PARSE) {
+            err = "PARSE: " + lines.PARSE;
+        } else if (exists lines.RESULT) {
+            *list<*string> m = (lines.RESULT =~ x/^(\S+) ([0-9]+)$/);
+            assertEq(2, m.size(), sprintf("%s: the result; output:\n%s", label, rv.out));
+            if (m.size() != 2) {
+                return;
+            }
+            err = m[0];
+            depth = m[1].toInt();
+        } else {
+            # the saturate case runs no recursion
+            err = "";
+        }
+        return <EmbeddingResult>{
+            "remaining": lines.REMAINING.toInt(),
+            "err": err,
+            "depth": depth,
+            "out": rv.out,
+            "lines": lines,
+        };
+    }
+
+    #! returns the string quoted for the shell
+    static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+}
