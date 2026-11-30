@@ -1170,7 +1170,8 @@ Both halves of the binary format belong in the fingerprint, not just the
 writer. The reader checks that a `.qo` is within its supported version
 range. Each format bump sets the minimum to the version that it writes: v56,
 whose format changes the AOT5 batch shares (among them the civil fields of
-ambient date literals, qore#8045), is the minimum, so artifacts from
+ambient date literals, qore#8045, and the exit releases of foldr's reverse
+iterator, qore#8076), is the minimum, so artifacts from
 v55 and earlier require recompilation; a qcc executable checks the version of the
 program image that it embeds when it starts, before it reads anything else. A reader change within the supported range
 still needs to invalidate cached artifacts when it changes their interpretation.
