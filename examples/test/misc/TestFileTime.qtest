@@ -303,7 +303,7 @@ class TestFileTimeTest inherits QUnit::Test {
         for (int i = 0; i < count; ++i) {
             times += <FileTimes>{"when": 2026-01-01T00:00:00Z + microseconds(i), "paths": (tmp.path + "/n" + i,)};
         }
-        # set_exact_file_times() creates no file
+        # the files exist first: set_exact_file_times() creates none
         foreach hash<FileTimes> t in (times) {
             foreach string path in (t.paths) {
                 File f();

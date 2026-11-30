@@ -1041,20 +1041,24 @@ qore_external_user_module(\"qlib/Fixture\" \"\")
         assertEq(1, compiles(), "an unchanged build recompiles nothing");
 
         # a new Qore library is installed and qcc is not: the qmods are recompiled
-        TestFileTime::set_file_times(now() + 2s, library);
+        touchFile(library);
         build = runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
         assertEq(2, compiles(), "a new Qore library recompiles the qmods: " + build);
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(2, compiles(), "the build after the new Qore library recompiles nothing");
 
         # a new qcc reporting a new identity: recompiled, and the stamp names the new identity
         write(identity_file, "bbbb\n");
-        TestFileTime::set_file_times(now() + 4s, qcc);
+        touchFile(qcc);
         build = runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
         assertEq(3, compiles(), "a new qcc recompiles the qmods: " + build);
         assertRegex("aot-runtime-identity=bbbb", read(stamp));
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(3, compiles(), "the build after the new qcc recompiles nothing");
 
         # a qcc that reports no identity fails the build before any module is compiled
         write(identity_file, "");
-        TestFileTime::set_file_times(now() + 6s, qcc);
+        touchFile(qcc);
         build = runBuild(tmp.path, sprintf("cmake --build %s; echo RC=$?", shellQuote(build_dir)));
         assertRegex("does\\s+not\\s+report\\s+an\\s+AOT\\s+runtime\\s+identity", build);
         assertFalse(build =~ /RC=0/, "the build fails: " + build);
@@ -1170,10 +1174,20 @@ qore_external_user_module(\"qlib/OptParen.qm\" \"\")
 
         # the module is removed and the qmod is recompiled without it; installing it again recompiles it again
         unlink(candidate);
-        TestFileTime::set_file_times(now() + 2s, src_dir + "/qlib/OptFixture.qm");
+        touchFile(src_dir + "/qlib/OptFixture.qm");
         runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
         assertEq(4, compiles(), "a changed source recompiles the qmod");
-        TestFileTime::set_file_times(now() + 4s, build_dir + "/qlib-qmod/OptFixture.qmod.d.optional");
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(4, compiles(), "the build after the changed source recompiles nothing");
+        # the stamp names a present candidate with the time of the candidate list to the second
+        # (QoreOptionalModuleStamp.cmake), which the compiles rewrite: the list is dated one second after the one that
+        # the stamp of the first install recorded, which builds within one second could otherwise give it again
+        string optional_stamp = build_dir + "/qlib-qmod/OptFixture.qmod.optional.stamp";
+        *string recorded = (read(optional_stamp) =~ x/^([0-9]+)$/m)[0];
+        assertTrue(exists recorded, "the stamp records the time of the candidate list of the first install: "
+            + read(optional_stamp));
+        TestFileTime::set_file_times(1970-01-01Z + seconds(recorded.toInt() + 1),
+            build_dir + "/qlib-qmod/OptFixture.qmod.d.optional");
         write(candidate, "the optional module again\n");
         build = runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
         assertEq(5, compiles(), "the module installed again recompiles the qmod: " + build);

@@ -293,8 +293,8 @@ public class CMakeBuildTest inherits QUnit::Test {
 
         With a touch(1) that sets neither a relative nor a fractional time (busybox, see
         @ref TestFileTime::exact_file_times()), the files are moved to the whole second (by
-        @ref TestFileTime::set_file_times()); for a build tool that compares whole seconds, which is the only one they
-        are moved for, that changes nothing.
+        @ref TestFileTime::set_file_times()); a build tool that compares whole seconds, or one on a file system with
+        whole-second times, which are the only ones they are moved for, sees no difference.
 
         The files are moved back only below \a root: a case falls behind the files outside it that its builds read
         (qcc, the Qore library, the CMake helpers of the Qore under test) by @ref BuildTimeShift for each build, so
@@ -314,7 +314,9 @@ public class CMakeBuildTest inherits QUnit::Test {
         @return what the command printed (stdout and stderr)
 
         @throw TEST-FILE-TIME-ERROR the times of a file cannot be set
-        @throw SHIFT-FILE-TIMES-ERROR a file of the Qore under test is too new (checkOutsideInputs())
+        @throw SHIFT-FILE-TIMES-ERROR a file of the Qore under test is too new (checkOutsideInputs()), or \a root has no
+        build tree as a subdirectory
+        @throw SUB-SECOND-PROBE-ERROR the probe project cannot be configured or built (subSecondChangeProblem())
     */
     private string runBuild(string root, string command) {
         string out = run(command);
@@ -325,19 +327,35 @@ public class CMakeBuildTest inherits QUnit::Test {
         return out;
     }
 
+    #! Sets the times of \a path to the current time, to the nanosecond where the file system has them
+    /** A change that a build that follows sees with every build tool: with one that compares whole seconds, the
+        builds moved the files of the case back (runBuild())
+
+        @throw TOUCH-ERROR the file cannot be touched
+    */
+    private touchFile(string path) {
+        string out = run(sprintf("cmake -E touch %s", shellQuote(path)));
+        if (!is_file(path)) {
+            throw "TOUCH-ERROR", sprintf("cannot touch %y: %s", path, out);
+        }
+    }
+
     #! Returns how many times runBuild() moved the files of the case in \a root back
     private int timeShifts(string root) {
         return time_shifts{root} ?? 0;
     }
 
     #! Returns True if a build tool of the build trees of the case in \a root does not see a sub-second change
-    /** The build trees are the subdirectories of \a root with a \c CMakeCache.txt; without one (a configuration
-        that failed), the files are moved, which is right for every build tool
+    /** The build trees are the subdirectories of \a root with a \c CMakeCache.txt
+
+        @throw SHIFT-FILE-TIMES-ERROR \a root has no build tree as a subdirectory
+        @throw SUB-SECOND-PROBE-ERROR the probe project cannot be configured or built
     */
     private:internal bool shiftNeeded(string root) {
         list<string> caches = glob(root + "/*/CMakeCache.txt");
         if (!caches) {
-            return True;
+            throw "SHIFT-FILE-TIMES-ERROR", sprintf("no CMake build tree (a subdirectory with a CMakeCache.txt) is in "
+                "the directory of the case %y, so the build tool of the build that ran cannot be told", root);
         }
         foreach string cache in (caches) {
             string text = read(cache);
@@ -392,13 +410,19 @@ add_custom_target(sub-second-probe ALL DEPENDS \"${CMAKE_BINARY_DIR}/output.txt\
         if (!is_file(cache)) {
             throw "SUB-SECOND-PROBE-ERROR", sprintf("cannot configure the probe project: %s", configure);
         }
+        string cache_text = read(cache);
+        string found_make_program = (cache_text =~ x/^CMAKE_MAKE_PROGRAM:[A-Z]+=(.*)$/m)[0] ?? "<unknown>";
+        string found_generator = (cache_text =~ x/^CMAKE_GENERATOR:INTERNAL=(.*)$/m)[0] ?? "<unknown>";
+        # the answer for the build tool and generator that the configuration found, if it is known already
+        string found_key = sprintf("%s\n%s", found_generator, found_make_program);
+        if (exists sub_second_problems{found_key}) {
+            sub_second_problems{key} = sub_second_problems{found_key};
+            return sub_second_problems{key} ?: NOTHING;
+        }
         string first = run(buildCommand(build_dir));
         if (!is_file(output) || read(output) != "first\n") {
             throw "SUB-SECOND-PROBE-ERROR", sprintf("the probe project does not build: %s", first);
         }
-        string cache_text = read(cache);
-        string found_make_program = (cache_text =~ x/^CMAKE_MAKE_PROGRAM:[A-Z]+=(.*)$/m)[0] ?? "<unknown>";
-        string found_generator = (cache_text =~ x/^CMAKE_GENERATOR:INTERNAL=(.*)$/m)[0] ?? "<unknown>";
         write(input, "second\n");
         date input_time = fileTime(input);
         *string problem;
@@ -419,7 +443,7 @@ add_custom_target(sub-second-probe ALL DEPENDS \"${CMAKE_BINARY_DIR}/output.txt\
             }
         }
         sub_second_problems{key} = problem ?? "";
-        sub_second_problems{sprintf("%s\n%s", found_generator, found_make_program)} = problem ?? "";
+        sub_second_problems{found_key} = problem ?? "";
         stderr.printf("CMake test builds with %s (%s): %s\n", found_make_program, found_generator, problem
             ? "the times of the files of a case are moved back after each build: " + problem
             : "the build tool sees a sub-second change; the times of the files are not moved");
@@ -464,6 +488,8 @@ add_custom_target(sub-second-probe ALL DEPENDS \"${CMAKE_BINARY_DIR}/output.txt\
     */
     private:internal shiftFileTimes(string root) {
         @assert(is_dir(root));
+        # touch -A takes at most 59 seconds
+        @assert(BuildTimeShift > 0s && BuildTimeShift < 60s);
         if (!case_oldest{root}) {
             case_oldest{root} = oldestFileTime(root);
         }
