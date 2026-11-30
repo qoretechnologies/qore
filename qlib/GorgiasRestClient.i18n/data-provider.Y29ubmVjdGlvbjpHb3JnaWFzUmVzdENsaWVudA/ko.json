@@ -24,7 +24,7 @@
           "message": "Gorgias 계정의 서브도메인입니다.\n\n예를 들어, Gorgias URL이 `https://mycompany.gorgias.com`이라면, 서브도메인으로 `mycompany`을 입력합니다.\n\n이 값은 API 기본 URL 및 OAuth2 엔드포인트를 구성하는 데 사용됩니다."
         },
         "connection.R29yZ2lhc1Jlc3RDbGllbnQ.scheme.R29yZ2lhc1Jlc3RDb25uZWN0aW9u.option.c3ViZG9tYWlu.display_name": {
-          "source": "Gorgias Subdomain",
+          "source": "Gorgias subdomain",
           "message": "Gorgias 하위 도메인"
         },
         "connection.R29yZ2lhc1Jlc3RDbGllbnQ.scheme.R29yZ2lhc1Jlc3RDb25uZWN0aW9u.option.c3ViZG9tYWlu.short_desc": {

@@ -24,7 +24,7 @@
           "message": "인증에 사용되는 Aftership API 키이며, `as-api-key` 헤더로 전송됩니다.\n\n[Aftership 대시보드](https://admin.aftership.com/)에서 API 키를 가져오세요."
         },
         "connection.QWZ0ZXJzaGlwUmVzdENsaWVudA.scheme.QWZ0ZXJzaGlwUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 키"
         },
         "connection.QWZ0ZXJzaGlwUmVzdENsaWVudA.scheme.QWZ0ZXJzaGlwUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

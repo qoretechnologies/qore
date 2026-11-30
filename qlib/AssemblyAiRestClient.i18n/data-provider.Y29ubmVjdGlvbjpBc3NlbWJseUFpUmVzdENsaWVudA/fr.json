@@ -32,7 +32,7 @@
           "message": "La clé API AssemblyAI — envoyée comme valeur brute de l’en-tête `Authorization` sans préfixe `Bearer` / `Token`."
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clé d'API"
         },
         "connection.QXNzZW1ibHlBaVJlc3RDbGllbnQ.scheme.QXNzZW1ibHlBaVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

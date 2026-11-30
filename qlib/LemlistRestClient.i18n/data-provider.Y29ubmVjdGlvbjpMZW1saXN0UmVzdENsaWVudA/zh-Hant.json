@@ -32,7 +32,7 @@
           "message": "用於驗證的 Lemlist API 金鑰。\n\n要找到您的 API 金鑰，請登入 Lemlist，前往 **設定** → **整合** → **API 與 Webhooks**，然後點選 **產生金鑰**。"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

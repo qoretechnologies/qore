@@ -36,7 +36,7 @@
           "message": "Váš klíč aplikace/API v Cin7Core pro autentizaci.\n\n**Jak získat klíč API:**\n1. Přejděte na https://inventory.dearsystems.com/ExternalApi\n2. Vytvořte novou aplikaci nebo vyberte existující\n3. Najděte svůj **Klíč aplikace** na kartě **Nastavení**\n\n**Poznámka:** Pro autentizaci jsou vyžadována obě hodnoty – ID účtu i klíč API."
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klíč API"
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

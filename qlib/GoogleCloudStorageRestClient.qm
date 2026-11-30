@@ -328,14 +328,14 @@ public class GoogleCloudStorageRestConnection inherits RestClient::RestConnectio
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "gcp_project_id": <ConnectionOptionInfo>{
-                    "display_name": "GCP Project ID",
+                    "display_name": "GCP project ID",
                     "short_desc": "GCP project that owns the buckets",
                     "type": "string",
                     "desc": "GCP project ID; required to list or create buckets, and used as the "
                         "default billing project for requester-pays buckets.",
                 },
                 "gcp_sa_json_path": <ConnectionOptionInfo>{
-                    "display_name": "Service-Account JSON Location",
+                    "display_name": "Service-account JSON location",
                     "short_desc": "Location of a service-account JSON key file",
                     "type": "file-as-string",
                     "desc": "Location of a GCP service-account JSON file for JWT-bearer auth; "
@@ -346,7 +346,7 @@ public class GoogleCloudStorageRestConnection inherits RestClient::RestConnectio
                     "freeform": True,
                 },
                 "gcp_storage_access": <ConnectionOptionInfo>{
-                    "display_name": "Storage Access Level",
+                    "display_name": "Storage access level",
                     "short_desc": "The OAuth2 scope requested for storage access",
                     "type": "string",
                     "desc": "The access level to request; only the scope this level names is "
@@ -374,7 +374,7 @@ public class GoogleCloudStorageRestConnection inherits RestClient::RestConnectio
                     ),
                 },
                 "gcp_quota_project_id": <ConnectionOptionInfo>{
-                    "display_name": "GCP Quota Project ID",
+                    "display_name": "GCP quota project ID",
                     "short_desc": "Billing/quota project for the x-goog-user-project header",
                     "type": "string",
                     "desc": "Optional GCP billing/quota project; when set it is sent as the "
@@ -383,7 +383,7 @@ public class GoogleCloudStorageRestConnection inherits RestClient::RestConnectio
                         "project.",
                 },
                 "gcp_access_token": <ConnectionOptionInfo>{
-                    "display_name": "Bearer Access Token",
+                    "display_name": "Bearer access token",
                     "short_desc": "An externally-minted bearer token to use directly",
                     "type": "string",
                     "desc": "A GCP bearer access token to use verbatim instead of obtaining one from "
@@ -396,7 +396,7 @@ public class GoogleCloudStorageRestConnection inherits RestClient::RestConnectio
                     "sensitive": True,
                 },
                 "gcp_ping_bucket": <ConnectionOptionInfo>{
-                    "display_name": "Ping Bucket",
+                    "display_name": "Ping bucket",
                     "short_desc": "A bucket to read metadata from when pinging",
                     "type": "string",
                     "desc": "The bucket whose metadata is fetched to verify the connection.  When "

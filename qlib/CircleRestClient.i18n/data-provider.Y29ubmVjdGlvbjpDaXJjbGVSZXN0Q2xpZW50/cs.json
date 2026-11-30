@@ -24,7 +24,7 @@
           "message": "Token rozhraní API Circle používaný pro ověření pomocí Bearer tokenu.\n\n**Chcete-li získat svůj token:**\n1. Přihlaste se do své komunity Circle jako správce\n2. Klikněte na svou komunitu v levém horním rohu\n3. Vyberte **Vývojáři** > **Tokeny**\n4. Klikněte na **Vytvořit token** a vyberte **Admin V2**\n\n**Poznámka:** Přístup k rozhraní API vyžaduje plán Business nebo vyšší.\n\nOmezení rychlosti: 2 000 požadavků za 5 minut na IP adresu"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "Token API"
         },
         "connection.Q2lyY2xlUmVzdENsaWVudA.scheme.Q2lyY2xlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

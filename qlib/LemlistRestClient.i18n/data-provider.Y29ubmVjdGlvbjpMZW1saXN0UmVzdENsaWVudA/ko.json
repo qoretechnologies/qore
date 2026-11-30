@@ -32,7 +32,7 @@
           "message": "인증에 사용되는 Lemlist API 키입니다.\n\nAPI 키를 찾으려면 Lemlist에 로그인한 후 **설정** → **통합** → **API 및 웹훅**으로 이동한 다음 **키 생성**을 클릭하세요."
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 키"
         },
         "connection.TGVtbGlzdFJlc3RDbGllbnQ.scheme.TGVtbGlzdFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

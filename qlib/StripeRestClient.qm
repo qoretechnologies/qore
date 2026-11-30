@@ -352,7 +352,7 @@ public class StripeRestConnection inherits RestClient::RestConnection {
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "api_key": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "A Stripe secret or restricted key",
                     "type": "string",
                     "desc": "A Stripe secret key (`sk_live_…` or `sk_test_…`) or restricted key "
@@ -396,7 +396,7 @@ public class StripeRestConnection inherits RestClient::RestConnection {
                     "default_value": StripeRestClientBase::DefaultPingPath,
                 }),
                 "stripe_account": <ConnectionOptionInfo>{
-                    "display_name": "Connected Account",
+                    "display_name": "Connected account",
                     "short_desc": "Act on behalf of this connected account",
                     "type": "string",
                     "desc": "The ID of a Stripe Connect account (`acct_…`) that every request through "
@@ -407,7 +407,7 @@ public class StripeRestConnection inherits RestClient::RestConnection {
                         "the account per request.",
                 },
                 "stripe_version": <ConnectionOptionInfo>{
-                    "display_name": "API Version",
+                    "display_name": "API version",
                     "short_desc": "The Stripe API version sent with every request",
                     "type": "string",
                     "default_value": StripeRestClientBase::DefaultApiVersion,

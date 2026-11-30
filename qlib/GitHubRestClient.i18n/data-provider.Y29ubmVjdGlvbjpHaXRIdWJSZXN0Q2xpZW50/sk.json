@@ -20,7 +20,7 @@
           "message": "Osobný prístupový token na GitHub, odoslaný ako nosič tokenu.\n\n**Ako ho získať:** **Nastavenia > Vývojárske nastavenia > Osobné prístupové tokeny**. Jemne zrnitý token je ohraničený vybranými úložiskami a oprávneniami a je úzčejším výberom; klasický token používa oprávnenia ako `repo`.\n\nNechajte prázdne, ak chcete použiť tok OAuth2 namiesto toho."
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Access Token",
+          "source": "Access token",
           "message": "Prístupový token"
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

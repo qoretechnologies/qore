@@ -32,7 +32,7 @@
           "message": "La clé API App Customer.io utilisée pour l'authentification par jeton Bearer avec l'API App.\n\n**Pour obtenir votre clé API App :**\n1. Connectez-vous à [Customer.io](https://fly.customer.io)\n2. Allez dans [Paramètres > Identifiants API](https://fly.customer.io/settings/api_credentials?keyType=app)\n3. Créez ou copiez votre clé API App\n\n**Remarque :** les clés API App sont utilisées pour lire les données et déclencher des messages."
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.option.YXBwX2FwaV9rZXk.display_name": {
-          "source": "App API Key",
+          "source": "App API key",
           "message": "Clé API App"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.option.YXBwX2FwaV9rZXk.short_desc": {
@@ -92,7 +92,7 @@
           "message": "La clé d'API de suivi Customer.io utilisée comme mot de passe pour l'authentification de base de l'API Track.\n\n**Pour trouver votre clé d'API de suivi :**\n1. Connectez-vous à [Customer.io](https://fly.customer.io)\n2. Allez dans [Paramètres > Identifiants API](https://fly.customer.io/settings/api_credentials)\n3. Votre clé d'API est indiquée sous les clés d'API de suivi"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.option.dHJhY2tpbmdfYXBpX2tleQ.display_name": {
-          "source": "Tracking API Key",
+          "source": "Tracking API key",
           "message": "Clé d'authentification Tracking API"
         },
         "connection.Q3VzdG9tZXJJb1Jlc3RDbGllbnQ.scheme.Q3VzdG9tZXJJb1Jlc3RDb25uZWN0aW9u.option.dHJhY2tpbmdfYXBpX2tleQ.short_desc": {

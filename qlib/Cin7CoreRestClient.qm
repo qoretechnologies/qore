@@ -271,7 +271,7 @@ public class Cin7CoreRestConnection inherits RestClient::RestConnection {
                     "preselected": True,
                 },
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Cin7Core Application/API Key",
                     "type": "string",
                     "desc": "Your Cin7Core Application/API Key for authentication.\n\n"

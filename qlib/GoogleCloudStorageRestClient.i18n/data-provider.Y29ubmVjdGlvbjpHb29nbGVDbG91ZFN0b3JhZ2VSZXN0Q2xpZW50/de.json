@@ -16,7 +16,7 @@
           "message": "Ein GCP-Bearertoken, der wörtlich verwendet wird, anstatt ein Token aus einer Anmeldeinformation zu beziehen, für Aufrufer, die Token selbst erzeugen (Workload-Identity-Federation, Dienstkonten-Imperonierung oder eine Plattform, die bereits ein Token besitzt). Es wird **nicht** aktualisiert, daher funktioniert es nicht mehr, wenn es abläuft; lassen Sie es leer, damit GcpAuth Token bezieht und aktualisiert. Es muss die Berechtigungen für alles enthalten, für das es verwendet wird, einschließlich `cloud-platform`, falls signierte URLs generiert werden."
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX2FjY2Vzc190b2tlbg.display_name": {
-          "source": "Bearer Access Token",
+          "source": "Bearer access token",
           "message": "Bearer-Zugangstoken"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX2FjY2Vzc190b2tlbg.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Der Bucket, dessen Metadaten abgerufen werden, um die Verbindung zu überprüfen. Wenn nicht gesetzt, wird stattdessen die Liste der Buckets des Projekts angefordert, was die Berechtigung `storage.buckets.list` auf Projektebene erfordert; setzen Sie dies auf einen einzelnen Bucket, wenn dem Dienstkonto nur Zugriff auf diesen Bucket gewährt wurde."
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3BpbmdfYnVja2V0.display_name": {
-          "source": "Ping Bucket",
+          "source": "Ping bucket",
           "message": "Ping-Bucket"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3BpbmdfYnVja2V0.short_desc": {
@@ -40,7 +40,7 @@
           "message": "GCP-Projekt-ID; erforderlich, um Buckets aufzulisten oder zu erstellen, und als Standard-Billing-Projekt für Anfragen-gegen-Gebühr-Buckets verwendet."
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3Byb2plY3RfaWQ.display_name": {
-          "source": "GCP Project ID",
+          "source": "GCP project ID",
           "message": "GCP-Projekt-ID"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3Byb2plY3RfaWQ.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Optionales GCP-Billing-/Quota-Projekt; wenn gesetzt, wird es als `x-goog-user-project`-Header gesendet, sodass Quota und Abrechnung auf dieses Projekt entfallen. Erforderlich, um ein von einem anderen Projekt besitztes requester-pays-Bucket zu lesen."
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3F1b3RhX3Byb2plY3RfaWQ.display_name": {
-          "source": "GCP Quota Project ID",
+          "source": "GCP quota project ID",
           "message": "GCP-Quota-Projekt-ID"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3F1b3RhX3Byb2plY3RfaWQ.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Die zu anfordernde Zugriffsebene; es wird nur der Bereich angefordert, der dieser Ebene entspricht, daher kann eine schreibgeschützte Verbindung nicht schreiben, selbst wenn der Dienstkontoserviceaccount ansonsten dazu berechtigt ist."
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3N0b3JhZ2VfYWNjZXNz.display_name": {
-          "source": "Storage Access Level",
+          "source": "Storage access level",
           "message": "Speicherzugriffsebene"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3N0b3JhZ2VfYWNjZXNz.short_desc": {
@@ -100,7 +100,7 @@
           "message": "Pfad zu einer GCP-Dienstkontokennungs-JSON-Datei für JWT-Bearer-Authentifizierung; verarbeitet mit `FileLocationHandler::getTextFileFromLocation()`, daher kann es sich um einen einfachen Pfad oder einen beliebigen registrierten Schema handeln (z. B. `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`). Wenn weggelassen, werden Anwendungsstandardanmeldeinformationen verwendet."
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3NhX2pzb25fcGF0aA.display_name": {
-          "source": "Service-Account JSON Location",
+          "source": "Service-account JSON location",
           "message": "Pfad zur Dienstkontokennungs-JSON-Datei"
         },
         "connection.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENsaWVudA.scheme.R29vZ2xlQ2xvdWRTdG9yYWdlUmVzdENvbm5lY3Rpb24.option.Z2NwX3NhX2pzb25fcGF0aA.short_desc": {

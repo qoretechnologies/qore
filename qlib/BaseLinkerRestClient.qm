@@ -250,7 +250,7 @@ public class BaseLinkerRestConnection inherits RestClient::RestConnection {
             "required_options": "apikey",
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Token",
+                    "display_name": "API token",
                     "short_desc": "BaseLinker API token for authentication",
                     "type": "string",
                     "desc": "The BaseLinker API token used for authentication. It is sent on "

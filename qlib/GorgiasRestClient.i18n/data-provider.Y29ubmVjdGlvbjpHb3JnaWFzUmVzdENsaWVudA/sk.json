@@ -24,7 +24,7 @@
           "message": "Poddoména pre váš Gorgias účet.\n\nNapríklad, ak je vaša Gorgias URL `https://mycompany.gorgias.com`, zadajte `mycompany` ako poddoménu.\n\nPoužíva sa na vytvorenie základnej URL pre API a koncových bodov OAuth2."
         },
         "connection.R29yZ2lhc1Jlc3RDbGllbnQ.scheme.R29yZ2lhc1Jlc3RDb25uZWN0aW9u.option.c3ViZG9tYWlu.display_name": {
-          "source": "Gorgias Subdomain",
+          "source": "Gorgias subdomain",
           "message": "Gorgias poddoména"
         },
         "connection.R29yZ2lhc1Jlc3RDbGllbnQ.scheme.R29yZ2lhc1Jlc3RDb25uZWN0aW9u.option.c3ViZG9tYWlu.short_desc": {

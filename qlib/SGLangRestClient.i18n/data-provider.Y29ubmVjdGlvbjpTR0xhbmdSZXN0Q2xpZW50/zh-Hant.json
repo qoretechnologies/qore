@@ -16,7 +16,7 @@
           "message": "用於 `/v1/*` 路由的 OpenAI 兼容 API 版本段。預設為 `v1`；SGLang 目前僅公開 `v1`，但此選項可確保未來相容性。"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "OpenAI-Compatible API Version",
+          "source": "OpenAI-compatible API version",
           "message": "OpenAI 兼容 API 版本"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
@@ -28,7 +28,7 @@
           "message": "SGLang 部署啟用驗證時的可選 API 金鑰；以 `Authorization: Bearer` 標頭傳送。本地推理部署通常不需要金鑰。"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
@@ -40,7 +40,7 @@
           "message": "目標 SGLang 實例提供的模型名稱；SGLang 每台伺服器僅提供一個模型，因此連接在此處捕獲該模型。由客戶端程式碼（例如透過 `getModel()`）用於填入 OpenAI 兼容請求主體中的 `model` 欄位。"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.bW9kZWw.display_name": {
-          "source": "Model Name",
+          "source": "Model name",
           "message": "模型名稱"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.bW9kZWw.short_desc": {

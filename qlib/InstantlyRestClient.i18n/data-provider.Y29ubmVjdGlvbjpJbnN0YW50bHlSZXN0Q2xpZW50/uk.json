@@ -24,7 +24,7 @@
           "message": "Ключ API Instantly для автентифікації за допомогою Bearer-токенів.\n\n**Щоб отримати свій ключ API:**\n1. Увійдіть до свого облікового запису Instantly за адресою https://app.instantly.ai\n2. Перейдіть до Налаштування > Інтеграції > API\n3. Створіть новий ключ API з необхідними дозволами\n\n**Примітка:** доступ до API вимагає тарифного плану Growth або вище."
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
