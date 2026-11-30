@@ -44,6 +44,11 @@
 
 typedef ReferenceHolder<QoreListNode> safe_qorelist_t;
 
+#ifdef DEBUG
+//! the number of lists that exist in the process (debug builds only: dbg_live_list_count(); qore#7466)
+DLLLOCAL extern std::atomic<int64> qore_dbg_live_lists;
+#endif
+
 #define LIST_PAD   15
 
 struct qore_list_private {
@@ -88,10 +93,16 @@ struct qore_list_private {
     bool weak_hold = false;
 
     DLLLOCAL qore_list_private() : finalized(false), vlist(false), valid(true), freed(false), implicit_argv(false) {
+#ifdef DEBUG
+        qore_dbg_live_lists.fetch_add(1, std::memory_order_relaxed);
+#endif
     }
 
     DLLLOCAL ~qore_list_private() {
         assert(!length);
+#ifdef DEBUG
+        qore_dbg_live_lists.fetch_sub(1, std::memory_order_relaxed);
+#endif
 
         sb.release();
         if (entry) {

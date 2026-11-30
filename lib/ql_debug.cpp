@@ -40794,6 +40794,11 @@ static QoreValue f_dbg_release_thread_start(const QoreListNode* params, RuntimeC
 //! thread fail with std::bad_alloc; 0 disarms it (qore#7466)
 static QoreValue f_dbg_fail_allocation(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     int64 min_size = get_param_value(params, 1).getAsBigInt();
+    // -3 makes an allocation of the setup of a call fail instead (qore#8071)
+    if (min_size == -3) {
+        qore_dbg_fail_call_setup(get_param_value(params, 0).getAsBigInt());
+        return QoreValue();
+    }
     // -2 makes a value that an lvalue helper saves to release after its lock fail instead (qore#8034)
     if (min_size == -2) {
         qore_dbg_fail_lvalue_temp_save(get_param_value(params, 0).getAsBigInt());
@@ -40811,6 +40816,11 @@ static QoreValue f_dbg_fail_allocation(const QoreListNode* params, RuntimeConfig
 //! Returns the number of hashes that exist in the process (qore#7763)
 static QoreValue f_dbg_live_hash_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     return (int64)qore_dbg_live_hashes.load(std::memory_order_relaxed);
+}
+
+//! Returns the number of lists that exist in the process (qore#7466)
+static QoreValue f_dbg_live_list_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return (int64)qore_dbg_live_lists.load(std::memory_order_relaxed);
 }
 
 static QoreValue f_dbg_fail_next_program_entry(const QoreListNode* params, RuntimeConfig& rc,
@@ -41587,6 +41597,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "n", bigIntTypeInfo, QoreValue((int64)0), "min_size");
     qns.addBuiltinVariant("dbg_live_hash_count", f_dbg_live_hash_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_live_list_count", f_dbg_live_list_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_fail_next_program_entry", f_dbg_fail_next_program_entry,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,

@@ -143,6 +143,19 @@ protected:
     //! the names of the arguments of such a call until the call is made resolved at run time
     name_vec_t virtual_named_names;
 
+    //! copies the explicit type arguments as parsed (\a src is not empty) into the empty explicit_parse_type_args
+    /** a failed allocation (std::bad_alloc) deletes the copies made and leaves explicit_parse_type_args empty
+        (qore#8071)
+    */
+    DLLLOCAL void copyExplicitParseTypeArgs(const ptype_vec_t& src);
+
+#ifdef DEBUG
+    //! the debug hook of a failed allocation of the setup of a call (dbg_fail_allocation(n, -3); debug builds only) in a
+    //! copy of the call: fails the copy with std::bad_alloc as a failed allocation of the storage of a member that the
+    //! copy copied would (qore#8071)
+    DLLLOCAL void dbgFailCopy() const;
+#endif
+
     //! makes a named call of a method for which a child class can have another variant resolved at run time by
     //! parameter name after the checks of its variant (qore#5990); returns 1 if it did
     DLLLOCAL int parseCommitVirtualNamedCall();
@@ -152,9 +165,9 @@ public:
             args(args) {
     }
 
+    //! a copy of the call; the copy takes its references to the argument lists after every allocation of the copy,
+    //! so that a failed allocation (std::bad_alloc) leaves no reference behind (qore#8071)
     DLLLOCAL FunctionCallBase(const FunctionCallBase& old) :
-        parse_args(old.parse_args ? old.parse_args->listRefSelf() : nullptr),
-        args(old.args ? old.args->listRefSelf() : nullptr),
         variant(old.variant),
         receiver_type_info(old.receiver_type_info),
         type_param_instantiation(old.type_param_instantiation),
@@ -163,13 +176,26 @@ public:
         explicit_runtime_type_param_instantiation(old.explicit_runtime_type_param_instantiation),
         runtime_arg_names(old.runtime_arg_names),
         has_explicit_type_args(old.has_explicit_type_args) {
-        explicit_parse_type_args.reserve(old.explicit_parse_type_args.size());
-        for (const QoreParseTypeInfo* pti : old.explicit_parse_type_args) {
-            explicit_parse_type_args.push_back(pti ? pti->copy() : nullptr);
+#ifdef DEBUG
+        dbgFailCopy();
+#endif
+        if (!old.explicit_parse_type_args.empty()) {
+            copyExplicitParseTypeArgs(old.explicit_parse_type_args);
+        }
+        // cannot fail
+        if (old.parse_args) {
+            parse_args = old.parse_args->listRefSelf();
+        }
+        if (old.args) {
+            args = old.args->listRefSelf();
         }
     }
 
-    DLLLOCAL FunctionCallBase(const FunctionCallBase& old, QoreListNode* n_args) : args(n_args),
+    //! a copy of the call with the arguments \a n_args, which the copy takes over, also when the copy fails
+    /** a failed allocation of the copy (std::bad_alloc) releases \a n_args before the exception leaves the
+        constructor: the object is not constructed then, so its destructor does not run (qore#8071)
+    */
+    DLLLOCAL FunctionCallBase(const FunctionCallBase& old, QoreListNode* n_args) try : args(n_args),
             variant(old.variant), receiver_type_info(old.receiver_type_info),
             type_param_instantiation(old.type_param_instantiation),
             explicit_type_args(old.explicit_type_args),
@@ -177,10 +203,18 @@ public:
             explicit_runtime_type_param_instantiation(old.explicit_runtime_type_param_instantiation),
             runtime_arg_names(old.runtime_arg_names),
             has_explicit_type_args(old.has_explicit_type_args) {
-        explicit_parse_type_args.reserve(old.explicit_parse_type_args.size());
-        for (const QoreParseTypeInfo* pti : old.explicit_parse_type_args) {
-            explicit_parse_type_args.push_back(pti ? pti->copy() : nullptr);
+#ifdef DEBUG
+        dbgFailCopy();
+#endif
+        if (!old.explicit_parse_type_args.empty()) {
+            copyExplicitParseTypeArgs(old.explicit_parse_type_args);
         }
+    } catch (...) {
+        // the members are destroyed here; the argument list is released through the parameter
+        if (n_args) {
+            n_args->deref(nullptr);
+        }
+        throw;
     }
 
     DLLLOCAL ~FunctionCallBase() {
@@ -556,7 +590,8 @@ public:
     DLLLOCAL virtual FunctionCallNode* copyWithArgs(QoreListNode* n_args) const;
 
     //! returns the call as a named call whose variant is resolved at run time by parameter name
-    /** @param call a call whose runtime argument names are set; it is consumed (dereferenced)
+    /** @param call a call whose runtime argument names are set; it is consumed (dereferenced), except when the new
+        call cannot be allocated (std::bad_alloc): it is then left unchanged, still owned by the caller (qore#8071)
 
         @return a RuntimeNamedFunctionCallNode with the arguments, names and state of the call
     */

@@ -23,6 +23,7 @@ sub fail_next_allocation() {
 sub disarm() {
     call_function("dbg_fail_allocation", 0);
     call_function("dbg_fail_allocation", 0, -1);
+    call_function("dbg_fail_allocation", 0, -3);
 }
 
 #! makes the \a n th creation of a hash member that follows in this thread fail; 0: none
@@ -297,6 +298,178 @@ class Grower {
     }
 }
 
+#! the number of lists that exist in the process
+int sub live_lists() {
+    return call_function("dbg_live_list_count");
+}
+
+#! a function with more than eight parameters: the IR interpreter gives the references of the temporary arguments to
+#! the call (IRGivenCallArgs), whose buffers it allocates for a call with more than eight arguments
+int sub args_12(Counted a1, Counted a2, Counted a3, Counted a4, Counted a5, Counted a6, Counted a7, Counted a8,
+        Counted a9, Counted a10, Counted a11, Counted a12) {
+    return 12;
+}
+
+#! a function with more than sixteen parameters, whose temporary arguments the IR interpreter counts with a map
+int sub args_20(Counted a1, Counted a2, Counted a3, Counted a4, Counted a5, Counted a6, Counted a7, Counted a8,
+        Counted a9, Counted a10, Counted a11, Counted a12, Counted a13, Counted a14, Counted a15, Counted a16,
+        Counted a17, Counted a18, Counted a19, Counted a20) {
+    return 20;
+}
+
+#! a generic function, whose calls have explicit type arguments, which a copy of the call copies
+int sub generic_bg<T>(T a, T b) {
+    return 2;
+}
+
+#! an object counted while it exists, which a background thread can release
+class CountedBg inherits Counted {
+    public {
+        #! the number of objects of the class that exist
+        static Counter live();
+    }
+
+    constructor() {
+        live.inc();
+    }
+
+    destructor() {
+        live.dec();
+    }
+}
+
+#! the targets of the calls of call_setup_call()
+class CallSetupTarget {
+    int method12(Counted a1, Counted a2, Counted a3, Counted a4, Counted a5, Counted a6, Counted a7, Counted a8,
+            Counted a9, Counted a10, Counted a11, Counted a12) {
+        return 12;
+    }
+
+    int method20(Counted a1, Counted a2, Counted a3, Counted a4, Counted a5, Counted a6, Counted a7, Counted a8,
+            Counted a9, Counted a10, Counted a11, Counted a12, Counted a13, Counted a14, Counted a15, Counted a16,
+            Counted a17, Counted a18, Counted a19, Counted a20) {
+        return 20;
+    }
+}
+
+#! a class with twenty methods: the list of their names has storage of more than 256 bytes, more than the argument
+#! list of a call with one argument
+class MethodListTarget {
+    m1() {
+    }
+
+    m2() {
+    }
+
+    m3() {
+    }
+
+    m4() {
+    }
+
+    m5() {
+    }
+
+    m6() {
+    }
+
+    m7() {
+    }
+
+    m8() {
+    }
+
+    m9() {
+    }
+
+    m10() {
+    }
+
+    m11() {
+    }
+
+    m12() {
+    }
+
+    m13() {
+    }
+
+    m14() {
+    }
+
+    m15() {
+    }
+
+    m16() {
+    }
+
+    m17() {
+    }
+
+    m18() {
+    }
+
+    m19() {
+    }
+
+    m20() {
+    }
+}
+
+#! the comparison of min() in call_setup_call()
+int sub cmp_counted(Counted a, Counted b) {
+    return 0;
+}
+
+#! makes a call of the shape \a name with the \a n th allocation of the kind \a kind failing from the start of the
+#! call: -3 for an allocation of the setup of a call, otherwise the minimum size of an allocation of a string's or a
+#! list's storage (see dbg_fail_allocation()); the call is made in a function of its own: compiled code ends the
+#! function in which an allocation fails with the exception (see compiled())
+int sub call_setup_call(string name, int kind, CallSetupTarget t, MethodListTarget mt, list<Counted> l, int n) {
+    call_function("dbg_fail_allocation", n, kind);
+    switch (name) {
+        # the IR interpreter gives the temporary arguments to a call with more than eight arguments in buffers that it
+        # allocates: the arguments lost their cleanup entries before the allocation
+        case "function-12":
+            return args_12(new Counted(), new Counted(), new Counted(), new Counted(), new Counted(), new Counted(),
+                    new Counted(), new Counted(), new Counted(), new Counted(), new Counted(), new Counted());
+        case "function-20":
+            return args_20(new Counted(), new Counted(), new Counted(), new Counted(), new Counted(), new Counted(),
+                    new Counted(), new Counted(), new Counted(), new Counted(), new Counted(), new Counted(),
+                    new Counted(), new Counted(), new Counted(), new Counted(), new Counted(), new Counted(),
+                    new Counted(), new Counted());
+        case "method-12":
+            return t.method12(new Counted(), new Counted(), new Counted(), new Counted(), new Counted(), new Counted(),
+                    new Counted(), new Counted(), new Counted(), new Counted(), new Counted(), new Counted());
+        case "method-20":
+            return t.method20(new Counted(), new Counted(), new Counted(), new Counted(), new Counted(), new Counted(),
+                    new Counted(), new Counted(), new Counted(), new Counted(), new Counted(), new Counted(),
+                    new Counted(), new Counted(), new Counted(), new Counted(), new Counted(), new Counted(),
+                    new Counted(), new Counted());
+        # a background call is copied with its arguments: a copy that failed lost the arguments that it took over
+        case "background": {
+            CountedBg a();
+            CountedBg b();
+            background generic_bg<Counted>(a, b);
+            return 1;
+        }
+        # QoreClass::getMethodList() held its list by a raw pointer while it made the names; only the allocation of
+        # the storage of the list of the names fails (more than 256 bytes), not those of the argument list of the call
+        # (256 bytes), which the interpreters lose in another way (fixed separately)
+        case "method-list":
+            return get_method_list(mt).size();
+        # the IR interpreter makes this call of a builtin function (with a temporary argument) with a copy of the call
+        # node that takes the argument list over: a copy that failed lost it; min() calls the comparison with an
+        # argument list made by do_args(), which took the references of the values before the list's storage was
+        # allocated (dbg_fail_allocation(n, -3) fails its allocation)
+        case "min": {
+            *Counted c = min(l, \cmp_counted());
+            return c ? 1 : 0;
+        }
+    }
+    return 0;
+}
+
 class AllocFailureChild {
     constructor() {
         switch (ARGV[0]) {
@@ -304,6 +477,7 @@ class AllocFailureChild {
             case "locked": locked(); break;
             case "counts": counts(); break;
             case "member-counts": memberCounts(); break;
+            case "call-setup": callSetup(); break;
             case "locked-unhandled": lockedUnhandled(); break;
             case "unhandled-direct": unhandled(False); break;
             case "unhandled-nested": unhandled(True); break;
@@ -528,6 +702,84 @@ class AllocFailureChild {
             int hashes = memberFailure(c.key, c.value);
             printf("%s: balanced: %y\n", c.key, Counted::created == Counted::destroyed);
             printf("%s: hashes: %d\n", c.key, live_hashes() - hashes);
+        }
+    }
+
+    #! the setup of calls that fails for lack of memory: each allocation of the setup of a call (the copy of a call
+    #! node, the buffers of the arguments given to a call, the argument list of a comparison;
+    #! dbg_fail_allocation(n, -3)), or for get_method_list() each allocation of a string's or a list's storage of more
+    #! than 256 bytes, fails in turn; the call fails with the exception and releases what it held: as many lists exist
+    #! as before, and as many objects are destroyed as were created (qore#8071); for each call, whether an allocation
+    #! failed is printed with the result
+    static callSetup() {
+        CallSetupTarget t();
+        MethodListTarget mt();
+        # name: the kind of the allocations that fail (see call_setup_call())
+        hash<string, int> calls = {
+            "min": -3,
+            # last: a background call whose objects are left behind would be counted by the calls after it
+            "background": -3,
+        };
+        for (int i = 0; i < 50; ++i) {
+            foreach hash<auto> c in (calls.pairIterator()) {
+                call_setup_call(c.key, c.value, t, mt, (new Counted(), new Counted(), new Counted()), 0);
+            }
+        }
+        CountedBg::live.waitForZero();
+        # the first exception for lack of memory makes what it needs once
+        try {
+            fail_next_allocation();
+            string str = strmul("x", 100000);
+            printf("no exception: %d\n", str.size());
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        disarm();
+        foreach hash<auto> c in (calls.pairIterator()) {
+            string name = c.key;
+            bool failed = False;
+            int leaked = 0;
+            int created = Counted::created;
+            int destroyed = Counted::destroyed;
+            # until the call makes fewer allocations than n
+            for (int n = 1; n <= 200; ++n) {
+                int lists = live_lists();
+                bool call_failed = False;
+                try {
+                    call_setup_call(name, c.value, t, mt, (new Counted(), new Counted(), new Counted()), n);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "MEMORY-ALLOCATION-ERROR") {
+                        failed = call_failed = True;
+                    } else {
+                        printf("%s: %d: %s: %s\n", name, n, ex.err, ex.desc);
+                    }
+                }
+                # a call that made fewer allocations than n leaves the failure armed: then the call of disarm() takes
+                # it, which disarms it as well
+                try {
+                    disarm();
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "MEMORY-ALLOCATION-ERROR") {
+                        rethrow;
+                    }
+                }
+                # the objects of a background call that was made are released by its thread
+                if (CountedBg::live.waitForZero(30s)) {
+                    int left = CountedBg::live.getCount();
+                    printf("%s: allocation %d: %d object(s) of the background call left\n", name, n, left);
+                    ++leaked;
+                    break;
+                }
+                int left = live_lists() - lists;
+                if (left) {
+                    printf("%s: allocation %d: %d list(s) left\n", name, n, left);
+                    ++leaked;
+                }
+                if (!call_failed) {
+                    break;
+                }
+            }
+            printf("%s: failed: %y lists: %d balanced: %y\n", name, failed, leaked,
+                Counted::created - created == Counted::destroyed - destroyed);
         }
     }
 

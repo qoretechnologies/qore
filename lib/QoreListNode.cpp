@@ -61,6 +61,22 @@
 static QoreListNode* do_args(const QoreValue& e1, const QoreValue& e2) {
     QoreListNode* l = new QoreListNode(autoTypeInfo);
     qore_list_private* ll = qore_list_private::get(*l);
+    // the storage is allocated before the references are taken, so that a failed allocation (std::bad_alloc) loses
+    // nothing (qore#8071)
+    try {
+#ifdef DEBUG
+        // the debug hook of a failed allocation of the setup of a call (dbg_fail_allocation(n, -3))
+        if (qore_dbg_call_setup_fails()) {
+            throw std::bad_alloc();
+        }
+#endif
+        ll->reserve(2);
+    } catch (...) {
+        // the list is empty: it holds no value to release
+        l->deref(nullptr);
+        throw;
+    }
+    // cannot grow the list
     ll->pushIntern(e1.refSelf());
     ll->pushIntern(e2.refSelf());
     return l;
@@ -615,6 +631,8 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* qore_list_private::newComplexListFromVal
 }
 
 #ifdef DEBUG
+std::atomic<int64> qore_dbg_live_lists{0};
+
 //! the number of lists that the current thread has created; see q_get_list_create_count()
 static thread_local int64 list_create_count = 0;
 
