@@ -2088,7 +2088,7 @@ private:
         /** The worker calls the method after each step that leaves the operation pending, and dispatches
             onStreamData() for each stream key that it returns (Http3ServerPollOperation and the Qore classes that
             implement the method).  The method is looked up as a caller outside the class hierarchy finds it (a
-            public method; see qore_class_private::runtimeFindPublicCommittedMethod()), by the I/O thread, once per
+            public method; see qore_class_private::runtimeHasCallableMethod()), by the I/O thread, once per
             operation, the first time a step of the operation is dispatched to a worker, so that a step of an
             operation without the method does not raise and drop a missing-method exception.
         */

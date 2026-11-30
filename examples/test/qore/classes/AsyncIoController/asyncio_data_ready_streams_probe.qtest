@@ -162,6 +162,25 @@ class GateOp inherits StepsOp {
     }
 }
 
+#! An operation with a member of the name of the method that holds a call reference
+class MemberRefOp inherits StepsOp {
+    public {
+        #! the member called as getAndClearDataReadyStreams()
+        code getAndClearDataReadyStreams;
+        #! the calls of the member
+        Counter member_calls();
+    }
+
+    constructor(Socket sock, int max_steps) : StepsOp(sock, max_steps) {
+        # the closure does not capture the object
+        Counter calls = member_calls;
+        getAndClearDataReadyStreams = list<string> sub () {
+            calls.inc();
+            return ();
+        };
+    }
+}
+
 class AsyncIoDataReadyStreamsProbeTest inherits QUnit::Test {
     constructor() : QUnit::Test("AsyncIoDataReadyStreamsProbeTest", "1.0", \ARGV) {
         addTestCase("the steps of an operation without the method raise no missing-method exception",
@@ -170,6 +189,7 @@ class AsyncIoDataReadyStreamsProbeTest inherits QUnit::Test {
         addTestCase("an inherited method of an operation is called after each pending step", \inheritedMethodTest());
         addTestCase("a private method of an operation is not called", \privateMethodTest());
         addTestCase("the methodGate() of an operation is not called for the method", \methodGateTest());
+        addTestCase("a call reference member of the name of the method is not called", \memberRefTest());
         set_return_value(main());
     }
 
@@ -225,6 +245,19 @@ class AsyncIoDataReadyStreamsProbeTest inherits QUnit::Test {
         assertEq(Steps, op.steps, "the operation made all of its steps");
         assertGt(0, op.worker_pending_steps, "steps that left the operation pending ran on a callback worker");
         assertEq((), op.gate_names, "methodGate() was not called");
+        assertEq(0, dropped, "no exception was raised and dropped for the method");
+    }
+
+    #! A member of an operation of the name of getAndClearDataReadyStreams() that holds a call reference is not called
+    memberRefTest() {
+        checkDebug();
+        Sockets s();
+        on_exit s.close();
+        MemberRefOp op(s.accepted, Steps);
+        int dropped = run(s.accepted, op, "member-ref");
+        assertEq(Steps, op.steps, "the operation made all of its steps");
+        assertGt(0, op.worker_pending_steps, "steps that left the operation pending ran on a callback worker");
+        assertEq(0, op.member_calls.getCount(), "the member was not called");
         assertEq(0, dropped, "no exception was raised and dropped for the method");
     }
 

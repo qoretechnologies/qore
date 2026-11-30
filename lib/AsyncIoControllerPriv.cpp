@@ -1078,8 +1078,9 @@ QoreHashNode* SocketPollOperationBase::getSocketPollInfoHash(ExceptionSink* xsin
 bool AsyncIoControllerPriv::PollInfo::hasDataReadyStreams() {
     if (data_ready_streams < 0) {
         assert(spop_obj);
-        data_ready_streams = qore_class_private::get(*spop_obj->getClass())
-            ->runtimeFindPublicCommittedMethod("getAndClearDataReadyStreams") ? 1 : 0;
+        // with no class context, as the worker calls it
+        data_ready_streams = qore_class_private::runtimeHasCallableMethod(*spop_obj->getClass(),
+            "getAndClearDataReadyStreams") ? 1 : 0;
     }
     return data_ready_streams;
 }

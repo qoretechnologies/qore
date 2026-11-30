@@ -85,8 +85,8 @@ After a step that leaves the operation pending, the callback worker calls the op
 public method of the name is called (`PollInfo::hasDataReadyStreams()`, looked up by the I/O thread once per
 operation, the first time it dispatches a step of the operation to a worker, and passed with the `DT_CONTINUE_POLL`
 item): before, the worker called it by name on every operation, and for most of them, which have no such method,
-it raised a missing-method exception and dropped it on every step (qore#8132); a `methodGate()` of the class is not
-called for it either.  `asyncio_data_ready_streams_probe.qtest` counts the exceptions dropped there with the
+it raised a missing-method exception and dropped it on every step (qore#8132); neither a `methodGate()` of the class
+nor a member of the name that holds a call reference is called for it any more.  `asyncio_data_ready_streams_probe.qtest` counts the exceptions dropped there with the
 `dbg_async_io_data_ready_streams_dropped()` debug hook.
 
 Likewise, the controller's reference to the user data of a fired timer (its callback) is handed over before the
