@@ -43,8 +43,6 @@ public enum HttpConnectionState : string {
     Http2 = "http2",
     #! HTTP/2 sending response (async send via I/O thread)
     Http2Sending = "http2_sending",
-    #! HTTP/2 WebSocket (RFC 8441)
-    Http2WebSocket = "http2_websocket",
     #! Fused send response + idle wait + read next header (HTTP/1.x keep-alive optimization)
     SendAndReadHeader = "send_and_read_header",
     #! HTTP/3 multiplexed connection over QUIC
@@ -81,8 +79,6 @@ public enum HttpPollType : string {
     WebSocket = "websocket",
     #! HTTP/2
     Http2 = "http2",
-    #! HTTP/2 WebSocket
-    Http2WebSocket = "http2_websocket",
     #! HTTP/3
     Http3 = "http3",
 }
@@ -136,6 +132,43 @@ public class HttpAsyncSocketIoController {
         const SyncPollTimeout = 30s;
     }
 
+    private:internal {
+        #! the test hook that the completion of a lingering close calls (see dbgSetLingeringCloseHook()): not readable
+        #! by subclasses
+        static *code<nothing(HttpAsyncSocketIoController, string)> dbg_lingering_close_hook;
+
+        #! the test hook that startDrain() calls after its snapshot of the connections, before it stops accepting (see
+        #! dbgSetDrainSnapshotHook()): not readable by subclasses
+        static *code<nothing(HttpAsyncSocketIoController)> dbg_drain_snapshot_hook;
+
+        #! the test hook that the destructor calls first (see dbgSetDestructorHook()): not readable by subclasses
+        static *code<nothing(HttpAsyncSocketIoController)> dbg_destructor_hook;
+
+        #! the test hook that the completion of an accept calls before the connection is registered (see
+        #! dbgSetAcceptHook()): not readable by subclasses
+        static *code<nothing(HttpAsyncSocketIoController, string)> dbg_accept_hook;
+
+        #! the test hook that an HTTP/1.1 dispatch on the handler pool calls after its result was handled, before the
+        #! dispatch ends (see dbgSetDispatchResultHook()): not readable by subclasses
+        static *code<nothing(HttpAsyncSocketIoController, string)> dbg_dispatch_result_hook;
+
+        #! the test hook that endRunningDispatch() calls before it ends a dispatch on an error path (see
+        #! dbgSetRunningDispatchEndHook()): not readable by subclasses
+        static *code<nothing(HttpAsyncSocketIoController, string)> dbg_running_dispatch_end_hook;
+
+        #! Thread pool configuration for recreation after stop(); internal, as it selects functionality such as the
+        #! reverse lookup of peers (qore#7056)
+        hash<auto> pool_opts;
+    }
+
+    private {
+        #! The HTTP/2 and HTTP/3 connections closed most recently, with why (qore#7443); see getRecentConnectionCloses()
+        list<hash<auto>> recent_closes = ();
+
+        #! Protects @ref recent_closes
+        Mutex recent_closes_lock();
+    }
+
     private {
         #! Lock for atomic operations — RWLock allows concurrent read-only access
         RWLock m();
@@ -149,11 +182,13 @@ public class HttpAsyncSocketIoController {
         #! Thread pool for request handler dispatch
         Priv::HttpHandlerPool handler_pool;
 
-        #! Thread pool configuration for recreation after stop()
-        hash<auto> pool_opts;
 
         #! The time allowed for an I/O operation of a connection (the \c io_operation_timeout option)
         date io_operation_timeout;
+
+        #! The maximum size in bytes of a request header and of a chunked body trailer section (the
+        #! \c max_header_size option; 0 = the default of the socket)
+        int max_header_size = 0;
 
         #! Shutdown flag; prevents handler tasks from submitting new operations during stop()
         bool stopping = False;
@@ -178,9 +213,35 @@ public class HttpAsyncSocketIoController {
         #! True if the handler pool has been stopped and needs recreation in start()
         bool pool_stopped = False;
 
+        #! True while the server or a listener drains: from startDrain() or startListenerDrain() until the
+        #! controller stops
+        /** Every write of a connection's entry tests only this flag (see withDrainToken()), so that a server that
+            does not drain pays nothing more; whether the connection's own drain runs is decided with drainsConn()
+        */
+        bool draining = False;
+
         #! True from startDrain() until the controller stops: no new connection or request is taken, and each
         #! connection closes when it has answered the requests that it has (see design/http-server-drain.md)
-        bool draining = False;
+        bool server_draining = False;
+
+        #! The number of listeners whose drain has started (see startListenerDrain(), qore#7692)
+        int listener_drains = 0;
+
+        #! The drain states of the registered listeners: listener hash (the key of #listeners) -> state (qore#7692)
+        /** Kept out of the listeners' registrations and the connections' entries, which are copied on every request: a
+            connection's listener is found by its \c listener member on the paths of a drain (see
+            stateOfListenerUnlocked()), and the dispatch Counter of a request by its listener
+            (@ref HttpServer::HttpListenerInterface::dispatch_counter "HttpListenerInterface::dispatch_counter")
+        */
+        hash<string, HttpListenerDrainState> listener_states = {};
+
+        #! The drain states of the connections whose \c listener member is not the listener that accepted them (the
+        #! WebSocket connections, whose member is the listener's view for its handlers): connection key -> state
+        hash<string, HttpListenerDrainState> conn_states = {};
+
+        #! The number of HTTP/3 listeners that stopped accepting and whose operation has not ended yet (see
+        #! HttpListenerDrainState::h3_token)
+        int h3_stop_tokens = 0;
 
         #! Counts the connections that a drain waits for: one per live drain token (see HttpDrainToken)
         Counter drain_conns();
@@ -191,6 +252,21 @@ public class HttpAsyncSocketIoController {
         #! The drain tokens of the HTTP/3 listeners: listener hash -> token, released when the listener's operation
         #! ends after its last session has been drained
         hash<string, HttpDrainToken> h3_drain_tokens = {};
+
+        #! The listeners that accept no new connection or session, as their stop has started: listener hash -> True
+        /** Set by stopAccepting(), removed by removeListener(); their connections in progress are served (qore#7690)
+        */
+        hash<string, bool> stopped_accepting = {};
+
+        #! Serializes the submission of an accept operation with stopAccepting()
+        /** A replenishing accept operation checks stopped_accepting and is submitted under this lock, and
+            stopAccepting() cancels the accept operations and closes the listening socket under it after it has set
+            stopped_accepting, so no accept operation is submitted after the cancel or for a closed socket (qore#7690);
+            never acquired with #m held.  A dispatcher worker that replenishes an accept operation while a listener's
+            stop holds it waits for that cancel and close, which take no lock that the worker holds and wait only for
+            the I/O threads, which never take it
+        */
+        Mutex accept_submit_m();
 
         #! Registered listeners: listener unique hash -> listener info
         hash<string, hash<HttpListenerInfo>> listeners;
@@ -220,6 +296,11 @@ public class HttpAsyncSocketIoController {
         hash<string, int> accept_counts;
         int accept_seq = 0;
 
+        #! The accept errors in a row of each listener, and the delay of the next accept operation after them
+        /** Protected by #m; see handleAcceptResult() (qore#8029)
+        */
+        HttpAcceptErrorBackoff accept_backoff();
+
         #! Queues for persistent HTTP connections keyed by socket/session unique hash
         /** When a handler opts into persistence for a connection, the handler
             pool thread enters a dedicated loop and registers a Queue here. Subsequent
@@ -231,6 +312,23 @@ public class HttpAsyncSocketIoController {
         Mutex persistent_queue_mutex();
         #! Persistent queues keyed by connection unique hash
         hash<string, hash<auto>> persistent_queues;
+        #! The keys of the persistent queues by their session tokens (see getSessionToken())
+        /** Guarded by persistent_queue_mutex like @ref persistent_queues
+        */
+        hash<string, string> persistent_session_tokens;
+    }
+
+    private:internal {
+        #! The secret of the session tokens of this controller (see getSessionToken()), as hex digits
+        /** Random for each controller, so a token cannot be computed from the connection's internal key without the
+            controller, which handlers do not get, and a token of one server means nothing to another
+        */
+        string session_token_secret = get_random_bytes(32).toHex();
+    }
+
+    public {
+        #! The prefix of a session token (see getSessionToken())
+        const SessionTokenPrefix = "st1-";
     }
 
     #! Creates the HTTP controller with an explicit I/O controller
@@ -249,7 +347,7 @@ public class HttpAsyncSocketIoController {
           @ref False "False")
         - \c io_operation_timeout: the time allowed for an I/O operation of a connection: reading the first request
           of a connection, reading a request header after the idle time (\c ttl) of a keep-alive connection, and
-          sending a response (default @ref AsyncSocketIoController::DefaultIoOperationTimeout); must be greater than
+          waiting for progress sending an HTTP/1 response (default @ref AsyncSocketIoController::DefaultIoOperationTimeout); must be greater than
           zero
 
         @throw HTTP-SERVER-INIT-ERROR \c io_operation_timeout is not greater than zero
@@ -260,6 +358,7 @@ public class HttpAsyncSocketIoController {
         self.controller = controller;
         self.logger = logger;
         self.pool_opts = opts;
+        max_header_size = opts.max_header_size ?? 0;
         io_operation_timeout = exists opts.io_operation_timeout
             ? milliseconds(opts.io_operation_timeout)
             : AsyncSocketIoController::DefaultIoOperationTimeout;
@@ -277,14 +376,166 @@ public class HttpAsyncSocketIoController {
 
         @param new_logger the new logger to use (NOTHING disables logging)
 
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change
+        the logger of an object that its sandbox did not create (see
+        @ref Qore::SandboxManager::checkObjectOwnedByCaller() "SandboxManager::checkObjectOwnedByCaller()")
+
         @since Qore 3.0.0
     */
     setLogger(*LoggerInterface new_logger) {
+        # the state can be shared with other owners (issue 7035)
+        SandboxManager::checkObjectOwnedByCaller(self, "change the logger of");
         logger = new_logger;
     }
 
+%ifdef QoreDebug
+    #! @cond nodoc
+    #! Sets the test hook that startDrain() calls after its snapshot of the connections (debug builds of the library only)
+    /** For tests: the hook runs after the drain has taken its snapshot of the connections and before it stops
+        accepting, so that a test can have a connection accepted in between (qore#7438).  It is process-wide (it is
+        called by every controller in the process), so only trusted code with process control can set it, and the
+        method exists only in a debug build of the library
+
+        @param hook the hook, called with the controller in the thread of the drain, or @ref nothing to remove it; an
+        exception that it raises is ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetDrainSnapshotHook(*code<nothing(HttpAsyncSocketIoController)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistration("set the drain snapshot hook of HTTP servers");
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the drain snapshot hook of HTTP servers from a context with "
+                "restricted process control";
+        }
+        dbg_drain_snapshot_hook = hook;
+    }
+
+    #! Sets the test hook that the completion of a lingering close calls (debug builds of the library only)
+    /** For tests: the hook is process-wide (it is called for the connections of every server in the process), so
+        only trusted code with process control can set it, and the method exists only in a debug build of the library
+
+        @param hook the hook, called with the controller and the unique hash of the connection in the thread of the
+        completion, when the connection has been removed, or @ref nothing to remove it; an exception that it raises
+        is ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetLingeringCloseHook(*code<nothing(HttpAsyncSocketIoController, string)> hook)
+            [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistration("set the lingering close hook of HTTP connections");
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the lingering close hook of HTTP connections from a context with "
+                "restricted process control";
+        }
+        dbg_lingering_close_hook = hook;
+    }
+
+    #! Sets the test hook that the destructor of a controller calls first (debug builds of the library only)
+    /** For tests: the hook is process-wide (it is called by the destructor of every controller in the process), so
+        only trusted code with process control can set it, and the method exists only in a debug build of the library
+
+        @param hook the hook, called with the controller in the thread of the destructor, or @ref nothing to remove
+        it; an exception that it raises is ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetDestructorHook(*code<nothing(HttpAsyncSocketIoController)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistration("set the destructor hook of HTTP I/O controllers");
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the destructor hook of HTTP I/O controllers from a context with "
+                "restricted process control";
+        }
+        dbg_destructor_hook = hook;
+    }
+
+    #! Sets the test hook that the completion of an accept calls before the connection is registered (debug builds of
+    #! the library only)
+    /** For tests: the hook runs after the completion has checked that the listener accepts connections, so that a test
+        can have the stop of the listener run before the connection is registered (qore#7692).  It is process-wide
+        (it is called by every controller in the process), so only trusted code with process control can set it, and
+        the method exists only in a debug build of the library
+
+        @param hook the hook, called with the controller and the unique hash of the connection in the thread of the
+        completion, or @ref nothing to remove it; an exception that it raises is ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetAcceptHook(*code<nothing(HttpAsyncSocketIoController, string)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistration("set the accept hook of HTTP servers");
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the accept hook of HTTP servers from a context with restricted "
+                "process control";
+        }
+        dbg_accept_hook = hook;
+    }
+
+    #! Sets the test hook that an HTTP/1.1 request handled on the handler pool calls after its result was handled
+    #! (debug builds of the library only)
+    /** For tests: the hook runs in the request's handler-pool task after the request's result was handled and before
+        the request's dispatch ends (a request dispatched on its header; qore#7784).  It is process-wide (it is called
+        by every controller in the process), so only trusted code with process control can set it, and the method
+        exists only in a debug build of the library
+
+        @param hook the hook, called with the controller and the unique hash of the connection, or @ref nothing to
+        remove it; an exception that it raises is ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetDispatchResultHook(*code<nothing(HttpAsyncSocketIoController, string)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistration("set the dispatch result hook of HTTP servers");
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the dispatch result hook of HTTP servers from a context with "
+                "restricted process control";
+        }
+        dbg_dispatch_result_hook = hook;
+    }
+
+    #! Sets the test hook that the end of an HTTP/1.1 dispatch on one of its error paths calls (debug builds of the
+    #! library only)
+    /** For tests: the hook runs in the thread of the dispatch before its count ends, after the request's error was
+        handled (the connection closed, the target's onError() or cancelPreparedHttpRequest() called), so that a test
+        can delete the controller at that point (qore#7784).  It is process-wide (it is called by every controller in
+        the process), so only trusted code with process control can set it, and the method exists only in a debug
+        build of the library
+
+        @param hook the hook, called with the controller and the unique hash of the connection, or @ref nothing to
+        remove it; an exception that it raises is ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetRunningDispatchEndHook(*code<nothing(HttpAsyncSocketIoController, string)> hook)
+            [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistration("set the dispatch end hook of HTTP servers");
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the dispatch end hook of HTTP servers from a context with "
+                "restricted process control";
+        }
+        dbg_running_dispatch_end_hook = hook;
+    }
+    #! @endcond
+%endif
+
     #! Destructor stops the controller
     destructor() {
+        # test hook (a debug build of the library only, qore#6967)
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_destructor_hook) {
+            try {
+                dbg_destructor_hook(self);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
         stop();
     }
 
@@ -398,15 +649,14 @@ public class HttpAsyncSocketIoController {
     startDrain() {
         list<string> accept_owners = ();
         list<Socket> accept_socks = ();
-        list<Http2PollOperation> h2ops = ();
-        list<Socket> idle_socks = ();
-        list<Socket> fused_socks = ();
         list<Socket> h3_socks = ();
+        hash<auto> snap;
         {
             AutoWriteLock al(m);
-            if (draining || stopping) {
+            if (server_draining || stopping) {
                 return;
             }
+            server_draining = True;
             draining = True;
             foreach hash<auto> i in (listeners.pairIterator()) {
                 if (i.value.http_version != HttpVersionMode::H3) {
@@ -418,51 +668,18 @@ public class HttpAsyncSocketIoController {
                     push h3_socks, i.value.listener;
                 }
             }
-            foreach string uh in (keys connections) {
-                hash<HttpActiveConnectionInfo> ci = connections{uh};
-                if (ci.state == HttpConnectionState::Http3 || ci.state == HttpConnectionState::Http3Sending) {
-                    continue;
-                }
-                if (!ci.drain_token) {
-                    ci.drain_token = new HttpDrainToken(drain_conns);
-                    (connections{uh} @= (draining ? withDrainToken(uh, ci) : ci));
-                }
-                if (ci.stream_op instanceof Http2PollOperation) {
-                    push h2ops, cast<Http2PollOperation>(ci.stream_op);
-                    continue;
-                }
-                # an HTTP/1.1 keep-alive operation of a connection that carries requests ends after the response that
-                # it sends instead of waiting for another request; not a long-lived connection (WebSocket, SSE, or a
-                # response that starts one), which the server closes with its protocol's close
-                switch (ci.state) {
-                    # a connection that waits for a request (or will after its response) is closed if none has
-                    # arrived, even one that has not had a request yet
-                    case HttpConnectionState::KeepAlive:
-                    case HttpConnectionState::ReadHeader:
-                    case HttpConnectionState::SendAndReadHeader:
-                    case HttpConnectionState::SendStreamAndReadHeader:
-                        ci.sock.drainHttpConnection(True);
-                        break;
-                    # a connection with a request in progress is closed after its response
-                    case HttpConnectionState::ReadBody:
-                    case HttpConnectionState::ResponseDelay:
-                        ci.sock.drainHttpConnection();
-                        break;
-                }
-                if (ci.state == HttpConnectionState::Idle) {
-                    push idle_socks, ci.sock;
-                } else if (ci.state == HttpConnectionState::KeepAlive
-                        || ci.state == HttpConnectionState::ReadHeader
-                        || ci.state == HttpConnectionState::SendAndReadHeader
-                        || ci.state == HttpConnectionState::SendStreamAndReadHeader) {
-                    # an operation that waits for a request is woken to see the drain: it closes the connection if no
-                    # request has arrived, and reads it otherwise
-                    push fused_socks, ci.sock;
-                }
+            snap = takeDrainSnapshotUnlocked(NOTHING, drain_conns);
+        }
+        # test hook (a debug build of the library only): between the snapshot of the connections and the cancel of the
+        # accept operations (qore#7438)
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_drain_snapshot_hook) {
+            try {
+                dbg_drain_snapshot_hook(self);
+            } catch (hash<ExceptionInfo> ex) {
             }
         }
         log(LoggerLevel::INFO, "Async HTTP drain started: %d connection(s) to drain, %d HTTP/2, %d idle, %d HTTP/3 "
-            "listener(s)", drain_conns.getCount(), h2ops.size(), idle_socks.size() + fused_socks.size(),
+            "listener(s)", drain_conns.getCount(), snap.h2ops.size(), snap.idle_socks.size() + snap.fused_socks.size(),
             h3_socks.size());
         # stop accepting: the accept operations of the TCP listeners are canceled, and none is submitted again; then
         # the listening sockets are closed, so that a client that connects now is refused at once instead of waiting
@@ -482,17 +699,97 @@ public class HttpAsyncSocketIoController {
                 logShutdownException("closing listening socket " + lsock.uniqueHash(), ex);
             }
         }
-        map startH2Drain($1), h2ops;
-        foreach Socket sock in (fused_socks) {
-            wakeSocketIfPresent(sock, sock.uniqueHash(), "drain");
-        }
+        startSnapshotDrain(snap);
         # HTTP/3: each session is sent a GOAWAY notice and is closed when its requests end; the operation is woken to
         # start at once
         foreach Socket sock in (h3_socks) {
             sock.drainHttpConnection();
             wakeSocketIfPresent(sock, sock.uniqueHash(), "drain");
         }
-        foreach Socket sock in (idle_socks) {
+    }
+
+    #! Counts the connections of a drain and marks them as draining; the write lock (m) must be held
+    /** Each connection gets a drain token that counts it for the drain (or the drain's Counter is added to the token
+        that it has from another drain); an HTTP/1.1 connection is marked so that its keep-alive operation ends after
+        its response (one that waits for a request: also at once if none has arrived)
+
+        @param lds the state of the listener whose connections are drained, or @ref nothing for every connection (the
+        server's drain)
+        @param c the Counter of the drain
+
+        @return a hash with the connections that the caller drains outside the lock: \c h2ops (the operations of the
+        HTTP/2 connections), \c idle_socks (the idle connections to close), \c fused_socks (the operations that wait
+        for a request, to wake), and \c keys (the keys of the connections)
+    */
+    private hash<auto> takeDrainSnapshotUnlocked(*HttpListenerDrainState lds, Counter c) {
+        list<Http2PollOperation> h2ops = ();
+        list<Socket> idle_socks = ();
+        list<Socket> fused_socks = ();
+        list<string> conn_keys = ();
+        foreach string uh in (keys connections) {
+            hash<HttpActiveConnectionInfo> ci = connections{uh};
+            if (lds && stateOfEntryUnlocked(uh, ci) !== lds) {
+                continue;
+            }
+            if (ci.state == HttpConnectionState::Http3 || ci.state == HttpConnectionState::Http3Sending) {
+                continue;
+            }
+            push conn_keys, uh;
+            if (!ci.drain_token) {
+                ci.drain_token = new HttpDrainToken(c);
+                (connections{uh} @= (draining ? withDrainToken(uh, ci) : ci));
+            } else if (!ci.drain_token.counts(c)) {
+                # the token is shared by every copy of the entry
+                ci.drain_token.add(c);
+            }
+            if (ci.stream_op instanceof Http2PollOperation) {
+                push h2ops, cast<Http2PollOperation>(ci.stream_op);
+                continue;
+            }
+            # an HTTP/1.1 keep-alive operation of a connection that carries requests ends after the response that
+            # it sends instead of waiting for another request; not a long-lived connection (WebSocket, SSE, or a
+            # response that starts one), which the server closes with its protocol's close
+            switch (ci.state) {
+                # a connection that waits for a request (or will after its response) is closed if none has
+                # arrived, even one that has not had a request yet
+                case HttpConnectionState::KeepAlive:
+                case HttpConnectionState::ReadHeader:
+                case HttpConnectionState::SendAndReadHeader:
+                case HttpConnectionState::SendStreamAndReadHeader:
+                    ci.sock.drainHttpConnection(True);
+                    break;
+                # a connection with a request in progress is closed after its response
+                case HttpConnectionState::ReadBody:
+                case HttpConnectionState::ResponseDelay:
+                    ci.sock.drainHttpConnection();
+                    break;
+            }
+            if (ci.state == HttpConnectionState::Idle) {
+                push idle_socks, ci.sock;
+            } else if (ci.state == HttpConnectionState::KeepAlive
+                    || ci.state == HttpConnectionState::ReadHeader
+                    || ci.state == HttpConnectionState::SendAndReadHeader
+                    || ci.state == HttpConnectionState::SendStreamAndReadHeader) {
+                # an operation that waits for a request is woken to see the drain: it closes the connection if no
+                # request has arrived, and reads it otherwise
+                push fused_socks, ci.sock;
+            }
+        }
+        return {
+            "h2ops": h2ops,
+            "idle_socks": idle_socks,
+            "fused_socks": fused_socks,
+            "keys": conn_keys,
+        };
+    }
+
+    #! Starts the drain of the connections taken by takeDrainSnapshotUnlocked(); called without the lock
+    private startSnapshotDrain(hash<auto> snap) {
+        map startH2Drain($1), snap.h2ops;
+        foreach Socket sock in (snap.fused_socks) {
+            wakeSocketIfPresent(sock, sock.uniqueHash(), "drain");
+        }
+        foreach Socket sock in (snap.idle_socks) {
             try {
                 controller.cancelAndClose(sock);
             } catch (hash<ExceptionInfo> ex) {
@@ -512,51 +809,113 @@ public class HttpAsyncSocketIoController {
         @since HttpServerAsyncIo 1.0
     */
     bool waitDrain(timeout timeout_ms) {
-        if (!draining) {
+        if (!server_draining) {
             return False;
+        }
+        # the HTTP/1.1 requests in handlers are counted by their listeners (qore#7692)
+        list<Counter> dispatches = (dispatch_count,);
+        {
+            AutoReadLock al(m);
+            foreach HttpListenerDrainState lds in (listener_states.iterator()) {
+                if (lds.dispatch_count !== dispatch_count) {
+                    push dispatches, lds.dispatch_count;
+                }
+            }
         }
         # a drain that waits in the thread of an HTTP/1.1 request that the controller dispatched (the stop of a server
         # that the request stops or releases) does not wait for that request, which ends only when this wait has
         # returned: its dispatch ends here (qore#6508)
-        if (*Counter own = Priv::running_dispatch) {
-            if (own === dispatch_count) {
-                Priv::running_dispatch = NOTHING;
-                own.dec();
-            }
-        }
-        if (timeout_ms <= 0) {
-            dispatch_count.waitForZero();
-            drain_conns.waitForZero();
-            return True;
-        }
-        int deadline = clock_get_monotonic_us() + timeout_ms * 1000;
+        endOwnDispatch(dispatches);
         # the requests in handlers first: a connection that has one has no entry, and so no drain token, until its
         # dispatch ends, which gives it one
-        if (dispatch_count.waitForZero(timeout_ms)) {
-            return False;
+        return waitCounters(dispatches + (drain_conns,),
+            timeout_ms > 0 ? clock_get_monotonic_us() + timeout_ms * 1000 : 0);
+    }
+
+    #! Ends the count of the HTTP/1.1 dispatch that the current thread runs if one of the given Counters counts it
+    /** A wait for a drain in the thread of a dispatch (the stop of a server or of a listener that the request stops
+        or releases) does not wait for that dispatch, which ends only when the wait has returned (qore#6508)
+    */
+    private static endOwnDispatch(list<Counter> dispatches) {
+        *Counter own = Priv::running_dispatch;
+        if (!own) {
+            return;
         }
-        int remaining_ms = (deadline - clock_get_monotonic_us()) / 1000;
-        if (remaining_ms <= 0) {
-            return !drain_conns.getCount();
+        foreach Counter c in (dispatches) {
+            if (own === c) {
+                Priv::running_dispatch = NOTHING;
+                own.dec();
+                return;
+            }
         }
-        return !drain_conns.waitForZero(remaining_ms);
+    }
+
+    #! Waits for each of the given Counters to reach zero, in order, until the deadline
+    /** @param cs the Counters
+        @param deadline_us the monotonic deadline in microseconds; 0 waits indefinitely
+
+        @return @ref True if every Counter reached zero, @ref False if the deadline passed first
+    */
+    private static bool waitCounters(list<Counter> cs, int deadline_us) {
+        foreach Counter c in (cs) {
+            if (!deadline_us) {
+                c.waitForZero();
+                continue;
+            }
+            int remaining_ms = (deadline_us - clock_get_monotonic_us()) / 1000;
+            if (remaining_ms <= 0) {
+                if (c.getCount()) {
+                    return False;
+                }
+                continue;
+            }
+            if (c.waitForZero(remaining_ms)) {
+                return False;
+            }
+        }
+        return True;
     }
 
     #! Ends the drain of an HTTP/3 listener whose operation completed while draining
-    /** @return @ref True if the server drains, in which case the listener's operation is not submitted again
+    /** Releases the drain token of the server's drain and that of a listener that stopped accepting (qore#7692)
+
+        @return @ref True if the server or the listener drains, in which case the listener's operation is not
+        submitted again
     */
     private bool endH3Drain(string owner) {
-        if (!draining) {
+        if (!draining && !h3_stop_tokens) {
             return False;
         }
         *HttpDrainToken token;
+        *HttpDrainToken listener_token;
+        bool rv = False;
         {
             AutoWriteLock al(m);
             token = remove h3_drain_tokens{owner};
+            *HttpListenerDrainState lds = listener_states{owner};
+            if (lds) {
+                if (lds.h3_token) {
+                    listener_token = remove lds.h3_token;
+                    --h3_stop_tokens;
+                }
+                rv = lds.draining;
+            }
+            rv = rv || server_draining;
         }
-        # the token is released here, outside the lock: its destructor decrements the drain's Counter
+        # the tokens are released here, outside the lock: their destructors decrement the drains' Counters
         delete token;
-        return True;
+        delete listener_token;
+        return rv;
+    }
+
+    #! Drains an HTTP/1.x connection that was registered after the drain started (qore#7438)
+    /** The drain's snapshot of the connections (startDrain()) did not have it: as for a connection that waits for a
+        request in the snapshot, the operation that waits for its first request ends at once if none has arrived
+        (and reads it otherwise), and is woken to see the drain
+    */
+    private drainNewH1Connection(Socket sock, string uh) {
+        sock.drainHttpConnection(True);
+        wakeSocketIfPresent(sock, uh, "drain");
     }
 
     #! Starts the drain of an HTTP/2 connection (a GOAWAY; the connection closes when its streams end)
@@ -578,7 +937,7 @@ public class HttpAsyncSocketIoController {
     /** @since HttpServerAsyncIo 1.0
     */
     bool isDraining() {
-        return draining;
+        return server_draining;
     }
 
     #! Returns the entry of a connection to write while the server drains; the lock (m) must be held
@@ -591,15 +950,19 @@ public class HttpAsyncSocketIoController {
         @return the entry to write
     */
     private hash<HttpActiveConnectionInfo> withDrainToken(string uh, hash<HttpActiveConnectionInfo> ci) {
+        # a connection of a listener that does not drain, while only other listeners drain (qore#7692)
+        *HttpListenerDrainState lds = stateOfEntryUnlocked(uh, ci);
+        if (!drainsConnUnlocked(lds)) {
+            return ci;
+        }
         switch (ci.state) {
             # an HTTP/3 listener's entry is counted by the listener's token (see h3_drain_tokens)
             case HttpConnectionState::Http3:
             case HttpConnectionState::Http3Sending:
                 return ci;
             # an HTTP/1.1 connection that was written after the drain started: its keep-alive operation must end after
-            # its response too (see startDrain()); the first request of a new connection (one that the fused operation
-            # reads, or after its TLS handshake) is served, as the drain flag set here (level 1) closes a connection
-            # only after a response
+            # its response too (see startDrain()); a new connection that waits for its first request is drained by its
+            # registration after this (drainNewH1Connection(), level 2: closed if no request has arrived, qore#7438)
             case HttpConnectionState::KeepAlive:
             case HttpConnectionState::ReadBody:
             case HttpConnectionState::SendAndReadHeader:
@@ -609,9 +972,83 @@ public class HttpAsyncSocketIoController {
                 break;
         }
         if (!ci.drain_token) {
-            ci.drain_token = connections{uh}.drain_token ?? new HttpDrainToken(drain_conns);
+            ci.drain_token = connections{uh}.drain_token ?? new HttpDrainToken();
         }
+        addDrainCountersUnlocked(ci.drain_token, lds, uh);
         return ci;
+    }
+
+    #! Returns @ref True if a connection of a listener with the given drain state drains: the server drains, or its
+    #! listener (qore#7692); only called while #draining is set
+    private bool drainsConnUnlocked(*HttpListenerDrainState lds) {
+        return server_draining || (lds && lds.draining);
+    }
+
+    #! Returns @ref True if a connection of the given listener drains; only called while #draining is set, without the
+    #! lock (see drainsConnUnlocked())
+    private bool drainsConn(*HttpServer::HttpListenerInterface listener) {
+        if (server_draining) {
+            return True;
+        }
+        AutoReadLock al(m);
+        *HttpListenerDrainState lds = stateOfListenerUnlocked(listener);
+        return lds && lds.draining;
+    }
+
+    #! Returns the drain state of the listener of a connection's entry; the lock must be held; only called on the paths
+    #! of a drain or of a stop of a listener, which search the few listeners
+    private *HttpListenerDrainState stateOfEntryUnlocked(string uh, hash<HttpActiveConnectionInfo> ci) {
+        return conn_states{uh} ?? stateOfListenerUnlocked(ci.listener);
+    }
+
+    #! Returns the drain state of a listener (the listener object of a connection's entry); the lock must be held; only
+    #! called on the paths of a drain or of a stop of a listener
+    private *HttpListenerDrainState stateOfListenerUnlocked(*HttpServer::HttpListenerInterface listener) {
+        if (!listener) {
+            return;
+        }
+        foreach HttpListenerDrainState lds in (listener_states.iterator()) {
+            if (lds.listener_obj == listener) {
+                return lds;
+            }
+        }
+    }
+
+    #! Returns @ref True if the connections of the given listener were closed (see closeListenerConnections()); the
+    #! lock must be held
+    private bool listenerClosedUnlocked(*HttpServer::HttpListenerInterface listener) {
+        *HttpListenerDrainState lds = stateOfListenerUnlocked(listener);
+        return lds && lds.closed;
+    }
+
+    #! Returns the drain state of a listener (a TCP listener or the HttpListenerInterface of a QUIC listener) by its
+    #! registration; the lock must be held
+    private *HttpListenerDrainState lookupListenerStateUnlocked(*HttpServer::HttpListenerInterface listener) {
+        if (!listener) {
+            return;
+        }
+        string lh = listener.uniqueHash();
+        if (listener_states{lh}) {
+            return listener_states{lh};
+        }
+        if (*string qh = quic_listener_hash_by_http_listener{lh}) {
+            return listener_states{qh};
+        }
+    }
+
+    #! Makes a drain token count the connection for every drain that runs for it; the write lock must be held
+    /** @param token the connection's token, shared by every copy of its entry
+        @param lds the drain state of the connection's listener
+        @param uh the key of the connection
+    */
+    private addDrainCountersUnlocked(HttpDrainToken token, *HttpListenerDrainState lds, string uh) {
+        if (server_draining && !token.counts(drain_conns)) {
+            token.add(drain_conns);
+        }
+        # not for a connection that the listener's drain does not count (see endOwnStreamConnection())
+        if (lds && lds.draining && !lds.exempt{uh} && !token.counts(lds.drain_conns)) {
+            token.add(lds.drain_conns);
+        }
     }
 
     #! Ends the dispatch of an HTTP/1.1 request to a handler while the server drains (see dispatch_count)
@@ -624,8 +1061,7 @@ public class HttpAsyncSocketIoController {
         if (draining) {
             AutoWriteLock al(m);
             *hash<HttpActiveConnectionInfo> ci = connections{uh};
-            if (ci && !ci.drain_token) {
-                ci.drain_token = new HttpDrainToken(drain_conns);
+            if (ci && !ci.drain_token && drainsConnUnlocked(stateOfEntryUnlocked(uh, ci))) {
                 (connections{uh} @= (draining ? withDrainToken(uh, ci) : ci));
             }
         }
@@ -643,6 +1079,9 @@ public class HttpAsyncSocketIoController {
             AutoWriteLock al(m);
             stopping = False;
             draining = False;
+            server_draining = False;
+            listener_drains = 0;
+            h3_stop_tokens = 0;
             h3_drain_tokens = {};
         } catch (hash<ExceptionInfo> ex) {
             logShutdownException("resetting shutdown flag", ex);
@@ -654,7 +1093,7 @@ public class HttpAsyncSocketIoController {
         }
     }
 
-    private stopIntern() {
+    private:internal stopIntern() {
         # Set stopping flag first — prevents handler tasks from submitting new operations
         # Copy keys under lock, then cancel without holding the lock
         # to avoid deadlock with controller callbacks that also acquire m
@@ -675,6 +1114,9 @@ public class HttpAsyncSocketIoController {
         # after the handler's body_queue.get() times out 30s later, blocking
         # handler_pool.stopWait() for that full duration).
         *list<AbstractPollOperation> stream_ops_to_abort;
+        # the drain tokens of HTTP/3 listeners that stopped accepting
+        list<HttpDrainToken> h3_listener_tokens = ();
+
         {
             AutoWriteLock al(m);
             # Guard against multiple stop() calls (e.g., explicit stop + destructor)
@@ -701,6 +1143,17 @@ public class HttpAsyncSocketIoController {
                 }
             }
             detached_listeners = listeners;
+            # the drains of the listeners end with the stop: their HTTP/3 tokens are released below, outside the
+            # lock, so that a wait for the drain of a listener returns (qore#7692)
+            foreach HttpListenerDrainState lds in (listener_states.iterator()) {
+                lds.closed = True;
+                if (lds.h3_token) {
+                    push h3_listener_tokens, remove lds.h3_token;
+                }
+            }
+            listener_states = {};
+            conn_states = {};
+            h3_stop_tokens = 0;
             detached_connections = connections;
             if (delayed_responses) {
                 delayed_response_timer_ids = ();
@@ -717,6 +1170,8 @@ public class HttpAsyncSocketIoController {
             connections = {};
             accept_counts = {};
         }
+        # released outside the lock: their destructors decrement the Counters of the drains
+        h3_listener_tokens = ();
         log(LoggerLevel::INFO, "Async HTTP controller stopping: closing %d connection(s)", conn_keys.size());
         foreach int timer_id in (delayed_response_timer_ids) {
             try {
@@ -830,18 +1285,18 @@ public class HttpAsyncSocketIoController {
             # (qore#6508)
             *LoggerInterface stop_logger = logger;
             try {
-                background sub () {
-                    try {
-                        pool.stopWait();
-                    } catch (hash<ExceptionInfo> ex) {
-                        if (stop_logger) {
-                            stop_logger.error("Async HTTP shutdown stopping handler pool failed: %s: %s", ex.err,
-                                ex.desc);
-                        }
-                    }
-                }();
+                # work of the module cleanup that stops the pool hands itself over to the thread that stops it
+                # (qore#7339); wrapped here, in this thread, as background evaluates its expression in the new
+                # thread; the call is created by a static method, as this stop can run in the destructor, where a
+                # closure created here would refer to the object being destroyed, which background refuses
+                code<nothing()> stop_pool = AsyncIoController::wrapModuleCleanupWork(
+                    HttpAsyncSocketIoController::getPoolStop(pool, stop_logger));
+                background stop_pool();
             } catch (hash<ExceptionInfo> ex) {
-                # no thread can be started (a thread limit): the pool is stopped when it is destroyed
+                # no thread can be started (a thread limit): the pool is not stopped; its queued tasks keep it alive
+                # and run when a worker can be started, also after this controller was deleted, and a task that does
+                # not run (the pool is deleted and cancels it, or the task's runner cannot call a deleted controller)
+                # ends its dispatch without its request (see dispatchTaskRunner(), qore#7784)
                 logShutdownException("stopping handler pool", ex);
             }
             # Only started handlers count. A queued callback can require this very worker to return first.
@@ -854,6 +1309,18 @@ public class HttpAsyncSocketIoController {
             } catch (hash<ExceptionInfo> ex) {
                 logShutdownException("stopping handler pool", ex);
             }
+            # stopWait() runs every queued task (when no worker can be started, it waits and retries rather than
+            # cancel a task), and every task ends its dispatch, on each of its exits, also when its body does not run
+            # (qore#7769) or the task does not run at all (qore#7784, see Priv::HttpHandlerPool::cancelTask()).
+            # The counts are not ended here, nor checked: a count that is left need not belong to this pool, or need
+            # not have ended yet.  The queued tasks of a pool that was stopped from outside with ThreadPool::stop()
+            # are canceled in the pool's thread, and end their counts there, before that stop() returns (the pool has
+            # a task cancel callback; stopWait() then returns at once); a pool that outlived an earlier stop of the
+            # controller (stopped in a task of its own, the thread that stops it could not be started) runs or
+            # cancels its tasks later, on the listeners'
+            # Counters, which the listeners keep across a restart; and a stop in a dispatch that runs in this thread
+            # (an inline request, the preparation of a request) can run beside other dispatches on the other callback
+            # dispatcher workers
         }
         # NOTE: We don't recreate the pool here anymore. The pool will be recreated
         # in start() if the controller is restarted. Recreating here would leave
@@ -1009,18 +1476,44 @@ public class HttpAsyncSocketIoController {
         @param callback the callback for the result
         @param sent the transmission result
     */
-    dispatchResponseSendResult(HttpAsyncTarget target, code<nothing(bool)> callback, bool sent) {
+    private:internal dispatchResponseSendResult(HttpAsyncTarget target, code<nothing(bool)> callback, bool sent) {
+        # work of the module cleanup that reports the result (the cancel of a connection whose response was being
+        # sent) hands itself over to the thread that calls the callback (qore#7339); the call is created by a static
+        # method, as this can run in the destructor (its cancel callbacks), where a closure created here would refer
+        # to the object being destroyed, which background refuses
+        code<nothing()> c = AsyncIoController::wrapModuleCleanupWork(
+            HttpAsyncSocketIoController::getSendResultCall(callback, sent));
         try {
-            submitToHandlerPool(target, sub () {
-                callback(sent);
-            });
+            submitToHandlerPool(target, c);
         } catch (hash<ExceptionInfo> ex) {
             # the handler pool no longer accepts tasks (the controller is stopping); the callback must still be
             # called exactly once
             log(LoggerLevel::DEBUG, "cannot submit a response transmission result to the handler pool: %s: %s",
                 ex.err, ex.desc);
-            background callback(sent);
+            # the callback runs in a closure of this module, as on the handler pool: a callable that restricted
+            # code created is not scheduled onto another thread itself (qore#7056)
+            background c();
         }
+    }
+
+    #! Returns a call that reports a transmission result to a callback; static, so that it does not refer to an object
+    private:internal static code<nothing()> getSendResultCall(code<nothing(bool)> callback, bool sent) {
+        return sub () {
+            callback(sent);
+        };
+    }
+
+    #! Returns a call that stops a handler pool; static, so that it does not refer to an object
+    private:internal static code<nothing()> getPoolStop(Priv::HttpHandlerPool pool, *LoggerInterface stop_logger) {
+        return sub () {
+            try {
+                pool.stopWait();
+            } catch (hash<ExceptionInfo> ex) {
+                if (stop_logger) {
+                    stop_logger.error("Async HTTP shutdown stopping handler pool failed: %s: %s", ex.err, ex.desc);
+                }
+            }
+        };
     }
 
     #! Submits a user-code body to the handler thread pool, wrapped in the target's
@@ -1039,22 +1532,82 @@ public class HttpAsyncSocketIoController {
         no-ops; subclasses such as the HttpServer integration override them to
         capture and restore framework-specific thread-local data.
 
-        The ThreadPool task takes no arguments. The pool hands off the
-        target/body pair through its queue.  This
-        avoids submitting a wrapper closure that captures request-local values
-        and can lose delayed dispatch state under heavy async scheduling.
+        The task that runs \a body is submitted to the pool by this call, so
+        \a body runs with the context (sandbox restrictions and provenance) of
+        the code that calls it: the task takes the target/body pair from a
+        handoff of this submission only, never the pair of another submission
+        (qore#7494), and releases them before it ends; the closure that the
+        pool keeps captures only the handoff.
 
         Exceptions raised by \a body are not caught here; callers may add their
         own try/catch inside \a body for dispatch-specific error handling.
 
+        The controller submits the requests that it dispatches to the handler pool itself: an HTTP/1.1 request with
+        a private submission of its own, which ends the request's dispatch if its target's saveDispatchContext()
+        raises an exception (qore#7769), so a subclass that overrides this method does not see those requests; the
+        HTTP/2 and HTTP/3 requests and other work are submitted with this method.
+
         @param target the async target whose dispatch hooks should wrap the call
         @param body the user-code closure to run on a handler-pool thread
+        @throw PERMISSION-DENIED \a body, or the class of \a target, whose dispatch hooks run around it, was authored
+        by code restricted from the \c THREAD_CONTROL domain (see
+        @ref Qore::check_thread_callable() "check_thread_callable()")
         @throw any exception raised by ThreadPool::submit() (e.g. when stopping)
     */
     submitToHandlerPool(HttpAsyncTarget target, code<nothing()> body) {
+        # the body runs on a thread of the handler pool: code that cannot start threads cannot have its code run there
+        # (qore#7056)
+        check_thread_callable(body, "HttpAsyncSocketIoController::submitToHandlerPool()");
+        check_thread_callable(target, "HttpAsyncSocketIoController::submitToHandlerPool()");
+        # work of the module cleanup that dispatches the body (a request of a server that such work started, the end of
+        # a stream of a connection that the cleanup canceled) hands itself over to the handler pool's thread, so that
+        # the cleanup waits until the body has run (qore#7339); code wrapped already is taken as it is
+        body = AsyncIoController::wrapModuleCleanupWork(body);
         Priv::HttpHandlerPool pool = handler_pool;
-        pool.submit(handlerTaskRunner(pool));
-        pool.tasks.push({"target": target, "body": body});
+        # the runner takes the work item of this submission only: a task of the pool runs with the context (sandbox
+        # restrictions and provenance) of the code that submitted it, so the work item of another submission taken
+        # from a shared queue could run with the wrong context (qore#7494)
+        Priv::HttpHandlerHandoff handoff(target, body);
+        submitHandlerTask(pool, handlerTaskRunner(pool, handoff));
+    }
+
+    #! Submits the work item of an HTTP/1.1 dispatch to the handler pool; see submitToHandlerPool()
+    /** The task's runner ends the dispatch if the target's saveDispatchContext() raises an exception, so that the body,
+        which ends it otherwise, does not run (see runDispatchBody(), qore#7769), and if it cannot call the controller,
+        which was deleted (the pool outlived it, qore#7784); its success path is that of submitToHandlerPool().  A
+        task that the pool cancels ends the dispatch in the pool's callback for its canceled tasks (see
+        Priv::HttpHandlerPool::cancelTask(), qore#7784)
+
+        @throw any exception raised by ThreadPool::submit(); the dispatch is then the caller's to end
+    */
+    private submitDispatchToHandlerPool(HttpAsyncTarget target, code<nothing()> body) {
+        check_thread_callable(body, "HttpAsyncSocketIoController::submitToHandlerPool()");
+        check_thread_callable(target, "HttpAsyncSocketIoController::submitToHandlerPool()");
+        body = AsyncIoController::wrapModuleCleanupWork(body);
+        Priv::HttpHandlerPool pool = handler_pool;
+        Priv::HttpHandlerHandoff handoff(target, body);
+        # the handoff is the task's cancel data, with which the pool's task cancel callback ends the dispatch of a task
+        # that the pool cancels (qore#7784)
+        submitHandlerTask(pool, dispatchTaskRunner(pool, handoff), handoff);
+    }
+
+    #! Submits a task that runs a work item of submitToHandlerPool() to the handler pool
+    /** The task runs with the context (sandbox restrictions and provenance) of the code that submits it: the code
+        that called submitToHandlerPool(), and an override of this method on the call stack.  An override must submit
+        the task by calling this method of HttpAsyncSocketIoController in the calling thread.
+
+        This is a test hook, not an extension point: a test holds a submission here, after its task was submitted, to
+        make submissions overlap at a point of its choice (qore#7494).
+
+        @param pool the handler pool
+        @param task the task to submit
+        @param cancel_data the handoff of an HTTP/1.1 dispatch, which the pool's task cancel callback gets if the pool
+        cancels the task (see Priv::HttpHandlerPool::cancelTask())
+
+        @throw any exception raised by ThreadPool::submit() (e.g. when stopping)
+    */
+    private submitHandlerTask(Qore::Thread::ThreadPool pool, code task, *object cancel_data) {
+        pool.submit(task, NOTHING, cancel_data);
     }
 
     #! Takes the handler-pool thread that runs the calling task out of the handler pool
@@ -1074,13 +1627,109 @@ public class HttpAsyncSocketIoController {
         return pool ? pool.detachCurrentThread() : False;
     }
 
-    #! Binds the worker to this generation of the pool, including its handoff queue. The request and body are
-    #! handed off separately so the submitted closure captures neither.
-    private code<nothing()> handlerTaskRunner(Priv::HttpHandlerPool pool) {
-        return sub () { runHandlerPoolTask(pool); };
+    #! Binds the worker to this generation of the pool and to the handoff of its own submission (qore#7494). The
+    #! submitted closure captures the handoff, not the request and body: the worker takes them out of it, so that they
+    #! are released when the worker's task ends, not with the closure.
+    private code<nothing()> handlerTaskRunner(Priv::HttpHandlerPool pool, Priv::HttpHandlerHandoff handoff) {
+        return sub () { runHandlerPoolTask(pool, handoff); };
     }
 
-    private runHandlerPoolTask(Priv::HttpHandlerPool pool) {
+    #! The runner of the task of an HTTP/1.1 dispatch (see submitDispatchToHandlerPool())
+    /** A run that raises an exception before it took the work item (it could not call the controller, which was
+        deleted: the pool outlived it) ends the dispatch without its request (Priv::HttpHandlerHandoff::abortDispatch(),
+        qore#7784); a run that took it ended its dispatch, and the abort finds no work item.  A task that the pool
+        cancels ends its dispatch in the pool's task cancel callback, which gets the task's handoff as its cancel data
+        (Priv::HttpHandlerPool::cancelTask())
+    */
+    private code<nothing()> dispatchTaskRunner(Priv::HttpHandlerPool pool, Priv::HttpHandlerHandoff handoff) {
+        return sub () {
+            try {
+                runDispatchPoolTask(pool, handoff);
+            } catch (hash<ExceptionInfo> ex) {
+                handoff.abortDispatch();
+                rethrow;
+            }
+        };
+    }
+
+    #! Runs the task of an HTTP/1.1 dispatch: runHandlerPoolTask() with runDispatchBody()
+    /** Keep in step with runHandlerPoolTask(): the pool identity stays installed so that a stop in a destructor that
+        the release of the submitted callable runs is recognized (qore#6253), and the worker counts as active until
+        its body and work item are released (qore#7494)
+    */
+    private runDispatchPoolTask(Priv::HttpHandlerPool pool, Priv::HttpHandlerHandoff handoff) {
+        Priv::running_handler_pool = pool;
+        Counter count = pool.active;
+        count.inc();
+        Priv::handler_task_count = count;
+        on_exit {
+            if (Priv::handler_task_count) {
+                Priv::handler_task_count = NOTHING;
+                count.dec();
+            }
+        }
+        runDispatchBody(handoff);
+    }
+
+    #! Runs the body of an HTTP/1.1 dispatch: runHandlerBody(), and if the target's saveDispatchContext() raises an
+    #! exception, the body is called with Priv::aborting_dispatch set, so that it ends its dispatch without the
+    #! request: a later stop of the request's listener does not wait for it (qore#7769)
+    /** Keep in step with runHandlerBody(): the worker takes the work item of its own submission only (qore#7494), and
+        the body, target and dispatch context are released before the worker drops its active count
+    */
+    private runDispatchBody(Priv::HttpHandlerHandoff handoff) {
+        *hash<auto> task = handoff.take();
+
+        *HttpAsyncTarget target = task.target;
+        *code<nothing()> body = task.body;
+        # cannot happen: the handoff is created with both, and only this runner takes them (or the submission, for a
+        # task that was not queued); without its body the dispatch cannot be ended here either, as only the body has
+        # its Counter
+        if (!exists target || !exists body) {
+            log(LoggerLevel::ERROR, "HTTP/1.1 dispatch task without its %s: the request is not handled",
+                exists target ? "body" : (exists body ? "target" : "target and body"));
+            # the body that ends the dispatch is called, if there is one
+            if (exists body) {
+                endAbortedDispatchBody(body, NOTHING);
+            }
+            return;
+        }
+
+        auto save;
+        try {
+            save = target.saveDispatchContext();
+        } catch (hash<ExceptionInfo> ex) {
+            endAbortedDispatchBody(body, ex);
+            rethrow;
+        }
+        on_exit {
+            Priv::running_dispatch = NOTHING;
+            target.restoreDispatchContext(save);
+        }
+        body();
+    }
+
+    #! Calls the body of an HTTP/1.1 dispatch that cannot run, so that it ends its dispatch (qore#7769)
+    /** The body ends the dispatch with endAbortedDispatch(), whose steps do not depend on each other; an exception
+        that it raises nevertheless is logged here, as the error of the task is the one that is raised
+    */
+    private endAbortedDispatchBody(code<nothing()> body, *hash<ExceptionInfo> ex) {
+        Priv::aborting_dispatch = ex ?? <ExceptionInfo>{"err": "HTTP-DISPATCH-ERROR",
+            "desc": "the handler-pool task has no target"};
+        on_exit Priv::aborting_dispatch = NOTHING;
+        try {
+            body();
+        } catch (hash<ExceptionInfo> body_ex) {
+            try {
+                log(LoggerLevel::ERROR, "Error ending an HTTP/1.1 dispatch that cannot run: %s: %s: %s",
+                    get_ex_pos(body_ex), body_ex.err, body_ex.desc);
+            } catch () {
+            }
+        }
+    }
+
+    #! Runs a task of submitToHandlerPool(); runDispatchPoolTask() is its variant for HTTP/1.1 dispatches (keep in step)
+    private runHandlerPoolTask(Priv::HttpHandlerPool pool, Priv::HttpHandlerHandoff handoff) {
         # ThreadPool clears thread-local variables after releasing the submitted callable. Leaving the pool
         # identity installed also recognizes a stop in a destructor run by that release.
         Priv::running_handler_pool = pool;
@@ -1093,19 +1742,14 @@ public class HttpAsyncSocketIoController {
                 count.dec();
             }
         }
-        runHandlerBody(pool);
+        runHandlerBody(handoff);
     }
 
-    #! The handoff, body, target and dispatch context are released before this worker drops its active count.
-    private runHandlerBody(Priv::HttpHandlerPool pool) {
-        hash<auto> task;
-        try {
-            task = pool.tasks.get(10s);
-        } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::ERROR, "handler-pool task handoff failed: %s: %s",
-                ex.err, ex.desc);
-            return;
-        }
+    #! The body, target and dispatch context are released before this worker drops its active count; runDispatchBody()
+    #! is its variant for HTTP/1.1 dispatches (keep in step).
+    private runHandlerBody(Priv::HttpHandlerHandoff handoff) {
+        # the work item of this worker's own submission (qore#7494)
+        *hash<auto> task = handoff.take();
 
         *HttpAsyncTarget target = task.target;
         *code<nothing()> body = task.body;
@@ -1133,10 +1777,38 @@ public class HttpAsyncSocketIoController {
         @param filter optional predicate selecting requests for this persistent session
 
     */
-    registerPersistentQueue(string key, Queue q, *code<bool(hash<auto>)> filter) {
+    registerPersistentQueue(string key, Queue q, *code<bool(hash<auto>)> filter, *object owner) {
+        string token = getSessionToken(key);
         persistent_queue_mutex.lock();
         on_exit persistent_queue_mutex.unlock();
-        persistent_queues{key} = {"queue": q, "filter": filter};
+        persistent_queues{key} = {"queue": q, "filter": filter, "owner": owner};
+        persistent_session_tokens{token} = key;
+    }
+
+    #! Returns the session token of a connection's internal key
+    /** The token is what the handlers of the connection's requests get as their session (\c cx.session_token): it
+        identifies the session to the server's persistent-session APIs (see
+        signalPersistentQueuesForSessionToken()), but it is not the internal key of the connection's asynchronous I/O
+        operations, which is never given to a handler, and the key cannot be derived from it (qore#7251).
+
+        It is \c "st1-" followed by the hex SHA-256 digest of a random secret of this controller followed by \a key,
+        so it is the same for every request of one connection (of one QUIC session for HTTP/3) and different for
+        every connection.  Only code that has the controller can compute it from a key, and handlers never get the
+        controller; a key cannot be recovered from a token. It is computed for each request, and SHA-256 costs a
+        fraction of HMAC-SHA256 there; a secret prefix is enough for what a token is: a token names only a session that
+        the server registered under it (signalPersistentQueuesForSessionToken()), and the digests that a length
+        extension of a token gives are those of strings with the padding bytes of SHA-256 in them, which are not the key
+        of any connection.
+
+        @param key the internal key of the connection (its socket's unique hash; for HTTP/3, the key of its QUIC
+        session)
+
+        @return the session token of the connection
+
+        @since HttpServerAsyncIo 1.0
+    */
+    string getSessionToken(string key) {
+        return SessionTokenPrefix + SHA256(session_token_secret + key);
     }
 
     #! Deregisters a persistent queue for a connection
@@ -1152,6 +1824,9 @@ public class HttpAsyncSocketIoController {
         on_exit persistent_queue_mutex.unlock();
         if (expected_queue && persistent_queues{key}.queue !== expected_queue) {
             return;
+        }
+        if (persistent_queues{key}) {
+            remove persistent_session_tokens{getSessionToken(key)};
         }
         remove persistent_queues{key};
     }
@@ -1196,15 +1871,30 @@ public class HttpAsyncSocketIoController {
         return True;
     }
 
-    private hash<auto> addPersistentQueueClosures(hash<auto> header_info) {
+    private hash<auto> addPersistentQueueClosures(hash<auto> header_info, string own_key) {
         header_info.register_persistent_queue = sub (string key, Queue q,
-                *code<bool(hash<auto>)> filter) {
-            self.registerPersistentQueue(key, q, filter);
+                *code<bool(hash<auto>)> filter, *object owner) {
+            HttpAsyncSocketIoController::checkPersistentQueueKey(key, own_key);
+            self.registerPersistentQueue(key, q, filter, owner);
         };
         header_info.deregister_persistent_queue = sub (string key, *Queue expected_queue) {
+            HttpAsyncSocketIoController::checkPersistentQueueKey(key, own_key);
             self.deregisterPersistentQueue(key, expected_queue);
         };
         return header_info;
+    }
+
+    #! Refuses a key of another connection to the persistent queue closures of a request (qore#6921)
+    /** The closures are in the request's header information, which its handler gets: they register and deregister
+        only the queue of the request's own connection (or HTTP/3 session)
+
+        @throw PERSISTENT-QUEUE-ERROR the key is not that of the request's own connection
+    */
+    private static checkPersistentQueueKey(string key, string own_key) {
+        if (key != own_key) {
+            throw "PERSISTENT-QUEUE-ERROR", "the persistent queue of a request can be registered or deregistered "
+                "only for its own connection";
+        }
     }
 
     private bool routeRequestToPersistentQueue(string uh, hash<HttpConnectionInfo> conn_info) {
@@ -1226,11 +1916,11 @@ public class HttpAsyncSocketIoController {
     /** Called when a connection closes so that dedicated handler pool
         threads blocked on Queue::get() are unblocked and can exit cleanly.
 
-        Also callable from outside the framework (e.g. from
-        \c HttpServer::HttpListener::signalPersistentSessionClose())
-        when a cooperative-abort path needs to terminate a specific
+        Also callable by trusted code that has the controller when a
+        cooperative-abort path needs to terminate a specific
         persistent session immediately rather than wait for socket close
-        or idle TTL.  Safe to call from any thread and idempotent: a
+        or idle TTL; the server's persistent-session APIs, which handlers call with the session token, use
+        signalPersistentQueuesForSessionToken().  Safe to call from any thread and idempotent: a
         no-op if no queue is registered under @c uh (e.g. the dedicated
         thread has already exited).
 
@@ -1238,13 +1928,49 @@ public class HttpAsyncSocketIoController {
         @param close_ack optional completion queue; when provided, the dedicated
             handler thread pushes a value only after its persistent-close
             callback and thread-local cleanup have completed
+        @param owner if given, the session is closed only if this object (the handler) registered it
 
         @return @ref True when a close entry was queued, @ref False when no
             persistent queue was registered for @p uh
     */
-    bool signalPersistentQueuesForConnection(string uh, *Queue close_ack) {
+    bool signalPersistentQueuesForConnection(string uh, *Queue close_ack, *object owner) {
         persistent_queue_mutex.lock();
         on_exit persistent_queue_mutex.unlock();
+        return signalPersistentQueueIntern(uh, close_ack, owner);
+    }
+
+    #! Signals the persistent queue of the session with the given session token
+    /** As signalPersistentQueuesForConnection(), for the session whose token (see getSessionToken()) is \a token:
+        this is how the server's persistent-session APIs close the session that a handler names with its
+        \c cx.session_token (qore#7251).  A value that is not the token of a registered session, such as the internal
+        key of a connection, signals nothing.
+
+        @param token the session token of the persistent session
+        @param close_ack optional completion queue, as for signalPersistentQueuesForConnection()
+        @param owner if given, the session is closed only if this object (the handler) registered it
+
+        @return @ref True when a close entry was queued, @ref False when no persistent queue was registered for the
+        session of @p token, or another owner registered it
+
+        @since HttpServerAsyncIo 1.0
+    */
+    bool signalPersistentQueuesForSessionToken(string token, *Queue close_ack, *object owner) {
+        persistent_queue_mutex.lock();
+        on_exit persistent_queue_mutex.unlock();
+        *string uh = persistent_session_tokens{token};
+        if (!uh) {
+            return False;
+        }
+        return signalPersistentQueueIntern(uh, close_ack, owner);
+    }
+
+    #! Signals the close of the persistent queue registered under the given key; the lock is held
+    private:internal bool signalPersistentQueueIntern(string uh, *Queue close_ack, *object owner) {
+        # a session is closed for an owner only if that owner registered it (qore#6921)
+        if (owner && persistent_queues{uh} && persistent_queues{uh}.owner !== owner) {
+            log(LoggerLevel::DEBUG, "persistent queue %y not signalled: registered by another handler", uh);
+            return False;
+        }
         if (persistent_queues{uh}) {
             log(LoggerLevel::DEBUG, "signalling persistent queue for closed connection: %y", uh);
             persistent_queues{uh}.queue.push({
@@ -1308,6 +2034,7 @@ public class HttpAsyncSocketIoController {
                     sprintf("cannot add listener %s: controller has been stopped", lhash);
             }
             @assert(!listeners{lhash}, "listener already registered: %s", lhash);
+            listener_states{lhash} = newDrainState(http_listener ?? listener, http_listener);
             listeners{lhash} = <HttpListenerInfo>{
                 "listener": listener,
                 "target": target,
@@ -1333,6 +2060,37 @@ public class HttpAsyncSocketIoController {
         @debug(log(LoggerLevel::DEBUG, "addListener: registered listener %s with %d accept ops",
             lhash, DefaultAcceptOps));
         log(LoggerLevel::INFO, "Added listener %y (SSL: %y, HTTP version: %y)", lhash, ssl, http_version);
+    }
+
+    #! Submits an accept operation of a listener after a delay, on a timer of the async I/O controller (qore#8029)
+    /** The timer belongs to the listener (its owner), so that the cancellation of the listener's operations when it
+        stops accepting (see stopAccepting()) cancels it; when it fires, the operation is submitted only if the
+        listener still accepts connections (submitAcceptOp() checks the listener's stop under its lock).  The timer
+        holds this controller until it has run, as the operations do (see submitConnectionOpIntern(), qore#6967).
+
+        @param delay the delay in milliseconds
+    */
+    private submitAcceptOpLater(Socket listener, HttpAsyncTarget target, bool ssl,
+            *union<SSLCertificate, string, binary> cert, *union<SSLPrivateKey, string, binary> key,
+            string http_version, string owner, int delay) {
+        HttpAsyncSocketIoController ctrl @= self;
+        controller.addTimerDelay(delay, sub () {
+            bool go;
+            {
+                AutoReadLock al(ctrl.m);
+                go = !ctrl.stopping && !ctrl.server_draining && exists ctrl.listeners{owner}
+                    && !ctrl.stopped_accepting{owner};
+            }
+            if (!go) {
+                return;
+            }
+            try {
+                ctrl.submitAcceptOp(listener, target, ssl, cert, key, http_version, owner);
+            } catch (hash<ExceptionInfo> ex) {
+                ctrl.log(LoggerLevel::ERROR, "FAILED to submit accept op for owner=%s: %s: %s", owner, ex.err,
+                    ex.desc);
+            }
+        }, owner);
     }
 
     #! Adds a QUIC/HTTP/3 listener (UDP) to be managed
@@ -1378,6 +2136,10 @@ public class HttpAsyncSocketIoController {
             listener.setSslVerifyMode(ssl_verify_flags);
         }
         listener.acceptAllCertificates(ssl_accept_all_certs);
+        # the HTTP/3 sessions of the listener take the limit of the header list from its socket (qore#6867)
+        if (max_header_size > 0) {
+            listener.setMaxHeaderSize(max_header_size);
+        }
         hash<auto> socket_info = listener.getSocketInfo(False);
 
         {
@@ -1387,6 +2149,7 @@ public class HttpAsyncSocketIoController {
                     sprintf("cannot add QUIC listener %s: controller has been stopped", lhash);
             }
             @assert(!listeners{lhash}, "listener already registered: %s", lhash);
+            listener_states{lhash} = newDrainState(http_listener, http_listener);
             listeners{lhash} = <HttpListenerInfo>{
                 "listener": listener,
                 "target": target,
@@ -1409,6 +2172,7 @@ public class HttpAsyncSocketIoController {
         on_error {
             AutoWriteLock al(m);
             remove listeners{lhash};
+            remove listener_states{lhash};
             remove quic_listener_hash_by_http_listener{http_listener.uniqueHash()};
         }
 
@@ -1418,10 +2182,484 @@ public class HttpAsyncSocketIoController {
         log(LoggerLevel::INFO, "Added QUIC/HTTP/3 listener %y", lhash);
     }
 
+    #! Returns the drain state of a listener that is registered (qore#7692)
+    /** @param listener_obj the listener object of the listener's connections
+        @param http_listener the listener interface, whose dispatch Counter counts the listener's HTTP/1.1 dispatches;
+        without one (or if it has none), the dispatches are counted by the controller's Counter
+    */
+    private HttpListenerDrainState newDrainState(object listener_obj, *HttpServer::HttpListenerInterface http_listener) {
+        HttpListenerDrainState lds();
+        lds.listener_obj = listener_obj;
+        lds.dispatch_count = (http_listener ? http_listener.dispatch_counter : NOTHING) ?? dispatch_count;
+        return lds;
+    }
+
+    #! Stops accepting new connections and sessions on the given listener, whose stop has started (qore#7690)
+    /** A TCP listener's accept operations are canceled and none is submitted again, and its listening socket is
+        closed, so that a client that connects now is refused at once; an HTTP/3 listener refuses new sessions and
+        sends its sessions a \c GOAWAY notice, and its operation ends when its sessions have ended.  The connections in
+        progress of the listener are served; removeListener() removes the listener when its stop ends.
+
+        Does nothing for a listener that is not registered or that stopped accepting already.
+
+        @param listener the listener (an HttpListener, or the UDP socket of an HTTP/3 listener)
+
+        @since HttpServerAsyncIo 1.0
+    */
+    stopAccepting(Socket listener) {
+        string lhash = listener.uniqueHash();
+        *hash<HttpListenerInfo> linfo;
+        {
+            AutoWriteLock al(m);
+            linfo = listeners{lhash};
+            if (!linfo && quic_listener_hash_by_http_listener.hasKey(lhash)) {
+                lhash = quic_listener_hash_by_http_listener{lhash};
+                linfo = listeners{lhash};
+            }
+            if (!linfo || stopped_accepting{lhash}) {
+                return;
+            }
+            stopped_accepting{lhash} = True;
+            # the operation of an HTTP/3 listener ends when its sessions have been drained: it is counted for the drain
+            # of the listener from here on, before the operation can end (qore#7692)
+            *HttpListenerDrainState lds = listener_states{lhash};
+            if (linfo.http_version == HttpVersionMode::H3 && lds && !lds.h3_token) {
+                lds.h3_token = new HttpDrainToken(lds.drain_conns);
+                ++h3_stop_tokens;
+            }
+        }
+        if (linfo.http_version != HttpVersionMode::H3) {
+            # an accept operation that is being replenished is either submitted before the cancel, or sees the flag set
+            # above and is not submitted (see submitAcceptOp())
+            accept_submit_m.lock();
+            on_exit accept_submit_m.unlock();
+            try {
+                controller.cancelByOwner(lhash);
+            } catch (hash<ExceptionInfo> ex) {
+                logShutdownException("canceling the accept operations of listener " + lhash, ex);
+            }
+            try {
+                linfo.listener.shutdown();
+                linfo.listener.close();
+            } catch (hash<ExceptionInfo> ex) {
+                logShutdownException("closing listening socket " + lhash, ex);
+            }
+        } else {
+            # each session is sent a GOAWAY notice and is closed when its requests end; the operation is woken to start
+            # at once
+            try {
+                linfo.listener.drainHttpConnection();
+                wakeSocketIfPresent(linfo.listener, lhash, "drain");
+            } catch (hash<ExceptionInfo> ex) {
+                logShutdownException("refusing the new sessions of HTTP/3 listener " + lhash, ex);
+            }
+        }
+        log(LoggerLevel::INFO, "Listener %y accepts no new connections", lhash);
+    }
+
+    #! Returns True if the listener with the given hash accepts no new connections or sessions (see stopAccepting())
+    private bool stopsAccepting(string lhash) {
+        AutoReadLock al(m);
+        return stopped_accepting{lhash} ?? False;
+    }
+
+    #! Starts the drain of a listener whose stop has started; returns at once (qore#7692)
+    /** The listener stops accepting (see stopAccepting()) if it has not already, and each of its connections closes
+        when it has answered the requests that it has:
+        - HTTP/1.1: an idle keep-alive connection is closed at once; a request in progress is answered with
+          \c Connection: \c close and the connection is closed after the response; a request that arrived on a
+          persistent connection before its response was sent is answered too, with \c Connection: \c close
+        - HTTP/2: a \c GOAWAY frame tells the client the last stream that the server processed; the connection is
+          closed when its open streams have ended
+        - HTTP/3: each session is sent a \c GOAWAY notice and is closed when its requests have ended; the listener's
+          operation ends after its last session
+
+        The persistent handler sessions of the listener's connections are told to end.  The connections of the other
+        listeners are not affected.  Use waitListenerDrain() to wait for the drain to end, and
+        closeListenerConnections() afterwards to close the connections that are left.
+
+        Does nothing for a listener that is not registered, whose drain has started already (its timeout is not
+        changed), whose connections were closed, or while the controller stops.
+
+        @param listener the listener (an HttpListener, or the UDP socket of an HTTP/3 listener)
+        @param drain_timeout the maximum time that waitListenerDrain() waits for the drain, from now
+
+        @return @ref True if the drain of the listener runs (started now or before), @ref False if it does not
+
+        @since HttpServerAsyncIo 1.0
+    */
+    bool startListenerDrain(Socket listener, timeout drain_timeout) {
+        # no new connection or session is accepted first; for an HTTP/3 listener, this sends the GOAWAY notices
+        stopAccepting(listener);
+        string lhash;
+        hash<auto> snap;
+        bool h3 = False;
+        {
+            AutoWriteLock al(m);
+            *hash<HttpListenerInfo> linfo = resolveListenerUnlocked(listener, \lhash);
+            *HttpListenerDrainState lds = listener_states{lhash};
+            if (!linfo || !lds || stopping) {
+                return False;
+            }
+            if (lds.draining || lds.closed) {
+                return lds.draining && !lds.closed;
+            }
+            lds.draining = True;
+            lds.deadline_us = clock_get_monotonic_us() + drain_timeout * 1000;
+            ++listener_drains;
+            draining = True;
+            # an HTTP/3 listener's connections are its sessions, which its operation drains; the operation is counted
+            # by its token (stopAccepting())
+            h3 = (linfo.http_version == HttpVersionMode::H3);
+            if (!h3) {
+                snap = takeDrainSnapshotUnlocked(lds, lds.drain_conns);
+            }
+        }
+        log(LoggerLevel::INFO, "Async HTTP drain of listener %y started: %d connection(s) to drain", lhash,
+            h3 ? 1 : snap.keys.size());
+        if (snap) {
+            startSnapshotDrain(snap);
+        }
+        # the persistent handler sessions of the listener's connections end, as they have no end that a drain could
+        # wait for
+        if (h3) {
+            signalPersistentQueuesForPrefix(lhash + ":");
+        } else {
+            foreach string uh in (snap.keys) {
+                signalPersistentQueuesForConnection(uh);
+            }
+        }
+        return True;
+    }
+
+    #! Waits for the drain of a listener started with startListenerDrain() to end (qore#7692)
+    /** The drain ends when every HTTP/1.1 request of the listener dispatched to a handler has been answered and every
+        connection of the listener that the drain counts has been closed (for an HTTP/3 listener: when its operation
+        has ended after its last session); the wait is woken by the last of these events.  It waits at most until the
+        drain timeout given to startListenerDrain() has passed since the drain started.
+
+        A wait in the thread of an HTTP/1.1 request of the listener (a stop of the listener that the request runs)
+        does not wait for that request, which ends only when the stop has returned.
+
+        @param listener the listener (an HttpListener, or the UDP socket of an HTTP/3 listener)
+
+        A wait in the thread of an HTTP/2 or HTTP/3 request of the listener does not wait for the request's own
+        connection (for HTTP/3: for the listener's sessions, which are counted together).
+
+        @return @ref True if the drain ended, or if the listener is no longer registered (the controller stopped,
+        which closed its connections); @ref False if the timeout expired first, or if no drain of the listener was
+        started
+
+        @since HttpServerAsyncIo 1.0
+    */
+    bool waitListenerDrain(Socket listener) {
+        *HttpListenerDrainState lds;
+        {
+            AutoReadLock al(m);
+            string lhash;
+            *hash<HttpListenerInfo> linfo = resolveListenerUnlocked(listener, \lhash);
+            if (!linfo) {
+                # the listener is no longer registered: the controller stopped, which closed its connections
+                return True;
+            }
+            lds = listener_states{lhash};
+        }
+        if (!lds || !lds.draining) {
+            return False;
+        }
+        endOwnDispatch((lds.dispatch_count,));
+        # an HTTP/2 or HTTP/3 request that waits for the drain of its own listener does not wait for its own
+        # connection
+        if (*string own_uh = Priv::running_stream_conn) {
+            endOwnStreamConnection(lds, own_uh);
+        }
+        # the requests in handlers first: a connection that has one has no entry, and so no drain token, until its
+        # dispatch ends, which gives it one
+        return waitCounters((lds.dispatch_count, lds.drain_conns), lds.deadline_us);
+    }
+
+    #! Exempts the HTTP/2 or HTTP/3 connection of the calling request from the drain of its own listener
+    /** The connection ends only when the wait for the drain has returned: an HTTP/2 connection is no longer counted
+        by the listener's drain; for HTTP/3, whose sessions are counted together by the listener's token, the drain
+        no longer waits for the listener's operation
+    */
+    private endOwnStreamConnection(HttpListenerDrainState lds, string uh) {
+        *HttpDrainToken h3_token;
+        {
+            AutoWriteLock al(m);
+            *hash<HttpActiveConnectionInfo> ci = connections{uh};
+            if (!ci || stateOfEntryUnlocked(uh, ci) !== lds) {
+                return;
+            }
+            if (ci.state == HttpConnectionState::Http3 || ci.state == HttpConnectionState::Http3Sending) {
+                if (lds.h3_token) {
+                    h3_token = remove lds.h3_token;
+                    --h3_stop_tokens;
+                }
+            } else {
+                # also when the entry gets another token later (see addDrainCountersUnlocked())
+                lds.exempt{uh} = True;
+                if (ci.drain_token) {
+                    ci.drain_token.exempt(lds.drain_conns);
+                }
+            }
+        }
+        # released outside the lock
+        delete h3_token;
+    }
+
+    #! Closes the connections of a listener whose stop has started (qore#7692)
+    /** Every connection of the listener that is left is closed at once: its operation is canceled and its socket is
+        closed before this method returns (the sessions of an HTTP/3 listener are sent a \c CONNECTION_CLOSE); its
+        delayed responses, SSE streams and persistent handler sessions are ended.  An accept of the listener whose
+        completion is in progress ends first, and a connection accepted afterwards is closed, not registered.  The
+        response of a request of the listener whose handler returns after this may be answered partially or not at
+        all; its connection is closed (qore#5991).  The drain of the listener ends; the listener stays registered
+        until removeListener() is called.
+
+        Can be called more than once: a call closes the connections of the listener that were registered after the
+        previous one (by requests whose handlers returned since then).
+
+        @param listener the listener (an HttpListener, or the UDP socket of an HTTP/3 listener)
+
+        @since HttpServerAsyncIo 1.0
+    */
+    closeListenerConnections(Socket listener) {
+        string lhash;
+        *hash<HttpListenerInfo> linfo;
+        {
+            AutoReadLock al(m);
+            linfo = resolveListenerUnlocked(listener, \lhash);
+        }
+        if (!linfo) {
+            return;
+        }
+        # the accept completions of a TCP listener that are in progress (their accept operations were canceled when
+        # the listener stopped accepting, after they completed) end first, so that a connection that one of them
+        # registers is closed below, and none is registered after this call (see acceptRefusedUnlocked()); a
+        # completion that has not started is discarded, which closes its socket.  Not for an HTTP/3 listener, whose
+        # operation's completions can run requests: its sessions are ended with its operation below
+        if (linfo.http_version != HttpVersionMode::H3) {
+            try {
+                controller.flushCallbacksByOwner(lhash);
+            } catch (hash<ExceptionInfo> ex) {
+                logShutdownException("waiting for the accept completions of listener " + lhash, ex);
+            }
+        }
+        hash<string, hash<HttpActiveConnectionInfo>> conns = {};
+        list<Socket> socks = ();
+        list<AbstractPollOperation> stream_ops = ();
+        {
+            AutoWriteLock al(m);
+            linfo = resolveListenerUnlocked(listener, \lhash);
+            *HttpListenerDrainState lds = listener_states{lhash};
+            if (!linfo || !lds) {
+                return;
+            }
+            lds.closed = True;
+            # the drain of the listener has ended: its connections are closed below; lds.closed stays set for the
+            # results of the requests that return later (L3, qore#7692)
+            if (lds.draining) {
+                lds.draining = False;
+                --listener_drains;
+                draining = server_draining || listener_drains > 0;
+            }
+            # a request that returns from now on closes its connection, and a connection submitted from now on is
+            # canceled (see handleRequestResult() and submitConnectionOpIntern(), qore#5991)
+            object conn_listener = linfo.http_listener ?? linfo.listener;
+            purgeRemovedListeners();
+            removed_listeners{conn_listener.uniqueHash()} := conn_listener;
+            have_removed_listeners = True;
+            foreach string uh in (keys connections) {
+                hash<HttpActiveConnectionInfo> ci = connections{uh};
+                if (stateOfEntryUnlocked(uh, ci) !== lds) {
+                    continue;
+                }
+                conns{uh} = ci;
+                # an HTTP/3 entry's operation is the listener's (HttpListenerInfo::h3op), aborted below
+                if (ci.state != HttpConnectionState::Http3 && ci.state != HttpConnectionState::Http3Sending) {
+                    push socks, ci.sock;
+                    if (ci.stream_op) {
+                        push stream_ops, ci.stream_op;
+                    }
+                }
+                remove connections{uh};
+                remove conn_states{uh};
+            }
+        }
+        log(LoggerLevel::INFO, "Async HTTP listener %y: closing %d connection(s)", lhash, conns.size());
+        bool h3 = (linfo.http_version == HttpVersionMode::H3);
+        # the operation of an HTTP/3 listener, which has its sessions
+        if (h3 && linfo.h3op) {
+            push stream_ops, linfo.h3op;
+        }
+        # the operations of the multiplexed connections are aborted, so that the handler threads that wait for their
+        # streams are woken: an HTTP/2 client is sent a GOAWAY first (if the drain did not send it, RFC 9113 section
+        # 6.8), and an HTTP/3 session is sent a GOAWAY and a CONNECTION_CLOSE
+        foreach AbstractPollOperation sop in (stream_ops) {
+            if (sop instanceof Http2PollOperation) {
+                try {
+                    cast<Http2PollOperation>(sop).sendShutdownGoaway();
+                } catch (hash<ExceptionInfo> ex) {
+                    log(LoggerLevel::DEBUG, "Async HTTP listener %y: no HTTP/2 GOAWAY sent: %s: %s", lhash, ex.err,
+                        ex.desc);
+                }
+            } else if (!(sop instanceof Http3ServerPollOperation)) {
+                continue;
+            }
+            try {
+                sop.abort();
+            } catch (hash<ExceptionInfo> ex) {
+                # an operation that has ended already
+                log(LoggerLevel::DEBUG, "Async HTTP listener %y: abort: %s: %s", lhash, ex.err, ex.desc);
+            }
+        }
+        if (h3) {
+            # the accept operation of the HTTP/3 listener
+            try {
+                controller.cancelByOwner(lhash);
+            } catch (hash<ExceptionInfo> ex) {
+                logShutdownException("canceling the operation of HTTP/3 listener " + lhash, ex);
+            }
+        }
+        list<string> conn_keys = keys conns;
+        foreach string uh in (conn_keys) {
+            try {
+                controller.cancelByOwner(uh);
+            } catch (hash<ExceptionInfo> ex) {
+                logShutdownException("canceling connection owner " + uh, ex);
+            }
+        }
+        foreach Socket sock in (socks) {
+            try {
+                controller.cancelAndClose(sock);
+            } catch (hash<ExceptionInfo> ex) {
+                logShutdownException("closing connection " + sock.uniqueHash(), ex);
+            }
+        }
+        cancelDelayedResponses(conn_keys);
+        # the streams of the connections have ended
+        endSseStreams(conns);
+        if (h3) {
+            notifyH3StreamsEnded(linfo);
+            signalPersistentQueuesForPrefix(lhash + ":");
+        }
+        foreach string uh in (conn_keys) {
+            signalPersistentQueuesForConnection(uh);
+        }
+        # the entries are released here, outside the lock: their drain tokens decrement the drains' Counters
+        conns = {};
+    }
+
+    #! Waits for the HTTP/1.1 requests of a listener that are dispatched to a handler to end (qore#7692)
+    /** Called after closeListenerConnections(): each such request ends when its handler returns, and its connection
+        is then closed.  A wait in the thread of a request of the listener does not wait for that request.
+
+        The wait has no timeout; every request that is counted ends:
+        - a request whose handler-pool task cannot run its body because the target's saveDispatchContext() raises an
+          exception ends its dispatch without being handled, and its connection is closed (see runDispatchBody(),
+          qore#7769)
+        - a request whose task is still queued when the controller stops is run: the controller stops its pool with
+          stopWait(), which runs every queued task (and waits for a thread to run it when a thread limit is reached)
+        - when the controller is stopped in a task of its own pool and the thread that stops the pool cannot be
+          started (a thread limit), the pool is not stopped: its queued tasks keep it alive (a task refers to its
+          pool), also when start() replaces it or the controller is deleted, and run when a worker can be started
+          (qore#7784)
+        - a request whose task never runs it ends its dispatch (see dispatchTaskRunner(), qore#7784): the pool
+          canceled the task (it was stopped with ThreadPool::stop(), or deleted, before a worker took the task; the
+          pool's callback for its canceled tasks ends the dispatch in the pool's thread after it has stopped, with the
+          context of the task's submission), or the task could not call the controller, which was deleted; a request
+          whose result cannot be handled as the controller was deleted while it ran ends its dispatch too.  The
+          request is not handled, and its connection is closed
+
+        @param listener the listener (an HttpListener, or the UDP socket of an HTTP/3 listener)
+
+        @since HttpServerAsyncIo 1.0
+    */
+    waitListenerDispatches(Socket listener) {
+        *Counter dc;
+        {
+            AutoReadLock al(m);
+            string lhash;
+            resolveListenerUnlocked(listener, \lhash);
+            dc = listener_states{lhash}.dispatch_count;
+        }
+        if (!dc) {
+            return;
+        }
+        endOwnDispatch((dc,));
+        dc.waitForZero();
+    }
+
+    #! @cond nodoc
+    #! Returns @ref True if the calling thread runs a request of the given listener (qore#7692)
+    /** An HTTP/1.1 request that the controller dispatched (also an inline request or the preparation of a request on
+        a callback dispatcher worker), or an HTTP/2 or HTTP/3 request on a connection of the listener: a call in such
+        a thread does not wait for a stop of the listener, which waits for the request
+
+        @param listener the listener (an HttpListener, or the UDP socket of an HTTP/3 listener)
+    */
+    bool isCallerRequestOf(Socket listener) {
+        *Counter own = Priv::running_dispatch;
+        *string own_uh = Priv::running_stream_conn;
+        if (!own && !own_uh) {
+            return False;
+        }
+        AutoReadLock al(m);
+        string lhash;
+        resolveListenerUnlocked(listener, \lhash);
+        *HttpListenerDrainState lds = listener_states{lhash};
+        if (!lds) {
+            return False;
+        }
+        if (own && own === lds.dispatch_count && own !== dispatch_count) {
+            return True;
+        }
+        return own_uh && connections{own_uh} && stateOfEntryUnlocked(own_uh, connections{own_uh}) === lds;
+    }
+
+    #! Returns the number of connections of the given listener that the controller has (for tests)
+    /** A connection whose HTTP/1.1 request is dispatched to a handler is not counted until its result has been
+        handled; the sessions of an HTTP/3 listener count as one connection while its operation runs.
+
+        @param listener the listener object that the connections were accepted for (an HttpListener; the
+        HttpListenerInterface of a QUIC listener): a connection is counted if its entry refers to this object, or, while
+        the listener is registered, to its drain state (such as a WebSocket connection, whose entry refers to the
+        listener's view for its handlers)
+    */
+    int getListenerConnectionCount(HttpServer::HttpListenerInterface listener) {
+        AutoReadLock al(m);
+        *HttpListenerDrainState lds = lookupListenerStateUnlocked(listener);
+        int rv = 0;
+        foreach hash<auto> i in (connections.pairIterator()) {
+            hash<HttpActiveConnectionInfo> ci = i.value;
+            if (ci.listener == listener || (lds && stateOfEntryUnlocked(i.key, ci) === lds)) {
+                ++rv;
+            }
+        }
+        return rv;
+    }
+    #! @endcond
+
+    #! Returns the registration of a listener (a TCP listener, or the UDP socket or the HttpListenerInterface of a
+    #! QUIC listener); the lock must be held
+    private *hash<HttpListenerInfo> resolveListenerUnlocked(Socket listener, *reference<string> lhash) {
+        string lh = listener.uniqueHash();
+        *hash<HttpListenerInfo> linfo = listeners{lh};
+        if (!linfo && quic_listener_hash_by_http_listener.hasKey(lh)) {
+            lh = quic_listener_hash_by_http_listener{lh};
+            linfo = listeners{lh};
+        }
+        lhash = lh;
+        return linfo;
+    }
+
     #! Removes a listener
     /** @param listener the listener to remove
     */
     removeListener(Socket listener) {
+        # the drain token of an HTTP/3 listener that stopped accepting and whose operation has not ended
+        *HttpDrainToken h3_token;
         string listener_hash = listener.uniqueHash();
         string lhash = listener_hash;
         string conn_listener_hash = listener_hash;
@@ -1494,9 +2732,30 @@ public class HttpAsyncSocketIoController {
             if (linfo && linfo.http_listener) {
                 remove quic_listener_hash_by_http_listener{linfo.http_listener.uniqueHash()};
             }
+            # the drain of the listener has ended (qore#7692)
+            if (*HttpListenerDrainState lds = remove listener_states{lhash}) {
+                foreach string k in (keys conn_states) {
+                    if (conn_states{k} === lds) {
+                        remove conn_states{k};
+                    }
+                }
+                if (lds.draining) {
+                    lds.draining = False;
+                    --listener_drains;
+                    draining = server_draining || listener_drains > 0;
+                }
+                if (lds.h3_token) {
+                    h3_token = remove lds.h3_token;
+                    --h3_stop_tokens;
+                }
+            }
             remove listeners{lhash};
             remove accept_counts{lhash};
+            remove stopped_accepting{lhash};
+            accept_backoff.forget(lhash);
         }
+        # released outside the lock: its destructor decrements the Counter of the listener's drain
+        delete h3_token;
         log(LoggerLevel::INFO, "Removed listener %y", lhash);
     }
 
@@ -1646,8 +2905,8 @@ public class HttpAsyncSocketIoController {
         hash<HttpActiveConnectionInfo> cinfo;
         {
             AutoWriteLock al(m);
-            # a draining server closes a connection when it has no request left
-            if (stopping || draining) {
+            # a draining server, or a draining listener, closes a connection when it has no request left (qore#7692)
+            if (stopping || (draining && drainsListenerUnlocked(listener))) {
                 try { sock.close(); } catch () {}
                 return;
             }
@@ -1684,9 +2943,12 @@ public class HttpAsyncSocketIoController {
         @param target the target for callbacks
         @param listener the listener interface for logging
         @param cx connection context
+        @param conn_listener the listener that accepted the connection, if \a listener is another object (the view of
+        the listener for its handlers): the connection is drained and closed with this listener (qore#7692)
     */
     registerH1WebSocketConnection(Socket sock, HttpWebSocketPollOperation poll_op,
-            HttpAsyncTarget target, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+            HttpAsyncTarget target, *HttpServer::HttpListenerInterface listener, hash<auto> cx,
+            *HttpServer::HttpListenerInterface conn_listener) {
         string uh = sock.uniqueHash();
         hash<HttpActiveConnectionInfo> cinfo;
         {
@@ -1706,6 +2968,13 @@ public class HttpAsyncSocketIoController {
                 "stream_op": poll_op,
                 "ssl": cx.ssl ?? False,
             };
+            # the entry's listener is the listener's view for its handlers: the connection is drained and closed with
+            # the listener that accepted it (qore#7692)
+            if (conn_listener) {
+                if (*HttpListenerDrainState lds = stateOfListenerUnlocked(conn_listener)) {
+                    conn_states{uh} = lds;
+                }
+            }
             cinfo = (connections{uh} @= (draining ? withDrainToken(uh, new_entry2) : new_entry2));
         }
         submitConnectionOp(uh, cinfo);
@@ -1720,6 +2989,7 @@ public class HttpAsyncSocketIoController {
         {
             AutoWriteLock al(m);
             remove connections{uh};
+            remove conn_states{uh};
         }
         try {
             controller.cancelAndClose(sock);
@@ -1739,6 +3009,26 @@ public class HttpAsyncSocketIoController {
         };
     }
 
+    #! Returns the numbers of the stream registrations of the HTTP/3 listeners' poll operations (for diagnostics)
+    /** @return a list of hashes, one for each HTTP/3 listener with a poll operation, as given by
+        @ref Qore::Http3ServerPollOperation::getStreamRegistrationInfo() "Http3ServerPollOperation::getStreamRegistrationInfo()",
+        which are bounded by the streams in use (qore#7802)
+
+        @since HttpServerAsyncIo 1.0
+    */
+    list<hash<auto>> getQuicStreamRegistrationInfo() {
+        list<Http3ServerPollOperation> ops = ();
+        {
+            AutoReadLock al(m);
+            foreach hash<auto> i in (listeners.pairIterator()) {
+                if (i.value.h3op) {
+                    push ops, i.value.h3op;
+                }
+            }
+        }
+        return map $1.getStreamRegistrationInfo(), ops;
+    }
+
     #! Returns the total number of operations in all I/O controller caches (useful for testing cleanup)
     /** This method returns the sum of cache sizes across all I/O threads. A non-zero value
         after connections are closed indicates a cache leak (poll operations not properly cancelled).
@@ -1755,6 +3045,10 @@ public class HttpAsyncSocketIoController {
     private submitAcceptOp(Socket listener, HttpAsyncTarget target, bool ssl,
             *union<SSLCertificate, string, binary> cert, *union<SSLPrivateKey, string, binary> key,
             string http_version, string owner) {
+        # serialized with stopAccepting(): no accept operation is submitted for a listener whose stop has started
+        # (qore#7690)
+        accept_submit_m.lock();
+        on_exit accept_submit_m.unlock();
         int seq;
         int ssl_verify_flags = SSL_VERIFY_NONE;
         bool ssl_accept_all_certs = True;
@@ -1762,6 +3056,9 @@ public class HttpAsyncSocketIoController {
         int cnt_after;
         {
             AutoWriteLock al(m);
+            if (stopped_accepting{owner}) {
+                return;
+            }
             seq = ++accept_seq;
             cnt_before = accept_counts{owner} ?? 0;
             accept_counts{owner} = cnt_before + 1;
@@ -1857,21 +3154,46 @@ public class HttpAsyncSocketIoController {
         bool do_replenish = False;
         bool has_listener;
         int cnt_check;
+        # the time to wait before the accept operation is submitted again: an accept error on a listener that is still
+        # open can recur at once (EMFILE, ENFILE), and an accept operation submitted again at once would keep a worker
+        # of the callback dispatcher busy, so every error but the first of a series is retried after a delay that
+        # doubles (qore#8029)
+        int retry_delay = 0;
+        bool backoff_started = False;
+        bool backoff_ended = False;
         {
             AutoWriteLock al(m);
+            if (result.ex) {
+                retry_delay = accept_backoff.error(owner);
+                backoff_started = retry_delay > 0 && accept_backoff.getErrors(owner) == 2;
+            } else {
+                backoff_ended = accept_backoff.success(owner);
+            }
             has_listener = exists listeners{owner};
             cnt_check = accept_counts{owner} ?? 0;
-            # a draining server accepts no new connections
-            if (has_listener && !draining) {
+            # a draining server, and a listener whose stop has started, accepts no new connections (qore#7690)
+            if (has_listener && !server_draining && !stopped_accepting{owner}) {
                 if (cnt_check < DefaultAcceptOps) {
                     do_replenish = True;
                 }
             }
         }
 
+        if (backoff_started) {
+            log(LoggerLevel::WARN, "Accept errors in a row on listener %y (%s: %s): accepting again after a delay "
+                "that grows up to %d ms", owner, result.ex.err, result.ex.desc,
+                HttpAcceptErrorBackoff::MaxDelay.durationMilliseconds());
+        }
+        if (backoff_ended) {
+            log(LoggerLevel::INFO, "Listener %y accepts connections again", owner);
+        }
         if (do_replenish) {
             try {
-                submitAcceptOp(listener, target, ssl, cert, key, http_version, owner);
+                if (retry_delay > 0) {
+                    submitAcceptOpLater(listener, target, ssl, cert, key, http_version, owner, retry_delay);
+                } else {
+                    submitAcceptOp(listener, target, ssl, cert, key, http_version, owner);
+                }
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::ERROR, "FAILED to submit accept op for owner=%s: %s: %s",
                     owner, ex.err, ex.desc);
@@ -1915,7 +3237,7 @@ public class HttpAsyncSocketIoController {
         });
     }
 
-    private *Future startPeerInfoFuture(hash<auto> peer_info) {
+    private:internal *Future startPeerInfoFuture(hash<auto> peer_info) {
         # a reverse lookup costs a resolver channel and a query for every connection: only if asked for
         if (!pool_opts.peer_hostname_lookup) {
             return NOTHING;
@@ -1971,7 +3293,16 @@ public class HttpAsyncSocketIoController {
 
     #! Handles accept completion
     private handleAcceptComplete(hash<HttpListenerInfo> linfo, hash<auto> output) {
-        Socket sock = output.sock;
+        # the connection's socket is the server's: handler code gets it, and sandboxed code may not use it, also when
+        # a trusted handler that gets it passes it on; the server does its own I/O on the connection through its alias
+        # (qore#7338), which keeps the connection's socket while it exists.  The socket is marked also when the accept
+        # runs for sandboxed code (a listener added on behalf of a tenant): setServerOwned() is decided by the code
+        # that calls it; it returns False only for the code of a sandboxed Program, and the socket is then used itself
+        Socket sock;
+        {
+            Socket conn = output.sock;
+            sock = conn.setServerOwned() ? conn.getServerAlias() : conn;
+        }
         string uh = sock.uniqueHash();
         # Ensure the accepted socket is closed on any unexpected exception.
         # Log first: closing here sends a FIN to a client that is typically still in
@@ -1986,19 +3317,38 @@ public class HttpAsyncSocketIoController {
         }
 
         # Check stopping flag — reject new connections during shutdown; a connection accepted when a drain starts is
-        # served (its requests are answered with Connection: close), as the drain closed the listening socket after it
+        # served (its requests are answered with Connection: close), as the drain closed the listening socket after it;
+        # a connection accepted by a listener whose stop has started is closed as well (qore#7690)
         {
             AutoReadLock al(m);
-            if (stopping) {
+            if (stopping || (linfo.listener && stopped_accepting{linfo.listener.uniqueHash()})) {
                 try { sock.close(); } catch () {}
                 return;
             }
+        }
+
+        # test hook (a debug build of the library only): an accept that completes after the listener's stop checked
+        # it above (qore#7692)
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_accept_hook) {
+            callAcceptHook(uh);
+        }
+
+        # the size limit of the header of a request, and of the trailer section of a chunked body (qore#6867)
+        if (max_header_size > 0) {
+            sock.setMaxHeaderSize(max_header_size);
         }
 
         # Set body size limits on accepted socket before HTTP/2 session setup
         if (linfo.max_request_body_size > 0) {
             sock.setMaxChunkedBodySize(linfo.max_request_body_size);
             sock.setHttp2MaxRequestBodySize(linfo.max_request_body_size);
+        }
+        # the bounds of the connection's HTTP/2 response bodies, which its session takes when it is created: a body
+        # is charged to its client until the client has taken it (qore#7653)
+        {
+            hash<auto> send_settings = getStreamSendSettings(linfo.http_listener);
+            sock.setHttp2InputStreamSendBound(send_settings.stream_send_min_rate,
+                send_settings.stream_send_min_rate_window, HttpServer::StreamStallTimeout);
         }
 
         log(LoggerLevel::DEBUG, "Accept complete: %y (SSL: %y, HTTP/2: %y)", uh, output.ssl, output.is_http2);
@@ -2057,6 +3407,10 @@ public class HttpAsyncSocketIoController {
             hash<HttpActiveConnectionInfo> cinfo;
             {
                 AutoWriteLock al(m);
+                # not for a listener whose connections were closed: the socket is closed (qore#7692)
+                if (have_removed_listeners && acceptRefusedUnlocked(new_cinfo.listener, sock)) {
+                    return;
+                }
                 cinfo = (connections{uh} @= (draining ? withDrainToken(uh, new_cinfo) : new_cinfo));
             }
 
@@ -2082,15 +3436,22 @@ public class HttpAsyncSocketIoController {
                 "ssl": output.secure ?? False,
             };
             hash<HttpActiveConnectionInfo> cinfo;
+            # set if the drain had started when the connection was registered
+            bool drain_new;
             {
                 AutoWriteLock al(m);
+                # not for a listener whose connections were closed: the socket is closed (qore#7692)
+                if (have_removed_listeners && acceptRefusedUnlocked(new_cinfo.listener, sock)) {
+                    return;
+                }
                 cinfo = (connections{uh} @= (draining ? withDrainToken(uh, new_cinfo) : new_cinfo));
+                drain_new = draining && drainsListenerUnlocked(new_cinfo.listener);
             }
 
             log(LoggerLevel::DEBUG, "Starting HTTP/2 connection handling for %y", uh);
             submitConnectionOp(uh, cinfo);
             # a connection set up while the server drains is drained as well (it raced startDrain())
-            if (draining) {
+            if (drain_new) {
                 startH2Drain(h2op);
             }
             return;
@@ -2120,13 +3481,88 @@ public class HttpAsyncSocketIoController {
             new_cinfo.ttl = first_request_wait;
         }
         hash<HttpActiveConnectionInfo> cinfo;
+        # set if the drain had started when the connection was registered: the drain's snapshot of the connections
+        # did not have it (qore#7438)
+        bool drain_new;
         {
             AutoWriteLock al(m);
+            # not for a listener whose connections were closed: the socket is closed (qore#7692)
+            if (have_removed_listeners && acceptRefusedUnlocked(new_cinfo.listener, sock)) {
+                return;
+            }
             cinfo = (connections{uh} @= (draining ? withDrainToken(uh, new_cinfo) : new_cinfo));
+            drain_new = draining && drainsListenerUnlocked(new_cinfo.listener);
         }
 
         log(LoggerLevel::DEBUG, "Starting HTTP/1.x header reading for %y", uh);
         submitConnectionOp(uh, cinfo);
+        if (drain_new) {
+            drainNewH1Connection(sock, uh);
+        }
+    }
+
+    #! Refuses the registration of an accepted connection whose listener's connections were closed: the socket is
+    #! closed (qore#7692); the lock must be held; only called while #have_removed_listeners is set
+    private bool acceptRefusedUnlocked(*HttpServer::HttpListenerInterface listener, Socket sock) {
+        if (!listenerClosedUnlocked(listener)) {
+            return False;
+        }
+        try { sock.close(); } catch () {}
+        return True;
+    }
+
+    #! Calls the test hook of accept completions (see dbgSetAcceptHook()); an exception that it raises is ignored
+    private callAcceptHook(string uh) {
+        try {
+            dbg_accept_hook(self, uh);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+
+    #! Returns @ref True if a connection of the given listener drains (see drainsConnUnlocked()); the lock must be held;
+    #! only called while #draining is set
+    private bool drainsListenerUnlocked(*HttpServer::HttpListenerInterface listener) {
+        return server_draining || drainsConnUnlocked(stateOfListenerUnlocked(listener));
+    }
+
+    #! Refuses the registration of a connection whose entry is gone (the controller stopped) or whose listener's
+    #! connections were closed: the socket is closed (qore#7692); the lock must be held; only called while
+    #! #have_removed_listeners is set, so that the request path pays only that test
+    private bool connectionRefusedUnlocked(string uh, Socket sock) {
+        *hash<HttpActiveConnectionInfo> ci = connections{uh};
+        if (ci && !(stateOfEntryUnlocked(uh, ci) && stateOfEntryUnlocked(uh, ci).closed)) {
+            return False;
+        }
+        try { sock.close(); } catch () {}
+        return True;
+    }
+
+    #! Refuses the dispatch of a request of a listener whose connections were closed: the socket is closed
+    #! (qore#7692); the lock must be held; only called while #have_removed_listeners is set
+    private bool dispatchRefusedUnlocked(*HttpServer::HttpListenerInterface listener, Socket sock) {
+        if (!listenerClosedUnlocked(listener)) {
+            return False;
+        }
+        try { sock.close(); } catch () {}
+        return True;
+    }
+
+    #! Returns @ref True if a result that returns its connection to the idle state closes the connection instead: the
+    #! server or the connection's listener drains, or the listener was removed or its connections closed (qore#5899,
+    #! qore#5991, qore#7692); only called while one of these may hold
+    private bool closesAfterResult(auto linfo) {
+        return (draining && drainsConn(linfo.listener))
+            || (have_removed_listeners && linfo.listener && listenerRemoved(linfo.listener));
+    }
+
+    #! Returns the settings of the bound of a listener's streams, for the header info of a request (qore#7280)
+    private static hash<auto> getStreamSendSettings(*HttpServer::HttpListenerInterface listener) {
+        return {
+            "stream_send_min_rate": listener ? listener.getStreamSendMinRate() : HttpServer::DefaultStreamSendMinRate,
+            "stream_send_min_rate_window": listener
+                ? listener.getStreamSendMinRateWindow()
+                : HttpServer::StreamSendBound::DefaultMinRateWindow,
+        };
     }
 
     #! Submits a QUIC accept operation on a UDP listener
@@ -2164,6 +3600,18 @@ public class HttpAsyncSocketIoController {
             ?? Http3ServerPollOperation::DefaultDrainTimeout,
             pool_opts.quic_headers_only ?? True,
             max_request_body_size);
+        # the bounds of the response bodies of the listener's connections: a body is charged to its client until the
+        # client has acknowledged it (qore#7653)
+        {
+            *HttpServer::HttpListenerInterface http_listener;
+            {
+                AutoReadLock al(m);
+                http_listener = listeners{owner}.http_listener;
+            }
+            hash<auto> send_settings = getStreamSendSettings(http_listener);
+            h3op.setStreamSendBound(send_settings.stream_send_min_rate, send_settings.stream_send_min_rate_window,
+                HttpServer::StreamStallTimeout);
+        }
 
         log(LoggerLevel::DEBUG, "submitQuicAcceptOp: key=%s listener=%s", op_key, owner);
 
@@ -2202,8 +3650,9 @@ public class HttpAsyncSocketIoController {
                     return;
                 }
             }
-            # a draining listener's operation ends when its sessions are drained (qore#5899)
-            if (endH3Drain(owner)) {
+            # a draining listener's operation ends when its sessions are drained (qore#5899), also that of a listener
+            # whose stop has started (qore#7690)
+            if (endH3Drain(owner) || stopsAccepting(owner)) {
                 return;
             }
             submitQuicAcceptOp(listener, target, owner);
@@ -2219,8 +3668,9 @@ public class HttpAsyncSocketIoController {
                     return;
                 }
             }
-            # a draining listener's operation ends when its sessions are drained (qore#5899)
-            if (endH3Drain(owner)) {
+            # a draining listener's operation ends when its sessions are drained (qore#5899), also that of a listener
+            # whose stop has started (qore#7690)
+            if (endH3Drain(owner) || stopsAccepting(owner)) {
                 return;
             }
             submitQuicAcceptOp(listener, target, owner);
@@ -2235,8 +3685,9 @@ public class HttpAsyncSocketIoController {
                     return;
                 }
             }
-            # a draining listener's operation ends when its sessions are drained (qore#5899)
-            if (endH3Drain(owner)) {
+            # a draining listener's operation ends when its sessions are drained (qore#5899), also that of a listener
+            # whose stop has started (qore#7690)
+            if (endH3Drain(owner) || stopsAccepting(owner)) {
                 return;
             }
             submitQuicAcceptOp(listener, target, owner);
@@ -2369,6 +3820,12 @@ public class HttpAsyncSocketIoController {
             && request.headers.":protocol".val();
         bool is_websocket_connect = is_extended_connect
             && request.headers.":protocol" == "websocket";
+        # the session's record of a stream dispatched with its headers, and of an extended CONNECT stream (a tunnel,
+        # which is dispatched whole), is released once the request has been handled: the session keeps the record of
+        # a tunnel while its stream is open, so that the tunnel works after the dispatch has returned, and releases it
+        # when the stream closes; without this, a long-lived session kept the record of every tunnel that it served,
+        # and a drain or a GOAWAY never ended it (qore#7786)
+        bool cleanup_stream = request.hdr.toBool() || is_extended_connect;
         if (is_extended_connect) {
             log(LoggerLevel::DEBUG, "HTTP/3 extended CONNECT (%s): session=%d stream=%d %s",
                 request.headers.":protocol", session_id, stream_id,
@@ -2378,12 +3835,16 @@ public class HttpAsyncSocketIoController {
         # Build header hash (same format as HTTP/2)
         # the fields are given under "headers", and at the top level unless the listener turned it off (the accepted
         # socket has the listener's setting), never with the name of a key of the header (qore#6761)
-        hash<auto> hdr = http_get_request_header_hash(request.headers, listener.getHttpFieldsAtTopLevel());
+        bool top_level = listener.getHttpFieldsAtTopLevel();
+        hash<auto> hdr = http_get_request_header_hash(request.headers, top_level);
         hdr.method = request.method;
         hdr.path = request.path;
         hdr.":authority" = request.authority;
         hdr.":scheme" = request.scheme ?? "https";
-        hdr.host = request.authority;
+        # the Host field is given at the top level only if the fields are given there (qore#6851)
+        if (top_level) {
+            hdr.host = request.authority;
+        }
         # the authority of the request is its Host field, as it is in an HTTP/1.1 request (qore#6761)
         if (!exists hdr.headers.host && exists request.authority) {
             hdr.headers.host = request.authority;
@@ -2392,9 +3853,8 @@ public class HttpAsyncSocketIoController {
 
         # Parse accept-encoding header
         *list<string> accept_encoding;
-        if (hdr."accept-encoding") {
-            accept_encoding = map trim($1.split(";")[0]),
-                hdr."accept-encoding".split(",");
+        if (auto ae = http_get_field(hdr, "accept-encoding")) {
+            accept_encoding = map trim($1.split(";")[0]), ae.split(",");
         }
 
         # Detect headers-only dispatch
@@ -2419,7 +3879,15 @@ public class HttpAsyncSocketIoController {
                 listener.registerQuicConnectStreamQueue(session_id, stream_id,
                     stream_data_queue);
             }
-            # Register the Queue with the H3 poll operation for dispatch tracking
+            # test hook: widens the window between the read of the request and the registration of its Queue, in
+            # which the client can close the stream's session (qore#7836); compiled out without --enable-debug
+            @debug {
+                if (*string delay_ms = getenv("QORE_H3_CONNECT_QUEUE_DELAY_MS")) {
+                    usleep(delay_ms.toInt() * 1000);
+                }
+            }
+            # Register the Queue with the H3 poll operation for dispatch tracking; a Queue of a stream whose session
+            # has closed meanwhile is not registered, and gets the end of the stream (qore#7836)
             h3op.registerStreamQueue(session_id, stream_id, stream_data_queue, !stream_uses_frame_state);
         }
 
@@ -2427,32 +3895,19 @@ public class HttpAsyncSocketIoController {
         # Same interface as the HTTP/2 wrapper — handlers use this uniformly
         # regardless of protocol.  Uses CV-based waitForQuicStreamDrain()
         # for efficient backpressure instead of polling.
+        hash<auto> send_settings = getStreamSendSettings(linfo.http_listener);
+        HttpServer::StreamSendBound send_bound = HttpServer::StreamSendBound::forHeaderInfo(
+            HttpServer::StreamInteractiveStallTimeout, send_settings);
         code<nothing(*binary, bool)> send_stream_data = sub (*binary data, bool end_stream = False) {
-            int retries = 0;
-            while (listener.submitQuicStreamData(
-                    session_id, stream_id, data, end_stream) == 1) {
-                if (++retries > 200) {
-                    throw "HTTP3-FLOW-CONTROL", sprintf("stream %d: buffer "
-                        "not draining after %d retries", stream_id, retries);
-                }
-                controller.wakeSocket(listener);
-                # CV-based wait: wakes immediately when I/O thread drains
-                # the buffer, falls back to 50ms timeout otherwise
-                int drain_rv = listener.waitForQuicStreamDrain(
-                    session_id, stream_id, 50ms);
-                if (drain_rv == -1) {
-                    throw "HTTP3-STREAM-ERROR", sprintf("stream %d: stream "
-                        "removed while waiting for drain", stream_id);
-                }
-            }
-            controller.wakeSocket(listener);
+            send_bound.sendOrReset(listener, session_id, stream_id, data, end_stream,
+                sub () { controller.wakeSocket(listener); });
         };
 
         # Convert to HttpConnectionInfo (same dispatch chain as HTTP/2)
         hash<HttpConnectionInfo> conn_info = <HttpConnectionInfo>{
             "sock": listener,
             "hdr": hdr,
-            "header_info": {
+            "header_info": send_settings + {
                 "http3": True,
                 "session_id": session_id,
                 "stream_id": stream_id,
@@ -2494,8 +3949,11 @@ public class HttpAsyncSocketIoController {
                     h3op.registerStreamListener(session_id, stream_id, notifier);
                 },
                 "register_persistent_queue": sub (string key, Queue q,
-                        *code<bool(hash<auto>)> filter) {
-                    self.registerPersistentQueue(key, q, filter);
+                        *code<bool(hash<auto>)> filter, *object owner) {
+                    # the key of the QUIC session, as the server derives it
+                    HttpAsyncSocketIoController::checkPersistentQueueKey(key,
+                        listener.uniqueHash() + ":quic:" + session_id);
+                    self.registerPersistentQueue(key, q, filter, owner);
                     # Bind the queue to the QUIC session so libqore delivers a
                     # close signal on peer stream reset / session close, releasing
                     # the dedicated handler thread even though disconnect() does
@@ -2503,6 +3961,8 @@ public class HttpAsyncSocketIoController {
                     h3op.registerPersistentSessionQueue(session_id, q);
                 },
                 "deregister_persistent_queue": sub (string key) {
+                    HttpAsyncSocketIoController::checkPersistentQueueKey(key,
+                        listener.uniqueHash() + ":quic:" + session_id);
                     self.deregisterPersistentQueue(key);
                     h3op.deregisterPersistentSessionQueue(session_id);
                 },
@@ -2518,6 +3978,11 @@ public class HttpAsyncSocketIoController {
             "keep_alive": True,
             "ssl": True,  # QUIC always uses TLS
         };
+        if (is_websocket_connect) {
+            conn_info.header_info.set_websocket_message_limit = sub (int size) {
+                h3op.setStreamWebSocketMessageLimit(session_id, stream_id, size);
+            };
+        }
         # the character sets and the media type of the request, as for HTTP/1.x (qore#6318, qore#6333)
         conn_info.header_info += Priv::http_request_header_info(hdr);
 
@@ -2560,7 +4025,7 @@ public class HttpAsyncSocketIoController {
         try {
             *hash<HttpRequestResultInfo> prepared_result = target.prepareHttpRequest(conn_info);
             if (prepared_result) {
-                on_exit if (request.hdr) {
+                on_exit if (cleanup_stream) {
                     try {
                         listener.cleanupQuicStream(session_id, stream_id);
                     } catch () {}
@@ -2577,7 +4042,7 @@ public class HttpAsyncSocketIoController {
                     {"content-type": "text/plain"}, "Internal Server Error");
             } catch () {}
             wakeSocketIfPresent(listener, uh, "HTTP/3 preparation error response");
-            if (request.hdr) {
+            if (cleanup_stream) {
                 try {
                     listener.cleanupQuicStream(session_id, stream_id);
                 } catch () {}
@@ -2596,17 +4061,31 @@ public class HttpAsyncSocketIoController {
         # resumeMultiplexedReading() silently handles double-resume (catches STATE-ERROR).
         try {
             submitToHandlerPool(target, sub () {
+                # the connection of the request that this thread runs (see running_stream_conn, qore#7692), cleared
+                # when the task ends, in the cleanup block below
+                Priv::running_stream_conn = uh;
+                # the hold of the request's result (see HttpRequestResultInfo::request_hold), released in the cleanup
+                # block below once the stream has been cleaned up, while the thread's connection is still set, so that
+                # the stop of a destructor of the server that the release runs does not wait for this request
+                # (qore#7509)
+                *object request_hold;
                 # Clean up dispatched stream state after handler completes
                 # (applies to all headers-only dispatched streams, not just body_streaming)
                 # NOTE: on_exit must be at closure scope (not inside if-block), otherwise
                 # the cleanup fires immediately when the if-block exits
-                on_exit if (request.hdr) {
-                    try {
-                        listener.cleanupQuicStream(session_id, stream_id);
-                    } catch () {}
+                on_exit {
+                    # the connection is cleared last, also when the release of the hold raises an error
+                    on_exit Priv::running_stream_conn = NOTHING;
+                    if (cleanup_stream) {
+                        try {
+                            listener.cleanupQuicStream(session_id, stream_id);
+                        } catch () {}
+                    }
+                    remove request_hold;
                 }
                 try {
                     hash<HttpRequestResultInfo> result = target.onHttpRequest(conn_info);
+                    request_hold = result.request_hold;
                     if (result.persistent_request_end) {
                         persistentRequestReturned(target, conn_info, result.persistent_request_end);
                     }
@@ -2651,7 +4130,7 @@ public class HttpAsyncSocketIoController {
             }
             wakeSocketIfPresent(listener, uh, "HTTP/3 submit failure response");
             # Clean up dispatched stream state for headers-only dispatch
-            if (request.hdr) {
+            if (cleanup_stream) {
                 try {
                     listener.cleanupQuicStream(session_id, stream_id);
                 } catch () {}
@@ -2736,6 +4215,10 @@ public class HttpAsyncSocketIoController {
                 if (result.input_stream) {
                     hash<auto> resp_hdr = result.hdr ?? {};
                     remove resp_hdr."Transfer-Encoding";
+                    # the bounds of a body that the I/O thread sends, for the connection (qore#7280)
+                    hash<auto> send_settings = getStreamSendSettings(cinfo.listener);
+                    cinfo.sock.setQuicInputStreamSendBound(session_id, send_settings.stream_send_min_rate,
+                        send_settings.stream_send_min_rate_window, HttpServer::StreamStallTimeout);
                     int rv = cinfo.sock.submitQuicStreamingResponseWithStream(
                         session_id, stream_id, result.code, resp_hdr, result.input_stream);
                     if (!rv) {
@@ -2751,7 +4234,9 @@ public class HttpAsyncSocketIoController {
                             controller.wakeSocket(cinfo.sock);
                         };
                         HttpServer::StreamResponseProducer producer(cinfo.sock,
-                            stream_id, session_id, result.input_stream, wake_fn);
+                            stream_id, session_id, result.input_stream, wake_fn,
+                            HttpServer::StreamSendBound::forHeaderInfo(HttpServer::StreamStallTimeout,
+                                getStreamSendSettings(cinfo.listener)));
                         producer.start();
                         controller.wakeSocket(cinfo.sock);
                     }
@@ -2761,9 +4246,43 @@ public class HttpAsyncSocketIoController {
                     wakeSocketIfPresent(cinfo.sock, uh, "HTTP/2 handler error response");
                 }
             } catch (hash<ExceptionInfo> ex) {
+                # the handler submitted the response on its stream itself (ex: with a poll operation): the stream is
+                # left to it (qoretechnologies/qore#7212)
+                if (ex.desc =~ /^response already submitted/) {
+                    log(LoggerLevel::DEBUG, "HTTP/3 session=%d stream=%d on %y: the handler submitted the response",
+                        session_id, stream_id, uh);
+                    wakeSocketIfPresent(cinfo.sock, uh, "HTTP/3 response submitted by the handler");
+                    return;
+                }
+                # the stream closed before the response, as when the client reset it at the deadline of its request
+                # while the handler still ran: the client takes no response on it, and has nothing to be told
+                # (qoretechnologies/qore#7803; a response with a body in memory is then not sent without an error, as
+                # with HTTP/2)
+                if (ex.err == "QUIC-STREAM-CLOSED") {
+                    log(LoggerLevel::DEBUG, "HTTP/3 session=%d stream=%d on %y: the response is not sent: %s",
+                        session_id, stream_id, uh, ex.desc);
+                    return;
+                }
                 log(LoggerLevel::ERROR,
                     "Error submitting HTTP/3 response for session=%d stream=%d on %y: %s: %s",
                     session_id, stream_id, uh, ex.err, ex.desc);
+                # the client must not wait for a response that is not sent: a response that is refused before
+                # anything is sent (such as a content-length that does not match its body) is answered with an
+                # error; otherwise the stream is cancelled (qoretechnologies/qore#7212)
+                try {
+                    cinfo.sock.submitQuicResponse(session_id, stream_id, 500, {"Content-Type": "text/plain"},
+                        HttpServer::HttpCodes{500});
+                } catch (hash<ExceptionInfo> ex2) {
+                    # a stream that has a response already, which the handler submitted itself, is left to it: it
+                    # is complete or still being sent
+                    if (ex2.desc !~ /^response already submitted/) {
+                        try {
+                            cinfo.sock.cancelQuicStream(session_id, stream_id);
+                        } catch () {
+                        }
+                    }
+                }
+                wakeSocketIfPresent(cinfo.sock, uh, "HTTP/3 refused response");
             }
             # connections{uh} stays: it's the h3op's socket-level entry, not
             # per-request.  Cleaned up on h3op close/error or result.close.
@@ -2806,9 +4325,12 @@ public class HttpAsyncSocketIoController {
         }
         string owner = linfo.listener.uniqueHash();
         try {
+            # the operation holds this controller until its completion has run (see submitConnectionOpIntern(),
+            # qore#6967)
+            HttpAsyncSocketIoController ctrl @= self;
             auto wrapped_op = new DelegatingPollOperation(ssl_op,
                 sub (hash<SocketPollResultInfo> result) {
-                    handleSslResult(result, uh, linfo, http_version);
+                    ctrl.handleSslResult(result, uh, linfo, http_version);
                 });
             controller.submit(<SocketPollOperationInfo>{
                 "sock": sock,
@@ -2890,6 +4412,8 @@ public class HttpAsyncSocketIoController {
 
         try {
             hash<HttpActiveConnectionInfo> cinfo;
+            # set if the drain had started when the connection was registered (qore#7438)
+            bool drain_new;
             if (is_http2) {
                 Http2PollOperation h2op(sock, True);
                 {
@@ -2914,6 +4438,7 @@ public class HttpAsyncSocketIoController {
                         remove conn_info.cx{"peer-info-future"};
                     }
                     cinfo = (connections{uh} @= (draining ? withDrainToken(uh, conn_info) : conn_info));
+                    drain_new = draining && drainsListenerUnlocked(conn_info.listener);
                 }
             } else {
                 # the listener has fast routes: the first request is read by the fused idle + read header operation,
@@ -2950,13 +4475,19 @@ public class HttpAsyncSocketIoController {
                         remove conn_info.cx{"peer-info-future"};
                     }
                     cinfo = (connections{uh} @= (draining ? withDrainToken(uh, conn_info) : conn_info));
+                    drain_new = draining && drainsListenerUnlocked(conn_info.listener);
                 }
             }
 
             submitConnectionOp(uh, cinfo);
-            # a TLS handshake that was in progress when the drain started: an HTTP/2 connection is drained as well
-            if (draining && cinfo.stream_op instanceof Http2PollOperation) {
-                startH2Drain(cast<Http2PollOperation>(cinfo.stream_op));
+            # a TLS handshake that was in progress when the drain started, which the drain's snapshot of the
+            # connections did not have as a connection that waits for a request: it is drained as well (qore#7438)
+            if (drain_new) {
+                if (cinfo.stream_op instanceof Http2PollOperation) {
+                    startH2Drain(cast<Http2PollOperation>(cinfo.stream_op));
+                } else {
+                    drainNewH1Connection(sock, uh);
+                }
             }
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::ERROR, "SSL post-handshake setup failed for %s: %s: %s", uh, ex.err, ex.desc);
@@ -3090,14 +4621,18 @@ public class HttpAsyncSocketIoController {
                 "timer_id": 0,
             };
             on_error remove delayed_responses{delay_key};
+            # the timer holds this controller until it has run, as the operations do (see submitConnectionOpIntern(),
+            # qore#6967): its closure's self does not hold the controller, and a cancellation cannot stop a timer whose
+            # callback runs already, so that a destruction elsewhere could delete the controller under the callback
+            HttpAsyncSocketIoController ctrl @= self;
             int timer_id = controller.addTimerDelay(delay, sub () {
                 bool dispatch;
                 {
-                    AutoWriteLock wl(m);
+                    AutoWriteLock wl(ctrl.m);
                     *hash<HttpDelayedResponseInfo> delayed =
-                        remove delayed_responses{delay_key};
-                    dispatch = exists delayed && !stopping
-                        && connections.hasKey(owner);
+                        remove ctrl.delayed_responses{delay_key};
+                    dispatch = exists delayed && !ctrl.stopping
+                        && ctrl.connections.hasKey(owner);
                 }
                 if (dispatch) {
                     callback();
@@ -3296,12 +4831,6 @@ public class HttpAsyncSocketIoController {
                 timeout = -1s;
                 break;
             }
-            case HttpConnectionState::Http2WebSocket: {
-                if (!cinfo.stream_op) return;
-                op = cinfo.stream_op;
-                timeout = -1s;
-                break;
-            }
             case HttpConnectionState::Http3: {
                 if (!cinfo.stream_op) {
                     log(LoggerLevel::ERROR, "HTTP/3 connection %s has no stream_op", uh);
@@ -3378,10 +4907,25 @@ public class HttpAsyncSocketIoController {
                 # held by the I/O controller for as long as it runs, and the entry would keep a stale copy of the
                 # connection's listener, target and operations reachable from it
                 string state = cinfo.state;
-                submit_op = new DelegatingPollOperation(op,
-                    sub (hash<SocketPollResultInfo> result) {
-                        handleConnectionResult(result, uh, state);
-                    });
+                # the operation holds this controller until its completion has run, as the operations whose
+                # completion context is set do (HttpConnectionPollOperationBase::setCompletionContext()): the
+                # closure's self does not hold it, and the controller was destroyed when the other operations that
+                # held it ended, while this one was pending, so that its completion ran on the deleted controller, or
+                # held the controller's lock while the controller and its lock were deleted (qore#6967); the
+                # reference is opaque, like that one: nothing that the controller holds references this wrapper or
+                # its closure (the global I/O controller does, until the completion has run), so it is in no cycle
+                HttpAsyncSocketIoController ctrl @= self;
+                code complete = sub (hash<SocketPollResultInfo> result) {
+                    ctrl.handleConnectionResult(result, uh, state);
+                };
+                if (state == HttpConnectionState::SendStreamResponse || state == HttpConnectionState::SendAndReadHeader
+                        || state == HttpConnectionState::SendStreamAndReadHeader) {
+                    hash<auto> settings = getStreamSendSettings(cinfo.listener);
+                    submit_op = new DelegatingPollOperation(op, complete, NOTHING, io_operation_timeout,
+                        settings.stream_send_min_rate, settings.stream_send_min_rate_window);
+                } else {
+                    submit_op = new DelegatingPollOperation(op, complete);
+                }
             }
             hash<SocketPollOperationInfo> submit_info = <SocketPollOperationInfo>{
                 "sock": cinfo.sock,
@@ -3517,8 +5061,15 @@ public class HttpAsyncSocketIoController {
                 submitConnectionOp(uh, cinfo);
                 return;
             }
-            log(LoggerLevel::DEBUG, "handleConnectionResult: error for %s state=%y: %s: %s",
-                uh, orig_state, result.ex.err, result.ex.desc);
+            # where and why an HTTP/2 operation closed the connection (qore#7443)
+            *string close_reason = result.spop instanceof Http2PollOperation
+                ? cast<Http2PollOperation>(result.spop).getCloseReason()
+                : NOTHING;
+            log(LoggerLevel::DEBUG, "handleConnectionResult: error for %s state=%y: %s: %s%s",
+                uh, orig_state, result.ex.err, result.ex.desc, close_reason ? ": " + close_reason : "");
+            if (result.spop instanceof Http2PollOperation) {
+                recordConnectionClose(uh, "h2", close_reason ?? "the operation failed", result.ex);
+            }
             if (orig_state == HttpConnectionState::SendStreamResponse && cinfo.after_send) {
                 dispatchResponseSendResult(cinfo.target, cinfo.after_send, False);
             }
@@ -3606,13 +5157,6 @@ public class HttpAsyncSocketIoController {
                 }
                 break;
             }
-            case HttpConnectionState::Http2WebSocket: {
-                Http2WebSocketStream ws_stream = cast<Http2WebSocketStream>(result.spop);
-                if (!ws_stream.isOpen()) {
-                    handleHttp2WebSocketClose(uh, cinfo, ws_stream);
-                }
-                break;
-            }
             case HttpConnectionState::Http3: {
                 Http3ServerPollOperation h3op = result.spop;
                 if (h3op.goalReached()) {
@@ -3646,7 +5190,11 @@ public class HttpAsyncSocketIoController {
                         submitConnectionOp(uh, new_cinfo);
                     }
                 } else if (h3op.isClosed() || h3op.hasError()) {
-                    log(LoggerLevel::DEBUG, "HTTP/3 connection closed: %y", uh);
+                    # why the listener's operation ended (qore#7443)
+                    *hash<auto> h3err = h3op.getError();
+                    log(LoggerLevel::DEBUG, "HTTP/3 connection closed: %y%s", uh,
+                        h3err ? sprintf(" (%s: %s)", h3err.err, h3err.desc) : "");
+                    recordConnectionClose(uh, "h3", "the HTTP/3 listener's operation ended", h3err);
                     # Notify stream listeners (e.g., WebSocketStreamProcessor) so
                     # handler threads blocked in stream_done.waitForZero() wake up
                     h3op.notifyStreamListenersClosed();
@@ -3777,6 +5325,13 @@ public class HttpAsyncSocketIoController {
                 {
                     AutoWriteLock al(m);
                     remove connections{uh};
+                }
+                # test hook (a debug build of the library only, qore#6967)
+                if (Option::HAVE_LIBRARY_DEBUGGING && dbg_lingering_close_hook) {
+                    try {
+                        dbg_lingering_close_hook(self, uh);
+                    } catch (hash<ExceptionInfo> ex) {
+                    }
                 }
                 break;
             }
@@ -3910,6 +5465,35 @@ public class HttpAsyncSocketIoController {
             return;
         }
 
+        # an HTTP/1.x request header or chunked body trailer larger than the limit of the socket is answered with 431
+        # (Request Header Fields Too Large), and the connection is closed, as the rest of the request cannot be framed
+        # (qore#6867)
+        if ((state == HttpConnectionState::Idle || state == HttpConnectionState::KeepAlive
+                || state == HttpConnectionState::ReadHeader
+                || state == HttpConnectionState::SendAndReadHeader)
+            && ex.err == "HTTP-HEADER-TOO-LARGE"
+            && cinfo.sock.isOpen()) {
+            log(LoggerLevel::WARN, "HTTP request header received on %s is too large: %s: %s; answering with 431 "
+                "(Request Header Fields Too Large)", uh, ex.err, ex.desc);
+            if (sendBadRequest(uh, cinfo, ex.desc, 431, "Request Header Fields Too Large")) {
+                return;
+            }
+        }
+
+        # an HTTP/1.x request whose body has a transfer coding other than chunked is answered with 501 (Not
+        # Implemented), and the connection is closed, as its body cannot be framed (RFC 9112 section 6.1)
+        if ((state == HttpConnectionState::Idle || state == HttpConnectionState::KeepAlive
+                || state == HttpConnectionState::ReadHeader
+                || state == HttpConnectionState::SendAndReadHeader)
+            && ex.err == "HTTP-UNSUPPORTED-TRANSFER-CODING"
+            && cinfo.sock.isOpen()) {
+            log(LoggerLevel::WARN, "HTTP request received on %s with an unsupported transfer coding: %s: %s; "
+                "answering with 501 (Not Implemented)", uh, ex.err, ex.desc);
+            if (sendBadRequest(uh, cinfo, ex.desc, 501, "Not Implemented")) {
+                return;
+            }
+        }
+
         # an HTTP/1.x request header that cannot be read, such as one with a NUL character, is answered with 400
         # (Bad Request), as RFC 9112 requires, and the connection is closed, as the rest of the request cannot be
         # framed; before, the connection was closed without a response
@@ -3947,7 +5531,7 @@ public class HttpAsyncSocketIoController {
         endConnectionSseStream(uh, cinfo);
     }
 
-    #! Answers an HTTP/1.x request whose header could not be read with 400 (Bad Request), then closes the connection
+    #! Answers an HTTP/1.x request whose header could not be read with 400 (Bad Request), 431 (Request Header Fields Too Large) or 501 (Not Implemented), then closes the connection
     /** @param uh the connection's unique hash
         @param cinfo the connection
         @param desc why the header could not be read; sent as the body of the response
@@ -3955,15 +5539,16 @@ public class HttpAsyncSocketIoController {
         @return @ref True if the response is being sent; the connection is closed after it is sent, with a lingering
         close; @ref False if the response could not be started, in which case the caller closes the connection
     */
-    private bool sendBadRequest(string uh, hash<HttpActiveConnectionInfo> cinfo, string desc) {
+    private bool sendBadRequest(string uh, hash<HttpActiveConnectionInfo> cinfo, string desc, int code = 400,
+            string reason = "Bad Request") {
         AbstractPollOperation op;
         try {
-            op = cinfo.sock.startPollSendHttpResponse(400, "Bad Request", "1.1", {
+            op = cinfo.sock.startPollSendHttpResponse(code, reason, "1.1", {
                 "Content-Type": "text/plain;charset=utf-8",
                 "Connection": "close",
             }, desc + "\n");
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "400 response to %s not started: %s: %s", uh, ex.err, ex.desc);
+            log(LoggerLevel::DEBUG, "%d response to %s not started: %s: %s", code, uh, ex.err, ex.desc);
             return False;
         }
         # with no pending stream and no callback after the response, the connection is closed once it is sent
@@ -3988,8 +5573,8 @@ public class HttpAsyncSocketIoController {
     #! Handles header read completion
     private handleHeaderComplete(string uh, hash<HttpActiveConnectionInfo> cinfo, hash<auto> output) {
         # a draining server answers the request and closes the connection: the handler's own response (one that it
-        # sends itself, too) says so (RFC 9112 section 9.6)
-        if (draining) {
+        # sends itself, too) says so (RFC 9112 section 9.6); also a draining listener (qore#7692)
+        if (draining && drainsConn(cinfo.listener)) {
             output.info.close = True;
         }
         string dispatch_uh = uh;
@@ -4012,7 +5597,7 @@ public class HttpAsyncSocketIoController {
             "ssl": dispatch_ssl,
         };
 
-        output.info = addPersistentQueueClosures(output.info);
+        output.info = addPersistentQueueClosures(output.info, dispatch_sock.uniqueHash());
         hash<HttpConnectionInfo> conn_info = <HttpConnectionInfo>{
             "sock": dispatch_sock,
             "hdr": output.hdr,
@@ -4032,24 +5617,32 @@ public class HttpAsyncSocketIoController {
         # the data before the handler can process it.
         # Expect: 100-continue requests fall through to the handler (which sends
         # 100-continue and reads the body synchronously) to avoid a round-trip.
+        # A body larger than DefaultBodyStreamThreshold is not pre-read either: the request is dispatched on its
+        # headers, and the body is read on the handler thread, as a stream in parts by a stream handler that wants
+        # it, whole otherwise, so that the memory that a stream handler needs for a large body is bounded
+        # (qore#7308); a small body is pre-read so that it does not hold a handler thread while it arrives.
         if (!output.info.http2 && !output.info.http3) {
             # the length is parsed as the server does (digits only): a value read differently here would pre-read a
             # body that the handler does not expect, or none that it waits for; an invalid length is left to the
             # handler, which refuses the request
-            *int content_length = HttpServer::http_parse_content_length(output.hdr."content-length");
-            bool has_expect = (output.hdr.expect =~ /100-continue/i);
-            bool has_body = (content_length > 0);
+            *int content_length = HttpServer::http_parse_content_length(http_get_field(output.hdr, "content-length"));
+            bool has_expect = (http_get_field(output.hdr, "expect") =~ /100-continue/i);
+            bool pre_read_body = (content_length > 0 && content_length <= HttpServer::DefaultBodyStreamThreshold);
 
-            if (has_body && !has_expect) {
+            if (pre_read_body && !has_expect) {
                 try {
                     softint cl = content_length;
-                    bool conn_close = (output.hdr.connection =~ /close/i);
+                    bool conn_close = (http_get_field(output.hdr, "connection") =~ /close/i);
                     AbstractPollOperation body_op = dispatch_sock.startPollReadHttpBody(cl, False,
                         conn_close);
                     # Stay in controller tracking — socket is managed during body read
                     hash<HttpActiveConnectionInfo> new_cinfo;
                     {
                         AutoWriteLock al(m);
+                        # a connection whose listener's connections were closed is not registered again (qore#7692)
+                        if (have_removed_listeners && connectionRefusedUnlocked(dispatch_uh, dispatch_sock)) {
+                            return;
+                        }
                         hash<HttpActiveConnectionInfo> upd =
                             cast<hash<HttpActiveConnectionInfo>>(connections{dispatch_uh});
                         upd.state = HttpConnectionState::ReadBody;
@@ -4084,15 +5677,22 @@ public class HttpAsyncSocketIoController {
                 dispatch_cinfo.drain_token = connections{dispatch_uh}.drain_token;
             }
             remove connections{dispatch_uh};
-            dispatch_counter = dispatch_count;
+            # a request of a listener whose connections were closed is not dispatched (qore#7692)
+            if (have_removed_listeners && dispatchRefusedUnlocked(cinfo.listener, cinfo.sock)) {
+                return;
+            }
+            # the dispatch is counted by its listener, whose stop waits for it (qore#7692); read from the parameter,
+            # not from the locals that the request's closure captures, whose access costs more
+            dispatch_counter = (cinfo.listener ? cinfo.listener.dispatch_counter : NOTHING) ?? dispatch_count;
             dispatch_counter.inc();
         }
         # until it is handed to the handler pool, the dispatch runs in this thread (the callback dispatcher worker),
         # where an inline handler, or a preparation of the request, that stops or releases the server waits for a
         # drain, which ends this dispatch (see waitDrain())
         Priv::running_dispatch = dispatch_counter;
-        # the dispatch is ended (see endDispatch()) on each of its exits below: after the result was handled, first
-        # thing on an error, or by the handler-pool task (an on_exit block here costs every request, qore#5899)
+        # the dispatch is ended (see endDispatch()) on each of its exits below: after the result was handled, last on
+        # an error, after the connection was closed (see endFailedDispatch() and endUnsubmittedDispatch()), or by the
+        # handler-pool task (an on_exit block here costs every request, qore#5899)
 
         # Try lightweight inline path first (no body, handler opts in via canHandleInline).
         # This runs directly on the call_dispatcher worker — no handler_pool thread hop.
@@ -4106,22 +5706,10 @@ public class HttpAsyncSocketIoController {
                 handled1 = True;
             }
         } catch (hash<ExceptionInfo> ex) {
-            # the dispatch ends here, unless a drain in this thread ended it: the connection is closed below
-            if (Priv::running_dispatch) {
-                Priv::running_dispatch = NOTHING;
-                if (draining) {
-                    endDispatch(dispatch_uh, dispatch_counter);
-                } else {
-                    dispatch_counter.dec();
-                }
-            }
-            log(LoggerLevel::ERROR, "Error handling inline request: %s: %s", ex.err, ex.desc);
-            dispatchOnError(dispatch_target, dispatch_sock, ex, dispatch_listener, dispatch_cx,
-                dispatch_uh, "inline request");
-            if (dispatch_state != HttpConnectionState::Http3
-                    && dispatch_state != HttpConnectionState::Http3Sending) {
-                try { dispatch_sock.close(); } catch () {}
-            }
+            # the connection is closed, then the dispatch ends, unless a drain in this thread ended it
+            endFailedDispatch(dispatch_uh, dispatch_counter, dispatch_sock, dispatch_target, dispatch_listener,
+                dispatch_cx, ex, "handling inline request", "inline request",
+                dispatch_state != HttpConnectionState::Http3 && dispatch_state != HttpConnectionState::Http3Sending);
             return;
         }
         # the result was handled: the dispatch ends after it (outside the try, so that it ends once)
@@ -4149,23 +5737,10 @@ public class HttpAsyncSocketIoController {
                 handled2 = True;
             }
         } catch (hash<ExceptionInfo> ex) {
-            # the dispatch ends here, unless a drain in this thread ended it: the connection is closed below
-            if (Priv::running_dispatch) {
-                Priv::running_dispatch = NOTHING;
-                if (draining) {
-                    endDispatch(dispatch_uh, dispatch_counter);
-                } else {
-                    dispatch_counter.dec();
-                }
-            }
-            log(LoggerLevel::ERROR, "Error preparing request for %y: %s: %s",
-                dispatch_uh, ex.err, ex.desc);
-            dispatchOnError(dispatch_target, dispatch_sock, ex, dispatch_listener,
-                dispatch_cx, dispatch_uh, "request preparation");
-            if (dispatch_state != HttpConnectionState::Http3
-                    && dispatch_state != HttpConnectionState::Http3Sending) {
-                try { dispatch_sock.close(); } catch () {}
-            }
+            # the connection is closed, then the dispatch ends, unless a drain in this thread ended it
+            endFailedDispatch(dispatch_uh, dispatch_counter, dispatch_sock, dispatch_target, dispatch_listener,
+                dispatch_cx, ex, "preparing request", "request preparation",
+                dispatch_state != HttpConnectionState::Http3 && dispatch_state != HttpConnectionState::Http3Sending);
             return;
         }
         # the result was handled: the dispatch ends after it (outside the try, so that it ends once)
@@ -4187,6 +5762,17 @@ public class HttpAsyncSocketIoController {
         # block while waiting for controller-backed socket I/O, so it must run
         # on a handler thread, not the call_dispatcher worker.
         code<nothing()> request_handler = sub () {
+            # the task cannot run the request (its target's saveDispatchContext() raised an exception, or the task
+            # never took its work item): the dispatch ends without it (see runDispatchBody(), qore#7769, and
+            # Priv::HttpHandlerHandoff::abortDispatch(), qore#7784)
+            if (Priv::aborting_dispatch) {
+                # static, so that the dispatch ends also when the controller was deleted (qore#7784)
+                HttpAsyncSocketIoController::endAbortedDispatchOf(self, dispatch_uh, dispatch_counter, dispatch_sock,
+                    dispatch_target, conn_info,
+                    dispatch_state != HttpConnectionState::Http3
+                        && dispatch_state != HttpConnectionState::Http3Sending);
+                return;
+            }
             # the dispatch that this thread runs, which a drain that this thread waits for ends (see waitDrain())
             Priv::running_dispatch = dispatch_counter;
             try {
@@ -4197,32 +5783,32 @@ public class HttpAsyncSocketIoController {
                 handleRequestResult(dispatch_sock, dispatch_cinfo, dispatch_cx, result,
                     dispatch_target);
             } catch (hash<ExceptionInfo> ex) {
-                # the dispatch ends here, unless a drain in this thread ended it: the connection is closed below
-                if (Priv::running_dispatch) {
-                    Priv::running_dispatch = NOTHING;
+                # the connection is closed, then the dispatch ends, unless a drain in this thread ended it; static, so
+                # that the dispatch ends also when the controller was deleted (qore#7784)
+                HttpAsyncSocketIoController::endFailedDispatchOf(self, dispatch_uh, dispatch_counter, dispatch_sock,
+                    dispatch_target, dispatch_listener, dispatch_cx, ex, "handling keep-alive request",
+                    "keep-alive request",
+                    dispatch_state != HttpConnectionState::Http3
+                        && dispatch_state != HttpConnectionState::Http3Sending);
+                return;
+            }
+            # test hook (a debug build of the library only): the result was handled, the dispatch has not ended
+            if (Option::HAVE_LIBRARY_DEBUGGING && dbg_dispatch_result_hook) {
+                HttpAsyncSocketIoController::callDispatchResultHook(self, dispatch_uh);
+            }
+            # the dispatch ends here, unless a drain in this thread ended it
+            if (Priv::running_dispatch) {
+                Priv::running_dispatch = NOTHING;
+                try {
                     if (draining) {
                         endDispatch(dispatch_uh, dispatch_counter);
                     } else {
                         dispatch_counter.dec();
                     }
-                }
-                log(LoggerLevel::ERROR, "Error handling keep-alive request for %y: %s: %s",
-                    dispatch_uh, ex.err, ex.desc);
-                dispatchOnError(dispatch_target, dispatch_sock, ex, dispatch_listener, dispatch_cx,
-                    dispatch_uh, "keep-alive request");
-                if (dispatch_state != HttpConnectionState::Http3
-                        && dispatch_state != HttpConnectionState::Http3Sending) {
-                    try { dispatch_sock.close(); } catch () {}
-                }
-                return;
-            }
-            # the dispatch ends here, unless a drain in this thread ended it
-            if (Priv::running_dispatch) {
-                Priv::running_dispatch = NOTHING;
-                if (draining) {
-                    endDispatch(dispatch_uh, dispatch_counter);
-                } else {
-                    dispatch_counter.dec();
+                } catch () {
+                    # the controller was deleted after the result was handled (a task of a pool that outlived it):
+                    # the dispatch still ends; endDispatch() ends the count last, so it has not ended (qore#7784)
+                    HttpAsyncSocketIoController::endOrphanedDispatch(dispatch_counter, dispatch_sock, False);
                 }
             }
         };
@@ -4231,26 +5817,231 @@ public class HttpAsyncSocketIoController {
         Priv::running_dispatch = NOTHING;
         # the task ends the dispatch once it is submitted
         try {
-            submitToHandlerPool(dispatch_target, request_handler);
+            submitDispatchToHandlerPool(dispatch_target, request_handler);
         } catch (hash<ExceptionInfo> ex) {
-            # the dispatch ends here: the connection is closed below
-            if (draining) {
-                endDispatch(dispatch_uh, dispatch_counter);
-            } else {
-                dispatch_counter.dec();
-            }
-            log(LoggerLevel::ERROR, "Failed to submit handler for %y: %s: %s",
-                dispatch_uh, ex.err, ex.desc);
+            # the connection is closed, then the dispatch ends
+            endUnsubmittedDispatch(dispatch_uh, dispatch_counter, dispatch_sock, dispatch_target, conn_info, ex,
+                "Failed to submit handler",
+                dispatch_state != HttpConnectionState::Http3 && dispatch_state != HttpConnectionState::Http3Sending);
+        }
+    }
+
+    #! Ends an HTTP/1.1 dispatch whose task cannot run its body: the request is not handled, and its connection is
+    #! closed (qore#7769)
+    /** As when the task cannot be submitted (see handleHeaderComplete()): the error is logged, the target's
+        preparation of the request is canceled (HttpAsyncTarget::cancelPreparedHttpRequest(): a target that reserves
+        resources in prepareHttpRequest() releases them there), and the connection is closed; the target's onError()
+        is not called, as the request never reached the target's handling.
+
+        The dispatch ends last, after the connection was closed, so that a stop of the request's listener, which waits
+        for it, returns only then; the steps do not depend on each other: each one is taken when another raises an
+        exception
+    */
+    private endAbortedDispatch(string uh, Counter dispatch_counter, Socket sock, HttpAsyncTarget target,
+            hash<HttpConnectionInfo> conn_info, bool close_sock) {
+        *hash<ExceptionInfo> ex = Priv::aborting_dispatch;
+        # the dispatch that this thread runs, which a drain that the cancel waits for ends (see waitDrain())
+        Priv::running_dispatch = dispatch_counter;
+        on_exit endRunningDispatch(uh, dispatch_counter);
+        try {
+            log(LoggerLevel::ERROR, "Request of %y not handled: %s: %s", uh, ex.err, ex.desc);
+        } catch () {
+        }
+        cancelPreparedRequest(uh, target, conn_info);
+        if (close_sock) {
+            try { sock.close(); } catch () {}
+        }
+    }
+
+    #! Ends an HTTP/1.1 dispatch whose task cannot run the request, also when the controller was deleted (qore#7784)
+    /** Called by the dispatch's closure: endAbortedDispatch(), and if the controller was deleted (a task of a handler
+        pool that outlived it), endOrphanedDispatch(); static, as no method of a deleted controller can be called.
+        Raises no exception
+    */
+    private:internal static endAbortedDispatchOf(HttpAsyncSocketIoController ctrl, string uh,
+            Counter dispatch_counter, Socket sock, HttpAsyncTarget target, hash<HttpConnectionInfo> conn_info,
+            bool close_sock) {
+        # the dispatch is the one that this thread runs until it ends, also if the controller is gone
+        Priv::running_dispatch = dispatch_counter;
+        try {
+            ctrl.endAbortedDispatch(uh, dispatch_counter, sock, target, conn_info, close_sock);
+        } catch () {
+        }
+        if (Priv::running_dispatch === dispatch_counter) {
+            HttpAsyncSocketIoController::endOrphanedDispatch(dispatch_counter, sock, close_sock, target, conn_info);
+        }
+    }
+
+    #! Ends an HTTP/1.1 dispatch whose request failed in its handler-pool task, also when the controller was deleted
+    #! (qore#7784)
+    /** Called by the dispatch's closure: endFailedDispatch(), and if the controller was deleted while the request ran
+        (a task of a handler pool that outlived it), endOrphanedDispatch(), unless a drain in this thread ended the
+        dispatch; static, as no method of a deleted controller can be called.  Raises no exception
+    */
+    private:internal static endFailedDispatchOf(HttpAsyncSocketIoController ctrl, string uh, Counter dispatch_counter,
+            Socket sock, HttpAsyncTarget target, *HttpServer::HttpListenerInterface listener, hash<auto> cx,
+            hash<ExceptionInfo> ex, string what, string phase, bool close_sock) {
+        try {
+            ctrl.endFailedDispatch(uh, dispatch_counter, sock, target, listener, cx, ex, what, phase, close_sock);
+        } catch () {
+        }
+        if (Priv::running_dispatch === dispatch_counter) {
+            HttpAsyncSocketIoController::endOrphanedDispatch(dispatch_counter, sock, close_sock);
+        }
+    }
+
+    #! Calls the test hook of the result of a dispatch (see dbgSetDispatchResultHook()); static, as the hook can delete
+    #! the controller; an exception that it raises is ignored
+    private:internal static callDispatchResultHook(HttpAsyncSocketIoController ctrl, string uh) {
+        *code<nothing(HttpAsyncSocketIoController, string)> hook = dbg_dispatch_result_hook;
+        if (hook) {
             try {
-                dispatch_target.cancelPreparedHttpRequest(conn_info);
-            } catch (hash<ExceptionInfo> cancel_ex) {
-                log(LoggerLevel::ERROR, "Failed to cancel request preparation for %y: %s: %s",
-                    dispatch_uh, cancel_ex.err, cancel_ex.desc);
+                hook(ctrl, uh);
+            } catch () {
             }
-            if (dispatch_state != HttpConnectionState::Http3
-                    && dispatch_state != HttpConnectionState::Http3Sending) {
-                try { dispatch_sock.close(); } catch () {}
+        }
+    }
+
+    #! Calls the test hook of the end of a dispatch on an error path (see dbgSetRunningDispatchEndHook()); static, as
+    #! the hook can have the controller deleted; an exception that it raises is ignored
+    private:internal static callRunningDispatchEndHook(HttpAsyncSocketIoController ctrl, string uh) {
+        *code<nothing(HttpAsyncSocketIoController, string)> hook = dbg_running_dispatch_end_hook;
+        if (hook) {
+            try {
+                hook(ctrl, uh);
+            } catch () {
             }
+        }
+    }
+
+    #! Ends an HTTP/1.1 dispatch of a controller that was deleted (qore#7784)
+    /** A task of a handler pool that outlived its controller (the controller was stopped in a task of its own pool,
+        and the thread that stops the pool could not be started) runs, or is canceled, after the controller was
+        deleted: the methods that end its dispatch cannot be called.  The connection is closed, then the dispatch
+        ends; static and with no lock, it raises no exception
+
+        @param dispatch_counter the Counter that counts the dispatch
+        @param sock the connection's socket
+        @param close_sock @ref True to close the socket (not the shared UDP socket of an HTTP/3 listener)
+        @param target the target of a request whose handler did not run, whose preparation of the request is canceled
+        @param conn_info the request, with \a target
+    */
+    private:internal static endOrphanedDispatch(Counter dispatch_counter, Socket sock, bool close_sock,
+            *HttpAsyncTarget target, *hash<HttpConnectionInfo> conn_info) {
+        Priv::running_dispatch = NOTHING;
+        if (target && conn_info) {
+            try {
+                target.cancelPreparedHttpRequest(conn_info);
+            } catch () {
+            }
+        }
+        if (close_sock) {
+            try { sock.close(); } catch () {}
+        }
+        try {
+            dispatch_counter.dec();
+        } catch (hash<ExceptionInfo> ex) {
+            # not expected: the dispatch is counted until here
+            @assert(False, sprintf("%s: %s", ex.err, ex.desc));
+        }
+    }
+
+    #! Ends an HTTP/1.1 dispatch whose task could not be submitted to the handler pool: the error is logged, the
+    #! target's preparation of the request is canceled and the connection is closed, then the dispatch ends
+    /** As endAbortedDispatch(), in the thread that submitted the task, which runs the dispatch again
+    */
+    private endUnsubmittedDispatch(string uh, Counter dispatch_counter, Socket sock, HttpAsyncTarget target,
+            hash<HttpConnectionInfo> conn_info, hash<ExceptionInfo> ex, string msg, bool close_sock) {
+        # the dispatch that this thread runs, which a drain that the cancel waits for ends (see waitDrain())
+        Priv::running_dispatch = dispatch_counter;
+        on_exit endRunningDispatch(uh, dispatch_counter);
+        try {
+            log(LoggerLevel::ERROR, "%s for %y: %s: %s", msg, uh, ex.err, ex.desc);
+        } catch () {
+        }
+        cancelPreparedRequest(uh, target, conn_info);
+        if (close_sock) {
+            try { sock.close(); } catch () {}
+        }
+    }
+
+    #! Cancels the target's preparation of an HTTP/1.1 request that is not handled; an error is logged
+    private cancelPreparedRequest(string uh, HttpAsyncTarget target, hash<HttpConnectionInfo> conn_info) {
+        try {
+            target.cancelPreparedHttpRequest(conn_info);
+        } catch (hash<ExceptionInfo> cancel_ex) {
+            try {
+                log(LoggerLevel::ERROR, "Failed to cancel request preparation for %y: %s: %s", uh, cancel_ex.err,
+                    cancel_ex.desc);
+            } catch () {
+            }
+        }
+    }
+
+    #! Ends an HTTP/1.1 dispatch whose request failed in this thread: the error is logged, the target's onError() is
+    #! called and the connection is closed, then the dispatch ends
+    /** The dispatch ends last, so that a stop of the request's listener, which waits for it, returns only when the
+        connection was closed; the steps do not depend on each other.  While they run, the dispatch is the one that
+        this thread runs (\c Priv::running_dispatch), so that a drain that onError() waits for ends it (see
+        waitDrain())
+    */
+    private endFailedDispatch(string uh, Counter dispatch_counter, Socket sock, HttpAsyncTarget target,
+            *HttpServer::HttpListenerInterface listener, hash<auto> cx, hash<ExceptionInfo> ex, string what,
+            string phase, bool close_sock) {
+        on_exit endRunningDispatch(uh, dispatch_counter);
+        try {
+            log(LoggerLevel::ERROR, "Error %s for %y: %s: %s", what, uh, ex.err, ex.desc);
+        } catch () {
+        }
+        try {
+            dispatchOnError(target, sock, ex, listener, cx, uh, phase);
+        } catch () {
+        }
+        if (close_sock) {
+            try { sock.close(); } catch () {}
+        }
+    }
+
+    #! Ends the HTTP/1.1 dispatch that this thread runs, unless a drain in this thread ended it
+    private endRunningDispatch(string uh, Counter dispatch_counter) {
+        if (!Priv::running_dispatch) {
+            return;
+        }
+        # test hook (a debug build of the library only, qore#7784)
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_running_dispatch_end_hook) {
+            HttpAsyncSocketIoController::callRunningDispatchEndHook(self, uh);
+        }
+        # the dispatch stays the one that this thread runs until its count has ended: if the controller is deleted
+        # meanwhile (a task of a pool that outlived it, qore#7784), a member access below raises an exception, and
+        # the static caller (endFailedDispatchOf(), endAbortedDispatchOf()) ends the count, which it does only while
+        # the dispatch is the one that this thread runs
+        bool drain;
+        try {
+            drain = draining;
+        } catch () {
+            # the controller was deleted: the dispatch does not drain any more
+        }
+        if (drain) {
+            try {
+                # ends the count last
+                endDispatch(uh, dispatch_counter);
+                Priv::running_dispatch = NOTHING;
+                return;
+            } catch (hash<ExceptionInfo> ex) {
+                # the count has not ended: it ends below
+                try {
+                    log(LoggerLevel::ERROR, "Error ending the dispatch of %y while draining: %s: %s", uh, ex.err,
+                        ex.desc);
+                } catch () {
+                }
+            }
+        }
+        # the log above runs the logger's appenders, and a drain that one of them starts in this thread ends the count
+        # of the dispatch that this thread runs and clears it (endOwnDispatch()): the count ends here only if it has
+        # not ended yet
+        if (Priv::running_dispatch === dispatch_counter) {
+            Priv::running_dispatch = NOTHING;
+            dispatch_counter.dec();
         }
     }
 
@@ -4264,7 +6055,7 @@ public class HttpAsyncSocketIoController {
     */
     private handleBodyComplete(string uh, hash<HttpActiveConnectionInfo> cinfo, *binary body_data) {
         # a draining server answers the request and closes the connection (see handleHeaderComplete())
-        if (draining) {
+        if (draining && drainsConn(cinfo.listener)) {
             cinfo.pending_header_info.close = True;
         }
         string dispatch_uh = uh;
@@ -4323,15 +6114,22 @@ public class HttpAsyncSocketIoController {
                 dispatch_cinfo.drain_token = connections{dispatch_uh}.drain_token;
             }
             remove connections{dispatch_uh};
-            dispatch_counter = dispatch_count;
+            # a request of a listener whose connections were closed is not dispatched (qore#7692)
+            if (have_removed_listeners && dispatchRefusedUnlocked(cinfo.listener, cinfo.sock)) {
+                return;
+            }
+            # the dispatch is counted by its listener, whose stop waits for it (qore#7692); read from the parameter,
+            # not from the locals that the request's closure captures, whose access costs more
+            dispatch_counter = (cinfo.listener ? cinfo.listener.dispatch_counter : NOTHING) ?? dispatch_count;
             dispatch_counter.inc();
         }
         # until it is handed to the handler pool, the dispatch runs in this thread (the callback dispatcher worker),
         # where an inline handler, or a preparation of the request, that stops or releases the server waits for a
         # drain, which ends this dispatch (see waitDrain())
         Priv::running_dispatch = dispatch_counter;
-        # the dispatch is ended (see endDispatch()) on each of its exits below: after the result was handled, first
-        # thing on an error, or by the handler-pool task (an on_exit block here costs every request, qore#5899)
+        # the dispatch is ended (see endDispatch()) on each of its exits below: after the result was handled, last on
+        # an error, after the connection was closed (see endFailedDispatch() and endUnsubmittedDispatch()), or by the
+        # handler-pool task (an on_exit block here costs every request, qore#5899)
 
         # Give the target the same pre-dispatch admission point as a bodyless request.
         bool handled3;
@@ -4344,20 +6142,9 @@ public class HttpAsyncSocketIoController {
                 handled3 = True;
             }
         } catch (hash<ExceptionInfo> ex) {
-            # the dispatch ends here, unless a drain in this thread ended it: the connection is closed below
-            if (Priv::running_dispatch) {
-                Priv::running_dispatch = NOTHING;
-                if (draining) {
-                    endDispatch(dispatch_uh, dispatch_counter);
-                } else {
-                    dispatch_counter.dec();
-                }
-            }
-            log(LoggerLevel::ERROR, "Error preparing request after body read for %y: %s: %s",
-                dispatch_uh, ex.err, ex.desc);
-            dispatchOnError(dispatch_target, dispatch_sock, ex, dispatch_listener,
-                dispatch_cx, dispatch_uh, "request preparation after body read");
-            try { dispatch_sock.close(); } catch () {}
+            # the connection is closed, then the dispatch ends, unless a drain in this thread ended it
+            endFailedDispatch(dispatch_uh, dispatch_counter, dispatch_sock, dispatch_target, dispatch_listener,
+                dispatch_cx, ex, "preparing request after body read", "request preparation after body read", True);
             return;
         }
         # the result was handled: the dispatch ends after it (outside the try, so that it ends once)
@@ -4376,6 +6163,15 @@ public class HttpAsyncSocketIoController {
 
         # Dispatch to handler pool (same as handleHeaderComplete)
         code<nothing()> request_handler = sub () {
+            # the task cannot run the request (its target's saveDispatchContext() raised an exception, or the task
+            # never took its work item): the dispatch ends without it (see runDispatchBody(), qore#7769, and
+            # Priv::HttpHandlerHandoff::abortDispatch(), qore#7784)
+            if (Priv::aborting_dispatch) {
+                # static, so that the dispatch ends also when the controller was deleted (qore#7784)
+                HttpAsyncSocketIoController::endAbortedDispatchOf(self, dispatch_uh, dispatch_counter, dispatch_sock,
+                    dispatch_target, conn_info, True);
+                return;
+            }
             # the dispatch that this thread runs, which a drain that this thread waits for ends (see waitDrain())
             Priv::running_dispatch = dispatch_counter;
             try {
@@ -4386,29 +6182,26 @@ public class HttpAsyncSocketIoController {
                 handleRequestResult(dispatch_sock, dispatch_cinfo, dispatch_cx, result,
                     dispatch_target);
             } catch (hash<ExceptionInfo> ex) {
-                # the dispatch ends here, unless a drain in this thread ended it: the connection is closed below
-                if (Priv::running_dispatch) {
-                    Priv::running_dispatch = NOTHING;
-                    if (draining) {
-                        endDispatch(dispatch_uh, dispatch_counter);
-                    } else {
-                        dispatch_counter.dec();
-                    }
-                }
-                log(LoggerLevel::ERROR, "Error handling request after body read for %y: %s: %s",
-                    dispatch_uh, ex.err, ex.desc);
-                dispatchOnError(dispatch_target, dispatch_sock, ex, dispatch_listener, dispatch_cx,
-                    dispatch_uh, "request after body read");
-                try { dispatch_sock.close(); } catch () {}
+                # the connection is closed, then the dispatch ends, unless a drain in this thread ended it; static, so
+                # that the dispatch ends also when the controller was deleted (qore#7784)
+                HttpAsyncSocketIoController::endFailedDispatchOf(self, dispatch_uh, dispatch_counter, dispatch_sock,
+                    dispatch_target, dispatch_listener, dispatch_cx, ex, "handling request after body read",
+                    "request after body read", True);
                 return;
             }
             # the dispatch ends here, unless a drain in this thread ended it
             if (Priv::running_dispatch) {
                 Priv::running_dispatch = NOTHING;
-                if (draining) {
-                    endDispatch(dispatch_uh, dispatch_counter);
-                } else {
-                    dispatch_counter.dec();
+                try {
+                    if (draining) {
+                        endDispatch(dispatch_uh, dispatch_counter);
+                    } else {
+                        dispatch_counter.dec();
+                    }
+                } catch () {
+                    # the controller was deleted after the result was handled (a task of a pool that outlived it):
+                    # the dispatch still ends; endDispatch() ends the count last, so it has not ended (qore#7784)
+                    HttpAsyncSocketIoController::endOrphanedDispatch(dispatch_counter, dispatch_sock, False);
                 }
             }
         };
@@ -4417,23 +6210,11 @@ public class HttpAsyncSocketIoController {
         Priv::running_dispatch = NOTHING;
         # the task ends the dispatch once it is submitted
         try {
-            submitToHandlerPool(dispatch_target, request_handler);
+            submitDispatchToHandlerPool(dispatch_target, request_handler);
         } catch (hash<ExceptionInfo> ex) {
-            # the dispatch ends here: the connection is closed below
-            if (draining) {
-                endDispatch(dispatch_uh, dispatch_counter);
-            } else {
-                dispatch_counter.dec();
-            }
-            log(LoggerLevel::ERROR, "Failed to submit handler after body read for %y: %s: %s",
-                dispatch_uh, ex.err, ex.desc);
-            try {
-                dispatch_target.cancelPreparedHttpRequest(conn_info);
-            } catch (hash<ExceptionInfo> cancel_ex) {
-                log(LoggerLevel::ERROR, "Failed to cancel request preparation after body read for %y: %s: %s",
-                    dispatch_uh, cancel_ex.err, cancel_ex.desc);
-            }
-            try { dispatch_sock.close(); } catch () {}
+            # the connection is closed, then the dispatch ends
+            endUnsubmittedDispatch(dispatch_uh, dispatch_counter, dispatch_sock, dispatch_target, conn_info, ex,
+                "Failed to submit handler after body read", True);
         }
     }
 
@@ -4449,14 +6230,18 @@ public class HttpAsyncSocketIoController {
         # the drain started was made for a persistent connection.  Only a result that returns the connection to the
         # idle state is changed: a connection handed to a dedicated handler (WebSocket, SSE) or one that closes after
         # the response is not, as the server closes a long-lived connection with its protocol's close
-        # The same holds for a request that returns after its listener was removed: the connection is not kept for
-        # another request on the removed listener (qore#5991).
+        # The same holds for a draining listener (qore#7692), and for a request that returns after its listener was
+        # removed, or its connections closed: the connection is not kept for another request on the removed listener
+        # (qore#5991).
         if (result.return_to_idle && (draining
                 || (have_removed_listeners && linfo.listener && listenerRemoved(linfo.listener)))) {
-            result.close = True;
-            result.return_to_idle = False;
-            if (result.code) {
-                result.hdr.Connection = "close";
+            # while only other listeners drain, the connection is kept (see closesAfterResult())
+            if (closesAfterResult(linfo)) {
+                result.close = True;
+                result.return_to_idle = False;
+                if (result.code) {
+                    result.hdr.Connection = "close";
+                }
             }
         }
 
@@ -4889,6 +6674,10 @@ public class HttpAsyncSocketIoController {
         {
             AutoWriteLock al(m);
             remove connections{uh};
+            # a WebSocket connection's drain state (see registerH1WebSocketConnection())
+            if (conn_states) {
+                remove conn_states{uh};
+            }
         }
         # an SSE stream whose response headers could not be sent has ended; checked here, as every connection ends here
         if (cinfo.pending_stream_op || cinfo.state == HttpConnectionState::Sse) {
@@ -4979,7 +6768,11 @@ public class HttpAsyncSocketIoController {
     #! stopping), or in the calling thread if no thread can be started
     /** For code that must run exactly once, such as the end of a stream.
     */
-    private runOnHandlerPool(*HttpAsyncTarget target, code<nothing()> c) {
+    private:internal runOnHandlerPool(*HttpAsyncTarget target, code<nothing()> c) {
+        # work of the module cleanup that runs this code on another thread hands itself over to it (qore#7239,
+        # qore#7339); code that cannot run on another thread (qore#7056) is then refused here, in the caller, which
+        # passes only code of this module
+        c = AsyncIoController::wrapModuleCleanupWork(c);
         if (target) {
             try {
                 submitToHandlerPool(target, c);
@@ -4997,7 +6790,11 @@ public class HttpAsyncSocketIoController {
     }
 
     #! Runs code on a thread of its own, or in the calling thread if no thread can be started
-    private runOnThreadOfItsOwn(code<nothing()> c) {
+    private:internal runOnThreadOfItsOwn(code<nothing()> c) {
+        # work of the module cleanup that runs this code on another thread hands itself over to it (qore#7239,
+        # qore#7339); code that cannot run on another thread (qore#7056) is then refused here, in the caller, which
+        # passes only code of this module
+        c = AsyncIoController::wrapModuleCleanupWork(c);
         try {
             background c();
         } catch () {
@@ -5211,12 +7008,16 @@ public class HttpAsyncSocketIoController {
         # Build header hash
         # the fields are given under "headers", and at the top level unless the listener turned it off (the accepted
         # socket has the listener's setting), never with the name of a key of the header (qore#6761)
-        hash<auto> hdr = http_get_request_header_hash(request.headers, cinfo.sock.getHttpFieldsAtTopLevel());
+        bool top_level = cinfo.sock.getHttpFieldsAtTopLevel();
+        hash<auto> hdr = http_get_request_header_hash(request.headers, top_level);
         hdr.method = request.method;
         hdr.path = request.path;
         hdr.":authority" = request.authority;
         hdr.":scheme" = request.scheme;
-        hdr.host = request.authority;
+        # the Host field is given at the top level only if the fields are given there (qore#6851)
+        if (top_level) {
+            hdr.host = request.authority;
+        }
         # the authority of the request is its Host field, as it is in an HTTP/1.1 request (qore#6761)
         if (!exists hdr.headers.host && exists request.authority) {
             hdr.headers.host = request.authority;
@@ -5225,9 +7026,8 @@ public class HttpAsyncSocketIoController {
 
         # Parse accept-encoding header for compression support
         *list<string> accept_encoding;
-        if (hdr."accept-encoding") {
-            accept_encoding = map trim($1.split(";")[0]),
-                hdr."accept-encoding".split(",");
+        if (auto ae = http_get_field(hdr, "accept-encoding")) {
+            accept_encoding = map trim($1.split(";")[0]), ae.split(",");
         }
 
         # In headers-only mode, check if the HEADERS frame itself had END_STREAM.
@@ -5294,7 +7094,7 @@ public class HttpAsyncSocketIoController {
         hash<HttpConnectionInfo> conn_info = <HttpConnectionInfo>{
             "sock": dispatch_sock,
             "hdr": hdr,
-            "header_info": {
+            "header_info": getStreamSendSettings(dispatch_listener) + {
                 "http2": True,
                 "stream_id": dispatch_stream_id,
                 "accept-encoding": accept_encoding,
@@ -5327,8 +7127,9 @@ public class HttpAsyncSocketIoController {
                     dispatch_h2op.registerStreamListener(dispatch_stream_id, notifier);
                 },
                 "register_persistent_queue": sub (string key, Queue q,
-                        *code<bool(hash<auto>)> filter) {
-                    self.registerPersistentQueue(key, q, filter);
+                        *code<bool(hash<auto>)> filter, *object owner) {
+                    HttpAsyncSocketIoController::checkPersistentQueueKey(key, dispatch_sock.uniqueHash());
+                    self.registerPersistentQueue(key, q, filter, owner);
                     # Bind the queue to the H2 connection so libqore delivers a
                     # close signal on peer stream reset, releasing the dedicated
                     # handler thread even though disconnect() does not close a
@@ -5336,6 +7137,7 @@ public class HttpAsyncSocketIoController {
                     dispatch_h2op.registerPersistentSessionQueue(q);
                 },
                 "deregister_persistent_queue": sub (string key) {
+                    HttpAsyncSocketIoController::checkPersistentQueueKey(key, dispatch_sock.uniqueHash());
                     self.deregisterPersistentQueue(key);
                     dispatch_h2op.deregisterPersistentSessionQueue();
                 },
@@ -5460,10 +7262,24 @@ public class HttpAsyncSocketIoController {
         # resumeMultiplexedReading() silently handles double-resume (catches STATE-ERROR).
         try {
             submitToHandlerPool(dispatch_target, sub () {
+                # the connection of the request that this thread runs (see running_stream_conn, qore#7692), cleared
+                # when the task ends, in the cleanup block below
+                Priv::running_stream_conn = dispatch_uh;
+                # the hold of the request's result (see HttpRequestResultInfo::request_hold), released in the cleanup
+                # block below once the stream has been cleaned up, while the thread's connection is still set, so that
+                # the stop of a destructor of the server that the release runs does not wait for this request
+                # (qore#7509)
+                *object request_hold;
                 # NOTE: on_exit must be at closure scope, so that it runs when the request has been handled
-                on_exit cleanup_stream();
+                on_exit {
+                    # the connection is cleared last, also when the cleanup or the release of the hold raise an error
+                    on_exit Priv::running_stream_conn = NOTHING;
+                    cleanup_stream();
+                    remove request_hold;
+                }
                 try {
                     hash<HttpRequestResultInfo> result = dispatch_target.onHttpRequest(conn_info);
+                    request_hold = result.request_hold;
                     if (result.persistent_request_end) {
                         persistentRequestReturned(dispatch_target, conn_info, result.persistent_request_end);
                     }
@@ -5553,6 +7369,19 @@ public class HttpAsyncSocketIoController {
             request.headers.":protocol", uh, stream_id,
             getLogRequestPath(request.path));
 
+        # Tells the session that the handler is done with the stream once the request has been handled: the session
+        # keeps the stream's record while the stream is open, so that its tunnel works after the handler has returned,
+        # and releases it when the stream closes; without this a long-lived connection kept one record for every
+        # tunnel it served, and its drain and the end of its session after a GOAWAY never completed (qore#7770); it
+        # also runs when the dispatch fails before it hands the request over
+        Socket cleanup_sock = cinfo.sock;
+        code<nothing()> cleanup_stream = sub () {
+            try {
+                cleanup_sock.cleanupHttp2Stream(stream_id);
+            } catch () {}
+        };
+        on_error cleanup_stream();
+
         # Create unlimited Queue for async data delivery to the handler.
         # WebSocket CONNECT takes the C++ WebSocketStreamFrameState fast
         # path — the Queue is populated with one entry per complete
@@ -5577,6 +7406,7 @@ public class HttpAsyncSocketIoController {
         hash<auto> dispatch_cx = cinfo.cx;
         bool dispatch_ssl = cinfo.ssl;
         Http2PollOperation dispatch_h2op = h2op;
+
         hash<HttpActiveConnectionInfo> dispatch_cinfo = <HttpActiveConnectionInfo>{
             "sock": dispatch_sock,
             "listener": dispatch_listener,
@@ -5596,33 +7426,57 @@ public class HttpAsyncSocketIoController {
         };
 
         # Continue reading on h2op immediately — the CONNECT stream coexists
-        # with other streams on the same connection
-        dispatch_h2op.continueReading();
-        hash<HttpActiveConnectionInfo> new_cinfo;
-        {
-            AutoWriteLock al(m);
-            # Check if connection still exists
-            if (!connections.hasKey(dispatch_uh)) {
-                try { dispatch_sock.close(); } catch () {}
-                return;
+        # with other streams on the same connection.  The handler of another stream can have resumed reading
+        # already, after the request was taken (resumeMultiplexedReading()): continueReading() then raises
+        # HTTP2-STATE-ERROR, as the operation is active again, and the request is dispatched all the same; the I/O
+        # thread is woken to apply the registration of the stream above (qoretechnologies/qore#7354)
+        bool resumed;
+        try {
+            dispatch_h2op.continueReading();
+            resumed = True;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "HTTP2-STATE-ERROR") {
+                rethrow;
             }
-            # Cast to typed hash to update fields and assign back
-            hash<HttpActiveConnectionInfo> conn_info = cast<hash<HttpActiveConnectionInfo>>(connections{dispatch_uh});
-            conn_info.stream_op = dispatch_h2op;
-            conn_info.state = HttpConnectionState::Http2;
-            new_cinfo = (connections{dispatch_uh} @= (draining ? withDrainToken(dispatch_uh, conn_info) : conn_info));
+            log(LoggerLevel::DEBUG, "HTTP/2 extended CONNECT: %y stream=%d: reading was resumed already: %s",
+                dispatch_uh, dispatch_stream_id, ex.desc);
         }
-        submitConnectionOp(dispatch_uh, new_cinfo);
+        if (resumed) {
+            hash<HttpActiveConnectionInfo> new_cinfo;
+            {
+                AutoWriteLock al(m);
+                # Check if connection still exists
+                if (!connections.hasKey(dispatch_uh)) {
+                    try { dispatch_sock.close(); } catch () {}
+                    return;
+                }
+                # Cast to typed hash to update fields and assign back
+                hash<HttpActiveConnectionInfo> conn_info =
+                    cast<hash<HttpActiveConnectionInfo>>(connections{dispatch_uh});
+                conn_info.stream_op = dispatch_h2op;
+                conn_info.state = HttpConnectionState::Http2;
+                new_cinfo = (connections{dispatch_uh} @= (draining
+                    ? withDrainToken(dispatch_uh, conn_info)
+                    : conn_info));
+            }
+            submitConnectionOp(dispatch_uh, new_cinfo);
+        } else {
+            wakeSocketIfPresent(dispatch_sock, dispatch_uh, "HTTP/2 extended CONNECT after a concurrent resume");
+        }
 
         # Build header hash
         # the fields are given under "headers", and at the top level unless the listener turned it off (the accepted
         # socket has the listener's setting), never with the name of a key of the header (qore#6761)
-        hash<auto> hdr = http_get_request_header_hash(request.headers, cinfo.sock.getHttpFieldsAtTopLevel());
+        bool top_level = cinfo.sock.getHttpFieldsAtTopLevel();
+        hash<auto> hdr = http_get_request_header_hash(request.headers, top_level);
         hdr.method = request.method;
         hdr.path = request.path;
         hdr.":authority" = request.authority;
         hdr.":scheme" = request.scheme;
-        hdr.host = request.authority;
+        # the Host field is given at the top level only if the fields are given there (qore#6851)
+        if (top_level) {
+            hdr.host = request.authority;
+        }
         # the authority of the request is its Host field, as it is in an HTTP/1.1 request (qore#6761)
         if (!exists hdr.headers.host && exists request.authority) {
             hdr.headers.host = request.authority;
@@ -5631,46 +7485,26 @@ public class HttpAsyncSocketIoController {
 
         # Parse accept-encoding header for compression support
         *list<string> accept_encoding;
-        if (hdr."accept-encoding") {
-            accept_encoding = map trim($1.split(";")[0]),
-                hdr."accept-encoding".split(",");
+        if (auto ae = http_get_field(hdr, "accept-encoding")) {
+            accept_encoding = map trim($1.split(";")[0]), ae.split(",");
         }
 
         # Create send-and-wake wrapper for handler threads.
         # Queues data in nghttp2 with transparent backpressure handling,
         # then wakes the I/O controller to flush.  Handlers use this
         # instead of calling sendHttp2StreamData() + io_wake() separately.
+        hash<auto> send_settings = getStreamSendSettings(dispatch_listener);
+        HttpServer::StreamSendBound send_bound = HttpServer::StreamSendBound::forHeaderInfo(
+            HttpServer::StreamInteractiveStallTimeout, send_settings);
         code<nothing(*binary, bool)> send_stream_data = sub (*binary data, bool end_stream = False) {
-            int retries = 0;
-            while (True) {
-                try {
-                    dispatch_sock.sendHttp2StreamData(dispatch_stream_id, data, end_stream);
-                    break;
-                } catch (hash<ExceptionInfo> ex) {
-                    if (ex.err == "HTTP2-FLOW-CONTROL") {
-                        if (++retries > 200) {
-                            throw "HTTP2-FLOW-CONTROL", sprintf("stream %d: buffer "
-                                "not draining after %d retries", dispatch_stream_id, retries);
-                        }
-                        # Buffer full — wake I/O thread to drain, then wait
-                        # deterministically for the CV signal
-                        controller.wakeSocket(dispatch_sock);
-                        if (dispatch_sock.waitForHttp2StreamDrain(dispatch_stream_id, 10s)) {
-                            throw "HTTP2-STREAM-ERROR", sprintf("stream %d: drain "
-                                "timed out or stream removed", dispatch_stream_id);
-                        }
-                        continue;
-                    }
-                    rethrow;
-                }
-            }
-            controller.wakeSocket(dispatch_sock);
+            send_bound.sendOrReset(dispatch_sock, NOTHING, dispatch_stream_id, data, end_stream,
+                sub () { controller.wakeSocket(dispatch_sock); });
         };
 
         hash<HttpConnectionInfo> conn_info = <HttpConnectionInfo>{
             "sock": dispatch_sock,
             "hdr": hdr,
-            "header_info": {
+            "header_info": send_settings + {
                 "http2": True,
                 "stream_id": dispatch_stream_id,
                 "is_extended_connect": True,
@@ -5688,6 +7522,11 @@ public class HttpAsyncSocketIoController {
             "keep_alive": True,
             "ssl": dispatch_ssl,
         };
+        if (is_websocket_connect) {
+            conn_info.header_info.set_websocket_message_limit = sub (int size) {
+                dispatch_h2op.setStreamWebSocketMessageLimit(dispatch_stream_id, size);
+            };
+        }
         # the character sets and the media type of the request, as for HTTP/1.x (qore#6318, qore#6333)
         conn_info.header_info += Priv::http_request_header_info(hdr);
 
@@ -5696,6 +7535,7 @@ public class HttpAsyncSocketIoController {
             *hash<HttpRequestResultInfo> prepared_result =
                 dispatch_target.prepareHttpRequest(conn_info);
             if (prepared_result) {
+                on_exit cleanup_stream();
                 handleHttp2MultiplexedResult(dispatch_uh, dispatch_cinfo,
                     dispatch_stream_id, prepared_result);
                 return;
@@ -5709,12 +7549,23 @@ public class HttpAsyncSocketIoController {
             } catch () {}
             wakeSocketIfPresent(dispatch_sock, dispatch_uh,
                 "HTTP/2 extended CONNECT preparation error response");
+            cleanup_stream();
             return;
         }
 
         # Dispatch to handler thread pool
         try {
             submitToHandlerPool(dispatch_target, sub () {
+                # the connection of the request that this thread runs (see running_stream_conn, qore#7692), cleared
+                # when the task ends, in the cleanup block below
+                Priv::running_stream_conn = dispatch_uh;
+                # the session is told that the handler is done with the stream (qore#7770) while the thread's
+                # connection is still set, as for the other requests; the connection is cleared last, also when the
+                # cleanup raises an error
+                on_exit {
+                    on_exit Priv::running_stream_conn = NOTHING;
+                    cleanup_stream();
+                }
                 try {
                     hash<HttpRequestResultInfo> result = dispatch_target.onHttpRequest(conn_info);
                     if (result.persistent_request_end) {
@@ -5755,6 +7606,7 @@ public class HttpAsyncSocketIoController {
             } catch () {}
             wakeSocketIfPresent(dispatch_sock, dispatch_uh,
                 "HTTP/2 extended CONNECT submit failure response");
+            cleanup_stream();
         }
     }
 
@@ -5836,6 +7688,10 @@ public class HttpAsyncSocketIoController {
                 if (result.input_stream) {
                     hash<auto> resp_hdr = result.hdr ?? {};
                     remove resp_hdr."Transfer-Encoding";
+                    # the bounds of a body that the I/O thread sends, for the connection (qore#7280)
+                    hash<auto> send_settings = getStreamSendSettings(cinfo.listener);
+                    cinfo.sock.setHttp2InputStreamSendBound(send_settings.stream_send_min_rate,
+                        send_settings.stream_send_min_rate_window, HttpServer::StreamStallTimeout);
                     int rv = cinfo.sock.submitHttp2StreamingResponseWithStream(
                         stream_id, result.code, resp_hdr, result.input_stream);
                     if (!rv) {
@@ -5854,7 +7710,9 @@ public class HttpAsyncSocketIoController {
                         controller.wakeSocket(cinfo.sock);
                     };
                     HttpServer::StreamResponseProducer producer(cinfo.sock,
-                        stream_id, NOTHING, result.input_stream, wake_fn);
+                        stream_id, NOTHING, result.input_stream, wake_fn,
+                        HttpServer::StreamSendBound::forHeaderInfo(HttpServer::StreamStallTimeout,
+                            getStreamSendSettings(cinfo.listener)));
                     producer.start();
                     controller.wakeSocket(cinfo.sock);
                     return;
@@ -5891,15 +7749,39 @@ public class HttpAsyncSocketIoController {
                     connection_gone = !cinfo.sock.isOpen();
                 } catch (hash<ExceptionInfo> ex2) {
                 }
+                # the handler submitted the response on its stream itself (ex: with a poll operation): the stream is
+                # left to it (qoretechnologies/qore#7212)
+                if (ex.desc =~ /^response already submitted/) {
+                    log(LoggerLevel::DEBUG, "HTTP/2 stream=%d on %y: the handler submitted the response", stream_id,
+                        uh);
+                    # as after a response that the controller submits
+                    try {
+                        resumeMultiplexedReading(cinfo.stream_op, uh, HttpConnectionState::Http2);
+                        controller.wakeSocket(cinfo.sock);
+                    } catch () {}
+                    return;
+                }
                 log(connection_gone ? LoggerLevel::DEBUG : LoggerLevel::ERROR,
                     "Error submitting HTTP/2 response for stream=%d on %y: %s: %s",
                     stream_id, uh, ex.err, ex.desc);
                 if (!connection_gone) {
-                    # Send RST_STREAM so the client gets an error instead of waiting forever
+                    # a response that is refused before anything is sent (such as a content-length that does not
+                    # match its body) is answered with an error (qoretechnologies/qore#7212); otherwise RST_STREAM is
+                    # sent, so the client gets an error instead of waiting forever
                     try {
-                        cinfo.sock.resetHttp2Stream(stream_id);
+                        cinfo.sock.submitHttp2Response(stream_id, 500, {"Content-Type": "text/plain"},
+                            HttpServer::HttpCodes{500});
+                        resumeMultiplexedReading(cinfo.stream_op, uh, HttpConnectionState::Http2);
                         controller.wakeSocket(cinfo.sock);
-                    } catch () {}
+                    } catch (hash<ExceptionInfo> ex2) {
+                        # a stream that has a response already, which the handler submitted itself, is left to it
+                        if (ex2.desc !~ /^response already submitted/) {
+                            try {
+                                cinfo.sock.resetHttp2Stream(stream_id);
+                                controller.wakeSocket(cinfo.sock);
+                            } catch () {}
+                        }
+                    }
                 }
             }
             return;
@@ -5942,17 +7824,51 @@ public class HttpAsyncSocketIoController {
         }
     }
 
+    #! The number of closed connections kept for getRecentConnectionCloses()
+    const RecentCloseMax = 16;
+
+    #! Returns the HTTP/2 and HTTP/3 connections closed most recently, oldest first, with why (qore#7443)
+    /** For diagnostics: the reason is where and why the server's operation closed the connection.
+
+        @return a list of hashes with the keys \c connection (the connection's key), \c protocol (\c "h2" or
+        \c "h3"), \c reason, \c err and \c desc (the error, if any) and \c closed (when); at most the last 16
+    */
+    list<hash<auto>> getRecentConnectionCloses() {
+        AutoLock al(recent_closes_lock);
+        return recent_closes;
+    }
+
+    #! Records why a connection was closed (see getRecentConnectionCloses()); only called when it is closed
+    private recordConnectionClose(string uh, string protocol, string reason, *hash<auto> error) {
+        hash<auto> entry = {
+            "connection": uh,
+            "protocol": protocol,
+            "reason": reason,
+            "err": error.err,
+            "desc": error.desc,
+            "closed": now_us(),
+        };
+        AutoLock al(recent_closes_lock);
+        push recent_closes, entry;
+        if (recent_closes.size() > RecentCloseMax) {
+            splice recent_closes, 0, 1;
+        }
+    }
+
     #! Handles HTTP/2 connection closed
     private handleHttp2ConnectionClosed(string uh, hash<HttpActiveConnectionInfo> cinfo,
             Http2PollOperation h2op) {
         *hash<auto> error = h2op.getError();
+        # where and why the operation closed the connection (qore#7443)
+        string reason = h2op.getCloseReason() ?? "no reason recorded";
+        recordConnectionClose(uh, "h2", reason, error);
         if (error) {
-            log(LoggerLevel::DEBUG, "HTTP/2 connection closed with error: %y (%s: %s)",
-                uh, error.err, error.desc);
+            log(LoggerLevel::DEBUG, "HTTP/2 connection closed with error: %y (%s: %s): %s",
+                uh, error.err, error.desc, reason);
             dispatchOnError(cinfo.target, cinfo.sock, cast<hash<ExceptionInfo>>(error),
                 cinfo.listener, cinfo.cx, uh, "HTTP/2 connection close");
         } else {
-            log(LoggerLevel::DEBUG, "HTTP/2 connection closed: %y", uh);
+            log(LoggerLevel::DEBUG, "HTTP/2 connection closed: %y: %s", uh, reason);
         }
 
         signalPersistentQueuesForConnection(uh);
@@ -6011,32 +7927,6 @@ public class HttpAsyncSocketIoController {
         }
     }
 
-    #! Handles HTTP/2 WebSocket close
-    private handleHttp2WebSocketClose(string uh, hash<HttpActiveConnectionInfo> cinfo,
-            Http2WebSocketStream ws_stream) {
-        log(LoggerLevel::DEBUG, "HTTP/2 WebSocket close: %y stream=%d (code: %d)",
-            uh, ws_stream.getStreamId(), ws_stream.getCloseCode());
-
-        {
-            AutoWriteLock al(m);
-            remove connections{uh};
-        }
-
-        # Cancel the poll operation from the I/O controller cache to release socket reference
-        try {
-            controller.cancel(cinfo.sock);
-        } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "Error cancelling HTTP/2 WebSocket operation for %y: %s: %s", uh, ex.err, ex.desc);
-        }
-
-        try {
-            cinfo.target.onWebSocketClose(cinfo.sock, ws_stream.getCloseCode(),
-                ws_stream.getCloseReason(), cinfo.listener, cinfo.cx);
-        } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::ERROR, "onWebSocketClose callback threw for %s: %s: %s", uh, ex.err, ex.desc);
-        }
-    }
-
     #! Logs a message
     private log(int level, string fmt) {
         # the message is formatted only if it is logged: this is called several times for every request
@@ -6072,15 +7962,94 @@ public class HttpAsyncSocketIoController {
 
 #! @cond nodoc
 namespace Priv {
-#! The pool and its queue stay together until the last worker of that generation returns.
+#! The pool stays until the last worker of that generation returns.
+/** The controller submits tasks to it (HttpAsyncSocketIoController::submitHandlerTask()); the task of an HTTP/1.1
+    dispatch has its handoff as its cancel data (see cancelTask())
+*/
 class HttpHandlerPool inherits ThreadPool {
     public {
-        Queue tasks();
         Counter active();
     }
 
     constructor(hash<auto> opts) : ThreadPool(opts.max_handler_threads ?? 0,
             opts.min_idle_handler_threads ?? 0, opts.max_idle_handler_threads ?? 0) {
+        # set once for the pool, so that a task costs nothing more (qore#7784); a static method, which refers to
+        # neither the pool nor the controller, as the pool can outlive the controller
+        setTaskCancelCallback(\HttpHandlerPool::cancelTask());
+    }
+
+    #! Called by the pool for each task that it cancels (qore#7784)
+    /** The pool cancels the tasks that are still queued when it is stopped with ThreadPool::stop() or deleted (also
+        when it outlived the controller: the controller was stopped in a task of its own pool and the thread that
+        stops the pool could not be started).  The task of an HTTP/1.1 dispatch has its handoff as its cancel data:
+        its dispatch ends without its request (HttpHandlerHandoff::abortDispatch()).  No task is called: another
+        task (an HTTP/2 or HTTP/3 request, or a task that a subclass of the controller submitted) is released with
+        nothing done, as by a pool without the callback.  This runs in the pool's own thread after the pool has
+        stopped, which can be after the controller was deleted, with the context of the task's submission (its
+        sandbox scope, run-time parse options and caller Program), as the task would have run; see
+        @ref Qore::Thread::ThreadPool::setTaskCancelCallback() "ThreadPool::setTaskCancelCallback()"
+
+        @param task the callable of the canceled task
+        @param cancel_data the task's cancel data: the handoff of an HTTP/1.1 dispatch
+    */
+    static cancelTask(code task, auto cancel_data) {
+        if (cancel_data instanceof HttpHandlerHandoff) {
+            cast<HttpHandlerHandoff>(cancel_data).abortDispatch();
+        }
+    }
+}
+
+#! The work item of one submission to the handler pool, which only the worker of that submission takes (qore#7494)
+/** A task of the pool runs with the context (sandbox restrictions and provenance) of the code that submitted it: the
+    work item is handed to the worker of its own submission, never to a worker submitted by other code
+*/
+class HttpHandlerHandoff {
+    private {
+        *hash<auto> task;
+    }
+
+    constructor(object target, code body) {
+        task = {"target": target, "body": body};
+    }
+
+
+    #! Returns the work item and releases the handoff's reference to it; the worker calls it once
+    *hash<auto> take() {
+        *hash<auto> rv = remove task;
+        return rv;
+    }
+
+    #! Ends the HTTP/1.1 dispatch of a task that cannot take the work item (qore#7784)
+    /** Called by the pool's task cancel callback when the pool canceled the task (HttpHandlerPool::cancelTask()), and
+        by the runner of the dispatch's task (HttpAsyncSocketIoController::dispatchTaskRunner()) when its run raised
+        an exception, which, before the work item was taken, means that the runner could not call the controller,
+        which was deleted (the pool outlived it).  A work item that a run took is not here any more: the run ended
+        the dispatch, and nothing is done.  The body, which is the request's dispatch closure, is called with
+        \c aborting_dispatch set, in this thread only, so a body that a task runs never takes it for an abort: it
+        ends the dispatch without the request (the target's preparation of the request is canceled and the connection
+        closed, then the count ends), through static methods that do so also when the controller was deleted.
+
+        A canceled task's abort runs in the pool's own thread with the context of the task's submission (its sandbox
+        scope, run-time parse options and caller Program), as the pool's cancel callbacks do; it runs only the
+        controller's code, the controller's logger and the request's target's cancelPreparedHttpRequest(), and no
+        code of the request's handlers
+    */
+    abortDispatch() {
+        *hash<auto> t = remove task;
+        if (!t.body) {
+            return;
+        }
+        aborting_dispatch = <ExceptionInfo>{
+            "err": "HTTP-DISPATCH-NOT-RUN",
+            "desc": "the request's task did not run: the handler pool canceled it, or the controller was deleted",
+        };
+        on_exit aborting_dispatch = NOTHING;
+        try {
+            t.body();
+        } catch (hash<ExceptionInfo> ex) {
+            # not expected: the body ends its dispatch without raising an exception
+            @assert(False, sprintf("%s: %s", ex.err, ex.desc));
+        }
     }
 }
 
@@ -6090,12 +8059,27 @@ thread_local *Counter handler_task_count;
 #! The pool whose worker runs the task, including the destruction of the submitted callable.
 thread_local *ThreadPool running_handler_pool;
 
-#! The counter of the HTTP/1.1 dispatch that the current thread runs in the handler pool
-/** Set by the dispatch's task and cleared when it ends the dispatch; a drain that the dispatch's thread waits for
-    (the stop of a server that a request stops or releases) ends the dispatch's count first, as the dispatch ends only
-    when the drain has returned (see HttpAsyncSocketIoController::waitDrain(), qore#6508)
+#! The counter of the HTTP/1.1 dispatch that the current thread runs
+/** Set by the dispatch's task in the handler pool, and on the callback dispatcher worker while the dispatch runs there
+    (its inline request, the preparation of the request, and the end of a dispatch whose submission to the handler
+    pool failed), and cleared when the dispatch ends; a drain that the dispatch's thread waits for (the stop of a
+    server that a request stops or releases) ends the dispatch's count first, as the dispatch ends only when the drain
+    has returned (see HttpAsyncSocketIoController::waitDrain(), qore#6508)
 */
 thread_local *Counter running_dispatch;
+
+#! The key of the HTTP/2 or HTTP/3 connection whose request the current thread runs in the handler pool
+/** Set by the request's task (the thread-local variables of a pool thread are cleared after each task); a wait for
+    the drain of the request's own listener (a stop of the listener that the request runs) does not wait for this
+    connection, which ends only when the wait has returned (see HttpAsyncSocketIoController::waitListenerDrain(),
+    qore#7692)
+*/
+thread_local *string running_stream_conn;
+
+#! Set while the body of an HTTP/1.1 dispatch is called only to end the dispatch, as its task cannot run it: the error
+#! (see HttpAsyncSocketIoController::runDispatchBody(), qore#7769, and HttpHandlerHandoff::abortDispatch(), for a task
+#! that never took its work item, qore#7784); set in the calling thread only around that call
+thread_local *hash<ExceptionInfo> aborting_dispatch;
 
 #! Returns the character sets and the media type of a request for its header information
 /** HTTP/1.x requests get them from Socket::readHTTPHeader() (\c "charset", \c "body-content-type" and
@@ -6112,12 +8096,12 @@ thread_local *Counter running_dispatch;
     \c "body-content-type" keys with a Content-Type
 */
 hash<auto> sub http_request_header_info(hash<auto> hdr) {
-    auto ac = hdr."accept-charset";
+    auto ac = http_get_field(hdr, "accept-charset");
     if (ac.typeCode() == NT_LIST) {
         ac = (select ac, $1.typeCode() == NT_STRING).join(", ");
     }
     hash<auto> rv = {"accept-charset": get_http_accept_charset(ac.typeCode() == NT_STRING ? ac : NOTHING)};
-    auto ct = hdr."content-type";
+    auto ct = http_get_field(hdr, "content-type");
     if (ct.typeCode() == NT_LIST) {
         ct = ct.last();
     }
@@ -6138,16 +8122,100 @@ hash<auto> sub http_request_header_info(hash<auto> hdr) {
 */
 class HttpDrainToken {
     private {
-        Counter c;
+        #! the Counters of the drains that count the connection: that of the server's drain, that of the drain of
+        #! the connection's listener, or both (qore#7692)
+        list<Counter> cs = ();
+        #! the Counters of the drains that do not count the connection (see exempt())
+        list<Counter> exempt_cs = ();
     }
 
-    constructor(Counter c) {
-        self.c = c;
+    constructor(*Counter c) {
+        if (c) {
+            add(c);
+        }
+    }
+
+    #! Counts the connection for another drain; the controller's lock must be held
+    add(Counter c) {
         c.inc();
+        push cs, c;
+    }
+
+    #! Returns @ref True if the connection is counted by the drain of the given Counter, or exempt from it
+    bool counts(Counter c) {
+        foreach Counter i in (cs) {
+            if (i === c) {
+                return True;
+            }
+        }
+        foreach Counter i in (exempt_cs) {
+            if (i === c) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Stops counting the connection for the drain of the given Counter, which no longer counts it either when the
+    #! entry is written again; the controller's lock must be held
+    /** For the connection of a request that waits for the drain of its own listener: the drain does not wait for the
+        connection, which ends only when the wait has returned (qore#7692)
+    */
+    exempt(Counter c) {
+        for (int i = 0; i < cs.size(); ++i) {
+            if (cs[i] === c) {
+                splice cs, i, 1;
+                c.dec();
+                break;
+            }
+        }
+        push exempt_cs, c;
     }
 
     destructor() {
-        c.dec();
+        foreach Counter c in (cs) {
+            c.dec();
+        }
+    }
+}
+
+#! The state of the drain of a listener whose stop has started (qore#7692)
+/** Created for every listener that the controller registers (HttpAsyncSocketIoController::listener_states), and found
+    by its listener object on the paths of a drain; a request's dispatch is counted by the Counter of its listener
+    (HttpListenerInterface::dispatch_counter), so that the connections' entries, which are copied on every request,
+    carry nothing for it.  Its fields are written with the controller's lock held
+*/
+class HttpListenerDrainState {
+    public {
+        #! The listener object of the listener's connections (their entries' \c listener member)
+        object listener_obj;
+
+        #! Counts the HTTP/1.1 requests of the listener that are dispatched to a handler: such a connection has no
+        #! entry until the request's result has been handled; the Counter of the listener
+        #! (@ref HttpServer::HttpListenerInterface::dispatch_counter "HttpListenerInterface::dispatch_counter"),
+        #! or the controller's own one
+        Counter dispatch_count;
+
+        #! Counts the connections of the listener that the drain of the listener waits for (see HttpDrainToken)
+        Counter drain_conns();
+
+        #! Set when the drain of the listener starts: each of its connections closes when it has answered its
+        #! requests
+        bool draining = False;
+
+        #! Set when the connections of the listener that are left have been closed
+        bool closed = False;
+
+        #! The monotonic time (microseconds) at which the drain of the listener stops waiting
+        int deadline_us = 0;
+
+        #! The drain token of an HTTP/3 listener, released when the listener's operation ends after its last session
+        #! has been drained
+        *HttpDrainToken h3_token;
+
+        #! The connections that the drain does not count: those of the HTTP/2 requests that wait for the drain of
+        #! their own listener (see HttpAsyncSocketIoController::endOwnStreamConnection()): key -> True
+        hash<string, bool> exempt = {};
     }
 }
 
@@ -6196,6 +8264,7 @@ hashdecl HttpListenerInfo {
         udp_sock's mutex.
     */
     *Http3ServerPollOperation h3op;
+
 }
 
 #! Internal hashdecl for active connection info
@@ -6203,8 +8272,10 @@ hashdecl HttpActiveConnectionInfo {
     #! The socket
     Socket sock;
 
-    #! Set while the server drains: counts the connection until its last copy of this entry is released
+    #! Set while the server or the connection's listener drains: counts the connection until its last copy of this
+    #! entry is released
     *HttpDrainToken drain_token;
+
 
     #! The listener interface for handler dispatch and logging
     *HttpServer::HttpListenerInterface listener;

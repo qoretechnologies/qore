@@ -176,7 +176,8 @@ static bool write_slot_CONST_STRING(AOTExprSlotWriteCtx& ctx) {
 
 //! CONST_VALUE: serialized QoreValue payload
 static bool write_slot_CONST_VALUE(AOTExprSlotWriteCtx& ctx) {
-    return ctx.writer.writeValue(ctx.expr.child_expr);
+    return ctx.expr.ref1.empty() ? ctx.writer.writeValue(ctx.expr.child_expr)
+        : ctx.writer.writeDeferredLiteral(ctx.expr.child_expr, ctx.expr.ref1);
 }
 
 //! HASHDECL_NEW: ref1 = hashdecl path + u8 num_args + N×classifyAndWriteExpr-encoded args
@@ -867,6 +868,17 @@ static bool write_slot_BACKQUOTE(AOTExprSlotWriteCtx& ctx) {
     return true;
 }
 
+//! Writes the operand of a read through a reference element (qore#6662)
+static bool write_slot_READ_REFERENCE(AOTExprSlotWriteCtx& ctx) {
+    const AbstractQoreNode* node = ctx.expr.child_expr.getInternalNode();
+    auto* op = dynamic_cast<const QoreReadReferenceOperatorNode*>(node);
+    if (!op) {
+        return false;
+    }
+    return classifyAndWriteExpr(ctx.writer, op->getExp(),
+        ctx.parent_locals, ctx.parent_globals, ctx.const_reverse_map);
+}
+
 static bool write_slot_NULL_COAL(AOTExprSlotWriteCtx& ctx) {
     return write_binary_slot_payload<QoreNullCoalescingOperatorNode>(ctx);
 }
@@ -1195,9 +1207,8 @@ static bool write_slot_CLOSURE_CREATE(AOTExprSlotWriteCtx& ctx) {
     if (!ucf) {
         return false;
     }
-    // the location of the closure (see v26)
-    qore_aot_write_source_location(ctx.writer, ctx.writer.omit_source_locations ? nullptr
-        : qore_aot_closure_location(ucf));
+    // the locations of the closure's block (see v26) and signature (see v54)
+    qore_aot_write_closure_locations(ctx.writer, ucf);
     auto* variant = static_cast<const UserClosureVariant*>(ucf->first());
     const UserSignature* sig = const_cast<UserClosureVariant*>(variant)->getUserSignature();
 

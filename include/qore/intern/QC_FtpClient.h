@@ -37,12 +37,14 @@
 
 #include <qore/AbstractPrivateData.h>
 #include <qore/QoreFtpClient.h>
+#include "qore/intern/QoreIoClassesOps.h"
 
 DLLEXPORT extern qore_classid_t CID_FTPCLIENT;
 DLLLOCAL extern QoreClass* QC_FTPCLIENT;
 
 DLLLOCAL QoreClass *initFtpClientClass(QoreNamespace& ns);
 DLLLOCAL TypedHashDecl* init_hashdecl_FtpResponseInfo(QoreNamespace& ns);
+DLLLOCAL TypedHashDecl* init_hashdecl_FtpEntryInfo(QoreNamespace& ns);
 
 class QoreFtpClientClass : public AbstractPrivateData, public QoreFtpClient {
 public:
@@ -53,7 +55,7 @@ public:
     using AbstractPrivateData::deref;
     DLLLOCAL virtual void deref(ExceptionSink *xsink) {
         if (ROdereference()) {
-            cleanup(xsink);
+            qore_ftp_client_ops(this).cleanup(xsink);
             delete this;
         }
     }

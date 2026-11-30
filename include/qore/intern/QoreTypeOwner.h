@@ -38,6 +38,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -47,6 +48,7 @@ class TypedHashDecl;
 class QoreEnumDecl;
 
 class qore_ns_private;
+class qore_root_ns_private;
 struct QoreTypeOwnerGroup;
 
 //! A class, hashdecl or enum declaration, whose types can be named after it is destroyed (issue #5790)
@@ -120,6 +122,19 @@ public:
     */
     DLLLOCAL virtual bool isTypeOwnerSystem() const = 0;
 
+    //! Returns true for an original builtin declaration of a binary module (isTypeOwnerSystem() and not marked as
+    //! belonging to no binary module: not_module_decl, set on the declarations of the static system namespace, the
+    //! pseudo-classes and the tombstones, qore#7533)
+    /** A module's namespace can be freed before a declaration of a Program that names its declarations (at the end of
+        the process, the modules are deleted before a Program that holds itself is cleared), so a hashdecl copy, which
+        shares the types of its source's members, references the module declarations that they name from when it is
+        made, an enum copy references its original if it is a module's, and every other declaration of a Program
+        references the module declarations that it names from its first QoreTypeOwnerBatch (type_owner_module_refs),
+        until it is destroyed.  The declarations of the system namespace (Qore::) are freed after every Program and
+        need no reference (qore#7533)
+    */
+    DLLLOCAL virtual bool isTypeOwnerModule() const = 0;
+
     //! Returns true if the declaration keeps its members when it is retired, and so what their types name
     DLLLOCAL virtual bool keepsTypeOwnerMembers() const = 0;
 
@@ -129,8 +144,15 @@ public:
     //! Frees the declaration, which has no reference left
     DLLLOCAL virtual void freeTypeOwner() = 0;
 
-    //! Adds the declarations that the declaration's member, static variable and signature types name directly
+    //! Adds the declarations that the declaration's member, static variable and signature types name directly, and
+    //! the binary module declarations that they name directly or through compound types (qore_type_owner_add_name())
     DLLLOCAL virtual void getTypeOwnerNames(std::vector<QoreTypeOwner*>& names) const = 0;
+
+    //! Returns the namespace of the declaration, or nullptr if it has none (anymore)
+    /** Its root namespace tells the Program that owns a declaration that a binary module added to a Program
+        (qore_type_owner_take_runtime_refs(), qore#7680)
+    */
+    DLLLOCAL virtual const qore_ns_private* getTypeOwnerNamespace() const = 0;
 
     //! Adds the declarations that this one holds a reference to beyond the names (type_owner_refs): the base classes
     //! of a class, the source of an imported class, the parent and the source of a hashdecl
@@ -139,6 +161,18 @@ public:
         counts as held from outside the cycle, which keeps the cycle
     */
     DLLLOCAL virtual void getTypeOwnerHeldRefs(std::vector<QoreTypeOwner*>& refs) const = 0;
+
+    //! Adds the binary module declarations that a binary module's class names in its own types and in those of its
+    //! module base classes (qore#7533)
+    /** Called for a binary module declaration (isTypeOwnerModule()) that a declaration of a Program or a hashdecl copy
+        names: a class's type is shared with its copies, so a Program's code calls the module's original, whose
+        member, static variable and signature types are read then (by the type checks of its calls, for example),
+        and the module declarations that they name are kept with it (see
+        qore_type_owner_add_module_class_names()).  Only the declarations that its types name are added, not what
+        they name in turn.  Nothing is added for a hashdecl or an enum: a Program names a copy of a module's hashdecl,
+        which keeps what its members name itself, and an enum names no declaration
+    */
+    DLLLOCAL virtual void getTypeOwnerModuleSignatureNames(std::vector<QoreTypeOwner*>& names) const = 0;
 
     //! Adds the declarations that the declaration's caches hold (the concrete declarations of a generic hashdecl),
     //! referenced; the caller releases the references (issue #6419)
@@ -171,6 +205,30 @@ public:
     std::vector<QoreTypeOwner*> type_owner_names;
     //! the declarations that this one holds a reference to for its names
     std::vector<QoreTypeOwner*> type_owner_refs;
+    //! true once type_owner_module_refs holds the module declarations that this one names (QoreTypeOwnerBatch)
+    bool type_owner_module_refs_taken = false;
+    //! the binary module declarations that this one names, directly or through compound types, referenced until it
+    //! is destroyed (qore#7533)
+    /** Builtin declarations are not among its names (type_owner_names), as they are not decided with the
+        declarations of Programs; the module ones are referenced when the first Program that the declaration belongs to
+        is deleted, while its types are valid, as the module that they belong to can be deleted before the declaration
+        (a declaration of a user module's Program that a Program referenced at the end of the process keeps, whose
+        types are read when that Program is cleared).  Empty for a hashdecl copy, which references them itself
+        (typed_hash_decl_private::copy_module_names)
+    */
+    std::vector<QoreTypeOwner*> type_owner_module_refs;
+    //! the mortal declarations of other Programs that this one names, referenced until it is destroyed (qore#7680)
+    /** Taken with type_owner_module_refs by a builtin declaration that becomes mortal at run time (a declaration that
+        a binary module added to a Program, the import copy of a builtin class, an instance of such a generic hashdecl;
+        qore_type_owner_take_runtime_refs()): the other Program can be deleted first, and its declarations are freed
+        with it unless something references them.  The declarations of its own Program are left to its
+        QoreTypeOwnerBatch, which decides them together
+    */
+    std::vector<QoreTypeOwner*> type_owner_xrefs;
+    //! true if the references of qore_type_owner_take_runtime_refs() could not be taken (an allocation failed) and are
+    //! taken by the completion of a marking event of the root namespace of its Program (qore#7680); guarded by the type
+    //! lock
+    bool type_owner_refs_pending = false;
     //! the group of survivors of a Program that the declaration is a member of, if any
     QoreTypeOwnerGroup* type_owner_group = nullptr;
     //! true while the declaration is a live member of its group: its last reference has not been released
@@ -233,6 +291,10 @@ public:
         return owner->isTypeOwnerSystem();
     }
 
+    DLLLOCAL virtual bool isTypeOwnerModule() const {
+        return owner->isTypeOwnerModule();
+    }
+
     DLLLOCAL virtual bool keepsTypeOwnerMembers() const {
         return owner->keepsTypeOwnerMembers();
     }
@@ -249,8 +311,16 @@ public:
         owner->getTypeOwnerNames(names);
     }
 
+    DLLLOCAL virtual void getTypeOwnerModuleSignatureNames(std::vector<QoreTypeOwner*>& names) const {
+        owner->getTypeOwnerModuleSignatureNames(names);
+    }
+
     DLLLOCAL virtual void getTypeOwnerHeldRefs(std::vector<QoreTypeOwner*>& refs) const {
         owner->getTypeOwnerHeldRefs(refs);
+    }
+
+    DLLLOCAL virtual const qore_ns_private* getTypeOwnerNamespace() const {
+        return owner->getTypeOwnerNamespace();
     }
 
     DLLLOCAL virtual void getTypeOwnerCachedDecls(std::vector<QoreTypeOwner*>& owners) const {
@@ -278,6 +348,19 @@ DLLLOCAL bool qore_type_owner_is_live(const QoreTypeOwner* owner);
     on purpose (a Program held at static scope)
 */
 DLLLOCAL size_t qore_count_live_user_type_owners();
+
+//! Returns the process-wide lock of the type retirement machinery with the given name, or nullptr (debug builds)
+/** The names are those of the locks' fork handlers: \c "type_wait_entry", \c "type_epoch_holds",
+    \c "type_tombstones", \c "generic_cache_registry", \c "type_owner_registry" and \c "type_info_registry"; for
+    dbg_fork_while_type_lock_held() (qore#7549)
+*/
+DLLLOCAL std::mutex* qore_type_dbg_fork_lock(const char* name);
+//! Returns the lock of qore_type_dbg_fork_lock() that thread.cpp owns, or nullptr (debug builds)
+DLLLOCAL std::mutex* qore_thread_type_dbg_fork_lock(const char* name);
+//! Returns the lock of the registry of tombstones (debug builds)
+DLLLOCAL std::mutex* qore_type_tombstone_dbg_fork_lock();
+//! Returns the number of armed epoch holds (QoreTypeEpochHold) of type retirement (debug builds, qore#7549)
+DLLLOCAL size_t qore_type_epoch_hold_count();
 #endif
 
 //! Called by a declaration whose last reference was released; see QoreTypeOwner
@@ -286,13 +369,127 @@ DLLLOCAL size_t qore_count_live_user_type_owners();
 */
 DLLLOCAL bool qore_type_owner_released(QoreTypeOwner* owner);
 
+//! Sets the flags of the parameterized class types made before a declaration that a type argument names became mortal
+//! (QoreParameterizedClassTypeInfo::upgradeUserTypeArgs(); qore#7540)
+/** @param marked_types the types of the declarations that became mortal; nothing is scanned if no derived type was
+    made from one of them
+    @param all true to scan in any case (the completion of a marking event that did not complete)
+*/
+DLLLOCAL void qore_upgrade_program_local_derived_types(const type_vec_t& marked_types, bool all = false);
+
+//! Gives builtin declarations that became mortal at run time the references to the declarations that they name now
+//! (qore#7540, qore#7533, qore#7680)
+/** A declaration of a Program takes the references to the binary module declarations that it names at its first
+    QoreTypeOwnerBatch; one that a binary module added to a Program at run time (and the import copy of a builtin class,
+    and an instance of such a generic hashdecl) has none before its Program's teardown, which can come after the module
+    that it names is deleted (at process exit, a native module that no user module requires is deleted before the user
+    modules' Programs), so it takes them when it becomes mortal (type_owner_module_refs).  It also references the
+    mortal declarations of other Programs that it names (type_owner_xrefs), which are freed with their Program while it
+    can still read them; those of \a root, its own Program's root namespace, and the other declarations of \a owners
+    are left to its Program's batch.  A builtin declaration that is not mortal yet is a module declaration here: it is
+    referenced with the module ones, also if it is marked later.
+
+    All or nothing: every list is made before any reference is taken, so that a failed allocation takes none (the
+    caller then records the declarations for a retry: qore_root_ns_private::takeRuntimeRefs()).  The declaration must
+    be complete when it becomes mortal: a method or member added to it later is not walked for them.  Called under the
+    runtime namespace write lock of \a root, if any; takes the type lock
+
+    @return true if the references were taken (or nothing was to be taken), false if an allocation failed
+*/
+DLLLOCAL bool qore_type_owner_take_runtime_refs(const std::vector<QoreTypeOwner*>& owners,
+        const qore_root_ns_private* root);
+
+//! Flags the declarations of \a owners whose references of qore_type_owner_take_runtime_refs() are not taken as
+//! pending (QoreTypeOwner::type_owner_refs_pending) and returns the number flagged now; takes the type lock, does not
+//! allocate or throw (qore#7680)
+DLLLOCAL size_t qore_type_owner_set_refs_pending(const std::vector<QoreTypeOwner*>& owners);
+
+//! Appends the declarations of \a all that are flagged as pending to \a pending; takes the type lock (qore#7680)
+DLLLOCAL void qore_type_owner_get_refs_pending(const std::vector<QoreTypeOwner*>& all,
+        std::vector<QoreTypeOwner*>& pending);
+
+#ifdef DEBUG
+//! Makes the next \a count calls of qore_type_owner_take_runtime_refs() fail as an allocation failure would (debug
+//! builds; qore#7680)
+DLLLOCAL void qore_dbg_fail_next_runtime_refs(int count);
+
+//! Returns the number of survivors of deleted Programs that only each other keep and that hold references to mortal
+//! declarations of other Programs (type_owner_xrefs or type_owner_module_refs; debug builds, qore#7680)
+/** Two Programs whose declarations name each other keep them until library cleanup, which frees them; any other such
+    cycle is unexpected
+*/
+DLLLOCAL size_t qore_dbg_cross_program_cycle_count();
+
+//! Returns the number of builtin declarations added at run time to a namespace that no Program owns (a module's or
+//! the static system namespace) that name a mortal declaration of a Program (debug builds, qore#7680)
+/** They take no reference to it, which would keep it until library cleanup; a binary module must add such a
+    declaration to the Program's own namespace
+*/
+DLLLOCAL int64 qore_dbg_unowned_program_local_names();
+
+//! Returns the number of builtin variants refused because they were added to a namespace that no Program owns and
+//! named a mortal declaration of a Program (debug builds, qore#7680)
+DLLLOCAL int64 qore_dbg_refused_shared_variants();
+
+//! Counts a refused builtin variant (qore_dbg_refused_shared_variants(); debug builds)
+DLLLOCAL void qore_dbg_count_refused_shared_variant();
+
+//! Counts a declaration added at run time to a namespace that no Program owns if it names a mortal declaration
+//! (qore_dbg_unowned_program_local_names(); debug builds)
+DLLLOCAL void qore_dbg_check_unowned_names(const QoreTypeOwner* owner);
+#endif
+
+//! Returns true once a builtin declaration became mortal at run time in any Program (qore#7680)
+/** Until then, no builtin variant of a namespace that no Program owns can name a mortal declaration, and the walk of
+    its signature is skipped
+*/
+DLLLOCAL bool qore_runtime_mortal_decls_exist();
+
+//! Records that a builtin declaration became mortal at run time (qore_runtime_mortal_decls_exist())
+DLLLOCAL void qore_set_runtime_mortal_decls_exist();
+
+#ifdef DEBUG
+//! Returns the number of scans of qore_upgrade_program_local_derived_types() (debug builds; qore#7540)
+DLLLOCAL int64 qore_dbg_program_local_derived_type_scans();
+#endif
+
+
+#ifdef DEBUG
+//! Releases the value that dbg_keep_until_cleanup() keeps, if any; called by qore_cleanup() after the binary modules
+//! are deleted, where the Programs that their owners keep are cleared (qore#7540)
+DLLLOCAL void qore_dbg_release_cleanup_holder();
+#endif
+
 //! Called by the destructor of a declaration: releases the names that it counted, which can free retired ones
 DLLLOCAL void qore_type_owner_destroyed(QoreTypeOwner* owner);
 
 //! Adds the declaration of a type to \a names if the type is the type of a user class, hashdecl or enum other than
-//! \a self, or its or-nothing type
+//! \a self, or its or-nothing type; otherwise, if \a module_names is true, the binary module declarations that the type
+//! names, directly or through the types that it is made of (see qore_type_owner_add_module_names())
+/** QoreTypeOwnerBatch separates the module declarations (QoreTypeOwner::type_owner_module_refs); \a module_names is
+    false for a hashdecl copy, which references them itself (qore#7533)
+*/
 DLLLOCAL void qore_type_owner_add_name(std::vector<QoreTypeOwner*>& names, const QoreTypeInfo* ti,
-        const QoreTypeOwner* self);
+        const QoreTypeOwner* self, bool module_names = true);
+
+//! Adds the binary module declarations (QoreTypeOwner::isTypeOwnerModule()) that a type names, directly or through
+//! the types that it is made of (element, member, argument, parameter and return types), once each
+/** A hashdecl copy, which shares the types of its source's members, references them (qore#7533)
+*/
+DLLLOCAL void qore_type_owner_add_module_names(std::vector<QoreTypeOwner*>& names, const QoreTypeInfo* ti);
+
+//! The binary module declarations that each binary module class names in its own types, computed once per caller
+//! (QoreTypeOwner::getTypeOwnerModuleSignatureNames())
+typedef std::map<const QoreTypeOwner*, std::vector<QoreTypeOwner*>> qore_type_owner_module_names_cache_t;
+
+//! Adds the binary module declarations that the binary module classes in \a names name in their own types (qore#7533)
+/** \a names lists binary module declarations (QoreTypeOwner::isTypeOwnerModule()); for each that is in it when called,
+    the declarations of QoreTypeOwner::getTypeOwnerModuleSignatureNames() are added once each, but not walked in
+    turn.  \a cache, if given, keeps what each declaration names for the next call (a QoreTypeOwnerBatch walks each
+    module class once)
+*/
+DLLLOCAL void qore_type_owner_add_module_class_names(std::vector<QoreTypeOwner*>& names,
+        qore_type_owner_module_names_cache_t* cache = nullptr);
 
 //! Decides what happens to the declarations of a Program whose namespace is deleted (see QoreTypeOwner)
 /** Holds a reference to each declaration of the namespace while the namespace is deleted; afterwards, the declarations
@@ -437,6 +634,12 @@ public:
 
     //! Releases the hold
     DLLLOCAL void release();
+
+    //! Releases the hold of work that a child process created with fork() lost with the thread that ran it
+    /** Called by a fork handler in the child (see QoreJIT::forkChild()): nothing else would ever release it there, and
+        it would keep everything retired since its epoch from being freed in the child (qore#7549)
+    */
+    DLLLOCAL void abandonAfterFork() noexcept;
 
 private:
     //! the hold's key in the registry of holds, or 0

@@ -55,6 +55,7 @@
 #include "qore/intern/qore_enum_decl_private.h"
 #include "qore/intern/typed_hash_decl_private.h"
 #include "qore/intern/QoreTypeDeclPin.h"
+#include "qore/intern/QoreForkHandlers.h"
 
 #include <algorithm>
 #include <cinttypes>
@@ -79,6 +80,8 @@ struct QoreTombstoneRegistry {
     std::map<std::string, size_t> fp_ids;
     //! true once library cleanup has freed the tombstones
     bool freed = false;
+    //! making a tombstone takes leaf locks only; a child of fork() gets the lock free (qore#7549)
+    QoreForkStdMutex fork_handler{m, QFLR_TYPE_TOMBSTONES, "type_tombstones"};
 };
 
 static QoreTombstoneRegistry& tombstone_registry() {
@@ -86,6 +89,10 @@ static QoreTombstoneRegistry& tombstone_registry() {
     static QoreTombstoneRegistry* r = new QoreTombstoneRegistry;
     return *r;
 }
+
+// created during static initialization, so that its fork handler is not registered while another registered lock is
+// held (see design/fork-handlers.md)
+[[maybe_unused]] static QoreTombstoneRegistry& tombstone_registry_init = tombstone_registry();
 
 //! the deepest nesting of declarations and types followed when a tombstone is made; deeper ones are not tombstoned
 /** A declaration whose tombstone cannot be made is kept until library cleanup (QoreTypeOwner::type_owner_unfreeable),
@@ -171,7 +178,7 @@ public:
         if (failed) {
             return;
         }
-        if (p->sys) {
+        if (p->type_owner.isTypeOwnerSystem()) {
             fp += 'S';
             fp_ptr(fp, p);
             return;
@@ -214,8 +221,21 @@ public:
         }
         fp += "|b";
         if (p->scl) {
+            BCSMList::View sv = p->scl->sml.view();
             for (BCNode* n : *p->scl) {
-                if (failed || !n->sclass) {
+                // a parent class is kept alive by the list of the class's ancestors (BCSMList::append() references
+                // it), not by the edge: a class whose hierarchy was not initialized (such as one that is circular or
+                // inherits a class whose hierarchy is invalid) has edges to parent classes that its list does not
+                // hold, and a parse rollback may have freed them already, so the edge is compared with the list
+                // without reading the parent class (qore#7464): with the canonical class of each entry, which the
+                // entry's reference keeps alive, as the edge holds the canonical class (BCNode::setClassPointer())
+                // and an entry can be another QoreClass of the class (one imported into the Program, as the AOT
+                // loader adds it with qore_class_private::addBaseClass())
+                if (failed || !n->sclass
+                    || std::none_of(sv.begin(), sv.end(),
+                        [n](const class_virt_pair_t& i) {
+                            return qore_class_private::get(*i.first)->cls == n->sclass;
+                        })) {
                     failed = true;
                     break;
                 }
@@ -237,7 +257,7 @@ public:
         if (failed) {
             return;
         }
-        if (p->isTypeOwnerSystem()) {
+        if (p->type_owner.isTypeOwnerSystem()) {
             fp += 'S';
             fp_ptr(fp, p);
             return;
@@ -298,7 +318,7 @@ public:
     }
 
     DLLLOCAL void fpEnumRef(std::string& fp, const qore_enum_decl_private* p) {
-        if (p->isTypeOwnerSystem()) {
+        if (p->type_owner.isTypeOwnerSystem()) {
             fp += 'S';
             fp_ptr(fp, p);
             return;
@@ -447,7 +467,7 @@ static bool qore_type_names_user_decl(const QoreTypeInfo* ti, int depth) {
     for (const QoreAcceptSpec& as : ti->getAcceptSpecs()) {
         const QoreTypeSpec& spec = as.spec;
         if (const QoreClass* qc = spec.getClass()) {
-            if (!qore_class_private::get(*qc)->sys) {
+            if (!qore_class_private::get(*qc)->type_owner.isTypeOwnerSystem()) {
                 return true;
             }
         } else if (const TypedHashDecl* hd = spec.getHashDecl()) {
@@ -479,7 +499,7 @@ void QoreTombstoneBuilder::fpTypeIntern(std::string& fp, const QoreTypeInfo* ti,
     if (dynamic_cast<const QoreClassTypeInfo*>(ti)) {
         const QoreClass* qc = ti->getAcceptSpecs()[0].spec.getClass();
         const qore_class_private* p = qc ? qore_class_private::get(*qc) : nullptr;
-        if (!p || p->sys) {
+        if (!p || p->type_owner.isTypeOwnerSystem()) {
             return;
         }
         user = true;
@@ -490,7 +510,7 @@ void QoreTombstoneBuilder::fpTypeIntern(std::string& fp, const QoreTypeInfo* ti,
     if (dynamic_cast<const QoreHashDeclTypeInfo*>(ti)) {
         const TypedHashDecl* hd = ti->getAcceptSpecs()[0].spec.getHashDecl();
         const typed_hash_decl_private* p = hd ? typed_hash_decl_private::get(*hd) : nullptr;
-        if (!p || p->isTypeOwnerSystem()) {
+        if (!p || p->type_owner.isTypeOwnerSystem()) {
             return;
         }
         user = true;
@@ -501,7 +521,7 @@ void QoreTombstoneBuilder::fpTypeIntern(std::string& fp, const QoreTypeInfo* ti,
     if (dynamic_cast<const QoreEnumTypeInfo*>(ti)) {
         const QoreEnumDecl* ed = ti->getAcceptSpecs()[0].spec.getEnum();
         const qore_enum_decl_private* p = ed ? qore_enum_decl_private::get(*ed) : nullptr;
-        if (!p || p->isTypeOwnerSystem()) {
+        if (!p || p->type_owner.isTypeOwnerSystem()) {
             return;
         }
         user = true;
@@ -513,7 +533,7 @@ void QoreTombstoneBuilder::fpTypeIntern(std::string& fp, const QoreTypeInfo* ti,
     if (const QoreParameterizedClassTypeInfo* pti = dynamic_cast<const QoreParameterizedClassTypeInfo*>(ti)) {
         const qore_class_private* p = qore_class_private::get(*pti->getBaseClass());
         fp += pti->isOrNothing() ? "P*" : "P";
-        if (!p->sys) {
+        if (!p->type_owner.isTypeOwnerSystem()) {
             user = true;
         }
         fpClassRef(fp, p, depth);
@@ -652,7 +672,7 @@ const QoreTypeInfo* QoreTombstoneBuilder::tombType(const QoreTypeInfo* ti, int d
     };
     if (dynamic_cast<const QoreClassTypeInfo*>(ti)) {
         const QoreClass* qc = ti->getAcceptSpecs()[0].spec.getClass();
-        if (!qc || qore_class_private::get(*qc)->sys) {
+        if (!qc || qore_class_private::get(*qc)->type_owner.isTypeOwnerSystem()) {
             return ti;
         }
         QoreClass* t = tombClass(qc, depth);
@@ -685,7 +705,8 @@ const QoreTypeInfo* QoreTombstoneBuilder::tombType(const QoreTypeInfo* ti, int d
     }
     if (const QoreParameterizedClassTypeInfo* pti = dynamic_cast<const QoreParameterizedClassTypeInfo*>(ti)) {
         const QoreClass* base = pti->getBaseClass();
-        const QoreClass* tbase = qore_class_private::get(*base)->sys ? base : tombClass(base, depth);
+        const QoreClass* tbase = qore_class_private::get(*base)->type_owner.isTypeOwnerSystem()
+            ? base : tombClass(base, depth);
         if (!tbase) {
             return fail();
         }
@@ -804,7 +825,7 @@ const QoreTypeInfo* QoreTombstoneBuilder::tombType(const QoreTypeInfo* ti, int d
 
 QoreClass* QoreTombstoneBuilder::tombClass(const QoreClass* qc, int depth) {
     qore_class_private* p = qore_class_private::get(*const_cast<QoreClass*>(qc));
-    if (p->sys) {
+    if (p->type_owner.isTypeOwnerSystem()) {
         return const_cast<QoreClass*>(qc);
     }
     if (p->type_owner.type_owner_tombstone) {
@@ -841,6 +862,8 @@ QoreClass* QoreTombstoneBuilder::tombClass(const QoreClass* qc, int depth) {
     QoreClass* t = new QoreClass(p->name.c_str(), p->path.c_str());
     qore_class_private* tp = qore_class_private::get(*t);
     tp->sys = true;
+    // a tombstone belongs to no binary module (qore#7533)
+    tp->not_module_decl = true;
     tp->committed = true;
     r.classes[fp] = t;
     r.tombs.insert(t);
@@ -891,7 +914,7 @@ QoreClass* QoreTombstoneBuilder::tombClass(const QoreClass* qc, int depth) {
 
 TypedHashDecl* QoreTombstoneBuilder::tombHashDecl(const TypedHashDecl* hd, int depth) {
     typed_hash_decl_private* p = typed_hash_decl_private::get(*const_cast<TypedHashDecl*>(hd));
-    if (p->isTypeOwnerSystem()) {
+    if (p->type_owner.isTypeOwnerSystem()) {
         return const_cast<TypedHashDecl*>(hd);
     }
     if (p->type_owner.type_owner_tombstone) {
@@ -950,6 +973,8 @@ TypedHashDecl* QoreTombstoneBuilder::tombHashDecl(const TypedHashDecl* hd, int d
     TypedHashDecl* t = new TypedHashDecl(p->name.c_str(), p->path.c_str());
     typed_hash_decl_private* tp = typed_hash_decl_private::get(*t);
     tp->sys = true;
+    // a tombstone belongs to no binary module, nor do its concrete declarations, which copy the flag (qore#7533)
+    tp->setNotModuleDecl();
     tp->parse_init_done = true;
     tp->type_params = p->type_params;
     r.hashdecls[fp] = t;
@@ -977,7 +1002,7 @@ TypedHashDecl* QoreTombstoneBuilder::tombHashDecl(const TypedHashDecl* hd, int d
 
 QoreEnumDecl* QoreTombstoneBuilder::tombEnum(const QoreEnumDecl* ed) {
     qore_enum_decl_private* p = qore_enum_decl_private::get(*const_cast<QoreEnumDecl*>(ed));
-    if (p->isTypeOwnerSystem()) {
+    if (p->type_owner.isTypeOwnerSystem()) {
         return const_cast<QoreEnumDecl*>(ed);
     }
     if (p->type_owner.type_owner_tombstone) {
@@ -999,6 +1024,8 @@ QoreEnumDecl* QoreTombstoneBuilder::tombEnum(const QoreEnumDecl* ed) {
     QoreEnumDecl* t = new QoreEnumDecl(p->getName(), p->getPath(), p->getBaseTypeInfo());
     qore_enum_decl_private* tp = qore_enum_decl_private::get(*t);
     tp->sys = true;
+    // a tombstone belongs to no binary module (qore#7533)
+    tp->setNotModuleDecl();
     tp->parse_init_done = true;
     for (const QoreEnumMember* m : p->getMembers()) {
         t->addMember(m->getName(), m->getValue().refSelf());
@@ -1055,6 +1082,12 @@ const QoreTypeInfo* qore_type_tombstone(const QoreTypeInfo* ti, bool& ok) {
     return ok ? rv : ti;
 }
 
+#ifdef DEBUG
+std::mutex* qore_type_tombstone_dbg_fork_lock() {
+    return &tombstone_registry().m;
+}
+#endif
+
 bool qore_is_type_tombstone(const void* decl) {
     QoreTombstoneRegistry& r = tombstone_registry();
     std::lock_guard<std::mutex> lock(r.m);
@@ -1099,7 +1132,10 @@ bool qore_type_needs_decl_pin(const QoreTypeInfo* ti) {
     if (!ti) {
         return false;
     }
-    if (const QoreComplexCodeTypeInfo* cti = dynamic_cast<const QoreComplexCodeTypeInfo*>(ti)) {
+    // on the path of every generic call (CodeEvaluationHelper::setTypeParamInstantiation()): classified with the
+    // type's flag, not a dynamic_cast (issue #6126)
+    if (ti->isComplexCode()) {
+        const QoreComplexCodeTypeInfo* cti = static_cast<const QoreComplexCodeTypeInfo*>(ti);
         if (qore_type_needs_decl_pin(cti->getReturnType())) {
             return true;
         }

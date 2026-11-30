@@ -1,0 +1,496 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file RawHttp2TestClient.qm an HTTP/2 client that tests drive frame by frame
+
+/*  RawHttp2TestClient.qm Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+module RawHttp2TestClient {
+    version = "1.0";
+    desc    = "an HTTP/2 client that tests drive frame by frame";
+    author  = "David Nichols <david@qore.org>";
+    url     = "http://qore.org";
+    license = "MIT";
+}
+
+/** A server test that needs a client that does not read (a client that stops reading its responses, or one that
+    grants no flow-control credit) drives this client: it sends its requests and reads nothing until the test asks it
+    to, so that the server's writes fill the socket's buffers or use up the client's flow-control windows, without an
+    external tool and without stopping a process.
+
+    @par Example:
+    @code{.py}
+%requires ../../RawHttp2TestClient.qm
+
+# a client that grants the largest windows, so that the server waits for the socket, not for credit
+RawHttp2Client c(port);
+on_exit c.close();
+int stream_id = c.get("/");
+# ... the server writes until the socket's buffers are full
+hash<RawHttp2StreamResult> r = c.readStream(stream_id, 60s);
+    @endcode
+*/
+public namespace RawHttp2TestClient {
+#! Frame types (RFC 9113 section 6)
+public const FrameData = 0;
+public const FrameHeaders = 1;
+public const FrameRstStream = 3;
+public const FrameSettings = 4;
+public const FramePing = 6;
+public const FrameGoaway = 7;
+public const FrameWindowUpdate = 8;
+public const FrameContinuation = 9;
+
+#! Flags
+public const FlagEndStream = 0x1;
+public const FlagAck = 0x1;
+public const FlagEndHeaders = 0x4;
+
+#! The largest flow-control window (RFC 9113 section 6.9.1)
+public const MaxWindow = 0x7fffffff;
+
+#! The default flow-control window (RFC 9113 section 6.9.2)
+public const DefaultWindow = 65535;
+
+#! The outcome of a stream that RawHttp2Client::readStream() read
+public hashdecl RawHttp2StreamResult {
+    #! the number of DATA bytes that the stream received
+    int data_bytes = 0;
+    #! True if the stream ended with END_STREAM
+    bool ended = False;
+    #! the error code of the RST_STREAM that ended the stream, if one did
+    *int reset_code;
+    #! the time on the monotonic clock in microseconds when that RST_STREAM arrived, if one did
+    *int reset_us;
+    #! the error code of a GOAWAY that the connection received, if one did
+    *int goaway_code;
+    #! True if the server closed the connection before the stream ended
+    bool closed = False;
+}
+
+#! An HTTP/2 client that sends requests and reads frames only when asked to
+public class RawHttp2Client {
+    public {
+        #! the error code of each RST_STREAM frame received, by stream ID
+        hash<string, int> resets = {};
+        #! the error code of the GOAWAY frame received, if one was
+        *int goaway_code;
+        #! the last stream ID of the GOAWAY frame received, if one was
+        *int goaway_last_stream_id;
+        #! the debug data of the GOAWAY frame received, if one was
+        *string goaway_debug;
+        #! the server's SETTINGS_MAX_CONCURRENT_STREAMS, once its SETTINGS frame has been read
+        *int max_concurrent_streams;
+        #! True (the default) to credit the data of each DATA frame back as it is read; False sends no WINDOW_UPDATE
+        #! frames, so that the client sends nothing while it reads, until credit() is called
+        bool credit_data = True;
+    }
+
+    private {
+        Socket sock();
+        #! True for TLS (ALPN h2), False for cleartext HTTP/2 with prior knowledge
+        bool tls;
+        #! the next client stream ID
+        int next_stream_id = 1;
+        #! the timeout of the connection and of each write
+        timeout io_timeout;
+    }
+
+    #! Connects to the server on 127.0.0.1 and sends the connection preface and the client's settings
+    /** @param port the server's port
+        @param tls True for TLS with ALPN h2 (the server's certificate is not verified), False for cleartext HTTP/2
+        @param window the initial flow-control window of each stream (SETTINGS_INITIAL_WINDOW_SIZE); the connection's
+        window is raised to the same size with a WINDOW_UPDATE frame
+        @param io_timeout the timeout of the connection and of each write
+    */
+    constructor(int port, bool tls = True, int window = MaxWindow, timeout io_timeout = 30s) {
+        self.tls = tls;
+        self.io_timeout = io_timeout;
+        if (tls) {
+            sock.setAlpnProtocols(("h2",));
+            sock.connectSSL(sprintf("127.0.0.1:%d", port), io_timeout);
+        } else {
+            sock.connect(sprintf("127.0.0.1:%d", port), io_timeout);
+        }
+        # SETTINGS_INITIAL_WINDOW_SIZE (0x4)
+        binary out = binary("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+            + frame(FrameSettings, 0, 0, <0004> + u32(window));
+        if (window > DefaultWindow) {
+            out += frame(FrameWindowUpdate, 0, 0, u32(window - DefaultWindow));
+        }
+        sock.send(out, io_timeout);
+    }
+
+    #! Closes the connection
+    close() {
+        if (sock.isOpen()) {
+            sock.close();
+        }
+    }
+
+    #! Sends a GET request for @p path and returns its stream ID
+    /** The header block uses the static table and literals without Huffman coding: @c :method @c GET,
+        @c :scheme @c https (or @c http), @c :path and @c :authority @c localhost
+    */
+    int get(string path) {
+        int stream_id = next_stream_id;
+        next_stream_id += 2;
+        binary block = (tls ? <8287> : <8286>) + <04> + literalLength(path) + binary(path)
+            + <01> + literalLength("localhost") + binary("localhost");
+        sock.send(frame(FrameHeaders, FlagEndStream | FlagEndHeaders, stream_id, block), io_timeout);
+        return stream_id;
+    }
+
+    #! Sends a GET request for @p path with one more header field, given literally (a malformed name is sent as it is); returns its stream ID
+    int getWithHeader(string path, string name, string value) {
+        int stream_id = next_stream_id;
+        next_stream_id += 2;
+        binary block = (tls ? <8287> : <8286>) + <04> + literalLength(path) + binary(path)
+            + <01> + literalLength("localhost") + binary("localhost") + literalHeader(name, value);
+        sock.send(frame(FrameHeaders, FlagEndStream | FlagEndHeaders, stream_id, block), io_timeout);
+        return stream_id;
+    }
+
+    #! Sends an extended CONNECT request (RFC 8441) that opens a WebSocket connection on @p path; returns its stream ID
+    /** The request does not end the stream; its header block is like the one of @ref get(), with @c :method
+        @c CONNECT, @c :protocol @c websocket and @c sec-websocket-version @c 13
+    */
+    int connectWebSocket(string path) {
+        int stream_id = next_stream_id;
+        next_stream_id += 2;
+        binary block = <02> + literalLength("CONNECT") + binary("CONNECT")
+            + (tls ? <87> : <86>) + <04> + literalLength(path) + binary(path)
+            + <01> + literalLength("localhost") + binary("localhost")
+            + literalHeader(":protocol", "websocket") + literalHeader("sec-websocket-version", "13");
+        sock.send(frame(FrameHeaders, FlagEndHeaders, stream_id, block), io_timeout);
+        return stream_id;
+    }
+
+    #! Sends a GOAWAY frame with the given error code and last stream ID 0 (the client accepts no stream)
+    sendGoaway(int error_code = 0) {
+        sock.send(frame(FrameGoaway, 0, 0, u32(0) + u32(error_code)), io_timeout);
+    }
+
+    #! Sends a DATA frame on the stream
+    sendData(int stream_id, binary data, bool end_stream = False) {
+        sock.send(frame(FrameData, end_stream ? FlagEndStream : 0, stream_id, data), io_timeout);
+    }
+
+    #! Reads frames until the stream ends (END_STREAM or RST_STREAM) or the connection is closed
+    /** SETTINGS and PING frames are acknowledged; the data of other streams is read and not counted; each DATA frame
+        of the stream is credited back (WINDOW_UPDATE for the stream and the connection; the connection only for the
+        frame that ends the stream), so that the whole body can be read whatever the client's windows; every RST_STREAM and GOAWAY frame is recorded (@ref resets,
+        @ref goaway_code)
+
+        @param stream_id the stream to read
+        @param read_timeout the timeout of each read
+
+        @throw SOCKET-TIMEOUT a frame did not arrive in time
+    */
+    hash<RawHttp2StreamResult> readStream(int stream_id, timeout read_timeout) {
+        hash<RawHttp2StreamResult> rv();
+        while (True) {
+            *hash<auto> f = readFrame(read_timeout);
+            if (!f || !handleFrame(f)) {
+                rv.closed = True;
+                rv.goaway_code = goaway_code;
+                return rv;
+            }
+            switch (f.type) {
+                case FrameRstStream:
+                    if (f.stream_id == stream_id) {
+                        rv.reset_code = resets{stream_id};
+                        rv.goaway_code = goaway_code;
+                        return rv;
+                    }
+                    break;
+                case FrameData:
+                    if (f.stream_id == stream_id) {
+                        rv.data_bytes += f.payload.size();
+                    }
+                    if ((f.flags & FlagEndStream) && f.stream_id == stream_id) {
+                        rv.ended = True;
+                        rv.goaway_code = goaway_code;
+                        return rv;
+                    }
+                    break;
+                case FrameHeaders:
+                    if ((f.flags & FlagEndStream) && f.stream_id == stream_id) {
+                        rv.ended = True;
+                        rv.goaway_code = goaway_code;
+                        return rv;
+                    }
+                    break;
+            }
+        }
+    }
+
+    #! Reads frames, handled as by @ref readStream(), until one matches @p pred; returns it, or NOTHING if the server closed the connection
+    /** @throw SOCKET-TIMEOUT a frame did not arrive in time
+    */
+    *hash<auto> readUntil(code<bool(hash<auto>)> pred, timeout read_timeout) {
+        while (True) {
+            *hash<auto> f = readFrame(read_timeout);
+            if (!f || !handleFrame(f)) {
+                return;
+            }
+            if (pred(f)) {
+                return f;
+            }
+        }
+    }
+
+    #! Sends a PING and reads frames until its acknowledgement; returns False if the server closed the connection first
+    /** As frames are read in order, every frame that the server sent before it acknowledged the PING has been read
+        and handled (and recorded) when this method returns True
+
+        @throw SOCKET-TIMEOUT a frame did not arrive in time
+    */
+    bool ping(timeout read_timeout) {
+        binary opaque = <7177373730000001>;
+        sock.send(frame(FramePing, 0, 0, opaque), io_timeout);
+        return exists readUntil(bool sub (hash<auto> f) {
+            return f.type == FramePing && (f.flags & FlagAck) && f.payload == opaque;
+        }, read_timeout);
+    }
+
+    #! Credits data back to a stream and to the connection (WINDOW_UPDATE frames)
+    /** @param stream_id the stream
+        @param size the bytes to credit, at least 1
+    */
+    credit(int stream_id, int size) {
+        sock.send(frame(FrameWindowUpdate, 0, 0, u32(size)) + frame(FrameWindowUpdate, 0, stream_id, u32(size)),
+            io_timeout);
+    }
+
+    #! Reads frames until the server closes the connection
+    /** @throw SOCKET-TIMEOUT a frame did not arrive in time: the server did not close the connection
+    */
+    waitClosed(timeout read_timeout) {
+        readUntil(bool sub (hash<auto> f) { return False; }, read_timeout);
+    }
+
+    #! Handles a frame read: acknowledges SETTINGS and PING, credits DATA back (see credit_data), records RST_STREAM
+    #! and GOAWAY
+    /** @return False if the server has closed or reset the connection (a send failed for it)
+    */
+    private bool handleFrame(hash<auto> f) {
+        switch (f.type) {
+            case FrameSettings:
+                if (!(f.flags & FlagAck)) {
+                    for (int i = 0; i + 6 <= f.payload.size(); i += 6) {
+                        # SETTINGS_MAX_CONCURRENT_STREAMS (0x3)
+                        if (((f.payload[i] << 8) | f.payload[i + 1]) == 3) {
+                            max_concurrent_streams = u32val(f.payload, i + 2);
+                        }
+                    }
+                    return sendOrClosed(frame(FrameSettings, FlagAck, 0, binary()));
+                }
+                break;
+            case FramePing:
+                if (!(f.flags & FlagAck)) {
+                    return sendOrClosed(frame(FramePing, FlagAck, 0, f.payload));
+                }
+                break;
+            case FrameGoaway:
+                goaway_last_stream_id = f.payload.size() >= 4 ? (u32val(f.payload, 0) & 0x7fffffff) : -1;
+                goaway_code = f.payload.size() >= 8 ? u32val(f.payload, 4) : -1;
+                goaway_debug = f.payload.size() > 8 ? f.payload.substr(8).toString() : "";
+                break;
+            case FrameRstStream:
+                resets{f.stream_id} = u32val(f.payload, 0);
+                break;
+            case FrameData:
+                # the data is credited back to the connection, also the data of the frame that ends its stream (whose
+                # stream needs no more credit): otherwise each stream would use up part of the connection's window
+                # for good (qorus#1335)
+                if (f.payload.size() && credit_data) {
+                    bool ends = (f.flags & FlagEndStream).toBool();
+                    binary credit = frame(FrameWindowUpdate, 0, 0, u32(f.payload.size()));
+                    if (!ends) {
+                        credit += frame(FrameWindowUpdate, 0, f.stream_id, u32(f.payload.size()));
+                    }
+                    # a credit that cannot be sent after the end of a stream does not change that the stream ended:
+                    # the next read finds the closed connection
+                    return sendOrClosed(credit) || ends;
+                }
+                break;
+        }
+        return True;
+    }
+
+    #! Reads several streams while granting their data at a given rate in total, until each ends or the time is up
+    /** The client should have been created with a stream window of 0, so that each stream receives only the credit
+        that this method grants: every @p tick, it grants @p rate × @p tick in total, in equal shares to the streams
+        that have not ended (WINDOW_UPDATE for each stream and for the connection).  SETTINGS and PING frames are
+        acknowledged.
+
+        @param stream_ids the streams to read
+        @param rate the total rate in bytes per second at which the data of the streams is granted
+        @param max_time the time after which the streams that have not ended are left as they are
+        @param tick the time between two grants
+
+        @return the result of each stream, keyed by its ID
+    */
+    hash<string, hash<RawHttp2StreamResult>> readStreamsPaced(list<int> stream_ids, int rate, timeout max_time,
+            timeout tick = 50ms) {
+        hash<string, hash<RawHttp2StreamResult>> rv;
+        foreach int id in (stream_ids) {
+            rv{id} = <RawHttp2StreamResult>{};
+        }
+        int end_us = clock_get_monotonic_us() + max_time * 1000;
+        int next_grant_us = clock_get_monotonic_us();
+        while (True) {
+            list<int> open = select stream_ids, !rv{$1}.ended && !exists rv{$1}.reset_code;
+            int now_us = clock_get_monotonic_us();
+            if (!open || now_us >= end_us) {
+                return rv;
+            }
+            if (now_us >= next_grant_us) {
+                int share = rate * tick / 1000 / open.size();
+                if (share > 0) {
+                    binary out = binary();
+                    foreach int id in (open) {
+                        out += frame(FrameWindowUpdate, 0, id, u32(share));
+                    }
+                    out += frame(FrameWindowUpdate, 0, 0, u32(share * open.size()));
+                    sock.send(out, io_timeout);
+                }
+                next_grant_us += tick * 1000;
+            }
+            # a frame is read only once data has arrived, so that no read is cut off by its timeout
+            int wait_ms = max(0, min(next_grant_us, end_us) - clock_get_monotonic_us()) / 1000;
+            if (!sock.isDataAvailable(wait_ms)) {
+                continue;
+            }
+            *hash<auto> f = readFrame(io_timeout);
+            if (!f) {
+                return rv;
+            }
+            string key = string(f.stream_id);
+            switch (f.type) {
+                case FrameSettings:
+                    if (!(f.flags & FlagAck)) {
+                        sock.send(frame(FrameSettings, FlagAck, 0, binary()), io_timeout);
+                    }
+                    break;
+                case FramePing:
+                    if (!(f.flags & FlagAck)) {
+                        sock.send(frame(FramePing, FlagAck, 0, f.payload), io_timeout);
+                    }
+                    break;
+                case FrameRstStream:
+                    if (rv{key}) {
+                        rv{key}.reset_code = u32val(f.payload, 0);
+                        rv{key}.reset_us = clock_get_monotonic_us();
+                    }
+                    break;
+                case FrameData:
+                    if (rv{key}) {
+                        rv{key}.data_bytes += f.payload.size();
+                        if (f.flags & FlagEndStream) {
+                            rv{key}.ended = True;
+                        }
+                    }
+                    break;
+                case FrameHeaders:
+                    if (rv{key} && (f.flags & FlagEndStream)) {
+                        rv{key}.ended = True;
+                    }
+                    break;
+            }
+        }
+    }
+
+    #! Reads one frame; returns NOTHING if the server closed the connection
+    private *hash<auto> readFrame(timeout read_timeout) {
+        binary hdr;
+        try {
+            hdr = sock.recvBinary(9, read_timeout);
+        } catch (hash<ExceptionInfo> ex) {
+            if (isPeerClose(ex)) {
+                return;
+            }
+            rethrow;
+        }
+        int len = (hdr[0] << 16) | (hdr[1] << 8) | hdr[2];
+        return {
+            "type": hdr[3],
+            "flags": hdr[4],
+            "stream_id": u32val(hdr, 5) & 0x7fffffff,
+            "payload": len ? sock.recvBinary(len, read_timeout) : binary(),
+        };
+    }
+
+    #! Sends @p data; returns False if the server has closed or reset the connection
+    private bool sendOrClosed(binary data) {
+        try {
+            sock.send(data, io_timeout);
+        } catch (hash<ExceptionInfo> ex) {
+            # a server that closes the connection with data of the client unread resets it
+            if (!isPeerClose(ex)) {
+                rethrow;
+            }
+            return False;
+        }
+        return True;
+    }
+
+    #! Returns True if the exception is that of a connection that the server closed or reset
+    /** A server that closes the connection while data of the client is unread makes its TCP stack reset it
+    */
+    private static bool isPeerClose(hash<ExceptionInfo> ex) {
+        # a send after the reset fails with EPIPE on macOS
+        return ex.err == "SOCKET-CLOSED" || (ex.arg.typeCode() == NT_INT && inlist(ex.arg, (ECONNRESET, EPIPE,
+            ECONNABORTED)));
+    }
+
+    #! Returns a serialized frame
+    static binary frame(int type, int flags, int stream_id, binary payload) {
+        return parse_hex_string(sprintf("%06x%02x%02x%08x", payload.size(), type, flags, stream_id)) + payload;
+    }
+
+    #! Returns a 32-bit big-endian integer
+    static binary u32(int v) {
+        return parse_hex_string(sprintf("%08x", v));
+    }
+
+    #! Returns the 32-bit big-endian integer at @p offset
+    static int u32val(binary b, int offset) {
+        return (b[offset] << 24) | (b[offset + 1] << 16) | (b[offset + 2] << 8) | b[offset + 3];
+    }
+
+    #! Returns an HPACK literal header field without indexing with a new name, without Huffman coding
+    private static binary literalHeader(string name, string value) {
+        return <00> + literalLength(name) + binary(name) + literalLength(value) + binary(value);
+    }
+
+    #! Returns the HPACK length prefix of a literal shorter than 127 bytes, without Huffman coding
+    private static binary literalLength(string str) {
+        int len = str.size();
+        if (len >= 127) {
+            throw "RAW-HTTP2-CLIENT-ERROR", sprintf("literal of %d bytes is too long for this client", len);
+        }
+        return parse_hex_string(sprintf("%02x", len));
+    }
+}
+}

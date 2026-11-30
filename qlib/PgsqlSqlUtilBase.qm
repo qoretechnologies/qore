@@ -60,6 +60,13 @@ module PgsqlSqlUtilBase {
 
     All the public symbols in the module are defined in the PgsqlSqlUtilBase namespace
 
+    @section pgsql_array_column_values Array column values
+
+    With the native \c pgsql driver, give a single array column its list of elements. Each array in the row has
+    its own length. For example, <tt>{"id": 1, "tags": (2, 3), "flags": ()}</tt> writes an empty array in
+    \c flags. Use \c NULL for a SQL null. Inserts, updates and upserts bind each list in the type of its column.
+    A select-first upsert compares the stored array with the input converted by PostgreSQL.
+
     @section pgsql_schema_scope Schema Scope of Object Names
 
     PostgreSQL resolves an object name without a schema against the connection's \c search_path.  This module
@@ -1380,8 +1387,18 @@ alter table draft_guard add constraint fk_draft foreign key (draft_user) referen
 
 #! represents a PostgreSQL-specific check constraint
 public class PgsqlCheckConstraint inherits SqlUtil::AbstractCheckConstraint {
+    private {
+        # A catalog object's src holds PostgreSQL's complete CHECK clause for existing callers.
+        *string catalog_expression;
+    }
+
     #! creates the constraint from the supplied arguments
-    constructor(string n, string n_src) : AbstractCheckConstraint(n, n_src) {
+    constructor(string n, string n_src, *string expression = NOTHING) : AbstractCheckConstraint(n, n_src) {
+        catalog_expression = expression;
+    }
+
+    string getDescriptionExpression() {
+        return catalog_expression ?? src;
     }
 
     #! returns a string that can be used to drop the constraint from the database
@@ -1413,6 +1430,9 @@ public class PgsqlColumn inherits SqlUtil::AbstractColumn {
     public {
         #! byte size of the column
         int byte_size;
+
+        #! PostgreSQL's SQL type name for an array bind, including numeric or temporal precision
+        *string array_bind_type;
 
         #! A number constant read from the server: its value without the quotes of a negative number, and its type
         const NumberConstantRegex = "^'?([^':]*)'?::(smallint|integer|bigint|numeric|real|double precision)$";
@@ -1468,6 +1488,17 @@ public class PgsqlColumn inherits SqlUtil::AbstractColumn {
         return AbstractColumn::getNativeTypeString();
     }
 
+    string getCreateSql(AbstractTable t) {
+        if (identity_driver && pgsql_get_server_version_num(t.getDatasource()) < 100000) {
+            *string serial_type = (select (keys SerialTypeMap), SerialTypeMap{$1} == native_type)[0];
+            if (!serial_type || identity_start != 1 || identity_increment != 1 || identity_generation != "by default") {
+                throw "UNSUPPORTED", sprintf("PostgreSQL before 10 cannot create the identity definition of column %y", name);
+            }
+            return sprintf("%s %s not null", ddl_name, serial_type);
+        }
+        return AbstractColumn::getCreateSql(t);
+    }
+
     #! returns a list of sql strings that can be used to add the column to an existing table
     /** @par Example:
         @code{.py}
@@ -1477,7 +1508,7 @@ list l = col.getAddColumnSql(t);
         @param t the SqlUtil::AbstractTable object to modify
         */
     list getAddColumnSql(AbstractTable t) {
-        list l += sprintf("alter table %s add %s", t.getSqlName(), AbstractColumn::getCreateSql(t));
+        list l += sprintf("alter table %s add %s", t.getSqlName(), getCreateSql(t));
         if (comment)
             l += sprintf("comment on column %s.%s is %s", t.getSqlName(), ddl_name, t.getSqlValue(comment));
         return l;
@@ -1514,14 +1545,14 @@ list l = col.getModifySql(t, newcol);
         } else if (getNativeTypeString() != nts) {
             #printf("ME: %s\nDB: %s\n", nts, getNativeTypeString());
             # first drop any default value if it's changing
-            if (def_val !== c.def_val)
+            if (!(identity_driver && c.identity_driver) && def_val !== c.def_val)
                 l += sprintf("alter table %s alter %s drop default", t.getSqlName(), ddl_name);
 
             l += sprintf("alter table %s alter %s type %s", t.getSqlName(), ddl_name, nts);
 
             if (def_val !== c.def_val && exists c.def_val && c.def_val !== NULL)
                 l += sprintf("alter table %s alter %s set default %s", t.getSqlName(), ddl_name, c.def_val);
-        } else if (def_val !== c.def_val) {
+        } else if (!(identity_driver && c.identity_driver) && def_val !== c.def_val) {
             # issue #2527: ensure that mismatches are not due to server type info
             if (!PgsqlColumn::equalDefaultValue(def_val, c.def_val)) {
                 #printf("L: %Y\nXXXXXXXXXXXXXXX\nR: %Y\n\n", self, c);
@@ -1539,6 +1570,10 @@ list l = col.getModifySql(t, newcol);
         if (c.comment != comment)
             l += sprintf("comment on column %s.%s is %s", t.getSqlName(), ddl_name, t.getSqlValue(c.comment));
         return l;
+    }
+
+    private bool canModifyIdentity(AbstractColumn target) {
+        return exists SerialTypeMap{target.native_type} || (identity_driver && exists def_val && !target.identity_driver);
     }
 
     #! Returns the SQL that makes the column a column of a serial pseudo-type, as PostgreSQL creates one
@@ -2491,21 +2526,27 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
         # the attributes of a sequence are in pg_sequence since PostgreSQL 10; before, in the sequence relation,
         # which has only its current value since.  The sequence was described with the default attributes, as the
         # columns read from the relation (start, increment and max) did not exist in any version
+        # Only a dependency from the sequence to a table column establishes ownership. A nextval()
+        # column default has a dependency in the other direction and does not own the sequence.
+        string catalog = " from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace "
+            "left join pg_catalog.pg_depend d on d.classid = 'pg_catalog.pg_class'::regclass and d.objid = c.oid "
+            "and d.objsubid = 0 and d.refclassid = 'pg_catalog.pg_class'::regclass and d.refobjsubid > 0 "
+            "and d.deptype in ('a', 'i') left join pg_catalog.pg_class t on t.oid = d.refobjid "
+            "left join pg_catalog.pg_namespace ns on ns.oid = t.relnamespace "
+            "left join pg_catalog.pg_attribute a on a.attrelid = t.oid and a.attnum = d.refobjsubid ";
+        string owner = "d.deptype, ns.nspname as owner_schema, t.relname as owner_table, a.attname as owner_column";
+        string match = "where c.relkind = 'S' and c.relname = %v and n.nspname = %v";
         *hash<auto> row;
         if (pgsql_get_server_version_num(ds) >= 100000) {
             row = ds.selectRow("select s.seqstart as start, s.seqincrement as increment, s.seqmax as max, "
-                "s.seqmin as min, s.seqcycle as cycle from pg_catalog.pg_sequence s "
-                "join pg_catalog.pg_class c on c.oid = s.seqrelid "
-                "join pg_catalog.pg_namespace n on n.oid = c.relnamespace "
-                "where c.relname = %v and n.nspname = %v", on.name, schema);
+                "s.seqmin as min, s.seqcycle as cycle, pg_catalog.format_type(s.seqtypid, null) as data_type, "
+                + owner + catalog + "join pg_catalog.pg_sequence s on s.seqrelid = c.oid " + match, on.name, schema);
         } else {
-            if (!ds.selectRow("select c.relname from pg_class c "
-                    "join pg_namespace n on n.oid = c.relnamespace "
-                    "where c.relkind = 'S' and c.relname = %v and n.nspname = %v", on.name, schema)) {
+            row = ds.selectRow("select 'bigint' as data_type, " + owner + catalog + match, on.name, schema);
+            if (!row) {
                 return;
             }
-            # qualified, so it cannot resolve to a same-named sequence in another schema on the search path
-            row = ds.selectRow(sprintf("select start_value as start, increment_by as increment, max_value as max, "
+            row += ds.selectRow(sprintf("select start_value as start, increment_by as increment, max_value as max, "
                 "min_value as min, is_cycled as cycle from %s.%s", on.sql_schema ?? pgsql_quote_identifier(schema),
                 pgsql_quote_identifier(on.name)));
         }
@@ -2524,7 +2565,13 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
         if (min == (ascending ? 1 : -9223372036854775807 - 1)) {
             remove min;
         }
-        return new PgsqlSequence(on.sql_name, row.start, row.increment, max, min, row.cycle);
+        PgsqlSequence seq(on.sql_name, row.start, row.increment, max, min, row.cycle);
+        seq.data_type = row.data_type;
+        seq.ownership = row.owner_column.val()
+            ? <SqlSequenceOwnershipInfo>{"kind": row.deptype == "i" ? "identity" : "owned", "schema": row.owner_schema,
+                "table": row.owner_table, "column": row.owner_column}
+            : <SqlSequenceOwnershipInfo>{"kind": "standalone"};
+        return seq;
     }
 
     private *AbstractView getViewImpl(string name) {
@@ -4237,7 +4284,9 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         if (exists on.schema) {
             schema = on.schema;
         } else if (template) {
-            schema = template.getConnectionValue("PgsqlSqlUtilBase default schema " + dsdesc,
+            # the key identifies the connection; dsdesc, the masked description, does not (issue #6988)
+            schema = template.getConnectionValue("PgsqlSqlUtilBase default schema "
+                + AbstractSqlUtilBase::makeDatasourceKey(nds),
                 string sub () { return get_pgsql_default_schema(nds); });
         } else {
             schema = get_pgsql_default_schema(nds);
@@ -4406,23 +4455,26 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     private hash<auto> getInsertSqlAndArgs(hash<auto> row) {
         # check if this is a bulk insert (a list for a column that is not an array column, or a list of lists for an
         # array column) (issue #6695); a row without a list is not
-        bool is_bulk = False;
+        bool has_list;
         foreach auto v in (row.iterator()) {
             if (v.typeCode() == NT_LIST) {
-                is_bulk = isBulkInsertRow(row);
+                has_list = True;
                 break;
             }
         }
-
+        if (!has_list) {
+            return AbstractTable::getInsertSqlAndArgs(row);
+        }
+        bool is_bulk = isBulkInsertRow(row);
         if (!is_bulk || !hasPgsqlArrayBind()) {
             # the default SQL for single-row inserts or drivers without native typed-array binds
-            return AbstractTable::getInsertSqlAndArgs(row);
+            return AbstractTable::getInsertSqlAndArgs(bindArrayColumns(row, is_bulk));
         }
         # unnest() expands all dimensions of an array: a row of list values with a value of an array column is
         # inserted row by row with the default SQL (issue #6695)
         if (hasArrayColumnValue(row)) {
             checkBulkInsertRow(row);
-            return AbstractTable::getInsertSqlAndArgs(row) + {"row_by_row": True};
+            return AbstractTable::getInsertSqlAndArgs(bindArrayColumns(row, True)) + {"row_by_row": True};
         }
 
         # ensure columns are loaded
@@ -4539,12 +4591,16 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
         @param column the name of the column
 
-        @return \c "%v::json" or \c "%v::jsonb" for a \c json or \c jsonb column, otherwise \c "%v"
+        @return a placeholder cast to the column type for JSON columns and native PostgreSQL array columns,
+        otherwise \c "%v"
 
         @since PgsqlSqlUtilBase 1.19
     */
     private string getColumnValuePlaceholder(string column) {
-        *AbstractColumn c = columns{column};
+        *PgsqlColumn c = columns{column};
+        if (c && c.array_bind_type && ds.getDriverName() == "pgsql") {
+            return "%v::" + c.array_bind_type;
+        }
         if (c && JsonTypes{c.native_type}) {
             return "%v::" + c.native_type;
         }
@@ -4938,7 +4994,11 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     */
     code getUpsertClosure(hash<auto> row, int upsert_strategy = UpsertAuto, *hash<auto> opt) {
         # a row of list values (bulk DML) is upserted row by row (issue #6691)
-        return getUpsertRowsClosure(row, getPgsqlUpsertClosure(getBulkUpsertExampleRow(row), upsert_strategy, opt));
+        code upsert = getPgsqlUpsertClosure(getBulkUpsertExampleRow(row), upsert_strategy, opt);
+        if (ds.getDriverName() == "pgsql" && hasArrayColumnValue(row)) {
+            return getUpsertRowsClosure(row, int sub (hash<auto> r) { return upsert(bindArrayColumns(r)); });
+        }
+        return getUpsertRowsClosure(row, upsert);
     }
 
     #! returns @ref True "True" if the row is a row of list values (bulk DML)
@@ -4970,6 +5030,52 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     private bool isArrayColumn(Columns cols, string col) {
         *AbstractColumn c = cols{col} ?? cols{col.lwr()};
         return c && c.native_type == "ARRAY";
+    }
+
+    # A list for an array column is one SQL value. Plain lists are reserved for the driver's equal-length bulk binds.
+    private hash<auto> bindArrayColumns(hash<auto> row, bool bulk = False) {
+        if (ds.getDriverName() != "pgsql") {
+            return row;
+        }
+        *hash<auto> bound;
+        foreach hash<auto> i in (row.pairIterator()) {
+            if (i.value.typeCode() == NT_LIST && isArrayColumn(describe(), i.key)) {
+                if (!exists bound) {
+                    # A caller's hash can have a narrower value type (for example, hash<string, list>).
+                    bound = {};
+                    bound += row;
+                }
+                bound{i.key} = bulk ? (map $1.typeCode() == NT_LIST ? bindArrayValue($1) : $1, i.value)
+                    : bindArrayValue(i.value);
+            }
+        }
+        return bound ?? row;
+    }
+
+    private auto bindArrayValue(list<auto> value) {
+        if (!hasPgsqlArrayBind()) {
+            throw "BIND-ERROR", sprintf("%s: binding an array column requires a pgsql driver with array bind support",
+                getDesc());
+        }
+        # The SQL placeholder supplies the array type. Older pgsql drivers can bind an explicitly wrapped
+        # empty list as NULL; the empty PostgreSQL array literal also works with those drivers.
+        return value.empty() ? "{}" : {"^pgarray^": True, "^value^": value};
+    }
+
+    #! Generates a single-row update with PostgreSQL array values bound independently of their lengths
+    hash<SqlCommandInfo> getUpdateSql(hash<auto> set, *hash<auto> cond) {
+        return AbstractTable::getUpdateSql(bindArrayColumns(set), cond);
+    }
+
+    private *string getWhereColumnComparisonIntern(reference<hash<QueryInfo>> info, string cn, string column_name,
+            *string cprefix, string op, auto arg) {
+        if (arg.typeCode() == NT_LIST && op == OP_EQ && ds.getDriverName() == "pgsql") {
+            *PgsqlColumn col = getWhereColumnIntern(info, column_name, cprefix);
+            if (col && col.array_bind_type) {
+                push info.args, bindArrayValue(arg);
+                return cn + " = %v::" + col.array_bind_type;
+            }
+        }
     }
 
     #! returns @ref True "True" if the row has a value of an array column (issue #6695)
@@ -5077,8 +5183,18 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                     return getUpsertInsertFirst(cols, row, opt);
                 }
 
-            case UpsertSelectFirst:
-                return getUpsertSelectFirst(cols, row, opt);
+            case UpsertSelectFirst: {
+                hash<string, string> compare_sql;
+                if (ds.getDriverName() == "pgsql") {
+                    foreach string k in (getUpsertUpdateColumns(row, cols, opt)) {
+                        *PgsqlColumn col = columns{k};
+                        if (col && col.array_bind_type) {
+                            compare_sql{k} = getColumnValuePlaceholder(k);
+                        }
+                    }
+                }
+                return getUpsertSelectFirst(cols, row, opt, compare_sql);
+            }
 
             case UpsertInsertOnly:
                 return getUpsertInsertOnly(cols, row, opt);
@@ -5332,7 +5448,9 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             "else case when t.typelem <> 0 and t.typlen = -1 then 'ARRAY' "
             "when nt.nspname = 'pg_catalog' then pg_catalog.format_type(a.atttypid, null) "
             "else 'USER-DEFINED' end end as data_type, "
-            "coalesce(bt.typname, t.typname) as udt_name, "
+            "coalesce(bt.typname, t.typname) as udt_name, pg_catalog.format_type(a.atttypid, "
+            "case when t.typname in ('_numeric','_timestamp','_timestamptz','_time','_timetz','_interval') "
+            "then a.atttypmod end) as bind_type, "
             "information_schema._pg_char_max_length(information_schema._pg_truetypid(a.*, t.*), "
             "information_schema._pg_truetypmod(a.*, t.*)) as character_maximum_length, "
             "information_schema._pg_char_octet_length(information_schema._pg_truetypid(a.*, t.*), "
@@ -5395,10 +5513,21 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         # they have no physical storage) so that partitioned tables can be described too; a view (relkind 'v') is
         # described as well, so that a table object for a view can read it, as the DbDataProvider module's view
         # data providers do; a view is still not opened as a table by getTable(), see checkExistenceImpl()
-        *hash<auto> qh = ds.select("select column_name, data_type, c.udt_name, "
+        bool pg10 = pgsql_get_server_version_num(ds) >= 100000;
+        string identity_fields = pg10
+            ? "c.identity_generation, seq.seqstart as identity_start, seq.seqincrement as identity_increment, "
+            : "";
+        string identity_join = pg10
+            ? "left join pg_catalog.pg_sequence seq on seq.seqrelid = owned.oid "
+            : "";
+        *hash<auto> qh = ds.select("select column_name, data_type, c.udt_name, " + identity_fields
+            + "case when c.column_default = 'nextval(' || quote_literal(owned.oid::regclass::text) || '::regclass)' "
+            "then owned.oid::regclass::text end as serial_sequence, "
             "character_maximum_length, "
             "character_octet_length, numeric_precision, numeric_scale, datetime_precision, "
-            "pa.atttypmod, is_nullable, "
+            "pa.atttypmod, case when c.data_type = 'ARRAY' then pg_catalog.format_type(pa.atttypid, "
+            "case when c.udt_name in ('_numeric','_timestamp','_timestamptz','_time','_timetz','_interval') "
+            "then pa.atttypmod end) end as bind_type, is_nullable, "
             "column_default, description from information_schema.columns c "
             "join (select rc.oid as relid, rn.nspname as schemaname, rc.relname as relname "
             "from pg_catalog.pg_class rc join pg_catalog.pg_namespace rn on (rn.oid = rc.relnamespace) "
@@ -5406,7 +5535,9 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             "c.table_name = st.relname) left join pg_catalog.pg_description pgd on (st.relid = pgd.objoid "
             "and pgd.objsubid = c.ordinal_position) left join pg_catalog.pg_attribute pa on (st.relid = pa.attrelid and "
             "pa.attnum = c.ordinal_position and not pa.attisdropped) "
-            "where table_schema = %v and table_name = %v order by ordinal_position", schema,
+            "left join pg_catalog.pg_class owned on owned.oid = "
+            "pg_get_serial_sequence(quote_ident(c.table_schema) || '.' || quote_ident(c.table_name), c.column_name)::regclass "
+            + identity_join + "where table_schema = %v and table_name = %v order by ordinal_position", schema,
             getRelationName());
         if (!qh.column_name) {
             # information_schema.columns has no columns of a materialized view (relkind 'm'), so they are read from
@@ -5469,6 +5600,19 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 c = new PgsqlColumn(row.column_name, row.data_type, th.qore, exists size ? size : 0,
                     row.is_nullable == "YES", defval, row.description ? row.description : NOTHING,
                     row.character_octet_length, NOTHING);
+            }
+            if (row.data_type == "ARRAY") {
+                c.array_bind_type = row.bind_type;
+            }
+            if (row.identity_generation.val() || row.serial_sequence.val()) {
+                if (!pg10) {
+                    # Before v10 the sequence relation itself holds its declared start and increment.
+                    hash<auto> seq = ds.selectRow("select start_value, increment_by from " + row.serial_sequence);
+                    row.identity_start = seq.start_value;
+                    row.identity_increment = seq.increment_by;
+                }
+                c.setIdentity("pgsql", row.identity_start, row.identity_increment,
+                    row.identity_generation.val() ? row.identity_generation.lwr() : "by default");
             }
             rv{row.column_name} = c;
         }
@@ -5835,45 +5979,39 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         return new ForeignConstraints(rv);
     }
 
+    private bool supportsCheckDescriptionsImpl() {
+        return True;
+    }
+
     private Constraints getConstraintsImpl() {
-        # get check constraints
-        *hash qh = ds.select("select
-            c.conname as constraint_name,
-            case when c.condeferrable = 'f' then 0 else 1 end as is_deferrable,
-            case when c.condeferred = 'f' then 0 else 1 end as is_deferred,
-            t.relname as table_name,
-            array_to_string(c.conkey, ' ') as constraint_key,
-            case confupdtype
-                when 'a' then 'NO ACTION'
-                when 'r' then 'RESTRICT'
-                when 'c' then 'CASCADE'
-                when 'n' then 'SET NULL'
-                when 'd' then 'SET DEFAULT'
-            end as on_update,
-            case confdeltype
-                when 'a' then 'NO ACTION'
-                when 'r' then 'RESTRICT'
-                when 'c' then 'CASCADE'
-                when 'n' then 'SET NULL'
-                when 'd' then 'SET DEFAULT'
-            end as on_delete,
-            case confmatchtype
-                when 'u' then 'UNSPECIFIED'
-                when 'f' then 'FULL'
-                when 'p' then 'PARTIAL'
-            end as match_type,
-            t2.relname as references_table,
-            array_to_string(c.confkey, ' ') as fk_constraint_key,
-            pg_get_constraintdef(c.oid) as consrc
-        from pg_constraint c
-            left join pg_class t on c.conrelid = t.oid
-            left join pg_class t2 on c.confrelid = t2.oid
-            join pg_catalog.pg_namespace n on n.oid = t.relnamespace
-        where
-            c.contype = 'c' and n.nspname = %v and t.relname = %v", schema, getRelationName());
+        # Read the predicate without the surrounding CHECK clause. Keep special checks together with the names of
+        # their columns, since dropping a column would implicitly remove its check.
+        int version = pgsql_get_server_version_num(ds);
+        string reason = "case when not c.conislocal or c.coninhcount > 0 then 'inherited' ";
+        if (version >= 90100) {
+            reason += "when not c.convalidated then 'NOT VALID' ";
+        }
+        if (version >= 90200) {
+            reason += "when c.connoinherit then 'NO INHERIT' ";
+        }
+        if (version >= 180000) {
+            reason += "when not c.conenforced then 'NOT ENFORCED' ";
+        }
+        *hash qh = ds.select("select c.conname as constraint_name, pg_catalog.pg_get_constraintdef(c.oid) as consrc, "
+            "pg_catalog.pg_get_expr(c.conbin, c.conrelid, true) as expression, " + reason + "end as preserve_reason, a.attname as column_name from pg_catalog.pg_constraint c "
+            "join pg_catalog.pg_class t on c.conrelid = t.oid join pg_catalog.pg_namespace n on n.oid = t.relnamespace "
+            "left join pg_catalog.pg_attribute a on a.attrelid = c.conrelid and a.attnum = any(c.conkey) "
+            "where c.contype = 'c' and n.nspname = %v and t.relname = %v", schema, getRelationName());
         hash rv;
         foreach hash<auto> row in (qh.contextIterator()) {
-            rv.(row.constraint_name) = new PgsqlCheckConstraint(row.constraint_name, row.consrc);
+            reference<PgsqlCheckConstraint> ck = \rv{row.constraint_name};
+            if (!ck) {
+                ck = new PgsqlCheckConstraint(row.constraint_name, row.consrc, row.expression);
+                ck.preserve_reason = row.preserve_reason ?? NOTHING;
+            }
+            if (ck.preserve_reason && row.column_name) {
+                ck.catalog_columns += row.column_name;
+            }
         }
 
         Constraints c = new Constraints(rv);
@@ -7481,6 +7619,18 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     #! returns @ref True "True" if the database automatically creates a unique constraint when a unique index is created (ex: mysql)
     private bool uniqueIndexCreatesConstraintImpl() {
         return False;
+    }
+
+    #! Returns whether the server supports changing a table's logging mode
+    bool supportsTableLogging() {
+        return pgsql_get_server_version_num(ds) >= 90500;
+    }
+
+    private string getSetLoggingSqlImpl(bool enabled) {
+        if (!supportsTableLogging()) {
+            return AbstractTable::getSetLoggingSqlImpl(enabled);
+        }
+        return sprintf("alter table %s %s", getSqlName(), enabled ? "set logged" : "set unlogged");
     }
 
     #! returns @ref True "True" if the database support tablespaces

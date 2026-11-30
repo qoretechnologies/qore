@@ -35,6 +35,7 @@
 #include "qore/intern/QC_TermIOS.h"
 #include "qore/intern/StringReaderHelper.h"
 #include "qore/intern/qore_qf_private.h"
+#include "qore/intern/QoreIoClassesOps.h"
 
 #include <unistd.h>
 
@@ -70,7 +71,7 @@ QoreFile* QoreFileHelper::operator->() const {
 static void FILE_system_constructor(QoreObject* self, int fd, va_list args) {
     //printd(5, "FILE_system_constructor() self=%p, descriptor=%d\n", self, fd);
     File* f = new File(QCS_DEFAULT);
-    f->makeSpecial(fd);
+    qore_file_ops(f).makeSpecial(fd);
     self->setPrivate(CID_FILE, f);
 #ifdef _Q_WINDOWS
     // we have to set binary mode on stdin/stdout/stderr so that \r\n is not automatically
@@ -230,6 +231,15 @@ const SEEK_END = SEEK_END;
     (see @ref file_blocking_io "ReadOnlyFile"); this includes @ref Qore::stdout "stdout" and
     @ref Qore::stderr "stderr" when another holder of the process's standard streams has made them nonblocking.
 
+    The process-wide standard I/O objects (@ref Qore::stdin "stdin", @ref Qore::stdout "stdout" and
+    @ref Qore::stderr "stderr") are shared by every @ref Qore::Program "Program" of the process, so they behave like an
+    object that trusted code marked with @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()": code
+    that a sandbox governs, or that acts for sandboxed code, can read and write through them as its
+    @ref no-terminal-io "terminal I/O" permission allows, but cannot change their state (the methods that open or close
+    them, redirect them, or change their encoding, position, locks, terminal attributes, owner or event queue raise
+    \c SHARED-OBJECT-ERROR for it); code that no sandbox governs can still change them (see
+    <a href="https://github.com/qoretechnologies/qore/issues/7670">issue #7670</a>)
+
     The events raised by this object are listed in the following table:
 
     @anchor file_events
@@ -339,13 +349,16 @@ int File::open(string path, softint flags = O_RDONLY, softint mode = 0666, *stri
    if (check_terminal_io(self, "File::open", xsink))
       return QoreValue();
 
+   if (check_system_object_change(self, "File::open", xsink))
+      return QoreValue();
+
    // a path with a NUL character names no file; the open fails with EINVAL before the sandbox check
    if (q_check_path(*path)) {
       return -1;
    }
 
    const QoreEncoding *qe = encoding ? QEM.findCreate(encoding) : f->getEncoding();
-   return f->openCheckAccess(xsink, path->getBuffer(), flags, mode, qe);
+   return qore_file_ops(f).openCheckAccess(xsink, path->getBuffer(), flags, mode, qe);
 }
 
 //! Opens a file in a particular mode; throws an exception on failure
@@ -384,6 +397,9 @@ catch (hash ex) {
  */
 nothing File::open2(string path, softint flags = O_RDONLY, softint mode = 0666, *string encoding) [flags=NAMED_ARGS] {
    if (check_terminal_io(self, "File::open2", xsink))
+      return QoreValue();
+
+   if (check_system_object_change(self, "File::open2", xsink))
       return QoreValue();
 
    if (q_check_path(*path, "FILE-OPEN2-ERROR", xsink)) {
@@ -842,6 +858,9 @@ nothing File::setCharset(*string encoding) [flags=NAMED_ARGS] {
    if (check_terminal_io(self, "File::setCharset", xsink))
       return QoreValue();
 
+   if (check_system_object_change(self, "File::setCharset", xsink))
+      return QoreValue();
+
    const QoreEncoding *qe = encoding ? QEM.findCreate(encoding) : QCS_DEFAULT;
    f->setEncoding(qe);
 }
@@ -892,6 +911,9 @@ int File::lock(softint[doc] lock_type = F_RDLCK, softint[doc] start = 0, softint
    if (check_terminal_io(self, "lock", xsink))
       return QoreValue();
 
+   if (check_system_object_change(self, "lock", xsink))
+      return QoreValue();
+
    struct flock fl;
    if (lock_intern(fl, args, xsink))
       return QoreValue();
@@ -935,6 +957,9 @@ nothing File::lockBlocking(softint[doc] lock_type = F_RDLCK, softint[doc] start 
       softint[doc] whence = SEEK_SET) [flags=NAMED_ARGS] {
 #ifdef HAVE_STRUCT_FLOCK
    if (check_terminal_io(self, "File::lockBlocking", xsink))
+      return QoreValue();
+
+   if (check_system_object_change(self, "File::lockBlocking", xsink))
       return QoreValue();
 
    struct flock fl;
@@ -1015,6 +1040,9 @@ nothing File::chown(softint owner, softint group = -1) [flags=NAMED_ARGS] {
    if (check_terminal_io(self, "File::chown", xsink))
       return QoreValue();
 
+   if (check_system_object_change(self, "File::chown", xsink))
+      return QoreValue();
+
    f->chown((uid_t)owner, (gid_t)group, xsink);
    return QoreValue();
 #else
@@ -1046,7 +1074,7 @@ nothing File::getTerminalAttributes(TermIOS[QoreTermIOS] termios) [flags=NAMED_A
    if (check_terminal_io(self, "File::getTerminalAttributes", xsink))
       return QoreValue();
 
-   f->getTerminalAttributes(*termios, xsink);
+   qore_file_ops(f).getTerminalAttributes(*termios, xsink);
    return QoreValue();
 #else
    return missing_method_error("File::getTerminalAttributes", "TERMIOS", xsink);
@@ -1077,7 +1105,7 @@ TermIOS File::getTerminalAttributes() {
       return QoreValue();
 
    ReferenceHolder<QoreTermIOS> holder(new QoreTermIOS, xsink);
-   f->getTerminalAttributes(*holder, xsink);
+   qore_file_ops(f).getTerminalAttributes(*holder, xsink);
    if (*xsink)
       return QoreValue();
    return new QoreObject(QC_TERMIOS, getProgram(), holder.release());
@@ -1129,7 +1157,10 @@ nothing File::setTerminalAttributes(softint action = TCSANOW, TermIOS[QoreTermIO
    if (check_terminal_io(self, "File::setTerminalAttributes", xsink))
       return QoreValue();
 
-   f->setTerminalAttributes(action, *termios, xsink);
+   if (check_system_object_change(self, "File::setTerminalAttributes", xsink))
+      return QoreValue();
+
+   qore_file_ops(f).setTerminalAttributes(action, *termios, xsink);
    return QoreValue();
 #else
    return missing_method_error("File::setTerminalAttributes", "TERMIOS", xsink);
@@ -1163,6 +1194,9 @@ stderr.redirect(my_file);
 */
 nothing File::redirect(Qore::File[File] target_file) [flags=NAMED_ARGS] {
     if (check_terminal_io(self, "File::redirect", xsink) || check_terminal_io(obj_target_file, "File::redirect", xsink))
+        return QoreValue();
+
+    if (check_system_object_change(self, "File::redirect", xsink))
         return QoreValue();
 
     f->redirect(**target_file, xsink);
@@ -1199,11 +1233,11 @@ static hash<PipeInfo> File::getPipe() {
 
     // the ends own their descriptors: close() and the destruction of the objects close them
     ReferenceHolder<File> read(new File(QCS_DEFAULT), xsink);
-    read->makeOwnedSpecial(pipefd[0]);
+    qore_file_ops(read).makeOwnedSpecial(pipefd[0]);
     ReferenceHolder<QoreObject> readobj(new QoreObject(QC_READONLYFILE, getProgram(), read.release()), xsink);
 
     ReferenceHolder<File> write(new File(QCS_DEFAULT), xsink);
-    write->makeOwnedSpecial(pipefd[1]);
+    qore_file_ops(write).makeOwnedSpecial(pipefd[1]);
     ReferenceHolder<QoreObject> writeobj(new QoreObject(QC_FILE, getProgram(), write.release()), xsink);
 
     rv->setKeyValue("read", readobj.release(), xsink);

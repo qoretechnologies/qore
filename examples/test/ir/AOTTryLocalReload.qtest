@@ -1,0 +1,80 @@
+#!/usr/bin/env qore
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
+# Copyright (c) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%exec-class TryLocalReloadTest
+
+#! Tests the locals of try statements in functions with and without on_exit/on_error handlers
+/** A try statement's scope exit and landing pad call the runtime helper that runs the handlers registered in its
+    scope and, in a function with handlers, reload every local after it.  A function without handlers registers
+    none, so the helper runs no code and nothing is reloaded there; the locals that a throwing callee changed
+    through a reference must still be seen by the catch block, and handlers must still see and assign the current
+    values.  Every mode and compiled executable must match the interpreter.
+*/
+class TryLocalReloadTest inherits QUnit::Test {
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
+    }
+
+    constructor() : Test("try local reload", "1.0", \ARGV) {
+        addTestCase("try statements with and without handlers", \check());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! runs a command in its default environment with the given prefix and checks that it succeeds; returns its
+    #! output on stdout and stderr apart from the warnings of the module loader and the native compilation trace,
+    #! which are not output of the command
+    private string run(list<string> args, string prefix = "") {
+        return runCommand(args, prefix).out;
+    }
+
+    #! runs a program like run() and checks that it writes nothing to stderr; returns its output on stdout
+    private string runProgram(list<string> args, string prefix = "") {
+        hash<ExecModeHarness::ModeRunResult> r = runCommand(args, prefix);
+        assertEq("", r.stderr, "stderr: " + r.out);
+        return r.stdout;
+    }
+
+    private hash<ExecModeHarness::ModeRunResult> runCommand(list<string> args, string prefix) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + "LD_LIBRARY_PATH="
+            + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " "
+            + (map quote($1), args).join(" "), NOTHING,
+            "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.out);
+        return r;
+    }
+
+    private check() {
+        string source = get_script_dir() + "/AOTTryLocalReload.qr";
+        string expected = runProgram((qore, "--exec-mode=ast", source));
+        assertRegex("aot-try-local-reload: ok\n$", expected);
+        # the catch blocks see the values assigned by the throwing callees; the handlers' assignments are kept
+        assertRegex('^results: \[5, "new", 5, ', expected);
+        assertRegex('"caught new"', expected);
+        assertRegex('"outer exit 21"', expected);
+        foreach string mode in (("ir", "jit", "tiered")) {
+            assertEq(expected, runProgram((qore, "--exec-mode=" + mode, source),
+                "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 "), mode);
+        }
+        TmpDir dir("qore-try-local-reload-");
+        foreach string prefix in (("", "QORE_AOT_EH=1 ")) {
+            foreach string level in (("-O0", "-O3")) {
+                string executable = dir.path + "/fixture";
+                run((qcc, level, "--strip-source", "-o", executable, source), prefix);
+                assertEq(expected, runProgram((executable,)), prefix + level);
+            }
+        }
+    }
+}

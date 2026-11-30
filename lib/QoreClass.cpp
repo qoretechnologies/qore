@@ -38,14 +38,20 @@
 #include "qore/intern/QoreAOTBinary.h"
 #include "qore/intern/qore_enum_decl_private.h"
 #include "qore/intern/ConstantList.h"
+#include "qore/intern/typed_hash_decl_private.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/ql_crypto.h"
 #include "qore/intern/QoreObjectIntern.h"
+#include "qore/intern/qore_list_private.h"
 #include "qore/intern/QoreParseClass.h"
 #include "qore/intern/RuntimeConfig.h"
 #include "qore/intern/QoreLibIntern.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
+#include "qore/intern/QoreMiscMembersOps.h"
+#include "qore/intern/FastRouteGuard.h"
+#include "qore/intern/QC_SandboxSerializable.h"
+#include "qore/intern/QoreSandboxProvenance.h"
 
 #include <algorithm>
 #include <atomic>
@@ -59,6 +65,17 @@
 
 #include <cassert>
 #include <cstring>
+
+//! QORE_DISABLE_DIRECT_OBJECT_CALLS, read once when the library is loaded (testing only; see
+//! qore_direct_object_calls_disabled())
+static const bool qore_direct_object_calls_off = []() -> bool {
+    QoreEnvironmentValue env_holder("QORE_DISABLE_DIRECT_OBJECT_CALLS");
+    return env_holder.c_str() != nullptr;
+}();
+
+bool qore_direct_object_calls_disabled() {
+    return qore_direct_object_calls_off;
+}
 
 namespace {
 //! The stack of an iterative walk of a class hierarchy (issue #6047)
@@ -113,6 +130,246 @@ struct HierarchyWalkFrame {
     //! methods; qore#6498): Public (0) where a walk gives no value
     ClassAccess access;
 };
+
+//! The state of a class of the hierarchy when the access of the ancestors of a class is computed (qore#7410)
+struct AncestorWalkClass {
+    //! the number of the edges to the class that the topological pass has not followed yet
+    size_t pending = 0;
+    //! the least restrictive access of the paths to the class that have no private:internal edge; Inaccessible if
+    //! there is none
+    ClassAccess access = Inaccessible;
+    //! the classes of the private:internal edges of the paths to the class that have one: the classes whose code can
+    //! call its methods if \a access is Inaccessible
+    owner_set_t owners;
+    //! true if \a owners is the class's own set, made for it, which can be added to before the class is followed
+    bool own_owners = false;
+    //! true if the topological pass has followed the edges of the class
+    bool done = false;
+
+    //! adds the class of the given index, the class of a private:internal edge to the class
+    void addOwner(const std::shared_ptr<InternalOwnerIndex>& index, size_t i) {
+        makeOwn(index);
+        owners->add(i);
+    }
+
+    //! adds the classes of the private:internal edges of the paths of a class with an edge to the class
+    void addOwners(const std::shared_ptr<InternalOwnerIndex>& index, const owner_set_t& o) {
+        if (!owners) {
+            // shared until another path reaches the class
+            owners = o;
+            return;
+        }
+        if (owners == o) {
+            return;
+        }
+        makeOwn(index);
+        owners->add(*o);
+    }
+
+private:
+    void makeOwn(const std::shared_ptr<InternalOwnerIndex>& index) {
+        if (own_owners) {
+            return;
+        }
+        owner_set_t o = make_owner_set(index);
+        if (owners) {
+            o->bits = owners->bits;
+        }
+        owners = o;
+        own_owners = true;
+    }
+};
+
+//! Computes the access of the ancestors of a class for the inheritance lists of its methods (qore#6488, qore#6498,
+//! qore#7410)
+/** The classes are listed in the order of a depth-first walk of the hierarchy in the order of the base classes, each
+    once, at its first position (issue #6488).  The access of each is then computed exactly in a topological pass over
+    the hierarchy: the least restrictive access of the paths to the class that have no private:internal edge
+    (qore#6498), or, if there is none, the set of the classes of the private:internal edges of the paths that have one
+    edge of the kind, whose code can call the methods; a path with two private:internal edges gives no access, as
+    each edge is followed only from the code of its child class.  A class that one path reaches shares the set of the
+    class before it; a class where paths merge gets the union of their sets, a bit set over an index of the classes of
+    the private:internal edges.  The work is linear in the hierarchy apart from the unions, each of which takes one
+    operation for each 64 classes of the index.
+
+    @return true when owner sets from different paths were combined, so the table is worth retaining for siblings
+*/
+static bool compute_ancestor_access(const BCList* list, qore_class_private* root, AncestorAccessCache& cache) {
+    assert(!cache.valid);
+    assert(root->scl == list);
+
+    typedef std::unordered_map<const qore_class_private*, AncestorWalkClass> class_map_t;
+    class_map_t classes;
+    classes[root].access = Public;
+    // the classes in the order of the lists
+    std::vector<qore_class_private*> order;
+
+    // the depth-first walk: the order of the lists and the number of the edges to each class
+    HierarchyWalkStack<HierarchyWalkFrame> stack;
+    stack.push({list, 0, Public});
+    while (!stack.empty()) {
+        HierarchyWalkFrame& f = stack.back();
+        if (f.next == f.list->size()) {
+            stack.pop();
+            continue;
+        }
+        const BCNode& n = *(*f.list)[f.next++];
+        QoreClass* qc = n.sclass;
+        // a class can be unresolved after a parse error
+        if (!qc) {
+            continue;
+        }
+        QORE_CLASS_HIERARCHY_WALK_STEP();
+        qore_class_private* qcp = qore_class_private::get(*qc);
+        std::pair<class_map_t::iterator, bool> i = classes.insert(class_map_t::value_type(qcp, AncestorWalkClass()));
+        ++i.first->second.pending;
+        if (!i.second) {
+            continue;
+        }
+        order.push_back(qcp);
+        if (qcp->scl) {
+            stack.push({qcp->scl, 0, Public});
+        }
+    }
+
+    // the topological pass: a class's edges are followed when all the edges to it have been; a class in a cycle
+    // (which is rejected with an error) is not followed, which only removes access
+    std::shared_ptr<InternalOwnerIndex> index = std::make_shared<InternalOwnerIndex>();
+    std::vector<const qore_class_private*> ready;
+    bool merged = false;
+    ready.push_back(root);
+    for (size_t ri = 0; ri < ready.size(); ++ri) {
+        const qore_class_private* x = ready[ri];
+        AncestorWalkClass& xs = classes.find(x)->second;
+        assert(!xs.done);
+        xs.done = true;
+        if (!x->scl) {
+            continue;
+        }
+        for (const auto& np : *x->scl) {
+            const BCNode& n = *np;
+            if (!n.sclass) {
+                continue;
+            }
+            QORE_CLASS_HIERARCHY_WALK_STEP();
+            class_map_t::iterator pi = classes.find(qore_class_private::get(*n.sclass));
+            assert(pi != classes.end());
+            AncestorWalkClass& ps = pi->second;
+            if (n.access == Internal) {
+                // only the code of the edge's child class follows it, on a path without another such edge
+                if (xs.access < Internal) {
+                    merged = merged || bool(ps.owners);
+                    ps.addOwner(index, index->get(x));
+                }
+            } else if (xs.access < Internal) {
+                ClassAccess a = xs.access < n.access ? n.access : xs.access;
+                if (a < ps.access) {
+                    ps.access = a;
+                }
+            } else if (xs.owners) {
+                merged = merged || (ps.owners && !(ps.owners == xs.owners));
+                ps.addOwners(index, xs.owners);
+            }
+            assert(ps.pending);
+            if (!--ps.pending && !ps.done && pi->first != root) {
+                ready.push_back(pi->first);
+            }
+        }
+    }
+
+    cache.entries.reserve(order.size());
+    for (qore_class_private* qcp : order) {
+        const AncestorWalkClass& c = classes.find(qcp)->second;
+        if (c.access == Inaccessible && c.owners) {
+            cache.entries.push_back({qcp, Internal, c.owners});
+        } else {
+            cache.entries.push_back({qcp, c.access, owner_set_t()});
+        }
+    }
+    cache.valid = true;
+    return merged;
+}
+
+//! Reuse the owner sets below a chain of ordinary inheritance edges (qore#7439).
+/** An ordinary edge can raise the ordinary access to an ancestor, but an internal edge below it has the same
+    owner.  Store one table at the first branch or internal edge so that a chain of single parents does not keep
+    a full table at every level.  A direct internal edge makes the current class an owner and a branch must
+    combine paths; both use the topological computation.
+*/
+static bool inherit_ancestor_access(const BCList* list, AncestorAccessCache& cache) {
+    if (list->size() != 1 || list->front()->access >= Internal || !list->front()->sclass) {
+        return false;
+    }
+    const BCNode* edge = list->front();
+    auto* base = qore_class_private::get(*edge->sclass);
+    if (!base->scl || !base->scl->has_internal_inheritance) {
+        return false;
+    }
+    ClassAccess access = edge->access;
+    const BCList* bases = base->scl;
+    cache.entries.push_back({base, access, {}});
+    while (bases->size() == 1 && bases->front()->access < Internal) {
+        edge = bases->front();
+        base = qore_class_private::get(*edge->sclass);
+        access = std::max(access, edge->access);
+        cache.entries.push_back({base, access, {}});
+        bases = base->scl;
+        assert(bases && bases->has_internal_inheritance);
+    }
+    // Once published the table lives as long as the base list, which outlives this walk.
+    const AncestorAccessCache* shared = bases->descendant_access.load(std::memory_order_acquire);
+    if (!shared) {
+        auto table = std::make_unique<AncestorAccessCache>();
+        if (!compute_ancestor_access(bases, base, *table)) {
+            // Keeping a table without a merge at every internal edge in a chain would cost quadratic space.
+            shared = table.get();
+            cache.local_tail = std::move(table);
+        } else if (bases->descendant_access.compare_exchange_strong(shared, table.get(),
+                std::memory_order_acq_rel, std::memory_order_acquire)) {
+            shared = table.release();
+        }
+    }
+    cache.tail = shared;
+    cache.tail_access = access;
+    cache.valid = true;
+    return true;
+}
+
+//! Builds the inheritance list of a method from the access of the ancestors of its class (qore#7410)
+/** @param Parse true for the walks of a class being parsed: the list is built from scratch
+    @param cache the access of the ancestors, computed once for the methods of the class, or nullptr
+*/
+template <bool Parse, typename Find>
+static void walk_method_ancestors(const BCList* list, QoreMethod* m, AncestorAccessCache* cache, Find find) {
+    AncestorAccessCache local;
+    if (!cache) {
+        cache = &local;
+    }
+    if (!cache->valid && !inherit_ancestor_access(list, *cache)) {
+        compute_ancestor_access(list, qore_class_private::get(*const_cast<QoreClass*>(m->getClass())), *cache);
+    }
+    const char* name = m->getName();
+    MethodFunctionBase* mf = qore_method_private::get(*m)->getFunction();
+    auto add = [&](const AncestorAccessCache::Entry& e, ClassAccess access) {
+        const QoreMethod* w = find(e.cls, name);
+        if (w) {
+            QoreFunction* af = qore_method_private::get(*w)->getFunction();
+            if (Parse) {
+                mf->addAncestor(af, access, e.owners);
+            } else {
+                mf->addNewAncestor(af, access, e.owners);
+            }
+        }
+    };
+    for (const auto& e : cache->entries) {
+        add(e, e.access);
+    }
+    if (cache->tail) {
+        for (const auto& e : cache->tail->entries) {
+            add(e, std::max(cache->tail_access, e.access));
+        }
+    }
+}
 
 //! The classes visited by the walk of a lookup in a class hierarchy (qore#6522)
 /** The first classes are kept in place, so that a walk of the common, small hierarchy does not allocate; a filter of
@@ -519,13 +776,15 @@ uint64_t qore_class_next_allocation_id() {
 QoreClassDataLock qore_class_data_locks[QoreClassDataLockCount];
 
 namespace {
-//! the fork handler of the class data locks, which are leaf locks never held together (see QoreForkHandlers.h)
+//! the fork handler of the class data locks, which are never held together (see QoreForkHandlers.h)
 /** Every construction of an object through a copied QoreClass handle (refClass()) takes one, so a child created with
-    fork() while another thread held one could not construct an object of the class (qore#6732)
+    fork() while another thread held one could not construct an object of the class (qore#6732).  They are taken
+    with the complex types lock held (QoreTypeDeclRefs::addMortalDecls() refers to classes under it), so they are
+    acquired after it, at their own rank (qore#7812)
 */
 class ClassDataLocksForkHandler : public QoreForkHandler {
 public:
-    ClassDataLocksForkHandler() : QoreForkHandler(QFLR_LEAF, "class_data_locks") {
+    ClassDataLocksForkHandler() : QoreForkHandler(QFLR_CLASS_DATA, "class_data_locks") {
     }
 
     void prepare() noexcept override {
@@ -735,6 +994,14 @@ QoreProgram* qore_get_function_pgm_context(const QoreFunction* func, const Abstr
     return call_pgm;
 }
 
+//! checks the sandboxed rule of non-public method calls for a call of a method variant of any kind (qore#7102), in
+//! the class context of the caller; out of line and cold, as the callers run it only while code in the process is
+//! sandboxed
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD int qore_check_method_variant_call(QoreObject* self,
+        const MethodVariant* mv, const char* mname, ExceptionSink* xsink) {
+    return qore_object_private::checkSandboxedMethodCall(self, mv->getAccess(), mname, xsink);
+}
+
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE QoreValue qore_method_private::evalNormalVariantImpl(LexicalSemanticPolicy policy, QoreObject* self, RuntimeConfig& rc,
         const QoreExternalMethodVariant* ev, const QoreListNode* args, ExceptionSink* xsink,
@@ -746,6 +1013,10 @@ QORE_INTERN_ALWAYS_INLINE QoreValue qore_method_private::evalNormalVariantImpl(L
         CT_UNUSED, false, nullptr, qore_get_method_pgm_context(*parent_class, spgm_holder), receiver_type_info,
         explicit_type_param_instantiation);
     if (*xsink) return QoreValue();
+    // the sandboxed rule of non-public method calls (qore#7102), for every kind of variant
+    if (qore_sandboxed_code_active() && qore_check_method_variant_call(self, METHV_const(variant), getName(), xsink)) {
+        return QoreValue();
+    }
 
     if constexpr (Lexical) return METHV_const(variant)->evalLexicalMethod(self, ceh, xsink);
     else return METHV_const(variant)->evalMethod(self, ceh, xsink);
@@ -849,6 +1120,7 @@ void SignatureHash::update(const QoreString& str) {
     }
 
 #ifdef DEBUG
+    dbg_parts.emplace_back(str.c_str(), str.size());
     //QoreString dbg;
     //toString(dbg);
     //printd(5, "class hash %p set to: %s\n", this, dbg.getBuffer());
@@ -871,7 +1143,13 @@ AbstractMethod::~AbstractMethod() {
         i.second->deref();
 }
 
-static bool method_const_contract_satisfied(const MethodVariantBase* required, const MethodVariantBase* candidate) {
+static bool method_contract_satisfied(const MethodVariantBase* required, const MethodVariantBase* candidate) {
+    // With %broken-varargs an abstract user method without an ellipsis is marked as accepting extra
+    // arguments implicitly. Preserve that mode's exact match on the declared ellipsis.
+    if (required->isUser() && required->isAbstract() && required->hasVarargs()
+            && !required->getSignature()->hasVarargs() && candidate->getSignature()->hasVarargs()) {
+        return false;
+    }
     return !required->isConstMethod() || candidate->isConstMethod();
 }
 
@@ -887,61 +1165,31 @@ int AbstractMethod::parseCommit() {
 }
 
 // merge changes from parent class method of the same name during parse initialization
-void AbstractMethod::parseMergeBase(AbstractMethod& m, bool committed) {
-    //printd(5, "AbstractMethod::parseMergeBase(m: %p) this: %p m.pending_save: %d m.vlist: %d\n", &m, this,
-    //    !m.pending_save.empty(), !m.vlist.empty());
-    // move pending committed variants from our vlist that are in parent's pending_save list to our pending_save
-    for (auto& i : m.pending_save) {
-        const char* sig = i.second->getAbstractSignature();
-        vmap_t::iterator vi = vlist.find(sig);
-        if (vi != vlist.end()) {
-            /*
-            i.second->ref();
-            pending_save.insert(vmap_t::value_type(sig, i.second));
-            vi.second->deref();
-            */
-
-            pending_save.insert(vmap_t::value_type(sig, vi->second));
-            vlist.erase(vi);
-        }
-    }
-
-    // add new abstract methods from parent to our list - if they are not already in our vlist or in our pending_save list
-    for (auto& i : m.vlist) {
-        const char* sig = i.second->getAbstractSignature();
-        //printd(5, "AbstractMethod::parseMergeBase(m: %p) this: %p checking parent: '%s'\n", &m, this, sig);
-        if (pending_save.find(sig) != pending_save.end()) {
-            continue;
-        }
-        vmap_t::iterator vi = vlist.find(sig);
-        if (vi != vlist.end()) {
-            if (i.second->isConstMethod() && !vi->second->isConstMethod()) {
-                vi->second->deref();
-                i.second->ref();
-                vi->second = i.second;
-            }
-            continue;
-        }
-        //printd(5, "AbstractMethod::parseMergeBase(m: %p) this: %p adding to vlist from parent: '%s'\n", &m, this, sig);
-        i.second->ref();
-        vlist.insert(vmap_t::value_type(sig, i.second));
-    }
-}
-
-// merge changes from parent class method of the same name during parse initialization
+/** A concrete variant of the class's own method \a f implements the parent class's abstract variant with its
+    signature, whether the class has the abstract method already, from another parent class or its own abstract
+    declarations, or not: a class's own variant implements the abstract variants of every parent class, also when
+    another parent class declares an overload that the class's own method does not implement (qore#7330).
+*/
 void AbstractMethod::parseMergeBase(AbstractMethod& m, MethodFunctionBase* f, bool committed) {
     //printd(5, "AbstractMethod::parseMergeBase(m: %p, f: %p %s::%s) this: %p m.pending_save: %d m.vlist: %d\n", &m,
     //    f, f ? f->getClassName() : "n/a", f ? f->getName() : "n/a", this, !m.pending_save.empty(),
     //    !m.vlist.empty());
-    // move pending committed variants from our vlist that are in parent's pending_save list to our pending_save
-    for (auto& i : m.pending_save) {
-        const char* sig = i.second->getAbstractSignature();
-        vmap_t::iterator vi = vlist.find(sig);
-        if (vi != vlist.end()) {
-            pending_save.insert(vmap_t::value_type(sig, vi->second));
-            vlist.erase(vi);
+    // the variants that the parent class has implemented itself (its pending_save list) do not implement the class's
+    // variants of their signatures here: the class resolves them as with a committed parent class, whose pending_save
+    // list is empty (AbstractMethodMap::parseInit()), so that the class gets the method that implements them, with
+    // the const contract of its own declaration (qore#7330)
+
+    // issue #5773: the abstract variant's types are those of the specialization that the implementing class inherits
+    const QoreTypeInfo* receiver = f && f->getClass() ? f->getClass()->getTypeInfo() : nullptr;
+    // returns true if a concrete variant of the class's own method implements the abstract variant v; the class's own
+    // abstract declarations are in vlist already (qore_class_private::addUserMethod()) and stay there
+    auto own_implements = [f, receiver, this](MethodVariantBase* v) -> bool {
+        if (!f) {
+            return false;
         }
-    }
+        MethodVariantBase* ov = f->parseHasVariantWithSignature(v, relaxed_match, receiver);
+        return ov && !ov->isAbstract();
+    };
 
     // add new abstract methods from parent to our list - if they are not already in our vlist or in our pending_save
     // list
@@ -951,14 +1199,24 @@ void AbstractMethod::parseMergeBase(AbstractMethod& m, MethodFunctionBase* f, bo
         //    "rm: %d) '%s'\n", &m, f, f ? f->getClassName() : "n/a", f ? f->getName() : "n/a", this, sig, f,
         //    f && f->parseHasVariantWithSignature(i.second, relaxed_match), relaxed_match, sig);
 
-        // issue #5773: the abstract variant's types are those of the specialization that the implementing class
-        // inherits
-        bool has_match = f && f->parseHasVariantWithSignature(i.second, relaxed_match,
-            f->getClass() ? f->getClass()->getTypeInfo() : nullptr);
-        if (has_match) {
+        if (own_implements(i.second)) {
+            vmap_t::iterator vi = vlist.find(sig);
+            if (vi != vlist.end()) {
+                // the variant with the signature that another parent class declared stays unimplemented unless the
+                // class's own method implements it as well (of a const and a non-const declaration, the const one is
+                // kept; qore#7317)
+                if (own_implements(vi->second)) {
+                    if (!pending_save.insert(*vi).second) {
+                        vi->second->deref();
+                    }
+                    vlist.erase(vi);
+                }
+                continue;
+            }
             // add to our pending_save
-            i.second->ref();
-            pending_save.insert(vmap_t::value_type(sig, i.second));
+            if (pending_save.insert(vmap_t::value_type(sig, i.second)).second) {
+                i.second->ref();
+            }
             continue;
         }
 
@@ -1011,7 +1269,7 @@ void AbstractMethod::parseOverride(MethodVariantBase* v) {
     const char* sig = v->getAbstractSignature();
     vmap_t::iterator vi = vlist.find(sig);
     if (vi != vlist.end()) {
-        if (!method_const_contract_satisfied(vi->second, v)) {
+        if (!method_contract_satisfied(vi->second, v)) {
             return;
         }
         pending_save.insert(vmap_t::value_type(sig, vi->second));
@@ -1021,6 +1279,122 @@ void AbstractMethod::parseOverride(MethodVariantBase* v) {
         // if override is true, then we know we have a variant in a base class, so we can do nothing here
         return;
     }
+}
+
+namespace {
+//! the variants of an abstract variant map whose keys are not their current abstract signatures (qore#7331)
+/** A variant's key is not its current abstract signature if it was made from the parse types of its signature, or
+    if the map was given the variant (from a parent class) before the variant's own class made its key again from
+    its resolved types (a subclass that is initialized while its parent class is initialized, ex: by a default
+    argument of a parent class's method that creates an object of the subclass), or if the key is that of another
+    variant of the signature (the variant that replaced it is const).
+
+    The variants are taken out of the map, the parse keys of the variants of the class \a qc itself are made again
+    from their resolved types, and the variants are added to the map again with their current keys; the destructor
+    releases the references of the variants that were not added again (if an exception was raised).  The key strings
+    are never released while the variants exist, so the maps of other classes can still have them as keys until
+    they are keyed again themselves.
+*/
+class AbstractStaleKeyedVariants {
+public:
+    AbstractStaleKeyedVariants(vmap_t& vm, const qore_class_private& qc) : vm(vm), qc(qc) {
+        size_t count = 0;
+        for (auto& i : vm) {
+            if (stale(i)) {
+                ++count;
+            }
+        }
+        if (!count) {
+            return;
+        }
+        vl.reserve(count);
+        for (vmap_t::iterator i = vm.begin(), e = vm.end(); i != e;) {
+            if (stale(*i)) {
+                vl.push_back(i->second);
+                i = vm.erase(i);
+                continue;
+            }
+            ++i;
+        }
+    }
+
+    ~AbstractStaleKeyedVariants() {
+        for (size_t i = done, e = vl.size(); i < e; ++i) {
+            vl[i]->deref();
+        }
+    }
+
+    //! makes the keys of the class's own variants again from their resolved types
+    void resolve() {
+        for (MethodVariantBase* v : vl) {
+            // a variant can be in both maps of an abstract method
+            if (own(v) && v->hasParseAbstractSignature()) {
+                v->parseResolveAbstractSignature();
+            }
+        }
+    }
+
+    //! adds the variants to the map again with their current keys
+    /** Of two variants that then have the same key, one is kept, as when the second one is added (parseAdd()): a
+        const one in the variant list (\a keep_const, qore#7317), else the first; the reference of the other one is
+        released.
+    */
+    void add(bool keep_const) {
+        for (size_t e = vl.size(); done < e;) {
+            MethodVariantBase* v = vl[done];
+            const char* sig = v->getAbstractSignature();
+            vmap_t::iterator i = vm.find(sig);
+            if (i == vm.end()) {
+                vm.insert(vmap_t::value_type(sig, v));
+                ++done;
+                continue;
+            }
+            if (keep_const && v->isConstMethod() && !i->second->isConstMethod()) {
+                // the key is that of the variant kept, which can outlive the other one
+                MethodVariantBase* old = i->second;
+                vm.erase(i);
+                try {
+                    vm.insert(vmap_t::value_type(sig, v));
+                } catch (...) {
+                    old->deref();
+                    throw;
+                }
+                ++done;
+                old->deref();
+                continue;
+            }
+            ++done;
+            v->deref();
+        }
+    }
+
+private:
+    vmap_t& vm;
+    const qore_class_private& qc;
+    std::vector<MethodVariantBase*> vl;
+    //! the number of variants added to the map again
+    size_t done = 0;
+
+    bool own(const MethodVariantBase* v) const {
+        const QoreClass* vc = v->getClass();
+        return vc && qore_class_private::get(*vc) == &qc;
+    }
+
+    bool stale(const vmap_t::value_type& i) const {
+        return i.first != i.second->getAbstractSignature()
+            || (own(i.second) && i.second->hasParseAbstractSignature());
+    }
+};
+}
+
+void AbstractMethod::parseResolveSignatures(const qore_class_private& qc) {
+    // the variants are taken out of both maps before any key is made again
+    AbstractStaleKeyedVariants vv(vlist, qc);
+    AbstractStaleKeyedVariants pv(pending_save, qc);
+    vv.resolve();
+    pv.resolve();
+    vv.add(true);
+    pv.add(false);
 }
 
 void AbstractMethod::add(MethodVariantBase* v) {
@@ -1056,7 +1430,7 @@ void AbstractMethod::override(MethodVariantBase* v) {
     const char* sig = v->getAbstractSignature();
     vmap_t::iterator vi = vlist.find(sig);
     if (vi != vlist.end()) {
-        if (!method_const_contract_satisfied(vi->second, v)) {
+        if (!method_contract_satisfied(vi->second, v)) {
             return;
         }
         vi->second->deref();
@@ -1080,17 +1454,151 @@ void AbstractMethod::checkAbstract(const char* cname, const char* mname, vmap_t&
     }
 }
 
+//! returns true if a path of public inheritance edges in \a scl reaches the class \a target (qore#7277)
+static bool reaches_class_publicly(const BCList& scl, const qore_class_private& target, qcp_set_t& visited) {
+    for (const BCNode* n : scl) {
+        if (n->access != Public || !n->sclass) {
+            continue;
+        }
+        qore_class_private* p = qore_class_private::get(*n->sclass);
+        if (p->sameClass(target)) {
+            return true;
+        }
+        if (p->scl && visited.insert(p).second && reaches_class_publicly(*p->scl, target, visited)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+typedef std::map<const qore_class_private*, ClassAccess> abstract_decl_access_map_t;
+
+//! returns the access of the abstract declaration of the method \a name with the abstract signature \a sig that the
+//! class \a qc declares itself, or \c Inaccessible if it declares none (qore#7288)
+/** The declaration is a variant of the class's own method, in its variant list or, once a concrete variant implements
+    it, in the abstract variants that the method replaced; the AOT loader restores both from the image, so that the
+    loaded class has the same declarations as the parsed one.
+*/
+static ClassAccess own_abstract_decl_access(const qore_class_private& qc, const char* name, const char* sig) {
+    const QoreMethod* m = qc.parseFindLocalMethod(name);
+    if (!m) {
+        return Inaccessible;
+    }
+    const MethodFunctionBase* f = qore_method_private::get(*m)->getFunction();
+    ClassAccess rv = Inaccessible;
+    auto check = [&](const AbstractQoreFunctionVariant* i) {
+        MethodVariantBase* v = const_cast<MethodVariantBase*>(METHVB_const(i));
+        if (v->isAbstract() && v->getClass() && qore_class_private::get(*v->getClass())->sameClass(qc)
+                && rv > v->getAccess() && !strcmp(v->getAbstractSignature(), sig)) {
+            rv = v->getAccess();
+        }
+    };
+    QoreFunctionIterator qfi(*static_cast<const QoreFunction*>(f));
+    while (qfi.next()) {
+        check(qfi.getVariant());
+    }
+    for (const AbstractQoreFunctionVariant* i : f->getReplacedAbstractVariants()) {
+        check(i);
+    }
+    return rv;
+}
+
+//! returns the least restrictive access that the class \a qc gives the abstract declarations of the method \a name
+//! with the abstract signature \a sig in its hierarchy, or \c Inaccessible if it has none (qore#7288)
+/** Each declaration has the more restrictive of its own access and of the access of the path from \a qc to the class
+    that declares it, the access of a path being that of its most restrictive inheritance edge; a class that declares
+    it itself gives it the access of its own declaration, which overrides those of its parent classes.  Every
+    declaration counts, not only the one that the class keeps of several with the same signature (the first parent's, or a const
+    one, at parse time; the first parent's in the AOT loader), so that the access does not depend on the order of the
+    parent classes, and is the same in the interpreter and in qcc executables.  A \c private:internal edge below the
+    first one of a path is not cut (as lookups from \a qc cut it), but gives the path \c Internal access, the most
+    restrictive one that a method of \a qc can have.  The access from each class is computed once (\a done), so that
+    the walk is linear in the hierarchy, not in its paths.
+*/
+static ClassAccess abstract_decl_access(const qore_class_private& qc, const char* name, const char* sig,
+        abstract_decl_access_map_t& done) {
+    abstract_decl_access_map_t::const_iterator i = done.find(&qc);
+    if (i != done.end()) {
+        return i->second;
+    }
+    // a declaration of the class itself overrides those of its parent classes, as a method of its own does
+    ClassAccess rv = own_abstract_decl_access(qc, name, sig);
+    if (rv == Inaccessible && qc.scl) {
+        for (const BCNode* n : *qc.scl) {
+            if (!n->sclass) {
+                continue;
+            }
+            ClassAccess pa = abstract_decl_access(*qore_class_private::get(*n->sclass), name, sig, done);
+            if (pa == Inaccessible) {
+                continue;
+            }
+            if (pa < n->access) {
+                pa = n->access;
+            }
+            if (pa < rv) {
+                rv = pa;
+                if (rv == Public) {
+                    break;
+                }
+            }
+        }
+    }
+    done[&qc] = rv;
+    return rv;
+}
+
+//! sets the access \a va (that of \a v in the method of the class that has it) of the concrete variant \a v that
+//! implements the abstract variant \a av of the method \a name in the class \a qc (qore#7277)
+/** The variant has at least the access of the abstract declaration, except that a variant of a class that a public
+    path from \a qc reaches has its own access, as the least restrictive path to a class does
+    (multiple_path_inheritance), and a variant of \a qc itself (runtimeInit()) is its own override.
+
+    The access of the abstract declaration is the least restrictive one of the declarations with the signature of
+    \a av in the hierarchy of \a qc, each with at least the access of the path from \a qc to its class: a declaration
+    that \a qc reaches only through private or private:internal inheritance does not make the method public
+    (qore#7288).
+*/
+static void abstract_variant_restrict_access(ClassAccess& va, const MethodVariantBase* v,
+        const MethodVariantBase* av, const qore_class_private& qc, const char* name) {
+    const QoreClass* vc = v->getClass();
+    if (vc) {
+        const qore_class_private& vcp = *qore_class_private::get(*vc);
+        qcp_set_t visited;
+        if (vcp.sameClass(qc) || (qc.scl && reaches_class_publicly(*qc.scl, vcp, visited))) {
+            va = v->getAccess();
+            return;
+        }
+    }
+    abstract_decl_access_map_t done;
+    ClassAccess aa = abstract_decl_access(qc, name, const_cast<MethodVariantBase*>(av)->getAbstractSignature(),
+        done);
+    // the declaration kept is in the hierarchy; its own access applies if it could not be found
+    if (aa == Inaccessible) {
+        aa = av->getAccess();
+    }
+    if (va < aa) {
+        va = aa;
+    }
+}
+
 // try to find match non-abstract variants in base classes (allows concrete variants to be inherited from another
 // parent class)
-void AbstractMethodMap::parseInit(qore_class_private& qc, BCList* scl) {
+bool AbstractMethodMap::parseInit(qore_class_private& qc, BCList* scl) {
+    bool changed = false;
     //printd(5, "AbstractMethodMap::parseInit() this: %p cname: %s scl: %p ae: %d\n", this, qc.name.c_str(), scl,
     //    empty());
+    // the access of the ancestors is computed once for the methods created (qore#7410)
+    AncestorAccessCache ancestor_access;
     for (amap_t::iterator i = begin(), e = end(); i != e;) {
         for (vmap_t::iterator vi = i->second->vlist.begin(), ve = i->second->vlist.end(); vi != ve;) {
             // if there is a matching non-abstract variant in any parent class, then move the variant from vlist to
             // pending_save
-            MethodVariantBase* v = scl->matchNonAbstractVariant(i->first, vi->second, qc.cls->getTypeInfo());
+            ClassAccess va = Public;
+            MethodVariantBase* v = scl->matchNonAbstractVariant(i->first, vi->second, va, qc.cls->getTypeInfo());
             if (v) {
+                // the variant has the more restrictive access of the abstract variant and of its own in the method of
+                // its class (qore#7277)
+                abstract_variant_restrict_access(va, v, vi->second, qc, i->first.c_str());
                 const char* sig = vi->second->getAbstractSignature();
                 i->second->pending_save.insert(vmap_t::value_type(sig, vi->second));
                 vmap_t::iterator ti = vi++;
@@ -1103,15 +1611,63 @@ void AbstractMethodMap::parseInit(qore_class_private& qc, BCList* scl) {
                     qc.hm[m->getName()] = m;
                     // the method of the class also has the variants that the parent classes define: the concrete
                     // variants of the class that declares the abstract variant are found through it (issue #6161)
-                    scl->parseAddAncestors(m);
+                    scl->parseAddAncestors(m, &ancestor_access);
+                    // the inheritance lists of the subclasses' methods are built again with it (qore#7307)
+                    qc.abstract_method_created = true;
                 }
-                qore_method_private::get(*m)->getFunction()->replaceAbstractVariant(v);
+                qore_method_private::get(*m)->getFunction()->replaceAbstractVariant(v, va);
+                // the return types of the hierarchy are checked again (qore#7425)
+                changed = true;
                 continue;
             }
             ++vi;
         }
         // issue #2741: remove the abstract method if there are no more abstract variants
         if (i->second->vlist.empty()) {
+            delete i->second;
+            erase(i++);
+        } else {
+            ++i;
+        }
+    }
+    return changed;
+}
+
+//! returns true if a parent class in \a scl has the abstract variant of the method \a name with the signature \a sig
+//! pending
+static bool parent_has_pending_abstract_variant(const BCList& scl, const std::string& name, const char* sig) {
+    for (const BCNode* n : scl) {
+        if (!n->sclass) {
+            continue;
+        }
+        const AbstractMethodMap& pahm = qore_class_private::get(*n->sclass)->ahm;
+        amap_t::const_iterator i = pahm.find(name);
+        if (i != pahm.end() && i->second->vlist.find(sig) != i->second->vlist.end()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void AbstractMethodMap::parseDropResolvedInParents(const qore_class_private& qc, const BCList& scl) {
+    for (amap_t::iterator i = begin(), e = end(); i != e;) {
+        AbstractMethod& am = *i->second;
+        for (vmap_t::iterator vi = am.vlist.begin(), ve = am.vlist.end(); vi != ve;) {
+            // the class's own abstract variants are kept, as are those that a parent class has pending
+            if (qore_class_private::get(*vi->second->getClass()) == &qc
+                    || parent_has_pending_abstract_variant(scl, i->first, vi->second->getAbstractSignature())) {
+                ++vi;
+                continue;
+            }
+            // the parent classes implement it, as a committed parent class's abstract method has no such variant
+            if (!am.pending_save.insert(*vi).second) {
+                // the reference of the vlist entry is released if the variant is already saved
+                vi->second->deref();
+            }
+            vi = am.vlist.erase(vi);
+        }
+        // as in parseInit() (issue #2741)
+        if (am.vlist.empty()) {
             delete i->second;
             erase(i++);
         } else {
@@ -1125,11 +1681,17 @@ void AbstractMethodMap::parseInit(qore_class_private& qc, BCList* scl) {
 void AbstractMethodMap::runtimeInit(qore_class_private& qc, BCList* scl) {
     //printd(5, "AbstractMethodMap::runtimeInit() this: %p cname: %s scl: %p ae: %d\n", this, qc.name.c_str(), scl,
     //    empty());
+    // the methods that the parent classes created by resolving abstract methods are in the inheritance lists of the
+    // class's methods (qore#7307)
+    qc.runtimeUpdateAbstractAncestors();
+    // the access of the ancestors is computed once for the methods created (qore#7410)
+    AncestorAccessCache ancestor_access;
     for (amap_t::iterator i = begin(), e = end(); i != e;) {
         for (vmap_t::iterator vi = i->second->vlist.begin(), ve = i->second->vlist.end(); vi != ve;) {
             // if there is a matching non-abstract variant in any parent class, then move the variant from vlist to
             // pending_save
-            MethodVariantBase* v = scl->runtimeMatchNonAbstractVariant(i->first, vi->second, relaxed_match);
+            ClassAccess va = Public;
+            MethodVariantBase* v = scl->runtimeMatchNonAbstractVariant(i->first, vi->second, relaxed_match, va);
             if (!v) {
                 // also check the class's own local methods for a matching non-abstract variant;
                 // this handles the case where initializeBuiltin() merged abstract variants from
@@ -1142,9 +1704,14 @@ void AbstractMethodMap::runtimeInit(qore_class_private& qc, BCList* scl) {
                     if (v && v->isAbstract()) {
                         v = nullptr;
                     }
+                    if (v) {
+                        va = v->getAccess();
+                    }
                 }
             }
             if (v) {
+                // as in parseInit() (qore#7277)
+                abstract_variant_restrict_access(va, v, vi->second, qc, i->first.c_str());
                 const char* sig = vi->second->getAbstractSignature();
                 i->second->pending_save.insert(vmap_t::value_type(sig, vi->second));
                 vmap_t::iterator ti = vi++;
@@ -1157,9 +1724,11 @@ void AbstractMethodMap::runtimeInit(qore_class_private& qc, BCList* scl) {
                     qc.hm[m->getName()] = m;
                     // the method of the class also has the variants that the parent classes define: the concrete
                     // variants of the class that declares the abstract variant are found through it (issue #6161)
-                    scl->addAncestors(m);
+                    scl->addAncestors(m, &ancestor_access);
+                    // as in parseInit() (qore#7307)
+                    qc.abstract_method_created = true;
                 }
-                qore_method_private::get(*m)->getFunction()->replaceAbstractVariant(v);
+                qore_method_private::get(*m)->getFunction()->replaceAbstractVariant(v, va);
                 continue;
             }
             ++vi;
@@ -1189,6 +1758,12 @@ void AbstractMethodMap::parseAddAbstractVariant(const char* name, MethodVariantB
     }
     printd(5, "AbstractMethodMap::parseAddAbstractVariant(name: '%s', v: %p) this: %p additional\n", name, f, this);
     i->second->parseAdd(f);
+}
+
+void AbstractMethodMap::parseResolveSignatures(const qore_class_private& qc) {
+    for (auto& i : *this) {
+        i.second->parseResolveSignatures(qc);
+    }
 }
 
 void AbstractMethodMap::parseOverrideAbstractVariant(const char* name, MethodVariantBase* f) {
@@ -1418,12 +1993,23 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
         mud(old.mud ? old.mud->copy() : nullptr),
         spgm(old.spgm && old.deref_source_program ? old.spgm.load()->programRefSelf() : old.spgm.load()),
         deref_source_program(old.deref_source_program),
+        sandbox_ctx(old.sandbox_ctx),
+        sandbox_private_members(old.sandbox_private_members),
+        sandbox_serial_state(old.sandbox_serial_state),
+        sandbox_deserial_refused(old.sandbox_deserial_refused),
         from_module(old.from_module),
         lang(old.lang) {
+    // the copy of a class that holds a dependency reference on its source Program holds one of its own (qore#7797)
+    if (old.dep_source_program && !deref_source_program) {
+        if (QoreProgram* p = spgm.load()) {
+            p->depRef();
+            dep_source_program = true;
+        }
+    }
     // the bare references option of the declaration (issue #3286)
     parse_abr = old.parse_abr;
     hierarchy_initialized = old.hierarchy_initialized;
-    system_constructor = old.system_constructor ? old.system_constructor->copy(cls) : nullptr;
+    system_constructor = old.system_constructor ? qore_method_ops(old.system_constructor).copy(cls) : nullptr;
 
     // set pointer to new copy
     old.new_copy = cls;
@@ -1435,6 +2021,7 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
 
     // the copy of a class of another namespace outlives the Program it is in (see ownedByProgram())
     ns_copy = true;
+    declaration_owner_known = old.declaration_owner_known;
 
     // copy methods and maintain method pointers
     for (auto& i : old.hm) {
@@ -1564,13 +2151,31 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
             ? old.spgm.load()->programRefSelf() : old.spgm.load()),
         deref_source_program(old.spgm && (old.deref_source_program
                 || (ns && ns->getProgram() != old.spgm.load()))),
+        sandbox_ctx(old.sandbox_ctx),
+        sandbox_private_members(old.sandbox_private_members),
+        sandbox_serial_state(old.sandbox_serial_state),
+        sandbox_deserial_refused(old.sandbox_deserial_refused),
         from_module(old.from_module),
         lang(old.lang) {
+    // the copy of a class that holds a dependency reference on its source Program holds one of its own (qore#7797)
+    if (old.dep_source_program && !deref_source_program) {
+        if (QoreProgram* p = this->spgm.load()) {
+            p->depRef();
+            dep_source_program = true;
+        }
+    }
+    // the import copy of a builtin class is owned by the importing Program's namespace and freed with it: it is mortal
+    // (qore#7540)
+    if (old.sys) {
+        program_local.store(true, std::memory_order_relaxed);
+    }
     // the bare references option of the declaration (issue #3286)
     parse_abr = old.parse_abr;
     QORE_TRACE("qore_class_private::qore_class_private(const qore_class_private& old)");
     // the copy is committed: a later parse must not write its parse state (issue #6106)
     hierarchy_initialized = old.hierarchy_initialized;
+    // a copy of a class that belongs to no binary module is not a binary module's class (qore#7533)
+    not_module_decl = old.not_module_decl;
     if (!old.initialized)
         const_cast<qore_class_private&>(old).initialize();
 
@@ -1601,7 +2206,7 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
     orNothingTypeInfo = new QoreClassOrNothingTypeInfo(cls, name.c_str(), path.c_str(), instance_serial);
     owns_ornothingtypeinfo = true;
 
-    system_constructor = old.system_constructor ? old.system_constructor->copy(cls) : nullptr;
+    system_constructor = old.system_constructor ? qore_method_ops(old.system_constructor).copy(cls) : nullptr;
 
     // set pointer to new copy
     old.new_copy = cls;
@@ -1613,10 +2218,11 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
 
     // the copy of a class of another namespace outlives the Program it is in (see ownedByProgram())
     ns_copy = true;
+    declaration_owner_known = old.declaration_owner_known;
 
     // copy methods and maintain method pointers
     for (auto& i : old.hm) {
-        QoreMethod* nf = i.second->copy(cls);
+        QoreMethod* nf = qore_method_ops(i.second).copy(cls);
 
         hm[nf->getName()] = nf;
         if (i.second == old.constructor)
@@ -1641,7 +2247,7 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
 
     // copy static methods
     for (auto& i : old.shm) {
-        QoreMethod* nf = i.second->copy(cls);
+        QoreMethod* nf = qore_method_ops(i.second).copy(cls);
         shm[nf->getName()] = nf;
     }
 
@@ -1656,7 +2262,8 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
         vars.addNoCheck(strdup(i.first), i.second ? new QoreVarInfo(*i.second) : nullptr);
     }
 
-    // setup initialization order
+    // setup initialization order; from the list of ancestors copied from the source class, in its order (the list is
+    // only built again afterwards, by relinkCopiedAncestry(), if the ancestry of the source class is not final)
     if (scl) {
         scl->sml.processMemberInitializationList(members, member_init_list);
     }
@@ -1670,10 +2277,122 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
     if (old.reachable.load(std::memory_order_acquire)) {
         reachable.store(true, std::memory_order_release);
     }
+    // a class whose ancestry is not final gets ancestors later: the copy is registered with the same parent classes
+    // (qore#7614); last, so that the registry never refers to a copy whose construction failed
+    if (!old.ancestryFinal()) {
+        relinkCopiedAncestry(old);
+    }
+    // the class that this class is injected in place of is kept as long as this class: its Program can be deleted
+    // first (qore#7664); taken last, as the destructor, which releases it, does not run if the constructor throws
+    if (injectedClass) {
+        assert(injectedClass != this);
+        injectedClass->ref();
+    }
 }
+
+bool qore_class_private::spansPrograms() const {
+    signed char cached = spans_programs_cache.load(std::memory_order_relaxed);
+    if (cached) {
+        return cached == 2;
+    }
+    // a walk of the hierarchy with a stack of its own, not a recursion, which the depth of a hierarchy could make
+    // exhaust the thread's stack (qore#7539); each class that it decides caches its result, so each is decided once
+    struct Frame {
+        const qore_class_private* cls;
+        size_t next;
+        bool rv;
+    };
+    std::vector<Frame> stack;
+    std::unordered_set<const qore_class_private*> on_stack;
+    stack.push_back({this, 0, false});
+    on_stack.insert(this);
+    bool rv = false;
+    while (!stack.empty()) {
+        Frame& f = stack.back();
+        const qore_class_private* cls = f.cls;
+        const QoreProgram* own = cls->spgm.load(std::memory_order_acquire);
+        bool pushed = false;
+        if (!f.rv && cls->scl) {
+            while (f.next < cls->scl->size()) {
+                BCNode* n = (*cls->scl)[f.next++];
+                if (!n->sclass) {
+                    continue;
+                }
+                const qore_class_private* parent = qore_class_private::get(*n->sclass);
+                const QoreProgram* parent_pgm = parent->spgm.load(std::memory_order_acquire);
+                // only a base class of a module: the code of another Program that is not a module's runs with that
+                // Program on the stack, which decides for it
+                if (parent_pgm && parent_pgm != own && qore_program_is_module_inline(parent_pgm)) {
+                    f.rv = true;
+                    break;
+                }
+                signed char pc = parent->spans_programs_cache.load(std::memory_order_relaxed);
+                if (pc) {
+                    if (pc == 2) {
+                        f.rv = true;
+                        break;
+                    }
+                    continue;
+                }
+                // a class on the path is its own ancestor (a hierarchy that its parse rejected)
+                if (!on_stack.insert(parent).second) {
+                    continue;
+                }
+                stack.push_back({parent, 0, false});
+                pushed = true;
+                break;
+            }
+        }
+        if (pushed) {
+            continue;
+        }
+        // the class is decided
+        bool crv = stack.back().rv;
+        cls->spans_programs_cache.store(crv ? 2 : 1, std::memory_order_relaxed);
+        on_stack.erase(cls);
+        stack.pop_back();
+        if (stack.empty()) {
+            rv = crv;
+        } else if (crv) {
+            stack.back().rv = true;
+        }
+    }
+    return rv;
+}
+
+//! a node of the cache of runtimeGetContextStorageMembers() (#7180)
+struct ContextStorageNode {
+    const qore_class_private* ctx;
+    qore_class_private::context_storage_list_t list;
+    ContextStorageNode* next;
+};
+
+//! a node of the cache of runtime_find_context_override() (qore#6798)
+/** The result for the method \a w found by a run-time lookup in the class (the object's class) from the code of the
+    class context with the serial \a ctx_serial: \a rv, with the access \a access, if the context calls it in place of
+    \a w, otherwise nullptr (\a w is called).  The serial identifies the class context for the lifetime of the
+    process, also once the class context has been freed and its address reused (see
+    qore_class_private::instance_serial), so a node never matches another class context; \a w and \a rv are methods of
+    the class's hierarchy or of the live class context that the serial matches
+*/
+struct ContextOverrideNode {
+    uint64_t ctx_serial;
+    const QoreMethod* w;
+    const QoreMethod* rv;
+    ClassAccess access;
+    ContextOverrideNode* next;
+};
 
 qore_class_private::~qore_class_private() {
     printd(5, "qore_class_private::~qore_class_private() this: %p %s\n", this, name.c_str());
+    // the registry of ancestries must not refer to the class any more (qore#7614)
+    dropAncestryLinks();
+    // the nodes of the cache of the members that a class context has a storage of (#7180)
+    for (ContextStorageNode* n = context_storage_head.load(std::memory_order_relaxed); n;) {
+        ContextStorageNode* next = n->next;
+        delete n;
+        n = next;
+    }
     releaseMethodsAndData(false);
 
     // the next class allocated can reuse these addresses and this class's
@@ -1706,6 +2425,12 @@ qore_class_private::~qore_class_private() {
     // the source of an imported class is released after its types are no longer used (issue #5790)
     if (import_source) {
         import_source->deref(false, false, false);
+    }
+
+    // the class that this class is injected in place of is released with this class, not when it is retired: the
+    // type checks of a retired class still compare it with that class (qore#7664)
+    if (injectedClass) {
+        const_cast<qore_class_private*>(injectedClass)->deref(false, false, false);
     }
 
     // the declarations named by this class's types are no longer kept for it
@@ -1745,6 +2470,14 @@ void qore_class_private::releaseMethodsAndData(bool retiring) {
             i.second.discard(&xsink);
         }
         kvmap.clear();
+    }
+
+    // the cache of the methods that class contexts call in place of the methods found, which names methods of the
+    // class's hierarchy (qore#6798)
+    for (ContextOverrideNode* n = context_override_head.exchange(nullptr, std::memory_order_acquire); n;) {
+        ContextOverrideNode* next = n->next;
+        delete n;
+        n = next;
     }
 
     // delete normal methods
@@ -1810,21 +2543,22 @@ void qore_class_private::retireTypeOwner() {
     }
 }
 
-void qore_class_private::getTypeOwnerNames(std::vector<QoreTypeOwner*>& names) const {
+template <typename F>
+void qore_class_private::forEachTypeOwnerType(F&& f) const {
     // the bounds and defaults of the type parameters, which the tombstone of the class is made from (issue #6419)
     for (const type_vec_t* v : {&type_param_bound_types, &type_param_default_types}) {
         for (const QoreTypeInfo* ti : *v) {
-            qore_type_owner_add_name(names, ti, &type_owner);
+            f(ti);
         }
     }
     for (auto& i : members.getList()) {
         if (i.second) {
-            qore_type_owner_add_name(names, i.second->getTypeInfo(), &type_owner);
+            f(i.second->getTypeInfo());
         }
     }
     for (auto& i : vars.member_list) {
         if (i.second) {
-            qore_type_owner_add_name(names, i.second->getTypeInfo(), &type_owner);
+            f(i.second->getTypeInfo());
         }
     }
     for (const hm_method_t* m : {&hm, &shm}) {
@@ -1835,10 +2569,36 @@ void qore_class_private::getTypeOwnerNames(std::vector<QoreTypeOwner*>& names) c
                 if (!sig) {
                     continue;
                 }
-                qore_type_owner_add_name(names, sig->getReturnTypeInfo(), &type_owner);
+                f(sig->getReturnTypeInfo());
                 for (unsigned p = 0; p < sig->numParams(); ++p) {
-                    qore_type_owner_add_name(names, sig->getParamTypeInfo(p), &type_owner);
+                    f(sig->getParamTypeInfo(p));
                 }
+            }
+        }
+    }
+}
+
+void qore_class_private::getTypeOwnerNames(std::vector<QoreTypeOwner*>& names) const {
+    forEachTypeOwnerType([this, &names] (const QoreTypeInfo* ti) {
+        qore_type_owner_add_name(names, ti, &type_owner);
+    });
+}
+
+void qore_class_private::getTypeOwnerModuleSignatureNames(std::vector<QoreTypeOwner*>& names) const {
+    assert(isTypeOwnerModule());
+    // the method maps of a builtin class are read without a lock, as every method lookup of the class reads them
+    auto add = [&names] (const QoreTypeInfo* ti) {
+        qore_type_owner_add_module_names(names, ti);
+    };
+    forEachTypeOwnerType(add);
+    // the base classes are held by the class (getTypeOwnerHeldRefs()); the signatures of the module ones are read
+    // with its own (an inherited method called through it); a base class of the static system namespace names only
+    // its declarations (qore#7533)
+    if (scl) {
+        for (auto& i : scl->sml.view()) {
+            const qore_class_private* bp = i.first->priv;
+            if (bp->isTypeOwnerModule()) {
+                bp->forEachTypeOwnerType(add);
             }
         }
     }
@@ -1865,9 +2625,10 @@ void qore_class_private::addBuiltinStaticVar(const char* vname, QoreValue value,
         has_sig_changes = true;
     }
 
-    QoreVarInfo* vi = new QoreVarInfo(&loc_builtin, vTypeInfo, nullptr, value, access);
+    std::unique_ptr<QoreVarInfo> vi(new QoreVarInfo(&loc_builtin, vTypeInfo, nullptr, value, access));
     vi->builtin_value = true;
-    vars.addNoCheck(strdup(vname), vi);
+    vi->initBuiltin();
+    vars.addNoCheck(strdup(vname), vi.release());
 }
 
 void qore_class_private::addBuiltinStaticVarWithAccessors(const char* vname, ClassAccess access,
@@ -1885,6 +2646,7 @@ void qore_class_private::addBuiltinStaticVarWithAccessors(const char* vname, Cla
 
     std::unique_ptr<QoreVarInfo> vi(new QoreVarInfo(&loc_builtin, vTypeInfo, nullptr, QoreValue(), access));
     vi->builtin_value = true;
+    vi->initBuiltin();
     // the value is read from and written to the module's storage, so the variable holds no value of its own
     vi->eval_init = true;
     vi->get_cb = get;
@@ -1926,6 +2688,8 @@ int qore_class_private::initializeHierarchy(qcp_set_t& qcp_set) {
         return -1;
     }
 
+    // the access of the ancestors is computed once for the lists of the methods (qore#7410)
+    AncestorAccessCache ancestor_access;
     // setup inheritance list for new methods
     for (auto& i : hm) {
         bool is_new = i.second->priv->func->committedEmpty();
@@ -1934,7 +2698,7 @@ int qore_class_private::initializeHierarchy(qcp_set_t& qcp_set) {
         //    this, name.c_str(), i->first.c_str(), is_new, checkSpecial(i->second->getName()), i->second->getName());
 
         if (is_new && !checkSpecial(i.second->getName())) {
-            parseAddAncestors(i.second);
+            parseAddAncestors(i.second, &ancestor_access);
         }
     }
 
@@ -1942,7 +2706,7 @@ int qore_class_private::initializeHierarchy(qcp_set_t& qcp_set) {
     for (auto& i : shm) {
         bool is_new = i.second->priv->func->committedEmpty();
         if (is_new) {
-            parseAddStaticAncestors(i.second);
+            parseAddStaticAncestors(i.second, &ancestor_access);
         }
     }
 
@@ -1951,14 +2715,17 @@ int qore_class_private::initializeHierarchy(qcp_set_t& qcp_set) {
     // is initialized again, so that the error is reported again for each subclass, as before
     if (!committed && !sys) {
         bool resolved = true;
+        bool internal = false;
         for (auto& i : *scl) {
             const qore_class_private* bc = i->sclass ? i->sclass->priv : nullptr;
             if (!bc || (bc->scl && !bc->hierarchy_initialized && !bc->committed && !bc->sys)) {
                 resolved = false;
                 break;
             }
+            internal = internal || i->access == Internal || (bc->scl && bc->scl->has_internal_inheritance);
         }
         if (resolved) {
+            scl->has_internal_inheritance = internal;
             hierarchy_initialized = true;
         }
     }
@@ -1970,8 +2737,9 @@ bool qore_class_private::checkInheritedInternalMemberContext(const qore_class_pr
     if (class_ctx == this) {
         return true;
     }
+    // the classes by identity, never by name and signature (qore#7036)
     ClassAccess ca;
-    return getClass(*class_ctx, ca) && (!decl || class_ctx == decl || class_ctx->getClass(*decl, ca));
+    return getAccessClass(*class_ctx, ca) && (!decl || class_ctx == decl || class_ctx->getAccessClass(*decl, ca));
 }
 
 bool qore_class_private::runtimeCanUseMember(const char* mem, const qore_class_private* class_ctx) const {
@@ -1981,6 +2749,12 @@ bool qore_class_private::runtimeCanUseMember(const char* mem, const qore_class_p
 
 bool qore_class_private::runtimeCheckMemberAccessContext(const QoreMemberInfo* info,
         const qore_class_private* class_ctx) const {
+    // a class that sandboxed code declared cannot use the private members of a class that trusted code declared, on
+    // any object (qore#6843); only a class context that sandboxed code declared is checked further
+    if (class_ctx->sandbox_ctx && info->declaredNonPublic()
+            && sandboxDeniesPrivateAccess(info->getClass(), class_ctx)) {
+        return false;
+    }
     // the context of the code of a class imported into a child Program is the class it was parsed in, a copy of the
     // declaration of this class (qore#6671)
     if (isClassContext(class_ctx)) {
@@ -2009,8 +2783,9 @@ bool qore_class_private::checkPrivateMemberContext(const qore_class_private* cla
     if (!decl) {
         return true;
     }
+    // the classes by identity, never by name and signature (qore#7036)
     ClassAccess ca;
-    return class_ctx->getClass(*decl, ca) != nullptr;
+    return class_ctx->getAccessClass(*decl, ca) != nullptr;
 }
 
 int qore_class_private::initializeMembers() {
@@ -2030,10 +2805,14 @@ int qore_class_private::initializeMembers() {
 }
 
 // process signature entries for base classes
+/** The type of a generic parent class is named with the namespace paths of its type arguments
+    (QoreTypeInfo::getPath()), so that subclasses of the same generic class with type arguments of the same name in
+    different namespaces have different signatures (qore#7457)
+*/
 static void do_sig(QoreString& csig, BCNode& n) {
     qore_class_private* qc = qore_class_private::get(*n.sclass);
     csig.sprintf("inherits %s %s ", privpub(n.getAccess()),
-        n.type_info ? QoreTypeInfo::getName(n.type_info) : qc->name.c_str());
+        n.type_info ? QoreTypeInfo::getPath(n.type_info) : qc->name.c_str());
     SignatureHash& h = qc->hash;
     if (h) {
         csig.concat('[');
@@ -2045,24 +2824,45 @@ static void do_sig(QoreString& csig, BCNode& n) {
 }
 
 // process signature entries for class members
+/** The type is the resolved declared type, with the namespace paths of the classes, hashdecls and enums that it names
+    (QoreTypeInfo::getPath(), as in the parameter types of method signatures): the same declaration has the same type
+    string in every Program, and declarations that differ in a member type have different signatures (qore#7457)
+*/
 static void do_sig(QoreString& csig, const QoreMemberMap::member_list_element_t& i) {
+    assert(i.second);
     if (!i.second->local()) {
         return;
     }
 
-    if (i.second) {
-        csig.sprintf("%s mem %s %s %s\n", privpub(i.second->access), QoreTypeInfo::getName(i.second->getTypeInfo()), i.first, i.second->exp.getTypeName());
-    } else {
-        csig.sprintf("%s mem %s\n", privpub(i.second->access), i.first);
-    }
+    csig.sprintf("%s mem %s %s %s\n", privpub(i.second->access), QoreTypeInfo::getPath(i.second->getTypeInfo()),
+        i.first, i.second->exp.getTypeName());
 }
 
 // process signature entries for class static vars
+/** The type is the resolved declared type with namespace paths, as for members (qore#7457)
+*/
 static void do_sig(QoreString& csig, const QoreVarMap::member_list_element_t& i) {
-    if (i.second) {
-        csig.sprintf("%s var %s %s %s\n", privpub(i.second->access), QoreTypeInfo::getName(i.second->getTypeInfo()), i.first, i.second->exp.getTypeName());
-    } else {
-        csig.sprintf("%s var %s\n", privpub(i.second->access), i.first);
+    assert(i.second);
+    csig.sprintf("%s var %s %s %s\n", privpub(i.second->access), QoreTypeInfo::getPath(i.second->getTypeInfo()),
+        i.first, i.second->exp.getTypeName());
+}
+
+// process signature entries for the methods of a method map
+/** The methods are added in the order of their names, and the variants of a method in the order of its variant list
+    (that of their declarations), so that the signature depends only on the declarations, not on the iteration order
+    of the method map (a hash map whose order depends on its hash function and bucket count) (qore#7458)
+*/
+static void do_method_sigs(QoreString& csig, const hm_method_t& m, const char* mod) {
+    std::vector<const hm_method_t::value_type*> v;
+    v.reserve(m.size());
+    for (auto& i : m) {
+        v.push_back(&i);
+    }
+    std::sort(v.begin(), v.end(), [](const hm_method_t::value_type* a, const hm_method_t::value_type* b) {
+        return a->first < b->first;
+    });
+    for (const hm_method_t::value_type* i : v) {
+        qore_method_private::get(*i->second)->getFunction()->parseSignatures(csig, mod);
     }
 }
 
@@ -2294,6 +3094,9 @@ int qore_class_private::initializeIntern() {
 
     initialized = true;
 
+    // the class names only its own type parameters (qore#7136)
+    DeclarationTypeParamScopeHelper type_param_scope;
+
     assert(!name.empty());
     //printd(5, "qore_class_private::initializeIntern() %s class: %p scl: %p\n", name.c_str(), cls, scl);
 
@@ -2365,6 +3168,9 @@ int qore_class_private::initializeIntern() {
     for (auto& i : shm) {
         i.second->priv->func->resolvePendingSignatures();
     }
+    // the class's own abstract variants are keyed by their resolved types before the abstract variants of the parent
+    // classes are merged (qore#7331)
+    ahm.parseResolveSignatures(*this);
 
     int err = bound_err;
 
@@ -2377,6 +3183,16 @@ int qore_class_private::initializeIntern() {
 
     // signature string - also processed in parseCommit()
     QoreString csig;
+
+    // the namespace path of the class is part of its signature, as for a builtin class (generateBuiltinSignature()),
+    // so that a class with the same name and declarations in another namespace is another type; a class is
+    // compatible with another class of the same signature only if it is the same declaration in another Program
+    // (qore#7397).  It is added once, with the first part of the signature
+    if (!hash && ns) {
+        std::string nspath;
+        ns->getPath(nspath, true, true);
+        csig.sprintf("class %s%s\n", nspath.c_str(), name.c_str());
+    }
 
     // initialize parent classes
     if (scl) {
@@ -2397,75 +3213,91 @@ int qore_class_private::initializeIntern() {
     if (has_sig_changes) {
         // add methods to class signature
         // pending "normal" (non-static) method variants
-        for (auto& i : hm)
-            i.second->priv->func->parseSignatures(csig, nullptr);
+        do_method_sigs(csig, hm, nullptr);
         // pending static method variants
-        for (auto& i : shm)
-            i.second->priv->func->parseSignatures(csig, "static");
+        do_method_sigs(csig, shm, "static");
+    }
+
+    // the declared types of the static variables and members are resolved before they are added to the signature,
+    // which includes them: classes of other Programs that differ only in such a type are different types; the
+    // initializers are initialized below, after the signature strings are made (qore#7457)
+    if (!sys) {
+        for (auto& i : vars.member_list) {
+            if (i.second && i.second->parseResolveDeclaredType() && !err) {
+                err = -1;
+            }
+        }
+        for (auto& i : members.getList()) {
+            if (i.second && i.second->local() && i.second->parseResolveDeclaredType() && !err) {
+                err = -1;
+            }
+        }
     }
 
     // add committed vars to signature first before members
-    if (!vars.empty()) {
-        for (auto& i : vars.member_list) {
-            do_sig(csig, i);
+    for (auto& i : vars.member_list) {
+        do_sig(csig, i);
+    }
+
+    // add committed members to signature
+    for (auto& i : members.getList()) {
+        do_sig(csig, i);
+    }
+
+    // the signature is complete and hashed before the initializers of the static variables and members are
+    // initialized: an initializer can initialize a subclass of this class (ex: static *Base b = new Sub()), whose
+    // signature includes the hash of this class; without it, it would include the class ID of this class, which
+    // differs in every Program (qore#7457)
+    if (has_sig_changes) {
+        // process constants for class signature, private first, then public
+        do_sig(csig, constlist);
+
+        if (!csig.empty()) {
+            printd(5, "qore_class_private::initializeIntern() this: %p '%s' sig:\n%s", this, name.c_str(),
+                csig.getBuffer());
+            hash.update(csig);
         }
 
-        if (!sys) {
-            VariableBlockHelper vbh;
+        has_sig_changes = false;
+    } else if (!csig.empty()) {
+        // only the namespace path of the class
+        hash.update(csig);
+    }
 
-            // initialize new static vars
-            for (auto& i : vars.member_list) {
-                if (i.second) {
-                    if (i.second->parseInit(i.first) && !err) {
-                        err = -1;
-                    }
+    if (!vars.empty() && !sys) {
+        VariableBlockHelper vbh;
+
+        // initialize new static vars
+        for (auto& i : vars.member_list) {
+            if (i.second) {
+                if (i.second->parseInit(i.first) && !err) {
+                    err = -1;
                 }
             }
         }
     }
 
-    if (!members.empty()) {
-        // add committed members to signature
+    if (!members.empty() && !sys) {
+        SelfLocalVarParseHelper slvph(&selfid);
+
         for (auto& i : members.getList()) {
-            do_sig(csig, i);
-        }
-
-        if (!sys) {
-            SelfLocalVarParseHelper slvph(&selfid);
-
-            // add committed members to signature
-            for (auto& i : members.getList()) {
-                // check new members for conflicts in base classes
-                if (parseCheckMemberInBaseClasses(i.first, i.second) && !err) {
-                    err = -1;
-                }
-            }
-
-            // initialize new members
-            //printd(5, "qore_class_private::initializeIntern() this: %p '%s' initialing members: %p\n", this, name.c_str(), &members);
-            if (members.parseInit(selfid) && !err) {
+            // check new members for conflicts in base classes
+            if (parseCheckMemberInBaseClasses(i.first, i.second) && !err) {
                 err = -1;
             }
+        }
+
+        // initialize new members
+        //printd(5, "qore_class_private::initializeIntern() this: %p '%s' initialing members: %p\n", this,
+        //    name.c_str(), &members);
+        if (members.parseInit(selfid) && !err) {
+            err = -1;
         }
     }
 
     // issue #3286: a constant and a member or static variable with the same name in the class hierarchy
     if (!sys) {
         parseCheckNameKindClashes(pgm);
-    }
-
-    if (has_sig_changes) {
-        // process constants for class signature, private first, then public
-        do_sig(csig, constlist);
-
-        if (!csig.empty()) {
-            printd(5, "qore_class_private::initializeIntern() this: %p '%s' sig:\n%s", this, name.c_str(), csig.getBuffer());
-            hash.update(csig);
-        }
-
-        has_sig_changes = false;
-    } else {
-        assert(csig.empty());
     }
 
     return err;
@@ -2495,20 +3327,20 @@ void qore_class_private::mergeAbstract() {
                     //printd(5, "qore_class_private::initializeIntern() this: %p '%s' skipping %s::%s(): vlist empty\n", this, name.c_str(), (*i).sclass->getName(), j.first.c_str());
                     continue;
                 }
+                // see if there are pending normal variants...
+                hm_method_t::iterator mi = hm.find(j.first);
+                MethodFunctionBase* f = mi == hm.end() ? nullptr : qore_method_private::get(*mi->second)->getFunction();
                 amap_t::iterator vi = ahm.find(j.first);
                 if (vi != ahm.end()) {
-                    vi->second->parseMergeBase(*(j.second), true);
+                    // the class's own variants implement the variants of every parent class (qore#7330)
+                    vi->second->parseMergeBase(*(j.second), f, true);
                     continue;
                 }
                 // now we import the abstract method to our class
                 std::unique_ptr<AbstractMethod> m(new AbstractMethod(ahm.relaxed_match));
-                // see if there are pending normal variants...
-                hm_method_t::iterator mi = hm.find(j.first);
 
                 // merge committed parent abstract variants with any pending local variants
-                m->parseMergeBase((*j.second), mi == hm.end()
-                    ? nullptr
-                    : qore_method_private::get(*mi->second)->getFunction(), true);
+                m->parseMergeBase((*j.second), f, true);
                 if (!m->empty()) {
                     ahm.insert(amap_t::value_type(j.first, m.release()));
                     //printd(5, "qore_class_private::initializeIntern() this: %p '%s' insert abstract method variant "
@@ -2520,6 +3352,8 @@ void qore_class_private::mergeAbstract() {
 }
 
 void qore_class_private::finalizeBuiltin(const char* nspath) {
+    // all of the class's base classes have been added: the class is published by the caller (qore#7614)
+    closeBuiltinAncestry();
     initializeBuiltin();
     initializeMembers();
     // issue #5554: make the member initialization list, as parseCommit() does for a parsed class and the copy
@@ -2579,10 +3413,8 @@ void qore_class_private::generateBuiltinSignature(const char* nspath) {
         }
     }
 
-    for (auto& i : hm)
-        i.second->priv->func->parseSignatures(csig, nullptr);
-    for (auto& i : shm)
-        i.second->priv->func->parseSignatures(csig, "static");
+    do_method_sigs(csig, hm, nullptr);
+    do_method_sigs(csig, shm, "static");
 
     // add committed vars to signature first before members
     for (auto& i : vars.member_list) {
@@ -2684,7 +3516,11 @@ int8_t qore_class_private::computeMemberInitCode() const {
     // path are marked, so that the walk of the base class constructors of its objects walks each once (qore#6513)
     markMultiPathAncestors();
     int8_t rv = 0;
+    bool has_initializer = false;
     for (auto& i : member_init_list) {
+        if (!i.info->exp.isNothing()) {
+            has_initializer = true;
+        }
         if (i.info->initIsCode()) {
             if (i.info->getClass() != this) {
                 rv = 2;
@@ -2692,6 +3528,11 @@ int8_t qore_class_private::computeMemberInitCode() const {
             }
             rv = 1;
         }
+    }
+    // a list with code has an initializer
+    assert(!rv || has_initializer);
+    if (has_initializer) {
+        rv |= QCMI_HAS_INITIALIZER;
     }
     member_init_code.store(rv, std::memory_order_relaxed);
     return rv;
@@ -2737,6 +3578,18 @@ int qore_class_private::initMembers(QoreObject& o, bool& need_scan, ExceptionSin
     assert(xsink);
     if (members.empty() && !scl)
         return 0;
+
+    // without any initializer, no code runs and no value is assigned: the members are created without a value, in
+    // their storage (the object's hash, or the private:internal hash of their class), as initMember() creates a member
+    // without an initializer, and need neither the object context nor self (qore#7336)
+    if (memberInitIsPlain() && !qore_direct_object_calls_disabled()) {
+        qore_object_private* opriv = qore_object_private::get(o);
+        for (auto& i : member_init_list) {
+            assert(i.info->exp.isNothing());
+            opriv->getMemberValueRefForInitialization(i.name, i.member_class_ctx);
+        }
+        return 0;
+    }
 
 #ifdef QORE_MANAGE_STACK
     if (check_stack(xsink))
@@ -2896,6 +3749,120 @@ int qore_class_private::initMember(QoreObject& o, bool& need_scan, const char* m
     return 0;
 }
 
+//! keeps the source Program of the class of QoreImplicitConstructorProgramHelper
+/** A base class listed before ProgramThreadCountContextHelper, so that the Program is released after the thread has
+    left it, as a QoreSourceProgramHolder declared before the helper that enters the Program releases it
+*/
+struct QoreImplicitConstructorSourceProgram {
+    QoreSourceProgramHolder spgm_holder;
+
+    DLLLOCAL QoreImplicitConstructorSourceProgram(ExceptionSink* xsink) : spgm_holder(xsink) {
+    }
+};
+
+//! Enters the Program of a class without a constructor of its own for the constructors of its base classes
+/** A class with a constructor runs it, and the constructors of its base classes, in its Program with the runtime
+    parse options that the Program has now (CodeEvaluationHelper::initImpl()), which the functional-domain check of a
+    builtin base class constructor reads (QoreFunction::runtimeFindVariantImpl()); a class without one enters its
+    Program here in the same way, so that a restriction set on the Program after parsing applies whether or not the
+    class has a constructor (qore#7513): the call Program context, the override of a call of module code (for a
+    sandboxed caller, its restrictions), and the Program's runtime parse options.  Nothing is changed when the class's
+    Program is current and has the runtime parse options in effect already.
+*/
+class QoreImplicitConstructorProgramHelper : private QoreImplicitConstructorSourceProgram,
+        public ProgramThreadCountContextHelper {
+public:
+    DLLLOCAL QoreImplicitConstructorProgramHelper(const QoreClass& cls, RuntimeConfig& rc, ExceptionSink* xsink)
+            : QoreImplicitConstructorSourceProgram(xsink), rc(rc) {
+        QoreProgram* pgm = qore_get_method_pgm_context(cls, spgm_holder);
+        if (!pgm || *xsink) {
+            return;
+        }
+        QoreProgram* old_pgm = qore_get_call_program_context();
+        QoreParseOptions pgm_po = qore_program_private::getParseOptions(*pgm);
+        if (pgm == old_pgm && pgm == ::getProgram() && runtime_get_parse_options() == pgm_po
+                && rc.getParseOptions() == pgm_po) {
+            return;
+        }
+        // as CodeEvaluationHelper::initImpl() enters the Program of a call
+        const QoreProgram* caller_code_pgm;
+        QoreParseOptions caller_runtime_po = runtime_take_call_caller_parse_options(caller_code_pgm);
+        if (old_pgm) {
+            old_call_program_context = get_set_program_call_context(old_pgm);
+            restore_call_program_context = true;
+        }
+        QoreProgram* caller_pgm = (old_pgm && old_pgm != pgm) ? old_pgm : ::getProgram();
+        if (caller_pgm && caller_pgm != pgm && qore_program_is_module_inline(pgm)) {
+            module_po_override.set(qore_get_module_call_runtime_po_override(pgm, caller_runtime_po, caller_pgm));
+        }
+        set(xsink, pgm, true);
+        if (*xsink) {
+            return;
+        }
+        if (pgm != old_pgm || runtime_get_parse_options() != pgm_po) {
+            old_rc_po = rc.getParseOptions();
+            rc.setParseOptions(pgm_po);
+            swap_runtime_parse_options(pgm_po, old_runtime_stmt, old_runtime_ctx_loc, old_runtime_po);
+            restore_runtime_po = true;
+        }
+    }
+
+    DLLLOCAL ~QoreImplicitConstructorProgramHelper() {
+        if (restore_runtime_po) {
+            rc.setParseOptions(old_rc_po);
+            update_runtime_statement_location(old_runtime_stmt, old_runtime_ctx_loc, old_runtime_po);
+        }
+        if (restore_call_program_context) {
+            set_program_call_context(old_call_program_context);
+        }
+    }
+
+    //! returns true if the thread runs in the class's Program with its options already, the usual case: the helper
+    //! would change nothing then, and is not created (see enter())
+    DLLLOCAL static bool inProgram(const QoreClass& cls, const RuntimeConfig& rc) {
+        return qore_class_private::get(cls)->isSourceProgram(runtime_get_program_with_current_options(rc));
+    }
+
+    //! enters the class's Program with \a helper unless the thread runs in it with its options already (inProgram())
+    DLLLOCAL static void enter(std::optional<QoreImplicitConstructorProgramHelper>& helper, const QoreClass& cls,
+            RuntimeConfig& rc, ExceptionSink* xsink) {
+        if (!inProgram(cls, rc)) [[unlikely]] {
+            helper.emplace(cls, rc, xsink);
+        }
+    }
+
+    DLLLOCAL QoreImplicitConstructorProgramHelper(const QoreImplicitConstructorProgramHelper&) = delete;
+    DLLLOCAL QoreImplicitConstructorProgramHelper& operator=(const QoreImplicitConstructorProgramHelper&) = delete;
+
+private:
+    RuntimeConfig& rc;
+    //! the override of a call of module code, restored before the Program is left (members are destroyed in reverse)
+    RuntimeParseOptionsOverrideHelper module_po_override;
+    QoreProgram* old_call_program_context = nullptr;
+    const AbstractStatement* old_runtime_stmt = nullptr;
+    const QoreProgramLocation* old_runtime_ctx_loc = nullptr;
+    QoreParseOptions old_runtime_po;
+    QoreParseOptions old_rc_po;
+    bool restore_call_program_context = false;
+    bool restore_runtime_po = false;
+};
+
+//! Runs the constructors of the base classes of a class without a constructor in the class's Program (qore#7513)
+/** The case of execBaseClassConstructorImpl() where the thread does not run in the class's Program with its options
+    (QoreImplicitConstructorProgramHelper::inProgram()); a function of its own, so that the helper is not in the frame
+    of execBaseClassConstructorImpl(), which recurses with the depth of a hierarchy of classes without constructors
+*/
+template <bool Lexical>
+static QORE_INTERN_NOINLINE void exec_base_class_constructors_in_class_program(const QoreClass& cls, const BCList& scl,
+        QoreObject* self, BCEAList* bceal, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreImplicitConstructorProgramHelper icph(cls, rc, xsink);
+    if (*xsink) {
+        return;
+    }
+    if constexpr (Lexical) scl.execConstructors({}, self, bceal, rc, xsink);
+    else scl.execConstructors(self, bceal, rc, xsink);
+}
+
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE void qore_class_private::execBaseClassConstructorImpl(LexicalSemanticPolicy policy, QoreObject* self, BCEAList* bceal, RuntimeConfig& rc,
         ExceptionSink* xsink) const {
@@ -2903,11 +3870,25 @@ QORE_INTERN_ALWAYS_INLINE void qore_class_private::execBaseClassConstructorImpl(
     // if there is no constructor, execute the superclass constructors directly
     if (!constructor){
         if (scl) { // execute base class constructors if any
+            // a hierarchy of classes without constructors recurses here with its depth, which the parser accepts
+            // whatever the stack of the thread that constructs an object: each level checks the stack, so that a
+            // hierarchy too deep for the thread's stack raises STACK-LIMIT-EXCEEDED instead of overrunning it
+#ifdef QORE_MANAGE_STACK
+            if (check_stack(xsink)) {
+                return;
+            }
+#endif
             // in a hierarchy with a diamond, a class can be reached through more than one path: the base classes of a
             // class without a constructor are walked once for the object, as a class with a constructor is executed
             // once (qore#6513); only a class marked as reached through more than one path is recorded, so that
             // other objects cost nothing more
             if (multi_path.load(std::memory_order_relaxed) && bceal->visitNoConstructorClass(cls->getID())) {
+                return;
+            }
+            // the constructors of the base classes run in the class's Program, as a constructor of the class would
+            // run them (qore#7513)
+            if (!QoreImplicitConstructorProgramHelper::inProgram(*cls, rc)) [[unlikely]] {
+                exec_base_class_constructors_in_class_program<Lexical>(*cls, *scl, self, bceal, rc, xsink);
                 return;
             }
             if constexpr (Lexical) scl->execConstructors({}, self, bceal, rc, xsink);
@@ -2998,32 +3979,31 @@ template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE QoreObject* qore_class_private::execConstructorImpl(LexicalSemanticPolicy policy, ExceptionSink* xsink, RuntimeConfig& rc,
         const AbstractQoreFunctionVariant* variant, const QoreListNode* args, const QoreClass* obj_cls,
         bool allow_abstract, const QoreTypeInfo* object_type_info, bool tmp_args) const {
-#ifdef DEBUG
-    if (!allow_abstract) {
-        // instantiation checks have to be made at parse time
-        for (auto& i : ahm) {
-            printd(0, "qore_class_private::execConstructor() %s::constructor() abstract error '%s':\n",
-                name.c_str(), i.first.c_str());
-            vmap_t& v = i.second->vlist;
-            for (auto& vi : v) {
-                printd(0, " + vlist: %s\n", vi.first);
-            }
-            v = i.second->pending_save;
-            for (auto& vi : v) {
-                printd(0, " + pending_save: %s\n", vi.first);
-            }
-        }
-        assert(ahm.empty());
-    }
-#endif
-
-    // check if the class has pending changes and is used in a constant initialization expression
+    // A constant can be evaluated before inherited abstract variants have been resolved.
+    // Only a committed class is ready for the instantiation checks below.
     if (parseHasPendingChanges()) {
         xsink->raiseException("ILLEGAL-CLASS-INSTANTIATION", new QoreStringNodeMaker("cannot instantiate '%s' class "
             "for assignment in a constant expression in the parse initialization phase when the class has "
             "uncommitted changes", name.c_str()));
         return nullptr;
     }
+
+#ifdef DEBUG
+    if (!allow_abstract) {
+        // instantiation checks have to be made at parse time
+        for (auto& i : ahm) {
+            printd(0, "qore_class_private::execConstructor() %s::constructor() abstract error '%s':\n",
+                name.c_str(), i.first.c_str());
+            for (auto& vi : i.second->vlist) {
+                printd(0, " + vlist: %s\n", vi.first);
+            }
+            for (auto& vi : i.second->pending_save) {
+                printd(0, " + pending_save: %s\n", vi.first);
+            }
+        }
+        assert(ahm.empty());
+    }
+#endif
 
     // Guard the recursion-prone construction path before any object work.
     // Member init expressions can instantiate the same class (see Test3 in
@@ -3078,12 +4058,18 @@ QORE_INTERN_ALWAYS_INLINE QoreObject* qore_class_private::execConstructorImpl(Le
         // and the matched variant is pending
         if (!constructor && !variant) {
             if (scl) { // execute superconstructors if any
-                CodeContextHelper cch(xsink, CT_BUILTIN, "constructor", self, this);
-                // the class has no constructor, so its call site is the location of no frame: the constructors of
-                // the base classes are located where their calls are given, as in a class with a constructor
-                QoreHideCallSiteHelper hide_call_site(true);
+                // the constructors of the base classes run in the class's Program with its runtime parse options, as
+                // a constructor of the class would run them (qore#7513)
+                std::optional<QoreImplicitConstructorProgramHelper> icph;
+                QoreImplicitConstructorProgramHelper::enter(icph, *cls, rc, xsink);
+                if (!*xsink) {
+                    CodeContextHelper cch(xsink, CT_BUILTIN, "constructor", self, this);
+                    // the class has no constructor, so its call site is the location of no frame: the constructors
+                    // of the base classes are located where their calls are given, as in a class with a constructor
+                    QoreHideCallSiteHelper hide_call_site(true);
 
-                scl->execConstructors(self, *bceal, rc, xsink);
+                    scl->execConstructors(self, *bceal, rc, xsink);
+                }
             }
         } else {
             if (!constructor) {
@@ -3158,13 +4144,16 @@ void qore_class_private::parseCommit() {
                 }
             }
 
+            // add the pending method variants to the signature in the order of the method names (qore#7458)
+            if (has_sig_changes) {
+                do_method_sigs(csig, hm, nullptr);
+                do_method_sigs(csig, shm, "static");
+            }
+
             // commit pending "normal" (non-static) method variants
             for (auto& i : hm) {
                 bool is_new = i.second->priv->func->committedEmpty();
-                if (has_sig_changes)
-                    i.second->priv->func->parseCommitMethod(csig, 0);
-                else
-                    i.second->priv->func->parseCommitMethod();
+                i.second->priv->func->parseCommitMethod();
                 if (is_new) {
                     checkAssignSpecial(i.second);
                     ++num_methods;
@@ -3175,10 +4164,7 @@ void qore_class_private::parseCommit() {
             // commit pending static method variants
             for (auto& i : shm) {
                 bool is_new = i.second->priv->func->committedEmpty();
-                if (has_sig_changes)
-                    i.second->priv->func->parseCommitMethod(csig, "static");
-                else
-                    i.second->priv->func->parseCommitMethod();
+                i.second->priv->func->parseCommitMethod();
                 if (is_new) {
                     ++num_static_methods;
                     ++num_static_user_methods;
@@ -3254,6 +4240,13 @@ void qore_class_private::parseCommit() {
     // running parseCommit())
     if (!has_public_memdecl && (scl ? scl->parseHasPublicMembersInHierarchy() : false)) {
         has_public_memdecl = true;
+    }
+    // the private access of the code of the class to the declarations of the classes that trusted code declared, as
+    // the class's Program is now (qore#6843)
+    if (!sys) {
+        initSandboxAccess();
+        // the declarations that sandboxed code may not serialize (qore#7146)
+        initSandboxSerialization();
     }
     // the committed class is visible to running code, which reads its members without a lock (#6272); a module cannot
     // add members to it (#6422)
@@ -3555,7 +4548,22 @@ int BCANode::parseInit(BCList* bcl, const char* classname) {
             QoreParseContext parse_context;
             parse_context.oflag = qore_class_private::getSelfId(*sclass);
             if (m) {
-                err = parseArgsVariant(loc, parse_context, qore_method_private::get(*m)->getFunction(), nullptr);
+                // the variant search of the class's own call of the constructor of its base class sees the private
+                // constructors of a class that trusted code declared also in a class that sandboxed code declared, so
+                // that it selects the constructor that it selects for any subclass; only the search of the call
+                // itself, not the parse of its arguments (qore#6843)
+                QoreSandboxSuperCall sc;
+                sc.constructor = m;
+                {
+                    QoreSandboxSuperCallParseHelper super_call(static_cast<FunctionCallBase*>(this), sc);
+                    err = parseArgsVariant(loc, parse_context, qore_method_private::get(*m)->getFunction(), nullptr);
+                }
+                // a private constructor that it selects is private:internal for a class that sandboxed code
+                // declared, unless QoreSandboxBaseInitializerPrivateCtor allows it
+                if (!err && !QoreSandboxBaseInitializerPrivateCtor
+                        && qore_class_private::parseCheckSandboxBaseConstructor(loc, variant, parse_get_class_priv())) {
+                    err = -1;
+                }
             } else {
                 if (parse_args) {
                     type_vec_t argTypeInfo;
@@ -3584,6 +4592,9 @@ void BCNode::setClassPointer(QoreClass* qc) {
 
 int BCNode::tryResolveClass(QoreClass* cls, bool raise_error) {
     if (!sclass) {
+        // the parent class is named in the class's own type parameters, also when it is resolved while generic code
+        // is parsed (qore#7136)
+        DeclarationTypeParamScopeHelper type_param_scope;
         // issue #6710: a parent class name is resolved in the namespace of the class that inherits it, as any other
         // class name in the class's code is; the hierarchy is resolved outside of that namespace (for all classes at
         // once, or when a class is first reached from code anywhere), where the current parse namespace is another
@@ -3752,6 +4763,12 @@ int BCNode::initializeHierarchy(QoreClass* cls, qcp_set_t& qcp_set) {
                 if (sclass->priv->scl) {
                     sclass->priv->scl->valid = false;
                 }
+                // the edge that closes the cycle is removed, as for a class that inherits itself
+                // (tryResolveClass()): the code of the classes is still parsed, and the lookups that do not check the
+                // validity of a hierarchy (the run-time ones, which a parse-time check such as the private access of a
+                // pseudo-method lookup uses) would otherwise follow the cycle forever (qore#7464); the parent class is
+                // not resolved again, as its name was released when it was resolved
+                sclass = nullptr;
                 return -1;
             }
             return 0;
@@ -3975,6 +4992,25 @@ const QoreClass *BCNode::parseGetClass(const qore_class_private& qc, ClassAccess
     return rv;
 }
 
+const QoreClass* BCNode::getAccessClass(const qore_class_private& qc, ClassAccess& n_access, bool toplevel) const {
+    // sclass can be 0 if the class could not be found during parse initialization
+    if (!sclass) {
+        return nullptr;
+    }
+
+    if (access >= Internal && !toplevel) {
+        return nullptr;
+    }
+
+    const QoreClass* rv = sclass->priv->getAccessClassIntern(qc, n_access, false);
+
+    if (rv && n_access < access) {
+        n_access = access;
+    }
+
+    return rv;
+}
+
 bool BCNode::inHierarchy(const qore_class_private& qc, ClassAccess& n_access) const {
     // sclass can be 0 if the class could not be found during parse initialization
     if (!sclass) {
@@ -3997,6 +5033,21 @@ bool BCNode::inHierarchyStrict(const qore_class_private& qc, ClassAccess& n_acce
     }
 
     bool rv = sclass->priv->inHierarchyStrict(qc, n_access);
+
+    if (rv && n_access < access) {
+        n_access = access;
+    }
+
+    return rv;
+}
+
+bool BCNode::inAccessHierarchy(const qore_class_private& qc, ClassAccess& n_access) const {
+    // sclass can be 0 if the class could not be found during parse initialization
+    if (!sclass) {
+        return false;
+    }
+
+    bool rv = sclass->priv->inAccessHierarchy(qc, n_access);
 
     if (rv && n_access < access) {
         n_access = access;
@@ -4092,12 +5143,14 @@ void BCNode::initializeBuiltin() {
     }
 }
 
-void BCList::parseResolveAbstract() {
+bool BCList::parseResolveAbstract() {
+    bool changed = false;
     for (auto& i : *this) {
-        if (i->sclass) {
-            i->sclass->priv->parseResolveAbstract();
+        if (i->sclass && i->sclass->priv->parseResolveAbstract()) {
+            changed = true;
         }
     }
+    return changed;
 }
 
 void BCList::rescanParents(QoreClass* cls) {
@@ -4106,11 +5159,12 @@ void BCList::rescanParents(QoreClass* cls) {
     }
     rescanned = true;
     // iterate sml for all virtual parent classes; must iterate with offsets;
-    // the vector can be reallocated during this operation
-    for (unsigned i = 0; i < sml.size(); ++i) {
-        if (sml[i].second && sml[i].first->priv->scl) {
-            sml[i].first->priv->scl->rescanParents(sml[i].first);
-            sml[i].first->priv->scl->sml.alignBaseClassesInSubclass(sml[i].first, cls, true);
+    // the list can be appended to during this operation
+    for (size_t i = 0; i < sml.size(); ++i) {
+        class_virt_pair_t e = sml.view()[i];
+        if (e.second && e.first->priv->scl) {
+            e.first->priv->scl->rescanParents(e.first);
+            e.first->priv->scl->sml.alignBaseClassesInSubclass(e.first, cls, true);
         }
     }
 }
@@ -4204,13 +5258,13 @@ static bool lookup_context_in_hierarchy(const BCList& list, const qore_class_pri
     if (ctx->scl == &list) {
         return true;
     }
-    for (auto& i : list.sml) {
-        if (qore_class_private::get(*i.first)->equal(*ctx)) {
+    for (auto& i : list.sml.view()) {
+        if (qore_class_private::get(*i.first)->sameClass(*ctx)) {
             return true;
         }
     }
     if (ctx->scl) {
-        for (auto& i : ctx->scl->sml) {
+        for (auto& i : ctx->scl->sml.view()) {
             if (qore_class_private::get(*i.first)->scl == &list) {
                 return true;
             }
@@ -4255,6 +5309,7 @@ struct RuntimeFindCommittedMethodLookup : InternalEdgeCutForContext {
     which the run-time lookups do not see from outside its class, and an abstract method, which another class of the
     hierarchy implements) leave the parent classes to be searched
 */
+
 static LookupVisit runtime_public_method_visit(const QoreMethod* m) {
     if (!m) {
         return LookupVisit::Descend;
@@ -4263,7 +5318,14 @@ static LookupVisit runtime_public_method_visit(const QoreMethod* m) {
     if (ma == Public) {
         return qore_method_private::get(*m)->isAbstract() ? LookupVisit::Descend : LookupVisit::Found;
     }
-    return ma == Private ? LookupVisit::Skip : LookupVisit::Descend;
+    if (ma == Private) {
+        // a private method that inherits a public variant of an ancestor through a public path is the method that is
+        // called: the call selects the inherited variant for its arguments, as a call resolved at parse time does,
+        // and the variant's own access is checked when it is selected (qore#7074)
+        return qore_method_private::get(*m)->getFunction()->hasInheritedPublicVariant() ? LookupVisit::Found
+            : LookupVisit::Skip;
+    }
+    return LookupVisit::Descend;
 }
 
 //! the committed method of the name of the class itself (as qore_class_private::findLocalCommittedMethod() and
@@ -4302,27 +5364,109 @@ struct RuntimeFindPublicCommittedMethodLookup {
     }
 };
 
+//! the search of a class at parse time for the method of a name that a caller outside the class hierarchy can call: as
+//! runtime_public_method_visit() with the parse-time access of the method, so that the parse-time check of a public
+//! method found through private inheritance makes the decision of the run-time check (qore#6798)
+/** With \a abstract_found, a public abstract method is the match, so that the call of a method that the abstract
+    methods of the classes, resolved after the code is parsed, may implement is resolved at run time (qore#7211)
+*/
+static LookupVisit parse_public_method_visit(const QoreMethod* m, bool abstract_found = false) {
+    if (!m) {
+        return LookupVisit::Descend;
+    }
+    ClassAccess ma = qore_method_private::getAccess(*m);
+    if (ma == Public) {
+        return (!abstract_found && qore_method_private::get(*m)->isAbstract()) ? LookupVisit::Descend
+            : LookupVisit::Found;
+    }
+    if (ma == Private) {
+        return qore_method_private::get(*m)->getFunction()->hasInheritedPublicVariant() ? LookupVisit::Found
+            : LookupVisit::Skip;
+    }
+    return LookupVisit::Descend;
+}
+
+//! parse_find_public_method(): as RuntimeFindPublicCommittedMethodLookup at parse time (qore#6798)
+template <bool Static>
+struct ParseFindPublicMethodLookup {
+    static constexpr bool CheckValid = true;
+    ClassAccess* access = nullptr;
+    const char* name;
+    //! see parse_public_method_visit()
+    bool abstract_found;
+    const QoreMethod* rv = nullptr;
+
+    ParseFindPublicMethodLookup(const char* name, bool abstract_found) : name(name), abstract_found(abstract_found) {
+    }
+
+    bool cut(const BCNode& n, const qore_class_private* parent) const {
+        return n.access > Public;
+    }
+
+    LookupVisit visit(const BCNode& n, qore_class_private& priv) {
+        priv.initialize();
+        const QoreMethod* m = Static ? priv.parseFindLocalStaticMethod(name) : priv.parseFindLocalMethod(name);
+        LookupVisit r = parse_public_method_visit(m, abstract_found);
+        if (r == LookupVisit::Found) {
+            rv = m;
+        }
+        return r;
+    }
+};
+
+//! returns true if the private method \a m of the class \a priv is overridden in the hierarchy of the class context
+//! (qore#6798)
+/** \a ctx_own is the method of the name that code of the class context calls on an object of its own class (its own
+    method or that of one of its parent classes), given when the object's class inherits the class context; \a m is
+    overridden if it is another method and \a priv is a parent class of the class context: code of the class context
+    does not call a private method of one of its own parent classes that its own hierarchy overrides, also when an
+    earlier parent class of the object's class reaches that parent class first
+*/
+static bool context_overrides_private_method(const qore_class_private& priv, const QoreMethod* m,
+        const qore_class_private* class_ctx, const QoreMethod* ctx_own) {
+    if (!ctx_own || m == ctx_own || priv.isClassContext(class_ctx)) {
+        return false;
+    }
+    ClassAccess access = Public;
+    return class_ctx->scl && class_ctx->scl->getAccessClass(priv, access, true);
+}
+
 //! the search of a class for the method of a name that code of the class context \a class_ctx can call (qore#6759)
 /** \a m is the class's own committed method of the name, if any, and \a class_ctx is not the class \a priv itself.
     As qore_class_private::doRuntimeMethodAccess(): a public method is the match, and a private:internal method is the
     match only from its own class, otherwise the parent classes are searched.  A private method is the match if the
     class context can access the private declarations of its class; otherwise it cannot be called there, and it
     overrides the methods of the name of the parent classes of its class (as for a caller outside the class hierarchy;
-    qore#6062): they are not searched
+    qore#6062): they are not searched.
+
+    \a skip_public is a public method that the lookup found first through private inheritance and that the hierarchy
+    of the class context overrides, which is skipped as a private method that it overrides (qore#6798)
 */
 static LookupVisit runtime_context_method_visit(const qore_class_private& priv, const QoreMethod* m,
-        const qore_class_private* class_ctx) {
+        const qore_class_private* class_ctx, const QoreMethod* ctx_own = nullptr,
+        const QoreMethod* skip_public = nullptr) {
     if (!m) {
         return LookupVisit::Descend;
     }
     ClassAccess ma = m->getAccess();
     if (ma == Public) {
-        return LookupVisit::Found;
+        return (skip_public && m == skip_public) ? LookupVisit::Skip : LookupVisit::Found;
     }
     if (ma >= Internal) {
-        return priv.equal(*class_ctx) ? LookupVisit::Found : LookupVisit::Descend;
+        // a private:internal method only for its own class, by identity (qore#7036)
+        return priv.sameClass(*class_ctx) ? LookupVisit::Found : LookupVisit::Descend;
     }
-    return priv.runtimeCheckPrivateClassAccess(class_ctx) ? LookupVisit::Found : LookupVisit::Skip;
+    // a private method of a class that trusted code declared is private:internal for the code of a class that
+    // sandboxed code declared (qore#6843)
+    if (class_ctx->sandbox_ctx && qore_class_private::sandboxDeniesPrivateAccess(&priv, class_ctx)) {
+        return LookupVisit::Descend;
+    }
+    if (!priv.runtimeCheckPrivateClassAccess(class_ctx)) {
+        return LookupVisit::Skip;
+    }
+    // a private method of a parent class of the class context that the context's own hierarchy overrides is not
+    // called, and as an override, it hides the methods of the name of its parent classes (qore#6798)
+    return context_overrides_private_method(priv, m, class_ctx, ctx_own) ? LookupVisit::Skip : LookupVisit::Found;
 }
 
 //! BCList::runtimeFindContextCallableCommittedMethod(): as RuntimeFindCommittedMethodLookup, without a private
@@ -4332,17 +5476,25 @@ struct RuntimeFindContextCallableMethodLookup : InternalEdgeCutForContext {
     static constexpr bool CheckValid = false;
     ClassAccess* access;
     const char* name;
+    //! the method that overrides the private methods of the parent classes of the class context, if any (see
+    //! context_overrides_private_method(); qore#6798)
+    const QoreMethod* ctx_own;
+    //! a public method found through private inheritance that ctx_own overrides, if any (qore#6798)
+    const QoreMethod* skip_public;
     const QoreMethod* rv = nullptr;
 
     RuntimeFindContextCallableMethodLookup(const char* name, ClassAccess& access,
-            const qore_class_private* class_ctx, bool allow_internal)
-            : InternalEdgeCutForContext{class_ctx, allow_internal}, access(&access), name(name) {
+            const qore_class_private* class_ctx, bool allow_internal, const QoreMethod* ctx_own = nullptr,
+            const QoreMethod* skip_public = nullptr)
+            : InternalEdgeCutForContext{class_ctx, allow_internal}, access(&access), name(name), ctx_own(ctx_own),
+            skip_public(skip_public) {
     }
 
     LookupVisit visit(const BCNode& n, qore_class_private& priv) {
         const QoreMethod* m = runtime_find_local_committed_method(priv, name, Static);
         bool own = priv.isClassContext(class_ctx);
-        LookupVisit r = (m && own) ? LookupVisit::Found : runtime_context_method_visit(priv, m, class_ctx);
+        LookupVisit r = (m && own) ? LookupVisit::Found
+            : runtime_context_method_visit(priv, m, class_ctx, ctx_own, skip_public);
         if (r == LookupVisit::Found) {
             rv = m;
             if (!own && *access < m->getAccess()) {
@@ -4389,18 +5541,24 @@ struct ParseFindMethodLookup : ParseMethodEdgeCut {
     searched
 */
 static LookupVisit parse_context_method_visit(const qore_class_private& priv, const QoreMethod* m,
-        const qore_class_private* class_ctx) {
+        const qore_class_private* class_ctx, const QoreMethod* ctx_own = nullptr,
+        const QoreMethod* skip_public = nullptr) {
     if (!m) {
         return LookupVisit::Descend;
     }
     ClassAccess ma = qore_method_private::getAccess(*m);
     if (ma == Public) {
-        return LookupVisit::Found;
+        // as at run time (qore#6798)
+        return (skip_public && m == skip_public) ? LookupVisit::Skip : LookupVisit::Found;
     }
     if (ma >= Internal) {
         return LookupVisit::Descend;
     }
-    return priv.parseCheckPrivateClassAccess(class_ctx) ? LookupVisit::Found : LookupVisit::Skip;
+    if (!priv.parseCheckPrivateClassAccess(class_ctx)) {
+        return LookupVisit::Skip;
+    }
+    // as at run time (qore#6798)
+    return context_overrides_private_method(priv, m, class_ctx, ctx_own) ? LookupVisit::Skip : LookupVisit::Found;
 }
 
 //! BCList::parseFindContextCallableMethod(): as ParseFindMethodLookup, without a private method that the class
@@ -4410,17 +5568,23 @@ struct ParseFindContextCallableMethodLookup : ParseMethodEdgeCut {
     static constexpr bool CheckValid = true;
     ClassAccess* access = nullptr;
     const char* name;
+    //! the method that overrides the private methods of the parent classes of the class context, if any (see
+    //! context_overrides_private_method(); qore#6798)
+    const QoreMethod* ctx_own;
+    //! a public method found through private inheritance that ctx_own overrides, if any (qore#6798)
+    const QoreMethod* skip_public;
     const QoreMethod* rv = nullptr;
 
-    ParseFindContextCallableMethodLookup(const char* name, const qore_class_private* class_ctx, bool allow_internal)
-            : ParseMethodEdgeCut{class_ctx, allow_internal}, name(name) {
+    ParseFindContextCallableMethodLookup(const char* name, const qore_class_private* class_ctx, bool allow_internal,
+            const QoreMethod* ctx_own = nullptr, const QoreMethod* skip_public = nullptr)
+            : ParseMethodEdgeCut{class_ctx, allow_internal}, name(name), ctx_own(ctx_own), skip_public(skip_public) {
     }
 
     LookupVisit visit(const BCNode& n, qore_class_private& priv) {
         priv.initialize();
         const QoreMethod* m = Static ? priv.parseFindLocalStaticMethod(name) : priv.parseFindLocalMethod(name);
         LookupVisit r = (m && priv.isClassContext(class_ctx)) ? LookupVisit::Found
-            : parse_context_method_visit(priv, m, class_ctx);
+            : parse_context_method_visit(priv, m, class_ctx, ctx_own, skip_public);
         if (r == LookupVisit::Found) {
             rv = m;
         }
@@ -4572,9 +5736,21 @@ struct GetClassIdLookup : InternalEdgeCut {
     }
 };
 
-//! BCList::getClass(const qore_class_private&, ...) and BCList::parseGetClass(): as
-//! qore_class_private::getClassIntern() and parseGetClassIntern()
-template <bool Parse>
+//! how GetClassLookup compares the classes
+enum class GetClassMatch {
+    //! qore_class_private::equal(): the type compatibility of classes
+    Runtime,
+    //! qore_class_private::parseEqual(): the type compatibility of classes at parse time
+    Parse,
+    //! qore_class_private::sameClass(): the identity of classes for private access (qore#7036)
+    Access,
+    //! qore_class_private::strictEqual(): InHierarchyLookup only
+    Strict,
+};
+
+//! BCList::getClass(const qore_class_private&, ...), BCList::parseGetClass() and BCList::getAccessClass(): as
+//! qore_class_private::getClassIntern(), parseGetClassIntern() and getAccessClassIntern()
+template <GetClassMatch Match>
 struct GetClassLookup : InternalEdgeCut {
     static constexpr bool CheckValid = false;
     ClassAccess* access;
@@ -4586,7 +5762,8 @@ struct GetClassLookup : InternalEdgeCut {
     }
 
     LookupVisit visit(const BCNode& n, qore_class_private& priv) {
-        if (Parse ? priv.parseEqual(qc) : priv.equal(qc)) {
+        if (Match == GetClassMatch::Access ? priv.sameClass(qc)
+                : (Match == GetClassMatch::Parse ? priv.parseEqual(qc) : priv.equal(qc))) {
             rv = priv.cls;
             return LookupVisit::Found;
         }
@@ -4594,9 +5771,12 @@ struct GetClassLookup : InternalEdgeCut {
     }
 };
 
+//! the type checks of a hierarchy (equal(), or strictEqual() for a caller that may use every element of the classes:
+//! QoreReflectionCaller::canUseObjectElementClass()); never private access, which compares the classes with
+//! qore_class_private::sameClass() (qore#7036)
 //! BCList::inHierarchy() and BCList::inHierarchyStrict(): as qore_class_private::inHierarchy() and
 //! inHierarchyStrict(), which follow every edge
-template <bool Strict>
+template <GetClassMatch Match>
 struct InHierarchyLookup : NoEdgeCut {
     static constexpr bool CheckValid = false;
     ClassAccess* access;
@@ -4607,7 +5787,8 @@ struct InHierarchyLookup : NoEdgeCut {
     }
 
     LookupVisit visit(const BCNode& n, qore_class_private& priv) {
-        if (Strict ? priv.strictEqual(qc) : priv.equal(qc)) {
+        if (Match == GetClassMatch::Access ? priv.sameClass(qc)
+                : (Match == GetClassMatch::Strict ? priv.strictEqual(qc) : priv.equal(qc))) {
             rv = true;
             return LookupVisit::Found;
         }
@@ -4747,8 +5928,19 @@ QORE_INTERN_NOINLINE auto lookup_walk(const BCList& list, Args... args) -> declt
 }
 }
 
+//! the stack, in bytes, that the recursion of a lookup through a hierarchy without a diamond needs before its next
+//! level (qore#7539)
+constexpr size_t QORE_HIERARCHY_STACK_RESERVE = 64 * 1024;
+
+//! Returns true if a lookup through a hierarchy without a diamond walks it with a stack of its own (lookup_walk())
+//! instead of recursing: when less stack remains than its next level could need, as a deep hierarchy could exhaust the
+//! thread's stack; the walk gives the same result, as it does for a hierarchy with a diamond (qore#7539)
+static inline bool hierarchy_stack_low() {
+    return q_thread_stack_reserve_exceeded(QORE_HIERARCHY_STACK_RESERVE);
+}
+
 bool BCList::isBaseClass(QoreClass* qc, bool toplevel) const {
-    if (!diamond_free) {
+    if (!diamond_free || hierarchy_stack_low()) {
         return lookup_walk<IsBaseClassLookup>(*this, qc, toplevel);
     }
     for (auto& i : *this) {
@@ -4764,7 +5956,7 @@ const QoreMemberInfo* BCList::parseFindMember(const char* mem, const qore_class_
     if (!valid) {
         return nullptr;
     }
-    if (!diamond_free) {
+    if (!diamond_free || hierarchy_stack_low()) {
         return lookup_walk<ParseFindMemberLookup, const char*, const qore_class_private*&, ClassAccess&, bool>(*this,
             mem, qc, access, toplevel);
     }
@@ -4782,7 +5974,7 @@ const QoreVarInfo* BCList::parseFindVar(const char* name, const qore_class_priva
     if (!valid) {
         return nullptr;
     }
-    if (!diamond_free) {
+    if (!diamond_free || hierarchy_stack_low()) {
         return lookup_walk<ParseFindVarLookup, const char*, const qore_class_private*&, ClassAccess&, bool>(*this,
             name, qc, n_access, toplevel);
     }
@@ -4797,7 +5989,7 @@ const QoreVarInfo* BCList::parseFindVar(const char* name, const qore_class_priva
 // called at run time
 const QoreMethod* BCList::runtimeFindCommittedMethod(const char* name, ClassAccess& access,
         const qore_class_private* class_ctx, bool allow_internal) const {
-    if (!diamond_free) {
+    if (!diamond_free || hierarchy_stack_low()) {
         return lookup_walk<RuntimeFindCommittedMethodLookup<false>, const char*, ClassAccess&,
             const qore_class_private*, bool>(*this, name, access, class_ctx, allow_internal);
     }
@@ -4812,7 +6004,7 @@ const QoreMethod* BCList::runtimeFindCommittedMethod(const char* name, ClassAcce
 // called at run time
 const QoreMethod* BCList::runtimeFindCommittedStaticMethod(const char* name, ClassAccess& access,
         const qore_class_private* class_ctx, bool allow_internal) const {
-    if (!diamond_free) {
+    if (!diamond_free || hierarchy_stack_low()) {
         return lookup_walk<RuntimeFindCommittedMethodLookup<true>, const char*, ClassAccess&,
             const qore_class_private*, bool>(*this, name, access, class_ctx, allow_internal);
     }
@@ -4862,7 +6054,7 @@ const QoreMethod* BCList::parseFindNormalMethod(const char* name, const qore_cla
     if (!valid) {
         return nullptr;
     }
-    if (!diamond_free) {
+    if (!diamond_free || hierarchy_stack_low()) {
         return lookup_walk<ParseFindMethodLookup<false>>(*this, name, class_ctx, allow_internal);
     }
     for (auto& i : *this) {
@@ -4878,7 +6070,7 @@ const QoreMethod* BCList::parseFindStaticMethod(const char* name, const qore_cla
     if (!valid) {
         return nullptr;
     }
-    if (!diamond_free) {
+    if (!diamond_free || hierarchy_stack_low()) {
         return lookup_walk<ParseFindMethodLookup<true>>(*this, name, class_ctx, allow_internal);
     }
     for (auto& i : *this) {
@@ -4891,7 +6083,7 @@ const QoreMethod* BCList::parseFindStaticMethod(const char* name, const qore_cla
 
 const QoreMethod* BCList::parseResolveSelfMethod(const QoreProgramLocation* loc, const char* name,
         const qore_class_private* class_ctx, bool allow_internal) {
-    if (!diamond_free) {
+    if (!diamond_free || hierarchy_stack_low()) {
         return lookup_walk<ParseResolveSelfMethodLookup>(*this, name, class_ctx, allow_internal);
     }
     for (auto& i : *this) {
@@ -4903,7 +6095,7 @@ const QoreMethod* BCList::parseResolveSelfMethod(const QoreProgramLocation* loc,
 }
 
 bool BCList::runtimeIsPrivateMember(const char* str, bool toplevel) const {
-    if (!diamond_free) {
+    if (!diamond_free || hierarchy_stack_low()) {
         return lookup_walk<RuntimeIsPrivateMemberLookup>(*this, str, toplevel);
     }
     for (auto& i : *this) {
@@ -4914,7 +6106,7 @@ bool BCList::runtimeIsPrivateMember(const char* str, bool toplevel) const {
 }
 
 bool BCList::parseCheckHierarchy(const QoreClass* cls, ClassAccess& access, bool toplevel) const {
-    if (!diamond_free) {
+    if (!diamond_free || hierarchy_stack_low()) {
         return lookup_walk<ParseCheckHierarchyLookup, const QoreClass*, ClassAccess&, bool>(*this,
             cls, access, toplevel);
     }
@@ -4930,7 +6122,7 @@ QoreValue BCList::parseFindConstantValue(const char* cname, const QoreTypeInfo*&
     if (!valid) {
         return QoreValue();
     }
-    if (!diamond_free) {
+    if (!diamond_free || hierarchy_stack_low()) {
         return lookup_walk<ParseFindConstantValueLookup, const char*, const QoreTypeInfo*&, bool&,
             const qore_class_private*, bool, const QoreProgramLocation*>(*this, cname, typeInfo, found, class_ctx,
             allow_internal, consumer_loc);
@@ -4948,7 +6140,7 @@ QoreVarInfo* BCList::parseFindStaticVar(const char* vname, const QoreClass*& qc,
     if (!valid) {
         return nullptr;
     }
-    if (!diamond_free) {
+    if (!diamond_free || hierarchy_stack_low()) {
         return lookup_walk<ParseFindStaticVarLookup, const char*, const QoreClass*&, ClassAccess&, bool, bool>(*this,
             vname, qc, access, check, toplevel);
     }
@@ -4961,7 +6153,7 @@ QoreVarInfo* BCList::parseFindStaticVar(const char* vname, const QoreClass*& qc,
 }
 
 const QoreClass* BCList::getClass(qore_classid_t cid, ClassAccess& n_access, bool toplevel) const {
-    if (!diamond_free) {
+    if (!diamond_free || hierarchy_stack_low()) {
         return lookup_walk<GetClassIdLookup, qore_classid_t, ClassAccess&, bool>(*this, cid, n_access, toplevel);
     }
     for (auto& i : *this) {
@@ -4974,8 +6166,8 @@ const QoreClass* BCList::getClass(qore_classid_t cid, ClassAccess& n_access, boo
 }
 
 const QoreClass* BCList::getClass(const qore_class_private& qc, ClassAccess& n_access, bool toplevel) const {
-    if (!diamond_free) {
-        return lookup_walk<GetClassLookup<false>, const qore_class_private&, ClassAccess&, bool>(*this,
+    if (!diamond_free || hierarchy_stack_low()) {
+        return lookup_walk<GetClassLookup<GetClassMatch::Runtime>, const qore_class_private&, ClassAccess&, bool>(*this,
             qc, n_access, toplevel);
     }
     for (auto& i : *this) {
@@ -4988,8 +6180,8 @@ const QoreClass* BCList::getClass(const qore_class_private& qc, ClassAccess& n_a
 }
 
 const QoreClass* BCList::parseGetClass(const qore_class_private& qc, ClassAccess& n_access, bool toplevel) const {
-    if (!diamond_free) {
-        return lookup_walk<GetClassLookup<true>, const qore_class_private&, ClassAccess&, bool>(*this,
+    if (!diamond_free || hierarchy_stack_low()) {
+        return lookup_walk<GetClassLookup<GetClassMatch::Parse>, const qore_class_private&, ClassAccess&, bool>(*this,
             qc, n_access, toplevel);
     }
     for (auto& i : *this) {
@@ -5001,9 +6193,25 @@ const QoreClass* BCList::parseGetClass(const qore_class_private& qc, ClassAccess
     return nullptr;
 }
 
+const QoreClass* BCList::getAccessClass(const qore_class_private& qc, ClassAccess& n_access, bool toplevel) const {
+    if (!diamond_free || hierarchy_stack_low()) {
+        return lookup_walk<GetClassLookup<GetClassMatch::Access>, const qore_class_private&, ClassAccess&, bool>(
+            *this, qc, n_access, toplevel);
+    }
+    for (auto& i : *this) {
+        const QoreClass* rv = (*i).getAccessClass(qc, n_access, toplevel);
+        if (rv) {
+            return rv;
+        }
+    }
+
+    return nullptr;
+}
+
 bool BCList::inHierarchy(const qore_class_private& qc, ClassAccess& n_access) const {
-    if (!diamond_free) {
-        return lookup_walk<InHierarchyLookup<false>, const qore_class_private&, ClassAccess&>(*this, qc, n_access);
+    if (!diamond_free || hierarchy_stack_low()) {
+        return lookup_walk<InHierarchyLookup<GetClassMatch::Runtime>, const qore_class_private&, ClassAccess&>(*this,
+            qc, n_access);
     }
     for (auto& i : *this) {
         bool b = (*i).inHierarchy(qc, n_access);
@@ -5016,8 +6224,9 @@ bool BCList::inHierarchy(const qore_class_private& qc, ClassAccess& n_access) co
 }
 
 bool BCList::inHierarchyStrict(const qore_class_private& qc, ClassAccess& n_access) const {
-    if (!diamond_free) {
-        return lookup_walk<InHierarchyLookup<true>, const qore_class_private&, ClassAccess&>(*this, qc, n_access);
+    if (!diamond_free || hierarchy_stack_low()) {
+        return lookup_walk<InHierarchyLookup<GetClassMatch::Strict>, const qore_class_private&, ClassAccess&>(*this,
+            qc, n_access);
     }
     for (auto& i : *this) {
         bool b = (*i).inHierarchyStrict(qc, n_access);
@@ -5029,8 +6238,22 @@ bool BCList::inHierarchyStrict(const qore_class_private& qc, ClassAccess& n_acce
     return false;
 }
 
+bool BCList::inAccessHierarchy(const qore_class_private& qc, ClassAccess& n_access) const {
+    if (!diamond_free || hierarchy_stack_low()) {
+        return lookup_walk<InHierarchyLookup<GetClassMatch::Access>, const qore_class_private&, ClassAccess&>(*this,
+            qc, n_access);
+    }
+    for (auto& i : *this) {
+        if ((*i).inAccessHierarchy(qc, n_access)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 const ConstantEntry* BCList::findConstantEntry(const char* name) const {
-    if (!diamond_free) {
+    if (!diamond_free || hierarchy_stack_low()) {
         return lookup_walk<FindConstantEntryLookup>(*this, name);
     }
     for (auto& i : *this) {
@@ -5088,24 +6311,48 @@ void BCList::setSmlComplete() {
         return;
     }
     for (auto& i : *this) {
-        // a builtin class's ancestors are added when it is registered; a user class whose base classes are not all
-        // complete yet, or that is still being initialized (when a class is initialized while one of its base classes
-        // is), must have its base classes walked
+        // a builtin class's ancestors are added when it is registered, unless its ancestry is not final yet (when a
+        // parent class of it is still getting base classes, qore#7614: the flags set here would be made from a list
+        // that gets more ancestors, and are never set again); a user class whose base classes are not all complete
+        // yet, or that is still being initialized (when a class is initialized while one of its base classes is), must
+        // have its base classes walked
         const qore_class_private* bc = i->sclass ? i->sclass->priv : nullptr;
-        if (!bc || (!bc->sys && bc->scl && !bc->scl->smlComplete())) {
+        if (!bc || (bc->sys ? !bc->ancestryFinal() : (bc->scl && !bc->scl->smlComplete()))) {
             return;
         }
     }
     // sml holds each ancestor once: the hierarchy reaches each through one path if it has as many parent class edges
     // as ancestors, as each ancestor is the end of at least one edge (qore#6522)
     size_t edges = size();
-    for (auto& i : sml) {
+    BCSMList::View sv = sml.view();
+    for (auto& i : sv) {
         const BCList* l = i.first->priv->scl;
         if (l) {
             edges += l->size();
         }
     }
-    diamond_free = edges == sml.size();
+    diamond_free = edges == sv.size();
+    // whether a class of the hierarchy inherits a parent class with private or private:internal access (qore#6798)
+    bool priv_edge = false;
+    for (const BCNode* n : *this) {
+        if (n->access > Public) {
+            priv_edge = true;
+            break;
+        }
+    }
+    for (auto i = sv.begin(), e = sv.end(); !priv_edge && i != e; ++i) {
+        const BCList* l = i->first->priv->scl;
+        if (!l) {
+            continue;
+        }
+        for (const BCNode* n : *l) {
+            if (n->access > Public) {
+                priv_edge = true;
+                break;
+            }
+        }
+    }
+    private_edge = priv_edge;
     sml_complete = true;
 }
 
@@ -5221,189 +6468,46 @@ void BCList::addNewStaticAncestors(QoreMethod* m) {
 // in the order of the base classes as the recursion that this replaces, each class once, so that a base class reached
 // through more than one path of a diamond hierarchy has its method once in the inheritance list, as for user classes,
 // and the walk is linear in the hierarchy (issues #6488, #6499)
-void BCList::addAncestors(QoreMethod* m) {
-    const char* name = m->getName();
-    auto* mf = qore_method_private::get(*m)->getFunction();
-    HierarchyWalkStack<HierarchyWalkFrame> stack;
-    qcp_set_t visited;
-    stack.push({this, 0});
-    while (!stack.empty()) {
-        HierarchyWalkFrame& f = stack.back();
-        if (f.next == f.list->size()) {
-            stack.pop();
-            continue;
-        }
-        const BCNode& n = *(*f.list)[f.next++];
-        QoreClass* qc = n.sclass;
-        assert(qc);
-        QORE_CLASS_HIERARCHY_WALK_STEP();
-        // the most restrictive access of the edges of the path to the class: the access of its method in the list
-        // (qore#6498)
-        ClassAccess path_access = f.access < n.access ? n.access : f.access;
-        const QoreMethod* w = qc->priv->findLocalCommittedMethod(name);
-        if (!visited.insert(qc->priv).second) {
-            // a class reached again: its method has the least restrictive access of the paths to it (qore#6498)
-            if (w) {
-                mf->lowerAncestorAccess(qore_method_private::get(*w)->getFunction(), path_access);
-            }
-            continue;
-        }
-
-        if (w) {
-            mf->addNewAncestor(qore_method_private::get(*w)->getFunction(), path_access);
-        }
-        if (qc->priv->scl) {
-            stack.push({qc->priv->scl, 0, path_access});
-        }
-    }
+void BCList::addAncestors(QoreMethod* m, AncestorAccessCache* cache) {
+    walk_method_ancestors<false>(this, m, cache, [](qore_class_private* qc, const char* name) {
+        return qc->findLocalCommittedMethod(name);
+    });
 }
 
-void BCList::addStaticAncestors(QoreMethod* m) {
-    const char* name = m->getName();
-    auto* mf = qore_method_private::get(*m)->getFunction();
-    // as for addAncestors()
-    HierarchyWalkStack<HierarchyWalkFrame> stack;
-    qcp_set_t visited;
-    stack.push({this, 0});
-    while (!stack.empty()) {
-        HierarchyWalkFrame& f = stack.back();
-        if (f.next == f.list->size()) {
-            stack.pop();
-            continue;
-        }
-        const BCNode& n = *(*f.list)[f.next++];
-        QoreClass* qc = n.sclass;
-        assert(qc);
-        QORE_CLASS_HIERARCHY_WALK_STEP();
-        // the most restrictive access of the edges of the path to the class: the access of its method in the list
-        // (qore#6498)
-        ClassAccess path_access = f.access < n.access ? n.access : f.access;
-        const QoreMethod* w = qc->priv->findLocalCommittedStaticMethod(name);
-        if (!visited.insert(qc->priv).second) {
-            // as in addAncestors() (qore#6498)
-            if (w) {
-                mf->lowerAncestorAccess(qore_method_private::get(*w)->getFunction(), path_access);
-            }
-            continue;
-        }
-
-        if (w) {
-            mf->addNewAncestor(qore_method_private::get(*w)->getFunction(), path_access);
-        }
-        if (qc->priv->scl) {
-            stack.push({qc->priv->scl, 0, path_access});
-        }
-    }
+void BCList::addStaticAncestors(QoreMethod* m, AncestorAccessCache* cache) {
+    walk_method_ancestors<false>(this, m, cache, [](qore_class_private* qc, const char* name) {
+        return qc->findLocalCommittedStaticMethod(name);
+    });
 }
 
-void BCList::parseAddAncestors(QoreMethod* m) {
-    const char* name = m->getName();
-
-    //printd(5, "BCList::parseAddAncestors(%p %s) this: %p size: %d\n", m, name, this, size());
-
-    // the hierarchy is walked iteratively, depth first in the order of the base classes, as it can be as long as the
-    // code declares it (issue #6047)
-    HierarchyWalkStack<HierarchyWalkFrame> stack;
-    qcp_set_t visited;
-    stack.push({this, 0});
-    while (!stack.empty()) {
-        HierarchyWalkFrame& f = stack.back();
-        if (f.next == f.list->size()) {
-            stack.pop();
-            continue;
-        }
-        const BCNode& n = *(*f.list)[f.next++];
+// the hierarchy is walked iteratively, depth first in the order of the base classes, as it can be as long as the code
+// declares it (issue #6047); each ancestor is added once: a class reached through another path of a diamond hierarchy
+// has been added with its own ancestors already, at its first position (issue #6488), with the least restrictive
+// access of the paths to it (qore#6498, qore#7410)
+void BCList::parseAddAncestors(QoreMethod* m, AncestorAccessCache* cache) {
+    walk_method_ancestors<true>(this, m, cache, [](qore_class_private* qc, const char* name) {
         QORE_CLASS_HIERARCHY_STEP();
-        // if there was a parse error finding the base class, then skip
-        QoreClass* qc = n.sclass;
-        if (!qc) {
-            continue;
-        }
-        QORE_CLASS_HIERARCHY_WALK_STEP();
-        // each ancestor is visited once: a class reached through another path of a diamond hierarchy has been added
-        // with its own ancestors already, at its first position (issue #6488)
-        // the most restrictive access of the edges of the path to the class: the access of its method in the list
-        // (qore#6498)
-        ClassAccess path_access = f.access < n.access ? n.access : f.access;
-        const QoreMethod* w = qc->priv->parseFindLocalMethod(name);
-        if (!visited.insert(qc->priv).second) {
-            // a class reached again: its method has the least restrictive access of the paths to it (qore#6498)
-            if (w) {
-                qore_method_private::get(*m)->getFunction()->lowerAncestorAccess(
-                    qore_method_private::get(*w)->getFunction(), path_access);
-            }
-            continue;
-        }
-
-        //printd(5, "BCList::parseAddAncestors(%p %s) this: %p qc: %p w: %p\n", m, name, this, qc, w);
-
-        if (w) {
-            qore_method_private::get(*m)->getFunction()->addAncestor(qore_method_private::get(*w)->getFunction(),
-                path_access);
-        }
-
-        if (qc->priv->scl) {
-            stack.push({qc->priv->scl, 0, path_access});
-        }
-    }
+        return qc->parseFindLocalMethod(name);
+    });
 }
 
-void BCList::parseAddStaticAncestors(QoreMethod* m) {
-    const char* name = m->getName();
-    // the hierarchy is walked iteratively, as for parseAddAncestors()
-    HierarchyWalkStack<HierarchyWalkFrame> stack;
-    qcp_set_t visited;
-    stack.push({this, 0});
-    while (!stack.empty()) {
-        HierarchyWalkFrame& f = stack.back();
-        if (f.next == f.list->size()) {
-            stack.pop();
-            continue;
-        }
-        const BCNode& n = *(*f.list)[f.next++];
-        QoreClass* qc = n.sclass;
-        // qc may be 0 if there were a parse error with an unknown class earlier
-        if (!qc) {
-            continue;
-        }
-        QORE_CLASS_HIERARCHY_WALK_STEP();
-        // each ancestor is visited once, as in parseAddAncestors() (issue #6488)
-        // the most restrictive access of the edges of the path to the class: the access of its method in the list
-        // (qore#6498)
-        ClassAccess path_access = f.access < n.access ? n.access : f.access;
-        const QoreMethod* w = qc->priv->parseFindLocalStaticMethod(name);
-        if (!visited.insert(qc->priv).second) {
-            // as in parseAddAncestors() (qore#6498)
-            if (w) {
-                qore_method_private::get(*m)->getFunction()->lowerAncestorAccess(
-                    qore_method_private::get(*w)->getFunction(), path_access);
-            }
-            continue;
-        }
-
-        if (w) {
-            qore_method_private::get(*m)->getFunction()->addAncestor(qore_method_private::get(*w)->getFunction(),
-                path_access);
-        }
-
-        if (qc->priv->scl) {
-            stack.push({qc->priv->scl, 0, path_access});
-        }
-    }
+void BCList::parseAddStaticAncestors(QoreMethod* m, AncestorAccessCache* cache) {
+    walk_method_ancestors<true>(this, m, cache, [](qore_class_private* qc, const char* name) {
+        return qc->parseFindLocalStaticMethod(name);
+    });
 }
 
-void BCList::resolveCopy() {
+void BCList::resolveCopy(std::vector<QoreClass*>& released) {
     for (auto& i : *this) {
         assert((*i).sclass->priv->new_copy);
         (*i).sclass = (*i).sclass->priv->new_copy;
-        (*i).sclass->priv->resolveCopy();
     }
 
-    sml.resolveCopy();
+    sml.resolveCopy(released);
 }
 
 const QoreClass* BCList::findInSml(const qore_class_private& qc) const {
-    for (auto& i : sml) {
+    for (auto& i : sml.view()) {
         QORE_CLASS_HIERARCHY_STEP();
         if (i.first->priv->equal(qc)) {
             return i.first;
@@ -5458,7 +6562,7 @@ const QoreClass* BCList::findInHierarchy(const qore_class_private& qc) {
 }
 
 MethodVariantBase* BCList::matchNonAbstractVariant(const std::string& name, MethodVariantBase* v,
-        const QoreTypeInfo* receiver) const {
+        ClassAccess& access, const QoreTypeInfo* receiver) const {
     // the hierarchy is walked iteratively, depth first in the order of the base classes as the recursion that this
     // replaces, each class once: a class reached again through another path of a diamond hierarchy has been searched
     // with its ancestors already, without a match, so that the walk is linear in the hierarchy, not in its paths
@@ -5472,10 +6576,17 @@ MethodVariantBase* BCList::matchNonAbstractVariant(const std::string& name, Meth
             stack.pop();
             continue;
         }
-        const QoreClass* nqc = (*(*f.list)[f.next++]).sclass;
+        const BCNode& n = *(*f.list)[f.next++];
+        const QoreClass* nqc = n.sclass;
         // nqc may be 0 if there were a parse error with an unknown class earlier
-        // also if the original abstract variant comes from the class being searched, then skip it
-        if (!nqc || v->getClass() == nqc) {
+        // a class that a parent class inherits with private:internal access is not in the hierarchy of the class:
+        // its variants do not implement the class's abstract variants (qore#7316)
+        // the class that declares the abstract variant is searched as any other: once it has implemented the variant
+        // itself, its method has the implementation, and otherwise its abstract variant is passed over and its parent
+        // classes are searched, so that the variant found does not depend on which of the declarations with the same
+        // signature in the parent classes the class has kept, i.e. on the order of the parent classes or on whether
+        // a parent class was parsed in the same program (qore#7382)
+        if (!nqc || (f.list != this && n.access >= Internal)) {
             continue;
         }
         QORE_CLASS_HIERARCHY_WALK_STEP();
@@ -5488,6 +6599,12 @@ MethodVariantBase* BCList::matchNonAbstractVariant(const std::string& name, Meth
             auto* mf = qore_method_private::get(*m)->getFunction();
             MethodVariantBase* ov = mf->parseHasVariantWithSignature(v, nqc->priv->ahm.relaxed_match, receiver);
             if (ov && !ov->isAbstract()) {
+                // the variant may be one of a parent class of nqc, with a more restrictive access in its method
+                // (qore#7277)
+                access = ov->getAccess();
+                if (mf->hasImplementedVariantAccess()) {
+                    access = mf->getVariantAccess(ov, access);
+                }
                 return ov;
             }
         }
@@ -5500,7 +6617,7 @@ MethodVariantBase* BCList::matchNonAbstractVariant(const std::string& name, Meth
 }
 
 MethodVariantBase* BCList::runtimeMatchNonAbstractVariant(const std::string& name, MethodVariantBase* v,
-        bool relaxed_match) const {
+        bool relaxed_match, ClassAccess& access) const {
     // the hierarchy is walked iteratively, each class once, as in matchNonAbstractVariant() (issue #6499)
     HierarchyWalkStack<HierarchyWalkFrame> stack;
     qcp_set_t visited;
@@ -5511,10 +6628,11 @@ MethodVariantBase* BCList::runtimeMatchNonAbstractVariant(const std::string& nam
             stack.pop();
             continue;
         }
-        const QoreClass* nqc = (*(*f.list)[f.next++]).sclass;
+        const BCNode& n = *(*f.list)[f.next++];
+        const QoreClass* nqc = n.sclass;
         // nqc may be nullptr if there were errors earlier
-        // also if the original abstract variant comes from the class being searched, then skip it
-        if (!nqc || v->getClass() == nqc) {
+        // as in matchNonAbstractVariant() (qore#7316, qore#7382)
+        if (!nqc || (f.list != this && n.access >= Internal)) {
             continue;
         }
         QORE_CLASS_HIERARCHY_WALK_STEP();
@@ -5527,6 +6645,11 @@ MethodVariantBase* BCList::runtimeMatchNonAbstractVariant(const std::string& nam
             auto* mf = qore_method_private::get(*m)->getFunction();
             MethodVariantBase* ov = mf->runtimeHasVariantWithSignature(v, relaxed_match);
             if (ov && !ov->isAbstract()) {
+                // as in matchNonAbstractVariant() (qore#7277)
+                access = ov->getAccess();
+                if (mf->hasImplementedVariantAccess()) {
+                    access = mf->getVariantAccess(ov, access);
+                }
                 return ov;
             }
         }
@@ -5679,8 +6802,16 @@ qore_type_t QoreClass::getPseudoClassType() const {
         return NT_BOOLEAN;
     }
 
+    if (priv->name == "<buffer>") {
+        return NT_BUFFER;
+    }
+
     if (priv->name == "<callref>") {
         return NT_FUNCREF;
+    }
+
+    if (priv->name == "<char>") {
+        return NT_CHAR;
     }
 
     if (priv->name == "<closure>") {
@@ -5697,10 +6828,6 @@ qore_type_t QoreClass::getPseudoClassType() const {
 
     if (priv->name == "<hash>") {
         return NT_HASH;
-    }
-
-    if (priv->name == "<int>") {
-        return NT_INT;
     }
 
     if (priv->name == "<int>") {
@@ -5881,6 +7008,23 @@ int64 QoreClass::getDomain() const {
     return priv->domain;
 }
 
+const char* qore_class_private::memberDiagnosticName() const {
+    QoreProgram* pgm = getProgram();
+    if (pgm) {
+        const auto* root = qore_root_ns_private::get(*pgm->getRootNS());
+        qore_root_ns_private::RuntimeNamespaceReadLocker lock(root);
+        ConstAllNamespacesIterator i(root->nsmap);
+        while (i.next()) {
+            // Formatting an error must not invoke a namespace's class handler.
+            const QoreClass* other = qore_ns_private::get(*i.get())->classList.find(name.c_str());
+            if (other && path != other->getPath()) {
+                return diagnosticPath(*cls);
+            }
+        }
+    }
+    return name.c_str();
+}
+
 const char* QoreClass::getName() const {
     return priv->name.c_str();
 }
@@ -5902,11 +7046,7 @@ int QoreClass::numStaticUserMethods() const {
 }
 
 void QoreClass::addBuiltinBaseClass(QoreClass* qc) {
-    if (!priv->scl) {
-        priv->scl = new BCList;
-    }
-    priv->scl->push_back(new BCNode(&loc_builtin, qc));
-    priv->scl->sml.add(this, qc, false);
+    priv->linkBaseClass(qc, false, qore_class_private::AncestryLinkMode::ParentOnly, new BCNode(&loc_builtin, qc));
 }
 
 void QoreClass::addDefaultBuiltinBaseClass(QoreClass* qc) {
@@ -5954,8 +7094,19 @@ const QoreTypeInfo* qore_class_private::getParameterizedParentTypeInfo(const Qor
     return nullptr;
 }
 
+//! Type comparison accepts the same completed class signature in another Program. Binding a type parameter
+//! to its declaring class still requires declaration identity (qore#7474).
+static bool matches_generic_base(const QoreClass* base, const QoreClass* target, bool match_class_type) {
+    if (qore_class_private::sameDeclaration(base, target)) {
+        return true;
+    }
+    const qore_class_private* b = qore_class_private::get(*base);
+    const qore_class_private* t = qore_class_private::get(*target);
+    return match_class_type && b->hash && t->hash && b->equal(*t);
+}
+
 const QoreTypeInfo* qore_class_private::findParameterizedBaseTypeInfo(const QoreParameterizedClassTypeInfo* source,
-        const QoreClass* target_base) const {
+        const QoreClass* target_base, bool match_class_type) const {
     // the parent classes are walked depth first in the order in which they are declared, through those that are not
     // generic too (W<V> inherits H inherits G<float>), iteratively, as the hierarchy can be as long as the code
     // declares it (issue #6047); the type arguments of a parent class are those of the walk's path to it
@@ -6003,10 +7154,10 @@ const QoreTypeInfo* qore_class_private::findParameterizedBaseTypeInfo(const Qore
             if (!parent_pti) {
                 continue;
             }
-            if (sameDeclaration(n.sclass, target_base)) {
+            if (matches_generic_base(n.sclass, target_base, match_class_type)) {
                 return parent_type;
             }
-        } else if (sameDeclaration(n.sclass, target_base)) {
+        } else if (matches_generic_base(n.sclass, target_base, match_class_type)) {
             continue;
         }
         const qore_class_private* parent = qore_class_private::get(*n.sclass);
@@ -6019,18 +7170,18 @@ const QoreTypeInfo* qore_class_private::findParameterizedBaseTypeInfo(const Qore
 }
 
 const QoreTypeInfo* qore_class_private::getParameterizedBaseTypeInfo(
-        const QoreParameterizedClassTypeInfo* source, const QoreClass* target_base) const {
+        const QoreParameterizedClassTypeInfo* source, const QoreClass* target_base, bool match_class_type) const {
     assert(source);
     assert(target_base);
 
-    if (sameDeclaration(source->getBaseClass(), target_base)) {
+    if (matches_generic_base(source->getBaseClass(), target_base, match_class_type)) {
         return source;
     }
-    return findParameterizedBaseTypeInfo(source, target_base);
+    return findParameterizedBaseTypeInfo(source, target_base, match_class_type);
 }
 
 const QoreTypeInfo* qore_class_private::getConcreteParameterizedBaseTypeInfo(const QoreClass* target_base,
-        bool allow_raw_self) const {
+        bool allow_raw_self, bool match_class_type) const {
     assert(target_base);
 
     // a generic class that defaults to a value-erased instance for raw use is seen as that instance
@@ -6038,12 +7189,12 @@ const QoreTypeInfo* qore_class_private::getConcreteParameterizedBaseTypeInfo(con
     if (hasTypeParams() && rawConstructionDefaultsToAuto()) {
         type_vec_t raw_args(type_params.size(), autoTypeInfo);
         const QoreTypeInfo* raw_self = getTypeInfo(raw_args);
-        if (allow_raw_self && sameDeclaration(cls, target_base)) {
+        if (allow_raw_self && matches_generic_base(cls, target_base, match_class_type)) {
             return raw_self;
         }
         source = QoreTypeInfo::getParameterizedClassType(raw_self);
     }
-    return findParameterizedBaseTypeInfo(source, target_base);
+    return findParameterizedBaseTypeInfo(source, target_base, match_class_type);
 }
 
 const QoreTypeInfo* qore_class_private::runtimeResolveTypeParamDefault(size_t index) const {
@@ -6177,6 +7328,8 @@ void QoreClass::addBaseClass(QoreClass* qc, ClassAccess access, bool virt) {
 
 void QoreClass::initializeBuiltin() {
     priv->initializeBuiltin();
+    // all of the class's base classes have been added (qore#7614)
+    priv->closeBuiltinAncestry();
 }
 
 int QoreClass::runtimeCheckInstantiateClass(ExceptionSink* xsink) const {
@@ -6225,34 +7378,541 @@ int qore_class_private::runtimeCheckInstantiateClassByName(const QoreClass& qc, 
     return qc.priv->runtimeCheckInstantiateClass(xsink);
 }
 
+namespace {
+//! true while the thread changes lists of ancestors that other threads can read (qore#7614)
+/** Set while the ancestors of registered subclasses are added (AncestryRegistry::complete()) and while the parent
+    classes are rescanned (QoreClass::rescanParents()), which change the lists of classes that can be in use
+*/
+thread_local bool sml_shared_append = false;
+
+//! marks the changes of the thread as made to lists that other threads can read
+class SharedSmlAppendHelper {
+public:
+    SharedSmlAppendHelper() : old(sml_shared_append) {
+        sml_shared_append = true;
+    }
+
+    ~SharedSmlAppendHelper() {
+        sml_shared_append = old;
+    }
+
+    SharedSmlAppendHelper(const SharedSmlAppendHelper&) = delete;
+    SharedSmlAppendHelper& operator=(const SharedSmlAppendHelper&) = delete;
+
+private:
+    bool old;
+};
+
+//! releases the references of the classes, which were taken out of lists of ancestors with the lock of the registry
+//! of ancestries held; called without that lock, as a release can destroy a class, which takes it (qore#7614)
+void release_ancestor_refs(std::vector<QoreClass*>& released) {
+    for (QoreClass* c : released) {
+        qore_class_private::derefClass(*c, false, false, false);
+    }
+    released.clear();
+}
+
+//! the references of classes taken out of lists of ancestors with the lock of the registry held, released when it
+//! goes out of scope, also on an exception; declared before the lock, so that it is destroyed after the lock is
+//! released
+class ReleasedAncestorRefs {
+public:
+    ReleasedAncestorRefs() = default;
+
+    ~ReleasedAncestorRefs() {
+        release_ancestor_refs(v);
+    }
+
+    ReleasedAncestorRefs(const ReleasedAncestorRefs&) = delete;
+    ReleasedAncestorRefs& operator=(const ReleasedAncestorRefs&) = delete;
+
+    std::vector<QoreClass*> v;
+};
+
+#ifdef DEBUG
+//! a test hook called by AncestryRegistry::complete() after the list of ancestors of a subclass is published, with
+//! the lock of the registry held, and by QoreClass::rescanParents() after the parent classes are rescanned (with the
+//! lock held if the class is registered) (qore#7614); see qore_dbg_set_ancestry_publish_hook()
+std::atomic<void (*)(const QoreClass*)> ancestry_publish_hook{nullptr};
+#endif
+}
+
+#ifdef DEBUG
+//! sets the test hook called after the list of ancestors of a subclass is published by the completion of the ancestry
+//! of a parent class (qore#7614); debug builds only, looked up by test modules with dlsym()
+/** The hook can be called with the lock of the registry of ancestries held: it must not add base classes, close
+    classes nor destroy classes, but it can wait for other threads that read lists of ancestors
+*/
+extern "C" DLLEXPORT void qore_dbg_set_ancestry_publish_hook(void (*hook)(const QoreClass*)) {
+    ancestry_publish_hook.store(hook, std::memory_order_release);
+}
+
+//! returns true if the ancestry of the class is final (qore#7614); debug builds only, for tests (see dlsym())
+extern "C" DLLEXPORT bool qore_dbg_class_ancestry_final(const QoreClass* qc) {
+    return qore_class_private::get(*qc)->ancestryFinal();
+}
+
+//! returns true if \a child is registered as a subclass of \a parent in the registry of ancestries (qore#7614);
+//! debug builds only, for tests (see dlsym())
+extern "C" DLLEXPORT bool qore_dbg_class_ancestry_linked(const QoreClass* child, const QoreClass* parent) {
+    return qore_class_private::isAncestryLinked(*qore_class_private::get(*child), *qore_class_private::get(*parent));
+}
+#endif
+
+void AncestryErrorCapture::report() {
+    if (!error) {
+        return;
+    }
+    if (invalid) {
+        qore_class_private* p = qore_class_private::get(*invalid);
+        if (p->scl) {
+            p->scl->valid = false;
+        }
+    }
+    if (loc) {
+        parse_error(*loc, "%s", msg.c_str());
+    }
+}
+
+namespace {
+//! A subclass registered with a parent class whose ancestry is not final (qore#7614)
+struct AncestryLink {
+    //! the subclass
+    qore_class_private* cls;
+    //! if the subclass inherits the parent class virtually
+    bool is_virtual;
+};
+
+//! The registry of the subclasses of classes whose ancestries are not final (qore#7614)
+/** A builtin class created at run time by a module gets the ancestors of each parent class when the parent class is
+    added (qore_class_private::addBaseClass()).  A module that creates classes lazily (the jni module) can create a
+    subclass of a class whose own base classes are still being added, when the creation of a base class of the class
+    creates the subclass; the subclass is registered here with the parent class, and when the ancestry of the parent
+    class is final (it is closed with qore_class_private::closeBuiltinAncestry() and the ancestries of all its own
+    parent classes are final), the list of ancestors of the subclass is built again, as a build from scratch builds
+    it, and published.
+
+    The lock is held while the links are changed, while the base classes of a class that is not closed are added and
+    while the lists of ancestors of registered subclasses are changed; these lists can be read by other threads
+    meanwhile (BCSMList::view()).  Under the lock, only lists of base classes and of ancestors are read and changed and
+    classes are referenced (qore_class_private::refClass(), whose data lock is a leaf lock); no reference is released
+    (the classes are released afterwards, see release_ancestor_refs()), no parse error is raised
+    (AncestryErrorCapture), no other lock is acquired and no other code is called, so that it is a leaf lock but for
+    the data lock.  The registry is never destroyed: classes can be destroyed after static destructors run.
+*/
+struct AncestryRegistry {
+    std::mutex lck;
+    //! the registered subclasses of each parent class
+    std::unordered_map<qore_class_private*, std::vector<AncestryLink>> children;
+    //! the parent classes whose ancestries are not final, of each registered subclass
+    std::unordered_map<qore_class_private*, std::vector<qore_class_private*>> parents;
+    //! the number of registered links (the entries of the vectors of parents); written with the lock held, read
+    //! without it by QoreClass::rescanParents() (see qore_class_private::rescanNeedsAncestryLock())
+    std::atomic<size_t> link_count{0};
+
+    //! registers \a child as a subclass of \a parent; the lock is held
+    void link(qore_class_private* parent, qore_class_private* child, bool is_virtual) {
+        assert(parent != child);
+        std::vector<qore_class_private*>& pl = parents[child];
+        if (std::find(pl.begin(), pl.end(), parent) != pl.end()) {
+            return;
+        }
+        std::vector<AncestryLink>& cl = children[parent];
+        cl.reserve(cl.size() + 1);
+        pl.push_back(parent);
+        cl.push_back({child, is_virtual});
+        link_count.fetch_add(1, std::memory_order_release);
+        parent->ancestry_parent.store(true, std::memory_order_release);
+        child->ancestry_linked.store(true, std::memory_order_release);
+        child->ancestry_final.store(false, std::memory_order_release);
+    }
+
+    //! removes \a parent from the parent classes of \a child; returns true if \a child has none left; the lock is held
+    bool unlinkParent(qore_class_private* child, qore_class_private* parent) {
+        auto i = parents.find(child);
+        if (i == parents.end()) {
+            return false;
+        }
+        std::vector<qore_class_private*>& pl = i->second;
+        auto pi = std::find(pl.begin(), pl.end(), parent);
+        if (pi != pl.end()) {
+            pl.erase(pi);
+            link_count.fetch_sub(1, std::memory_order_release);
+        }
+        if (!pl.empty()) {
+            return false;
+        }
+        parents.erase(i);
+        child->ancestry_linked.store(false, std::memory_order_release);
+        return true;
+    }
+
+    //! removes \a child from the subclasses of \a parent; the lock is held
+    void unlinkChild(qore_class_private* parent, qore_class_private* child) {
+        auto i = children.find(parent);
+        if (i == children.end()) {
+            return;
+        }
+        std::vector<AncestryLink>& cl = i->second;
+        cl.erase(std::remove_if(cl.begin(), cl.end(), [child](const AncestryLink& l) {
+            return l.cls == child;
+        }), cl.end());
+        if (cl.empty()) {
+            children.erase(i);
+            parent->ancestry_parent.store(false, std::memory_order_release);
+        }
+    }
+
+    //! removes \a child from the registry as a subclass of all its parent classes; the lock is held; does not throw
+    void unlinkFromParents(qore_class_private* child) noexcept {
+        auto pi = parents.find(child);
+        if (pi != parents.end()) {
+            std::vector<qore_class_private*> pl = std::move(pi->second);
+            parents.erase(pi);
+            link_count.fetch_sub(pl.size(), std::memory_order_release);
+            for (qore_class_private* p : pl) {
+                unlinkChild(p, child);
+            }
+        }
+        child->ancestry_linked.store(false, std::memory_order_release);
+    }
+
+    //! makes the ancestry of \a p final, and those of its registered subclasses that are then final in turn; the lock
+    //! is held
+    /** The list of ancestors of each registered subclass is built again as a build from scratch builds it (with the
+        ancestors that the class got after the subclass inherited it where a build from scratch puts them) and
+        published.  A worklist, not a recursion: a chain of subclasses can be long.  The classes of the replaced
+        entries are added to \a released, to be released by the caller without the lock.
+
+        Basic exception guarantee: an exception (only std::bad_alloc can be thrown) leaves the registry consistent:
+        each subclass is either still registered with the class (its list unchanged, or already rebuilt, which a
+        second rebuild repeats) or unlinked with its list rebuilt; the class stays closed but not final, and a later
+        closeBuiltinAncestry() of it (finalizeBuiltin() after QoreClass::initializeBuiltin()) completes it again.  A
+        subclass that was unlinked and queued here but not processed yet stays not final with its own subclasses
+        registered.
+    */
+    void complete(qore_class_private* p, std::vector<QoreClass*>& released) {
+        // the lists of the subclasses can be in use
+        SharedSmlAppendHelper shared_append;
+        std::vector<qore_class_private*> work;
+        work.push_back(p);
+        while (!work.empty()) {
+            qore_class_private* x = work.back();
+            work.pop_back();
+            assert(x->ancestry_closed.load(std::memory_order_relaxed));
+            assert(!x->ancestry_linked.load(std::memory_order_relaxed));
+            // the hierarchy of the class may have been walked before all its base classes were added
+            x->spans_programs_cache.store(0, std::memory_order_relaxed);
+            auto i = children.find(x);
+            if (i != children.end()) {
+                std::vector<AncestryLink>& cl = i->second;
+                while (!cl.empty()) {
+                    AncestryLink l = cl.back();
+                    // a hierarchy that has become circular keeps the list it had: no parse error is raised here, as
+                    // the class is in use; the class that made it circular got a parse error when it was linked
+                    if (l.cls->rebuildAncestors(released)) {
+                        printd(0, "AncestryRegistry::complete() '%s': the hierarchy of the class is invalid; it keeps "
+                            "the ancestors that it had\n", l.cls->name.c_str());
+                    }
+                    l.cls->spans_programs_cache.store(0, std::memory_order_relaxed);
+#ifdef DEBUG
+                    if (void (*hook)(const QoreClass*) = ancestry_publish_hook.load(std::memory_order_acquire)) {
+                        hook(l.cls->cls);
+                    }
+#endif
+                    work.reserve(work.size() + 1);
+                    cl.pop_back();
+                    if (unlinkParent(l.cls, x) && l.cls->ancestry_closed.load(std::memory_order_relaxed)) {
+                        work.push_back(l.cls);
+                    }
+                }
+                children.erase(i);
+                x->ancestry_parent.store(false, std::memory_order_release);
+            }
+            x->ancestry_final.store(true, std::memory_order_release);
+        }
+    }
+};
+
+AncestryRegistry& ancestry_registry() {
+    static AncestryRegistry* r = new AncestryRegistry;
+    return *r;
+}
+}
+
+#ifdef DEBUG
+//! returns true if the lock of the registry of ancestries is held by another thread (qore#7614); debug builds only,
+//! for tests that call it from a thread while another one waits in the test hook (see dlsym())
+extern "C" DLLEXPORT bool qore_dbg_ancestry_registry_locked() {
+    std::mutex& m = ancestry_registry().lck;
+    if (m.try_lock()) {
+        m.unlock();
+        return false;
+    }
+    return true;
+}
+#endif
+
+std::unique_lock<std::mutex> qore_class_private::lockAncestry() {
+    return std::unique_lock<std::mutex>(ancestry_registry().lck);
+}
+
+std::unique_lock<std::mutex> qore_class_private::lockAncestryIfLinked(const qore_class_private& qc) {
+    if (qc.ancestry_linked.load(std::memory_order_acquire)) {
+        return lockAncestry();
+    }
+    return std::unique_lock<std::mutex>();
+}
+
+bool qore_class_private::rescanNeedsAncestryLock() {
+    // any registered link: the rescan recurses through the lists of the classes that it reaches, which can be out of
+    // date (when they are rescanned), so the registered classes that it can reach are not known before it runs
+    return ancestry_registry().link_count.load(std::memory_order_acquire) > 0;
+}
+
+#ifdef DEBUG
+void qore_class_private::assertNoAncestryLinks() {
+    AncestryRegistry& r = ancestry_registry();
+    std::lock_guard<std::mutex> al(r.lck);
+    for (auto& i : r.children) {
+        printd(0, "qore_class_private::assertNoAncestryLinks() '%s' has %d registered subclass(es)\n",
+            i.first->name.c_str(), (int)i.second.size());
+    }
+    assert(r.children.empty());
+    assert(r.parents.empty());
+}
+
+bool qore_class_private::isAncestryLinked(const qore_class_private& child, const qore_class_private& parent) {
+    AncestryRegistry& r = ancestry_registry();
+    std::lock_guard<std::mutex> al(r.lck);
+    auto i = r.parents.find(const_cast<qore_class_private*>(&child));
+    if (i == r.parents.end()) {
+        return false;
+    }
+    bool rv = std::find(i->second.begin(), i->second.end(), &parent) != i->second.end();
+    // the links are kept on both sides
+    auto ci = r.children.find(const_cast<qore_class_private*>(&parent));
+    assert(!rv || (ci != r.children.end() && std::any_of(ci->second.begin(), ci->second.end(),
+        [&child](const AncestryLink& l) { return l.cls == &child; })));
+    (void)ci;
+    return rv;
+}
+#endif
+
+int qore_class_private::rebuildAncestors(std::vector<QoreClass*>& released) {
+    if (!scl) {
+        return 0;
+    }
+    // the list as a build from scratch builds it: for each base class in its order, the ancestors of the base class,
+    // then the base class (see linkBaseClass())
+    BCSMList tmp;
+    // the references taken by the new list are released by the caller, without the lock of the registry, if the new
+    // list is not published, also on an exception (BCSMList::replace() makes its allocations first: if it fails, the
+    // list is left as it is, and its destructor releases the references here as a last resort: none of them is the
+    // last reference, as each class of the new list is also referenced by the unchanged current list of this class or
+    // by the list of a parent class, which are only replaced with the same lock held)
+    auto discard = [&tmp, &released]() {
+        BCSMList empty;
+        tmp.replace(empty, released);
+    };
+    AncestryErrorCapture cap;
+    try {
+        for (BCNode* n : *scl) {
+            if (!n->sclass) {
+                continue;
+            }
+            if (n->parent_only) {
+                if (tmp.add(cls, n->sclass, false, &cap)) {
+                    discard();
+                    return -1;
+                }
+                continue;
+            }
+            qore_class_private* p = n->sclass->priv;
+            if ((p->scl && p->scl->valid
+                    && p->scl->addBaseClassesToSubclassIntern(n->sclass, cls, n->is_virtual, &tmp, &cap))
+                    || tmp.add(cls, n->sclass, n->is_virtual, &cap)) {
+                discard();
+                return -1;
+            }
+        }
+        scl->sml.replace(tmp, released);
+    } catch (...) {
+        try {
+            discard();
+        } catch (...) {
+            // the references are released by the destructor of the new list
+        }
+        throw;
+    }
+    return 0;
+}
+
+int qore_class_private::linkBaseClass(QoreClass* qc, bool virt, AncestryLinkMode mode, BCNode* node) {
+    std::unique_ptr<BCNode> node_holder(node);
+    // no base class may be added to a builtin class once its base classes are all added: it can be in use, and the
+    // ancestries of its subclasses are final (qore#7614; see QoreClass::initializeBuiltin())
+    assert(!node || !ancestry_opened || !ancestry_closed.load(std::memory_order_relaxed));
+    if (node && mode == AncestryLinkMode::ParentOnly) {
+        node->parent_only = true;
+    }
+    qore_class_private* parent = qc->priv;
+    // the registry is locked if the class is registered with a parent class (its list of ancestors can then be
+    // changed by another thread), if it will be registered with this one, or if the class is not closed (another
+    // thread completing the ancestry of a parent class can walk the base classes of the class while they are added);
+    // otherwise the class's lists are only changed by this thread, and the parent class's lists do not change any more
+    std::unique_lock<std::mutex> al;
+    bool reg = mode != AncestryLinkMode::ParentOnly && parent != this
+        && !parent->ancestry_final.load(std::memory_order_acquire);
+    if (reg || ancestry_linked.load(std::memory_order_acquire)
+            || (node && !ancestry_closed.load(std::memory_order_acquire))) {
+        al = lockAncestry();
+        reg = mode != AncestryLinkMode::ParentOnly && parent != this
+            && !parent->ancestry_final.load(std::memory_order_relaxed);
+    }
+    // with the lock held, errors are reported after it is released
+    AncestryErrorCapture cap;
+    AncestryErrorCapture* capp = al.owns_lock() ? &cap : nullptr;
+    if (node) {
+        if (!scl) {
+            scl = new BCList;
+        }
+        scl->push_back(node);
+        node_holder.release();
+    }
+    if (reg) {
+        ancestry_registry().link(parent, this, virt);
+    }
+
+    assert(scl);
+    int rc = 0;
+    switch (mode) {
+        case AncestryLinkMode::Builtin:
+            if (parent->scl && parent->scl->valid) {
+                parent->scl->addBaseClassesToSubclassIntern(qc, cls, virt, nullptr, capp);
+            }
+            scl->sml.add(cls, qc, virt, capp);
+            break;
+
+        case AncestryLinkMode::ParentOnly:
+            scl->sml.add(cls, qc, false, capp);
+            break;
+
+        case AncestryLinkMode::Parse:
+            if (parent->scl && parent->scl->addBaseClassesToSubclassIntern(qc, cls, virt, nullptr, capp)) {
+                rc = -1;
+            } else {
+                rc = scl->sml.add(cls, qc, virt, capp);
+            }
+            break;
+    }
+    if (al.owns_lock()) {
+        al.unlock();
+        cap.report();
+    }
+    return rc;
+}
+
+void qore_class_private::closeBuiltinAncestry() {
+    // the class can be in use from now on: its list of ancestors keeps a replaced block (BCSMList::setShared())
+    if (scl) {
+        scl->sml.setShared();
+    }
+    // only the thread that builds the class closes it; a class that is closed but not final is completed here again
+    // if it has no parent class whose ancestry is not final (after a completion that failed with an exception; see
+    // AncestryRegistry::complete())
+    if (ancestry_final.load(std::memory_order_acquire)) {
+        return;
+    }
+    ReleasedAncestorRefs released;
+    std::unique_lock<std::mutex> al = lockAncestry();
+    if (ancestry_final.load(std::memory_order_relaxed)) {
+        return;
+    }
+    ancestry_closed.store(true, std::memory_order_release);
+    if (!ancestry_linked.load(std::memory_order_relaxed)) {
+        ancestry_registry().complete(this, released.v);
+    }
+}
+
+void qore_class_private::dropAncestryLinks() {
+    if (!ancestry_linked.load(std::memory_order_acquire) && !ancestry_parent.load(std::memory_order_acquire)) {
+        return;
+    }
+    AncestryRegistry& r = ancestry_registry();
+    std::lock_guard<std::mutex> al(r.lck);
+    // the subclasses keep the ancestors that they have; no subclass is completed here: a registered subclass holds a
+    // reference to the private data of this class in its list of ancestors, so the private data is destroyed only
+    // after the subclasses, and the class object is only deleted with the private data still referenced if it is
+    // deleted directly (not released), when the subclasses keep the ancestors that they have, as when the class is
+    // never closed: a subclass stays registered with its other parent classes or, if this was the last one, is left
+    // not final (see QoreClass::initializeBuiltin())
+    auto i = r.children.find(this);
+    if (i != r.children.end()) {
+        std::vector<AncestryLink> cl = std::move(i->second);
+        r.children.erase(i);
+        for (const AncestryLink& l : cl) {
+            r.unlinkParent(l.cls, this);
+        }
+    }
+    ancestry_parent.store(false, std::memory_order_release);
+    r.unlinkFromParents(this);
+}
+
+void qore_class_private::relinkCopiedAncestry(const qore_class_private& old) {
+    ReleasedAncestorRefs released;
+    {
+        AncestryRegistry& r = ancestry_registry();
+        std::lock_guard<std::mutex> al(r.lck);
+        bool closed = old.ancestry_closed.load(std::memory_order_relaxed);
+        ancestry_opened = old.ancestry_opened;
+        ancestry_closed.store(closed, std::memory_order_relaxed);
+        ancestry_final.store(false, std::memory_order_relaxed);
+        // the list of the copy is built again from the same parent classes as the copied class: the ancestors of an
+        // imported class are those of the source Program, also those that the parent classes got after the copied list
+        // was made
+        if (rebuildAncestors(released.v)) {
+            printd(0, "qore_class_private::relinkCopiedAncestry() '%s': the hierarchy of the class is invalid; the "
+                "copy keeps the ancestors that it had\n", name.c_str());
+        }
+        bool linked = false;
+        if (scl) {
+            // the registration is undone if it fails part of the way: the constructor of the copy then fails, and the
+            // registry must not refer to it
+            try {
+                for (BCNode* n : *scl) {
+                    if (!n->sclass) {
+                        continue;
+                    }
+                    qore_class_private* p = n->sclass->priv;
+                    if (p != this && !p->ancestry_final.load(std::memory_order_relaxed)) {
+                        r.link(p, this, n->is_virtual);
+                        linked = true;
+                    }
+                }
+            } catch (...) {
+                r.unlinkFromParents(this);
+                throw;
+            }
+        }
+        if (!linked && closed) {
+            ancestry_final.store(true, std::memory_order_release);
+        }
+    }
+}
+
 void qore_class_private::addBaseClass(QoreClass* qc, bool virt) {
     assert(qc);
     //printd(5, "adding %s as base class to %s (virt: %d)\n", qc->priv->name.c_str(), priv->name.c_str(), virt);
-    if (!scl) {
-        scl = new BCList;
-    }
-    scl->push_back(new BCNode(&loc_builtin, qc, virt));
-
-    // add parent classes of new base class
-    if (qc->priv->scl && qc->priv->scl->valid) {
-        qc->priv->scl->addBaseClassesToSubclass(qc, cls, virt);
-    }
-    scl->sml.add(cls, qc, virt);
+    // add the base class, the parent classes of the new base class, and the new base class to the list of ancestors
+    linkBaseClass(qc, virt, AncestryLinkMode::Builtin, new BCNode(&loc_builtin, qc, virt));
 }
 
 void qore_class_private::addBaseClass(QoreClass* qc, ClassAccess access, bool virt) {
     assert(qc);
     //printd(5, "adding %s as base class to %s (virt: %d access: %d)\n", qc->priv->name.c_str(), name.c_str(), virt, access);
-    if (!scl) {
-        scl = new BCList;
-    }
-    scl->push_back(new BCNode(&loc_builtin, qc, access, virt));
-
-    // add parent classes of new base class
-    if (qc->priv->scl && qc->priv->scl->valid) {
-        qc->priv->scl->addBaseClassesToSubclass(qc, cls, virt);
-    }
-    scl->sml.add(cls, qc, virt);
+    // add the base class, the parent classes of the new base class, and the new base class to the list of ancestors
+    linkBaseClass(qc, virt, AncestryLinkMode::Builtin, new BCNode(&loc_builtin, qc, access, virt));
 }
 
 void qore_class_private::parseCheckAbstractNew(const QoreProgramLocation* loc) const {
@@ -6276,25 +7936,58 @@ const QoreMethod* qore_class_private::parseFindNormalMethod(const char* nme, con
     return parseCheckContextCallableMethod(nme, parseFindNormalMethodIntern(nme, class_ctx), class_ctx, false);
 }
 
+//! Whether a static lookup should bind to the caller's own method before looking at overrides (qore#7456).
+static bool parse_prefers_own_static_method(const qore_class_private& receiver, const qore_class_private& caller,
+        const QoreMethod& method) {
+    ClassAccess access = Public;
+    return qore_method_private::getAccess(method) == Internal
+        || (qore_method_private::get(method)->getFunction()->hasPrivateInternalVariants()
+            && receiver.inAccessHierarchy(caller, access));
+}
+
 const QoreMethod* qore_class_private::parseFindStaticMethod(const char* nme, const qore_class_private* class_ctx) {
     // if we have a class context, first we have to check here for an internal method
     if (class_ctx) {
         const QoreMethod* m = class_ctx->parseFindLocalStaticMethod(nme);
-        if (m && qore_method_private::getAccess(*m) == Internal)
+        if (m && parse_prefers_own_static_method(*this, *class_ctx, *m)) {
             return m;
+        }
     }
 
     return parseCheckContextCallableMethod(nme, parseFindStaticMethodIntern(nme, class_ctx), class_ctx, true);
 }
 
+//! returns true if the method \a m found by a parse-time lookup can be called with the class context \a class_ctx
+/** A caller outside the class hierarchy (no \a class_ctx) can call a public method and a private method that inherits
+    a public variant (qore#7074), which its lookup returns (qore#7211)
+*/
+static bool parse_lookup_callable(const QoreMethod* m, const qore_class_private* class_ctx) {
+    return class_ctx || qore_method_private::getAccess(*m) == Public
+        || qore_method_private::get(*m)->getFunction()->hasInheritedPublicVariant();
+}
+
 const QoreMethod* qore_class_private::parseFindAnyMethod(const char* nme, const qore_class_private* class_ctx) {
     const QoreMethod* m = nullptr;
 
-    // if we have a class context, first we have to check here for an internal method
+    // if we have a class context, first we have to check here for an internal method; the code of a class calls its
+    // own normal method first also when only some of its variants are private:internal, as at run time
+    // (runtimeFindCommittedMethodForEval(); qore#7440), for a receiver of a class that inherits it: on an object of
+    // a parent class, the parent class's method is called
     if (class_ctx) {
         m = class_ctx->parseFindAnyLocalMethod(nme);
-        if (m && qore_method_private::getAccess(*m) != Internal)
-            m = nullptr;
+        if (m && qore_method_private::getAccess(*m) != Internal) {
+            if (class_ctx == this || m->isStatic()
+                    || !qore_method_private::get(*m)->getFunction()->hasPrivateInternalVariants()
+                    || qore_method_private::get(*m)->isAbstract()) {
+                m = nullptr;
+            } else {
+                // the hierarchy of the class is set up
+                initialize();
+                if (!inheritsClassContext(*class_ctx)) {
+                    m = nullptr;
+                }
+            }
+        }
     }
 
     if (!m) {
@@ -6306,12 +7999,11 @@ const QoreMethod* qore_class_private::parseFindAnyMethod(const char* nme, const 
     //  m ? privpub(qore_method_private::getAccess(*m)) : "n/a");
 
     if (m && strcmp(nme, "constructor") && strcmp(nme, "destructor") && strcmp(nme, "copy")
-        && ((qore_method_private::getAccess(*m) == Public) || class_ctx)) {
+        && parse_lookup_callable(m, class_ctx)) {
         // a normal method that the class context cannot call: a static method of the name that it can call is called
         // instead, as at run time (qore#6759)
         if (parseContextCannotCall(m, class_ctx)) {
-            const QoreMethod* sm = parseCheckContextCallableMethod(nme, parseFindStaticMethodIntern(nme, class_ctx),
-                class_ctx, true);
+            const QoreMethod* sm = parseFindStaticMethod(nme, class_ctx);
             if (sm && !parseContextCannotCall(sm, class_ctx)) {
                 return sm;
             }
@@ -6319,8 +8011,8 @@ const QoreMethod* qore_class_private::parseFindAnyMethod(const char* nme, const 
         return m;
     }
 
-    m = parseCheckContextCallableMethod(nme, parseFindStaticMethodIntern(nme, class_ctx), class_ctx, true);
-    return m && ((qore_method_private::getAccess(*m) == Public) || class_ctx) ? m : nullptr;
+    m = parseFindStaticMethod(nme, class_ctx);
+    return m && parse_lookup_callable(m, class_ctx) ? m : nullptr;
 }
 
 const QoreMethod* qore_class_private::parseFindAnyMethodStaticFirst(const char* nme,
@@ -6330,7 +8022,7 @@ const QoreMethod* qore_class_private::parseFindAnyMethodStaticFirst(const char* 
     // if we have a class context, first we have to check here for an internal method
     if (class_ctx) {
         m = class_ctx->parseFindLocalStaticMethod(nme);
-        if (m && qore_method_private::getAccess(*m) != Internal) {
+        if (m && !parse_prefers_own_static_method(*this, *class_ctx, *m)) {
             m = class_ctx->parseFindLocalMethod(nme);
             if (m && qore_method_private::getAccess(*m) != Internal) {
                 m = nullptr;
@@ -6341,7 +8033,7 @@ const QoreMethod* qore_class_private::parseFindAnyMethodStaticFirst(const char* 
     if (!m)
         m = parseCheckContextCallableMethod(nme, parseFindStaticMethodIntern(nme, class_ctx), class_ctx, true);
 
-    if (m && ((qore_method_private::getAccess(*m) == Public) || class_ctx)) {
+    if (m && parse_lookup_callable(m, class_ctx)) {
         // a static method that the class context cannot call: a normal method of the name that it can call is called
         // instead (qore#6759)
         if (parseContextCannotCall(m, class_ctx) && strcmp(nme, "constructor") && strcmp(nme, "destructor")
@@ -6361,7 +8053,7 @@ const QoreMethod* qore_class_private::parseFindAnyMethodStaticFirst(const char* 
         m = nullptr;
     }
 
-    return m && ((qore_method_private::getAccess(*m) == Public) || class_ctx) ? m : nullptr;
+    return m && parse_lookup_callable(m, class_ctx) ? m : nullptr;
 }
 
 // searches all methods, both pending and comitted
@@ -6417,10 +8109,24 @@ const QoreMethod* qore_class_private::parseResolveSelfMethod(const QoreProgramLo
     return qc->priv->parseResolveSelfMethod(loc, nme->getIdentifier(), this);
 }
 
+//! returns the method of the name that a caller outside the class hierarchy calls on an object of the class \a cls,
+//! found at parse time as qore_class_private::runtimeFindPublicCommittedMethod() finds it at run time (qore#6798)
+/** With \a abstract_found, a public abstract method is returned (see parse_public_method_visit()): the lookup of a
+    call from outside the class hierarchy (qore#7211)
+*/
+static const QoreMethod* parse_find_public_method(qore_class_private& cls, const char* nme, bool is_static,
+        bool abstract_found = false);
+
 // finds a non-static method in the class hierarchy at parse time, optionally initializes classes
 const QoreMethod* qore_class_private::parseFindNormalMethodIntern(const char* mname, const qore_class_private* class_ctx) {
     QORE_CLASS_HIERARCHY_STEP();
     initialize();
+    // a caller outside the class hierarchy calls the method that it calls at run time: a private method that it cannot
+    // call hides the methods of the name of the parent classes of its class (qore#6062), which are not searched
+    // (qore#7211)
+    if (!class_ctx) {
+        return parse_find_public_method(*this, mname, false, true);
+    }
     const QoreMethod* m = parseFindLocalMethod(mname);
     if (m && doParseMethodAccess(m, class_ctx)) {
         //printd(5, "qore_class_private::parseFindNormalMethodIntern() this: %p '%s' mname: '%s' m: %p\n", this, name.c_str(), mname, m);
@@ -6439,6 +8145,10 @@ const QoreMethod* qore_class_private::parseFindNormalMethodIntern(const char* mn
 // finds a static method in the class hierarchy at parse time, optionally initializes classes
 const QoreMethod* qore_class_private::parseFindStaticMethodIntern(const char* mname, const qore_class_private* class_ctx) {
     initialize();
+    // as for a normal method (qore#7211)
+    if (!class_ctx) {
+        return parse_find_public_method(*this, mname, true, true);
+    }
     const QoreMethod* m = parseFindLocalStaticMethod(mname);
     if (m && doParseMethodAccess(m, class_ctx))
         return m;
@@ -6450,13 +8160,143 @@ const QoreMethod* qore_class_private::parseFindStaticMethodIntern(const char* mn
     return nullptr;
 }
 
+//! returns true if the class context may override the private method \a m found by a lookup in the class \a cls
+//! (qore#6798)
+/** \a m is a private method of another class than the class context, which the class context can call.  It may be
+    overridden in the hierarchy of the class context if \a cls (the class of the object) inherits the class context
+    and the class of \a m is one of the context's parent classes; the run-time lookup checks this only in a hierarchy
+    with a diamond, the only one where an earlier parent class of \a cls can reach the class of \a m before the class
+    context (in a tree, the class context comes before its parent classes in the order of the lookup)
+*/
+static bool context_may_override(const qore_class_private& cls, const QoreMethod* m,
+        const qore_class_private* class_ctx) {
+    assert(m && class_ctx);
+    if (cls.isClassContext(class_ctx) || !cls.scl || !class_ctx->scl) {
+        return false;
+    }
+    const qore_class_private& mcls = *qore_class_private::get(*m->getClass());
+    if (mcls.isClassContext(class_ctx)) {
+        return false;
+    }
+    ClassAccess access = Public;
+    if (!class_ctx->scl->getAccessClass(mcls, access, true)) {
+        return false;
+    }
+    access = Public;
+    return cls.scl->getAccessClass(*class_ctx, access, true);
+}
+
+//! returns the method of the name that code of the class context calls on an object of its own class if it overrides
+//! the private method \a m found by a parse-time lookup in the class \a cls, otherwise nullptr (qore#6798)
+static const QoreMethod* parse_find_context_override(qore_class_private& cls, const char* nme, const QoreMethod* m,
+        const qore_class_private* class_ctx, bool is_static) {
+    if (!context_may_override(cls, m, class_ctx)) {
+        return nullptr;
+    }
+    // the lookup from the class context itself does not call this function again: the class of the object is the
+    // class context
+    qore_class_private* ctx = const_cast<qore_class_private*>(class_ctx);
+    const QoreMethod* ctx_own = is_static ? ctx->parseFindStaticMethod(nme, class_ctx)
+        : ctx->parseFindNormalMethod(nme, class_ctx);
+    return ctx_own != m ? ctx_own : nullptr;
+}
+
+//! the parse-time lookup in the class \a cls of the method of the name that code of the class context calls, skipping
+//! the private methods that \a ctx_own overrides and the method \a skip_public (qore#6798)
+/** As qore_class_private::parseFindContextCallableMethod(); returns nullptr if no method is found
+*/
+static const QoreMethod* parse_find_context_override_method(qore_class_private& cls, const char* nme,
+        const qore_class_private* class_ctx, bool is_static, const QoreMethod* ctx_own,
+        const QoreMethod* skip_public) {
+    const QoreMethod* cm = is_static ? cls.parseFindLocalStaticMethod(nme) : cls.parseFindLocalMethod(nme);
+    // the class is not the class context (see context_may_override())
+    LookupVisit r = parse_context_method_visit(cls, cm, class_ctx, ctx_own, skip_public);
+    if (r == LookupVisit::Found) {
+        return cm;
+    }
+    if (r == LookupVisit::Skip || !cls.scl || !cls.scl->valid) {
+        return nullptr;
+    }
+    return is_static
+        ? lookup_walk<ParseFindContextCallableMethodLookup<true>>(*cls.scl, nme, class_ctx, false, ctx_own,
+            skip_public)
+        : lookup_walk<ParseFindContextCallableMethodLookup<false>>(*cls.scl, nme, class_ctx, false, ctx_own,
+            skip_public);
+}
+
+static const QoreMethod* parse_find_public_method(qore_class_private& cls, const char* nme, bool is_static,
+        bool abstract_found) {
+    const QoreMethod* m = is_static ? cls.parseFindLocalStaticMethod(nme) : cls.parseFindLocalMethod(nme);
+    LookupVisit r = parse_public_method_visit(m, abstract_found);
+    if (r == LookupVisit::Found) {
+        return m;
+    }
+    if (r == LookupVisit::Skip || !cls.scl || !cls.scl->valid) {
+        return nullptr;
+    }
+    return is_static
+        ? lookup_walk<ParseFindPublicMethodLookup<true>>(*cls.scl, nme, abstract_found)
+        : lookup_walk<ParseFindPublicMethodLookup<false>>(*cls.scl, nme, abstract_found);
+}
+
+const QoreMethod* qore_class_private::parseFindContextPublicOverride(const char* nme, const QoreMethod* m,
+        const qore_class_private* class_ctx, bool is_static) {
+    assert(m && class_ctx);
+    // a public method of one of the context's parent classes that the lookup found through private inheritance: a
+    // caller outside the class hierarchy calls another method (or none), as the lookup through the public paths
+    // finds it
+    if (qore_method_private::getAccess(*m) != Public || !strcmp(nme, "constructor") || !strcmp(nme, "destructor")
+            || !strcmp(nme, "copy") || !context_may_override(*this, m, class_ctx)
+            || parse_find_public_method(*this, nme, is_static) == m) {
+        return m;
+    }
+    // the lookup from the class context itself does not call this function again: the class is the class context
+    qore_class_private* ctx = const_cast<qore_class_private*>(class_ctx);
+    const QoreMethod* ctx_own = is_static ? ctx->parseFindStaticMethod(nme, class_ctx)
+        : ctx->parseFindNormalMethod(nme, class_ctx);
+    if (!ctx_own || ctx_own == m) {
+        return m;
+    }
+    const QoreMethod* cm = parse_find_context_override_method(*this, nme, class_ctx, is_static, ctx_own, m);
+    return cm ? cm : m;
+}
+
+//! returns the method that code of the class context calls in place of the method \a cm that the parse-time lookup in
+//! the class \a cls found after skipping a method that the class context cannot call, if the context's own hierarchy
+//! overrides \a cm, otherwise \a cm: as for a method found first (qore#6798)
+static const QoreMethod* parse_check_found_context_override(qore_class_private& cls, const char* nme,
+        const QoreMethod* cm, const qore_class_private* class_ctx, bool is_static) {
+    if (!cls.scl || cls.scl->diamond_free || cls.isClassContext(class_ctx)) {
+        return cm;
+    }
+    if (qore_method_private::getAccess(*cm) == Private) {
+        const QoreMethod* ctx_own = parse_find_context_override(cls, nme, cm, class_ctx, is_static);
+        if (!ctx_own) {
+            return cm;
+        }
+        const QoreMethod* rv = parse_find_context_override_method(cls, nme, class_ctx, is_static, ctx_own, nullptr);
+        return rv ? rv : cm;
+    }
+    return cls.parseFindContextPublicOverride(nme, cm, class_ctx, is_static);
+}
+
 const QoreMethod* qore_class_private::parseFindContextCallableMethod(const char* nme, const QoreMethod* m,
         const qore_class_private* class_ctx, bool is_static) {
     assert(m && class_ctx);
     // as the run-time lookup (runtimeFindCallableCommittedMethod()), these methods are not looked up further
-    if (parseCheckPrivateClassAccess(*m->getClass(), class_ctx) || !strcmp(nme, "constructor")
-            || !strcmp(nme, "destructor") || !strcmp(nme, "copy")) {
+    if (!strcmp(nme, "constructor") || !strcmp(nme, "destructor") || !strcmp(nme, "copy")) {
         return m;
+    }
+    // a private method that the class context can call is called, unless it is a method of one of the context's
+    // parent classes that its own hierarchy overrides (qore#6798)
+    if (parseCheckPrivateClassAccess(*m->getClass(), class_ctx)) {
+        const QoreMethod* ctx_own = parse_find_context_override(*this, nme, m, class_ctx, is_static);
+        if (!ctx_own) {
+            return m;
+        }
+        const QoreMethod* cm = parse_find_context_override_method(*this, nme, class_ctx, is_static, ctx_own,
+            nullptr);
+        return cm ? cm : m;
     }
     // the first method of the name that the class context can call; otherwise the method found, whose call raises
     // the error that it raised before
@@ -6464,11 +8304,11 @@ const QoreMethod* qore_class_private::parseFindContextCallableMethod(const char*
     bool own = isClassContext(class_ctx);
     LookupVisit r = (cm && own) ? LookupVisit::Found : parse_context_method_visit(*this, cm, class_ctx);
     if (r == LookupVisit::Found) {
-        return cm;
+        return parse_check_found_context_override(*this, nme, cm, class_ctx, is_static);
     }
     if (r == LookupVisit::Descend && scl) {
         if ((cm = scl->parseFindContextCallableMethod(nme, class_ctx, own, is_static))) {
-            return cm;
+            return parse_check_found_context_override(*this, nme, cm, class_ctx, is_static);
         }
     }
     return m;
@@ -6509,7 +8349,10 @@ QoreValue qore_class_private::parseFindLocalAccessibleConstantValue(const char* 
                 cTypeInfo = nullptr;
                 found = false;
             }
-        } else if (access == Private && !parseCheckPrivateClassAccess(class_ctx)) {
+        } else if (access == Private && (!parseCheckPrivateClassAccess(class_ctx)
+                // a class that sandboxed code declared cannot use the private constants of a class that trusted code
+                // declared (qore#6843)
+                || sandboxDeniesPrivateAccess(this, class_ctx))) {
             cTypeInfo = nullptr;
             found = false;
         } else {
@@ -6532,18 +8375,21 @@ QoreValue qore_class_private::parseFindConstantValueIntern(const char* cname, co
 }
 
 int qore_class_private::parseCheckClassHierarchyMembers(const char* mname, const QoreMemberInfo& b_mi,
-        const QoreMemberInfo& l_mi) const {
-    // if both classes are system classes, then ignore
-    if (sys && l_mi.getClass()->sys) {
+        const QoreMemberInfo& l_mi, const char* cname) const {
+    // if both classes are system classes, then ignore; this function runs on the class of l_mi, so the other
+    // declaration's class is b_mi's (qore#6772)
+    if (sys && b_mi.getClass()->sys) {
         return 0;
     }
     if (l_mi.access != b_mi.access || l_mi.parseHasTypeInfo() || b_mi.parseHasTypeInfo()) {
         // raise an exception only if parse exceptions are enabled
         if (qore_program_ops(getProgram()).getParseExceptionSink()) {
-            qore_program_private::makeParseException(getProgram(), *l_mi.loc, "PARSE-ERROR",
+            // the declaration of a system class has no location of its own (qore#6772)
+            const QoreProgramLocation* loc = l_mi.loc ? l_mi.loc : b_mi.loc;
+            qore_program_private::makeParseException(getProgram(), loc ? *loc : loc_builtin, "PARSE-ERROR",
                 new QoreStringNodeMaker("class '%s' cannot be combined with class '%s' in the same hierarchy because "
                     "member '%s' is accessible from class '%s' from more than one declaration in the hierarchy",
-                    l_mi.getClass()->name.c_str(), b_mi.getClass()->name.c_str(), mname, name.c_str()));
+                    l_mi.getClass()->name.c_str(), b_mi.getClass()->name.c_str(), mname, cname));
         }
         return -1;
     }
@@ -6574,7 +8420,8 @@ void qore_class_private::parseImportMembers(qore_class_private& qc, ClassAccess 
         if (mi) {
             // qore#6523: the same declaration reached through another path of the hierarchy is the same member, with
             // the least restrictive access of the paths
-            if (!mi->local() && mi->getClass()->equal(*i.second->getClass())) {
+            // the same declaration by identity, never by name and signature (qore#7036)
+            if (!mi->local() && mi->getClass()->sameClass(*i.second->getClass())) {
                 ClassAccess mi_access = (i.second->access == Internal)
                     ? Inaccessible
                     : QORE_MAX(i.second->access, access);
@@ -6612,7 +8459,7 @@ void qore_class_private::parseImportMembers(qore_class_private& qc, ClassAccess 
                 mi->addContextAccess(*i.second);
                 continue;
             } else if (i.second->access == Inaccessible && mi->access < Internal
-                    && !mi->getClass()->equal(*i.second->getClass())) {
+                    && !mi->getClass()->sameClass(*i.second->getClass())) {
                 // issue #6614: the mirror of the swap above, for the members imported in the other order: the
                 // accessible member imported first is the member of this class, and the hidden member, a
                 // private:internal member of another declaration, which is separate from it, is reached from the
@@ -6628,8 +8475,8 @@ void qore_class_private::parseImportMembers(qore_class_private& qc, ClassAccess 
                 "access: '%s' this access: '%s'\n", this, name.c_str(), qc.name.c_str(), i.first,
                 i.second->exp.getTypeName(), privpub(access), privpub(mi->access));
 
-            if (!mi->getClass()->equal(*i.second->getClass())
-                    && mi->getClass()->parseCheckClassHierarchyMembers(i.first, *(i.second), *mi)) {
+            if (!mi->getClass()->sameClass(*i.second->getClass())
+                    && mi->getClass()->parseCheckClassHierarchyMembers(i.first, *(i.second), *mi, name.c_str())) {
                 // the declarations cannot be combined: the hierarchy is a parse error
                 continue;
             }
@@ -6715,6 +8562,17 @@ void qore_class_private::parseRollback() {
     has_new_user_changes = false;
 }
 
+//! the next declaration sequence number of a method (see qore_method_private::decl_seq)
+static std::atomic<uint64_t> qore_method_decl_seq{0};
+
+uint64_t qore_method_private::nextDeclSeq() {
+    return qore_method_decl_seq.fetch_add(1, std::memory_order_relaxed);
+}
+
+uint64_t qore_method_private::reserveDeclSeq(uint64_t n) {
+    return qore_method_decl_seq.fetch_add(n, std::memory_order_relaxed);
+}
+
 QoreMethod::QoreMethod(const QoreClass* n_parent_class, MethodFunctionBase* n_func, bool n_static)
         : priv(new qore_method_private(n_parent_class, n_func, n_static)) {
 }
@@ -6759,9 +8617,9 @@ const char* QoreMethod::getClassName() const {
     return priv->parent_class->getName();
 }
 
-void QoreMethod::assign_class(const QoreClass* p_class) {
-    assert(!priv->parent_class);
-    priv->parent_class = p_class;
+void qore_method_ops::assign_classImpl(QoreMethod* b, const QoreClass* p_class) {
+    assert(!b->priv->parent_class);
+    b->priv->parent_class = p_class;
 }
 
 QoreValue QoreMethod::execManaged(QoreObject* self, const QoreListNode* args, ExceptionSink* xsink) const {
@@ -6789,12 +8647,15 @@ method_type_e QoreMethod::getMethodType() const {
 }
 
 // only called for ::methodGate() and ::memberGate() which cannot be overloaded
-bool QoreMethod::inMethod(const QoreObject* self) const {
-    return ::runtime_in_object_method(priv->func->getName(), self);
+bool qore_method_ops::inMethodImpl(QoreMethod* b, const QoreObject* self) {
+    return ::runtime_in_object_method(b->priv->func->getName(), self);
 }
 
-QoreMethod* QoreMethod::copy(const QoreClass* p_class) const {
-    return new QoreMethod(p_class, priv->func->copy(p_class), priv->static_flag);
+QoreMethod* qore_method_ops::copyImpl(QoreMethod* b, const QoreClass* p_class) {
+    std::unique_ptr<QoreMethod> m(new QoreMethod(p_class, b->priv->func->copy(p_class), b->priv->static_flag));
+    // the copy is declared where the method that it is a copy of is (issue #7169)
+    m->priv->decl_seq = b->priv->decl_seq;
+    return m.release();
 }
 
 const QoreTypeInfo* QoreMethod::getUniqueReturnTypeInfo() const {
@@ -6808,6 +8669,9 @@ static const QoreClass* getStackClass() {
 
 //! serializes the API's member additions with the marking of classes as reachable (issue #6422)
 static std::mutex qore_class_member_add_lock;
+//! a child of fork() gets the lock free (qore#7554); its holders add a member, which takes leaf locks
+static QoreForkStdMutex qore_class_member_add_fork_handler(qore_class_member_add_lock, QFLR_CLASS_MEMBER_ADD,
+    "class_member_add");
 
 //! the builtin classes committed into a namespace during the module initialization running in this thread, which
 //! become reachable when it returns (QoreModuleInitClassesHelper), or nullptr outside a module's initialization
@@ -6887,24 +8751,105 @@ void QoreClass::addBuiltinMemberWithAccessors(const char* name, ClassAccess acce
     xsink.handleExceptions();
 }
 
-BCSMList::BCSMList(const BCSMList& old) {
-    reserve(old.size());
-    for (auto& i : old) {
-        push_back(i);
-        qore_class_private::refClass(*i.first);
+BCSMList::Block* BCSMList::Block::create(size_t capacity) {
+    void* p = ::operator new(sizeof(Block) + capacity * sizeof(class_virt_pair_t));
+    return new (p) Block(capacity);
+}
+
+void BCSMList::Block::destroy(Block* b) {
+    if (b) {
+        b->~Block();
+        ::operator delete(b);
     }
+}
+
+BCSMList::BCSMList(const BCSMList& old) {
+    View v = old.view();
+    if (v.empty()) {
+        return;
+    }
+    Block* b = Block::create(v.size());
+    class_virt_pair_t* e = b->entries();
+    for (size_t i = 0, n = v.size(); i < n; ++i) {
+        new (&e[i]) class_virt_pair_t(v[i]);
+        qore_class_private::refClass(*v[i].first);
+    }
+    b->count.store(v.size(), std::memory_order_relaxed);
+    block.store(b, std::memory_order_release);
 }
 
 BCSMList::~BCSMList() {
     // the release of a base class can release its own base classes in turn: a long chain of inheritance is released
     // with a bounded recursion (issue #6047)
-    for (auto& i : *this) {
+    for (auto& i : view()) {
         qore_release_base_class(i.first);
+    }
+    Block::destroy(block.load(std::memory_order_relaxed));
+    for (Block* b : retired) {
+        Block::destroy(b);
     }
 }
 
+void BCSMList::publish(Block* nb) {
+    Block* b = block.load(std::memory_order_relaxed);
+    // a block that another thread can read is kept until the list is destroyed (qore#7614)
+    bool retire = b && (sml_shared_append || shared.load(std::memory_order_relaxed));
+    if (retire) {
+        try {
+            retired.push_back(b);
+        } catch (...) {
+            Block::destroy(nb);
+            throw;
+        }
+    }
+    block.store(nb, std::memory_order_release);
+    if (!retire) {
+        Block::destroy(b);
+    }
+}
+
+void BCSMList::push(const class_virt_pair_t& e) {
+    Block* b = block.load(std::memory_order_relaxed);
+    size_t n = b ? b->count.load(std::memory_order_relaxed) : 0;
+    if (!b || n == b->capacity) {
+        // the entries are copied to a larger block, which is published with its count
+        Block* nb = Block::create(b ? b->capacity * 2 : 4);
+        class_virt_pair_t* ne = nb->entries();
+        for (size_t i = 0; i < n; ++i) {
+            new (&ne[i]) class_virt_pair_t(b->entries()[i]);
+        }
+        new (&ne[n]) class_virt_pair_t(e);
+        nb->count.store(n + 1, std::memory_order_relaxed);
+        publish(nb);
+        return;
+    }
+    // the entry is written after the published ones, then the new count is published
+    new (&b->entries()[n]) class_virt_pair_t(e);
+    b->count.store(n + 1, std::memory_order_release);
+}
+
+void BCSMList::replace(BCSMList& from, std::vector<QoreClass*>& released) {
+    // the allocations are made first, so that nothing is changed if one fails, and publish() cannot fail
+    View old = view();
+    released.reserve(released.size() + old.size());
+    retired.reserve(retired.size() + 1);
+    Block* nb = from.block.load(std::memory_order_relaxed);
+    if (!nb) {
+        nb = Block::create(1);
+    }
+    from.block.store(nullptr, std::memory_order_relaxed);
+    from.id_index.clear();
+    // the references of the entries of the replaced block are released by the caller
+    for (auto& i : old) {
+        released.push_back(i.first);
+    }
+    publish(nb);
+    // the index refers to the classes of the replaced block
+    id_index.clear();
+}
+
 void BCSMList::processMemberInitializationList(const QoreMemberMap& members, member_init_list_t& member_init_list) {
-    for (auto& i : *this) {
+    for (auto& i : view()) {
         assert(i.first);
 
         //printd(5, "BCSMList::processMemberInitializationList() processing %p '%s'\n", i.first->priv,
@@ -6950,12 +8895,13 @@ void BCSMList::processMemberInitializationList(const QoreMemberMap& members, mem
 void BCSMList::alignBaseClassesInSubclass(QoreClass* thisclass, QoreClass* child, bool is_virtual) {
     //printd(5, "BCSMList::alignBaseClassesInSubclass(this: %s, sc: %s) size: %d\n", thisclass->getName(),
     //    sc->getName());
-    // we must iterate with offsets, because the vector can be reallocated during this iteration
-    for (unsigned i = 0; i < (*this).size(); ++i) {
-        bool virt = is_virtual || (*this)[i].second;
+    // we must iterate with offsets, because the list can be appended to during this iteration
+    for (size_t i = 0; i < size(); ++i) {
+        class_virt_pair_t e = view()[i];
+        bool virt = is_virtual || e.second;
         //printd(5, "BCSMList::alignBaseClassesInSubclass() %s child: %s virt: %d\n", thisclass->getName(),
         //    sc->getName(), virt);
-        child->priv->scl->sml.align(child, (*this)[i].first, virt);
+        child->priv->scl->sml.align(child, e.first, virt);
     }
 }
 
@@ -6969,7 +8915,7 @@ void BCSMList::align(QoreClass* thisclass, QoreClass* qc, bool is_virtual) {
         }
         assert(!id_index.count(thisclass->getID()));
     } else {
-        for (auto& i : *this) {
+        for (auto& i : view()) {
             if (i.first->getID() == qc->getID()) {
                 return;
             }
@@ -6982,13 +8928,14 @@ void BCSMList::align(QoreClass* thisclass, QoreClass* qc, bool is_virtual) {
 }
 
 bool BCSMList::useIndex() {
-    if (size() < SML_INDEX_MIN) {
+    View v = view();
+    if (v.size() < SML_INDEX_MIN) {
         return false;
     }
-    if (id_index.size() != size()) {
+    if (id_index.size() != v.size()) {
         id_index.clear();
-        id_index.reserve(size() * 2);
-        for (auto& i : *this) {
+        id_index.reserve(v.size() * 2);
+        for (auto& i : v) {
             id_index.emplace(i.first->getID(), i.first);
         }
     }
@@ -6996,19 +8943,22 @@ bool BCSMList::useIndex() {
 }
 
 void BCSMList::append(QoreClass* qc, bool is_virtual) {
+    push(std::make_pair(qc, is_virtual));
     qore_class_private::refClass(*qc);
-    push_back(std::make_pair(qc, is_virtual));
     // keep a used index current; an index that is not used yet is built when the list reaches SML_INDEX_MIN entries
     if (!id_index.empty()) {
         id_index.emplace(qc->getID(), qc);
     }
 }
 
-int BCSMList::addBaseClassesToSubclass(QoreClass* thisclass, QoreClass* sc, bool is_virtual) {
+int BCSMList::addBaseClassesToSubclass(QoreClass* thisclass, QoreClass* sc, bool is_virtual, BCSMList* target,
+        AncestryErrorCapture* cap) {
     //printd(5, "BCSMList::addBaseClassesToSubclass(this: %s, sc: %s)\n", thisclass->getName(), sc->getName());
-    for (class_list_t::const_iterator i = begin(), e = end(); i != e; ++i) {
+    BCSMList& t = target ? *target : sc->priv->scl->sml;
+    View v = view();
+    for (const_iterator i = v.begin(), e = v.end(); i != e; ++i) {
         //printd(5, "BCSMList::addBaseClassesToSubclass() %s sc: %s is_virt: %d\n", thisclass->getName(), sc->getName(), is_virtual);
-        if (sc->priv->scl->sml.add(thisclass, (*i).first, is_virtual || (*i).second)) {
+        if (t.add(thisclass, (*i).first, is_virtual || (*i).second, cap)) {
             //printd(5, "BCSMList::addBaseClassesToSubclass() %s sc: %s is_virt: %d FAILED\n", thisclass->getName(), sc->getName(), is_virtual);
             return -1;
         }
@@ -7016,8 +8966,13 @@ int BCSMList::addBaseClassesToSubclass(QoreClass* thisclass, QoreClass* sc, bool
     return 0;
 }
 
-int BCSMList::add(QoreClass* thisclass, QoreClass* qc, bool is_virtual) {
+int BCSMList::add(QoreClass* thisclass, QoreClass* qc, bool is_virtual, AncestryErrorCapture* cap) {
     if (thisclass->getID() == qc->getID()) {
+        if (cap) {
+            cap->set(thisclass, thisclass->priv->loc,
+                std::string("class '") + thisclass->getName() + "' cannot inherit itself");
+            return -1;
+        }
         thisclass->priv->scl->valid = false;
         if (thisclass->priv->loc) {
             parse_error(*thisclass->priv->loc, "class '%s' cannot inherit itself", thisclass->getName());
@@ -7038,8 +8993,9 @@ int BCSMList::add(QoreClass* thisclass, QoreClass* qc, bool is_virtual) {
             return 0;
         }
     }
-    class_list_t::const_iterator i = begin();
-    while (i != end()) {
+    View v = view();
+    const_iterator i = v.begin();
+    while (i != v.end()) {
         QORE_CLASS_HIERARCHY_STEP();
         if (i->first->getID() == qc->getID())
             return 0;
@@ -7053,6 +9009,11 @@ int BCSMList::add(QoreClass* thisclass, QoreClass* qc, bool is_virtual) {
                     thisclass->getName());
                 ++i;
                 continue;
+            }
+            if (cap) {
+                cap->set(thisclass, thisclass->priv->loc, std::string("circular reference in class hierarchy, '")
+                    + thisclass->getName() + "' is an ancestor of itself");
+                return -1;
             }
             thisclass->priv->scl->valid = false;
             if (thisclass->priv->loc) {
@@ -7071,7 +9032,8 @@ int BCSMList::add(QoreClass* thisclass, QoreClass* qc, bool is_virtual) {
 }
 
 void BCSMList::execDestructors(QoreObject* o, RuntimeConfig& rc, ExceptionSink* xsink) const {
-    for (class_list_t::const_reverse_iterator i = rbegin(), e = rend(); i != e; ++i) {
+    View v = view();
+    for (const_reverse_iterator i = v.rbegin(), e = v.rend(); i != e; ++i) {
         //printd(5, "BCSMList::execDestructors() %s::destructor() o: %p virt: %s (subclass %s)\n", i->first->getName(), o, i->second ? "true" : "false", o->getClass()->getName());
         if (!i->second)
             i->first->priv->execBaseClassDestructor(o, rc, xsink);
@@ -7079,7 +9041,8 @@ void BCSMList::execDestructors(QoreObject* o, RuntimeConfig& rc, ExceptionSink* 
 }
 
 void BCSMList::execSystemDestructors(QoreObject* o, RuntimeConfig& rc, ExceptionSink* xsink) const {
-    for (class_list_t::const_reverse_iterator i = rbegin(), e = rend(); i != e; ++i) {
+    View v = view();
+    for (const_reverse_iterator i = v.rbegin(), e = v.rend(); i != e; ++i) {
         //printd(5, "BCSMList::execSystemDestructors() %s::destructor() o: %p virt: %s (subclass %s)\n", i->first->getName(), o, i->second ? "true" : "false", o->getClass()->getName());
         if (!i->second)
             i->first->priv->execBaseClassSystemDestructor(o, rc, xsink);
@@ -7098,7 +9061,8 @@ void BCSMList::execCopyMethods(LexicalSemanticPolicy policy, QoreObject* self, Q
 template <bool Lexical>
 void BCSMList::execCopyMethodsImpl(LexicalSemanticPolicy policy, QoreObject* self, QoreObject* old,
         RuntimeConfig& rc, ExceptionSink* xsink) const {
-    for (class_list_t::const_iterator i = begin(), e = end(); i != e; ++i) {
+    View v = view();
+    for (const_iterator i = v.begin(), e = v.end(); i != e; ++i) {
         if (!i->second) {
             if constexpr (Lexical) {
                 i->first->priv->execBaseClassCopy(policy, self, old, rc, xsink);
@@ -7112,7 +9076,8 @@ void BCSMList::execCopyMethodsImpl(LexicalSemanticPolicy policy, QoreObject* sel
 }
 
 const QoreClass* BCSMList::getClass(qore_classid_t cid) const {
-    for (class_list_t::const_iterator i = begin(), e = end(); i != e; ++i) {
+    View v = view();
+    for (const_iterator i = v.begin(), e = v.end(); i != e; ++i) {
         if (i->first->getID() == cid)
             return i->first;
     }
@@ -7123,16 +9088,27 @@ const QoreClass* BCSMList::getClass(qore_classid_t cid) const {
 std::atomic<int64> qore_class_hierarchy_steps{0};
 #endif
 
-void BCSMList::resolveCopy() {
+void BCSMList::resolveCopy(std::vector<QoreClass*>& released) {
+    View v = view();
+    if (v.empty()) {
+        return;
+    }
+    // a new block with the new copies is published, as the list can be read by other threads (qore#7614); the
+    // references of the replaced entries are released by the caller
+    released.reserve(released.size() + v.size());
+    retired.reserve(retired.size() + 1);
+    Block* nb = Block::create(v.size());
+    class_virt_pair_t* ne = nb->entries();
+    for (size_t i = 0, n = v.size(); i < n; ++i) {
+        assert(v[i].first->priv->new_copy);
+        new (&ne[i]) class_virt_pair_t(v[i].first->priv->new_copy, v[i].second);
+        qore_class_private::refClass(*ne[i].first);
+        released.push_back(v[i].first);
+    }
+    nb->count.store(v.size(), std::memory_order_relaxed);
+    publish(nb);
     // the index refers to the classes replaced here
     id_index.clear();
-    for (class_list_t::iterator i = begin(), e = end(); i != e; ++i) {
-        assert(i->first->priv->new_copy);
-        QoreClass* old = i->first;
-        i->first = old->priv->new_copy;
-        qore_class_private::refClass(*i->first);
-        qore_class_private::derefClass(*old, false, false, false);
-    }
 }
 
 QoreClass::QoreClass() : priv(nullptr) {
@@ -7188,6 +9164,11 @@ QoreClass::~QoreClass() {
     qore_bump_method_dispatch_epoch();
     // dereference the private data if still present
     if (priv) {
+        // the registry of ancestries uses the class object of the private data: it must not refer to the class any
+        // more when the class object is deleted (qore#7614)
+        if (priv->cls == this) {
+            priv->dropAncestryLinks();
+        }
         {
             // ensure atomicity when writing to qcrefs
             std::lock_guard<std::mutex> al(priv->dataLock());
@@ -7276,6 +9257,35 @@ const QoreClass* qore_class_private::parseGetClass(const qore_class_private& qc,
     return scl ? scl->parseGetClass(qc, n_access, true) : nullptr;
 }
 
+const QoreMethod* qore_class_private::runtimeFindCallableStaticMethod(const char* nme,
+        const qore_class_private* class_ctx, ExceptionSink* xsink) const {
+    if (!initialized) {
+        return nullptr;
+    }
+    const QoreMethod* w;
+    ClassAccess access;
+    {
+        qore_root_ns_private::RuntimeNamespaceReadLocker rnl(ns ? ns->getRoot() : nullptr);
+        w = runtimeFindCommittedStaticMethod(nme, access, class_ctx);
+        if (!w) {
+            return nullptr;
+        }
+        // the access of the method found includes its own, as in getMethodForEval(); one test in the common case
+        assert(class_ctx || access > Public || !w->isPrivate());
+        if (access > Public) {
+            w = runtimeFindCallableCommittedMethod(nme, w, access, class_ctx, QCCM_STATIC);
+        } else {
+            // a public method found through private inheritance that the context's own hierarchy overrides, as in
+            // getMethodForEval() (qore#6798)
+            w = runtimeCheckPublicContextOverride(nme, w, access, class_ctx);
+        }
+    }
+    if (!class_ctx && access > Public) {
+        return raiseInaccessibleMethodError(nme, w, xsink);
+    }
+    return w;
+}
+
 bool qore_class_private::runtimeHasCallableMethod(const char* m, int mask) const {
     if (!initialized) {
         return false;
@@ -7318,7 +9328,10 @@ const QoreMethod* qore_class_private::runtimeFindCommittedStaticMethod(const cha
     }
     if (class_ctx && class_ctx != this) {
         const QoreMethod* m = class_ctx->findLocalCommittedStaticMethod(nme);
-        if (m && qore_method_private::get(*m)->getFunction()->hasPrivateInternalVariants()) {
+        // a method with private:internal variants beside others only for a class that inherits the class context
+        // (qore#7440)
+        if (m && qore_method_private::get(*m)->getFunction()->hasPrivateInternalVariants()
+                && runtimeCallsOwnMethod(*m, *class_ctx)) {
             return m;
         }
     }
@@ -7333,7 +9346,10 @@ const QoreMethod* qore_class_private::runtimeFindCommittedMethod(const char* nme
     }
     if (class_ctx && class_ctx != this) {
         const QoreMethod* m = class_ctx->findLocalCommittedMethod(nme);
-        if (m && qore_method_private::get(*m)->getFunction()->hasPrivateInternalVariants()) {
+        // a method with private:internal variants beside others only for a class that inherits the class context
+        // (qore#7440)
+        if (m && qore_method_private::get(*m)->getFunction()->hasPrivateInternalVariants()
+                && runtimeCallsOwnMethod(*m, *class_ctx)) {
             return m;
         }
     }
@@ -7351,7 +9367,11 @@ const QoreMethod* qore_class_private::runtimeFindCommittedMethodForEval(const ch
         if (m) {
             const qore_method_private* meth = qore_method_private::get(*m);
             //printd(5, "qore_class_private::runtimeFindCommittedMethodForEval() '%s::%s': %p (pi: %d a: %d)\n", name.c_str(), nme, meth, meth->getFunction()->hasPrivateInternalVariants(), meth->isAbstract());
-            if (meth->getFunction()->hasPrivateInternalVariants() && !meth->isAbstract()) {
+            // a method with private:internal variants beside others only on an object of a class that inherits the
+            // class context: on an object of another class (a parent class of the class context), the method of the
+            // object's class is called (qore#7440, qore#7463)
+            if (meth->getFunction()->hasPrivateInternalVariants() && !meth->isAbstract()
+                    && runtimeCallsOwnMethod(*m, *class_ctx)) {
                 return m;
             }
         }
@@ -7372,7 +9392,9 @@ const QoreMethod* qore_class_private::runtimeFindCommittedMethodForEval(const ch
             return m;
         }
         if (ma == Private) {
-            if (!class_ctx) {
+            // as for a caller outside the hierarchy for the code of a class that sandboxed code declared, if trusted
+            // code declared this class (qore#6843)
+            if (!class_ctx || (class_ctx->sandbox_ctx && sandboxDeniesPrivateAccess(this, class_ctx))) {
                 access = Private;
             }
             return m;
@@ -7400,6 +9422,9 @@ const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProg
 
     const QoreMethod* w;
     ClassAccess access;
+    // the access error is raised after the lookup, in the context of the caller's Program, whose classes decide how
+    // the error names the class (see memberDiagnosticName(); qore#7626), and without the lookup's namespace lock
+    bool inaccessible = false;
 
     //printd(5, "qore_class_private::getMethodForEval() %s::%s() class_ctx: %p %s\n", name.c_str(), nme, class_ctx, class_ctx ? class_ctx->name.c_str() : "n/a");
 
@@ -7453,15 +9478,35 @@ const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProg
                 // a method that the caller cannot call: no method of the name can be called from outside the class
                 // hierarchy
                 if (access > Public) {
-                    return raiseInaccessibleMethodError(nme, w, xsink);
+                    inaccessible = true;
                 }
             } else {
                 // a private method of the class context itself or of the object's class does not raise the access
                 // (see runtimeFindCommittedMethodForEval()): the common case of a private method called in its class
                 // hierarchy, such as the implementation of a private abstract method, is not looked up again
                 w = runtimeFindCallableCommittedMethod(nme, w, access, class_ctx);
+                // the code of a class that sandboxed code declared cannot call a private method of a class that
+                // trusted code declared, as from outside the class hierarchy (qore#6843)
+                if (class_ctx->sandbox_ctx && w->getAccess() == Private
+                        && sandboxDeniesPrivateAccess(get(*w->getClass()), class_ctx)) {
+                    inaccessible = true;
+                }
+                // nor a public method that the object's class reaches only through the private inheritance of a
+                // class that trusted code declared
+                if (class_ctx->sandbox_ctx && access > Public && w->getAccess() == Public
+                        && sandboxPathAccess(*get(*w->getClass()), false) == 1) {
+                    return raiseInaccessibleMethodError(nme, w, xsink);
+                }
             }
+        } else {
+            // a public method found through private inheritance that the context's own hierarchy overrides
+            // (qore#6798)
+            w = runtimeCheckPublicContextOverride(nme, w, access, class_ctx);
         }
+    }
+
+    if (inaccessible) {
+        return raiseInaccessibleMethodError(nme, w, xsink);
     }
 
     //printd(5, "QoreClass::getMethodForEval() %s::%s() found method %p class %s\n", name.c_str(), nme, w, w->getClassName());
@@ -7482,13 +9527,183 @@ const QoreMethod* qore_class_private::raiseInaccessibleMethodError(const char* n
     if (w == constructor || w == destructor) {
         xsink->raiseException("ILLEGAL-EXPLICIT-METHOD-CALL", "explicit calls to ::%s() methods are not allowed", nme);
     } else if (w->isPrivate()) {
+        // the class is named as in the member diagnostics: by its path when another class has its name (qore#7626)
         xsink->raiseException("METHOD-IS-PRIVATE", "%s::%s() is private and cannot be accessed externally",
-            name.c_str(), nme);
+            memberDiagnosticName(), nme);
     } else {
         xsink->raiseException("BASE-CLASS-IS-PRIVATE", "%s() is a method of a privately-inherited class %s", nme,
-            name.c_str());
+            memberDiagnosticName());
     }
     return nullptr;
+}
+
+bool qore_class_private::computeOverridesPrivateParentMethod() const {
+    bool rv = false;
+    if (scl) {
+        // a hierarchy not known completely may override a private method: the conservative answer is not cached, so
+        // it is computed again at each lookup (a hierarchy known completely is cached)
+        if (!scl->sml_complete) {
+            return true;
+        }
+        BCSMList::View sv = scl->sml.view();
+        for (auto i = sv.begin(), e = sv.end(); !rv && i != e; ++i) {
+            const qore_class_private& p = *i->first->priv;
+            for (const hm_method_t* map : {&p.hm, &p.shm}) {
+                for (auto& mi : *map) {
+                    const QoreMethod* m = mi.second;
+                    if (m->getAccess() != Private || qore_method_private::get(*m)->getFunction()->committedEmpty()
+                            || isNotReferenceable(*m)) {
+                        continue;
+                    }
+                    ClassAccess access = Public;
+                    const QoreMethod* own = m->isStatic()
+                        ? runtimeFindCommittedStaticMethod(mi.first.c_str(), access, this)
+                        : runtimeFindCommittedMethod(mi.first.c_str(), access, this);
+                    if (own && own != m) {
+                        rv = true;
+                        break;
+                    }
+                }
+                if (rv) {
+                    break;
+                }
+            }
+        }
+    }
+    overrides_private_parent_method.store(rv ? 1 : 0, std::memory_order_relaxed);
+    return rv;
+}
+
+//! returns the method that code of the class context calls in place of the method \a w found by a run-time lookup in
+//! the class \a cls (the object's class) if the context's own hierarchy overrides \a w, otherwise nullptr (qore#6798)
+/** \a w is a private method, or a public method found through private inheritance.  As
+    parse_find_context_override(), qore_class_private::parseFindContextPublicOverride() and
+    qore_class_private::parseFindContextCallableMethod() at parse time: the lookup of
+    qore_class_private::runtimeFindContextCallableCommittedMethod(), skipping the private methods of the context's
+    parent classes that the method that code of the class context calls on an object of its own class overrides, and a
+    public method \a w that it overrides and that a caller outside the class hierarchy does not call.  The access of
+    the method returned is set in \a found_access.  The result depends only on the committed hierarchies of \a cls and
+    of the class context, which do not change, and on \a w, so runtime_find_context_override() caches it
+*/
+static const QoreMethod* runtime_find_context_override_intern(const qore_class_private& cls, const char* nme,
+        const QoreMethod* w, const qore_class_private* class_ctx, ClassAccess& found_access) {
+    // the special methods are not looked up further, as by runtimeFindPublicCommittedMethod()
+    if (!strcmp(nme, "constructor") || !strcmp(nme, "destructor") || !strcmp(nme, "copy")) {
+        return nullptr;
+    }
+    bool is_static = w->isStatic();
+    const QoreMethod* skip_public = nullptr;
+    if (w->getAccess() == Public) {
+        // a public method found through private inheritance: not skipped if a caller outside the class hierarchy
+        // calls it as well, through a public path
+        if (!context_may_override(cls, w, class_ctx)
+                || cls.runtimeFindPublicCommittedMethod(nme, is_static ? QCCM_STATIC : QCCM_NORMAL) == w) {
+            return nullptr;
+        }
+        skip_public = w;
+    } else if (!context_may_override(cls, w, class_ctx)) {
+        return nullptr;
+    }
+    ClassAccess own_access = Public;
+    const QoreMethod* ctx_own = is_static ? class_ctx->runtimeFindCommittedStaticMethod(nme, own_access, class_ctx)
+        : class_ctx->runtimeFindCommittedMethod(nme, own_access, class_ctx);
+    if (!ctx_own || ctx_own == w) {
+        return nullptr;
+    }
+    ClassAccess a = Public;
+    const QoreMethod* m = runtime_find_local_committed_method(cls, nme, is_static);
+    const QoreMethod* cw = nullptr;
+    // the object's class is not the class context (see context_may_override())
+    LookupVisit r = runtime_context_method_visit(cls, m, class_ctx, ctx_own, skip_public);
+    if (r == LookupVisit::Found) {
+        a = m->getAccess();
+        cw = m;
+    } else if (r == LookupVisit::Descend && cls.scl) {
+        cw = is_static
+            ? lookup_walk<RuntimeFindContextCallableMethodLookup<true>, const char*, ClassAccess&,
+                const qore_class_private*, bool, const QoreMethod*, const QoreMethod*>(*cls.scl, nme, a, class_ctx,
+                false, ctx_own, skip_public)
+            : lookup_walk<RuntimeFindContextCallableMethodLookup<false>, const char*, ClassAccess&,
+                const qore_class_private*, bool, const QoreMethod*, const QoreMethod*>(*cls.scl, nme, a, class_ctx,
+                false, ctx_own, skip_public);
+    }
+    if (cw) {
+        found_access = a;
+    }
+    return cw;
+}
+
+//! returns the method that code of the class context calls in place of the method \a w found by a run-time lookup in
+//! the class \a cls (the object's class) if the context's own hierarchy overrides \a w, otherwise \a w (qore#6798)
+/** See runtime_find_context_override_intern(), whose result is cached in the class \a cls for the class context and
+    \a w (ContextOverrideNode), also when \a w is called: the lookup is not repeated for each call.  Not inlined:
+    called only for such a method of another class found in a hierarchy with a diamond
+
+    The nodes of the cache are immutable once published: a thread that does not find the node of the class context and
+    of \a w computes the result and publishes a new node at the head of the chain with a compare-and-swap; when
+    threads publish nodes for the same key at the same time, the one that sees the node of another one first returns
+    its result, which is the same
+*/
+static QORE_INTERN_NOINLINE const QoreMethod* runtime_find_context_override(const qore_class_private& cls,
+        const char* nme, const QoreMethod* w, ClassAccess& access, const qore_class_private* class_ctx) {
+    assert(w && class_ctx);
+    assert(!strcmp(nme, w->getName()));
+    // a class context that overrides no private method of its parent classes, the common case, is checked once (see
+    // runtimeOverridesPrivateParentMethod()), before the cache
+    if (w->getAccess() != Public && !class_ctx->runtimeOverridesPrivateParentMethod()) {
+        return w;
+    }
+    // the class context is live (it is the running code's class or the context given to a call), so its serial can
+    // be read; a node of a class context that has been freed never matches
+    uint64_t ctx_serial = class_ctx->getInstanceSerial();
+    ContextOverrideNode* head = cls.context_override_head.load(std::memory_order_acquire);
+    for (ContextOverrideNode* n = head; n; n = n->next) {
+        if (n->ctx_serial == ctx_serial && n->w == w) {
+            if (!n->rv) {
+                return w;
+            }
+            access = n->access;
+            return n->rv;
+        }
+    }
+    ClassAccess found_access = Public;
+    const QoreMethod* rv = runtime_find_context_override_intern(cls, nme, w, class_ctx, found_access);
+    // cached once the hierarchy of the class is known completely; it does not change then
+    if (cls.scl && cls.scl->smlComplete()) {
+        std::unique_ptr<ContextOverrideNode> node(new ContextOverrideNode{ctx_serial, w, rv, found_access, head});
+        while (true) {
+            if (cls.context_override_head.compare_exchange_weak(node->next, node.get(), std::memory_order_acq_rel,
+                    std::memory_order_acquire)) {
+                node.release();
+                break;
+            }
+            // node->next is the current head: another thread may have published the node of the same key among the
+            // nodes added since the head that was read, with the same result; nodes are not removed while the class
+            // can be called
+            bool found = false;
+            for (ContextOverrideNode* n = node->next; n != head; n = n->next) {
+                if (n->ctx_serial == ctx_serial && n->w == w) {
+                    found = true;
+                    break;
+                }
+            }
+            if (found) {
+                break;
+            }
+            head = node->next;
+        }
+    }
+    if (!rv) {
+        return w;
+    }
+    access = found_access;
+    return rv;
+}
+
+const QoreMethod* qore_class_private::runtimeFindPublicContextOverride(const char* nme, const QoreMethod* w,
+        ClassAccess& access, const qore_class_private* class_ctx) const {
+    assert(w && class_ctx);
+    return w->getAccess() == Public ? runtime_find_context_override(*this, nme, w, access, class_ctx) : w;
 }
 
 const QoreMethod* qore_class_private::runtimeFindCallableCommittedMethod(const char* nme, const QoreMethod* w,
@@ -7501,9 +9716,14 @@ const QoreMethod* qore_class_private::runtimeFindCallableCommittedMethod(const c
         }
         return w;
     }
+    if (runtimeContextCanCallMethod(*w, class_ctx)) {
+        // a private method of one of the context's parent classes, or a public method of one found through private
+        // inheritance, that its own hierarchy overrides is not called; only in a hierarchy with a diamond can the
+        // lookup find it before the class context (qore#6798)
+        return (scl && !scl->diamond_free) ? runtime_find_context_override(*this, nme, w, access, class_ctx) : w;
+    }
     // the special methods are not looked up further, as by runtimeFindPublicCommittedMethod()
-    if (runtimeContextCanCallMethod(*w, class_ctx) || !strcmp(nme, "constructor") || !strcmp(nme, "destructor")
-            || !strcmp(nme, "copy")) {
+    if (!strcmp(nme, "constructor") || !strcmp(nme, "destructor") || !strcmp(nme, "copy")) {
         return w;
     }
     // the first method of the name that the class context can call: a normal method, then a static method, as the
@@ -7514,6 +9734,11 @@ const QoreMethod* qore_class_private::runtimeFindCallableCommittedMethod(const c
         }
         ClassAccess a = Public;
         if (const QoreMethod* cw = runtimeFindContextCallableCommittedMethod(nme, a, class_ctx, is_static)) {
+            // the method that the class context calls in place of the method found, if its own hierarchy overrides
+            // it, as for a method found first (qore#6798)
+            if (scl && !scl->diamond_free) {
+                cw = runtime_find_context_override(*this, nme, cw, a, class_ctx);
+            }
             access = a;
             return cw;
         }
@@ -7523,8 +9748,10 @@ const QoreMethod* qore_class_private::runtimeFindCallableCommittedMethod(const c
 
 bool qore_class_private::runtimeContextCanCallMethod(const QoreMethod& m, const qore_class_private* class_ctx) {
     assert(class_ctx);
-    // a private:internal method is found only from its own class
-    return m.getAccess() == Public || runtimeCheckPrivateClassAccess(*m.getClass(), class_ctx);
+    // a private:internal method is found only from its own class; a private method of a class that trusted code
+    // declared is private:internal for the code of a class that sandboxed code declared (qore#6843)
+    return m.getAccess() == Public || (runtimeCheckPrivateClassAccess(*m.getClass(), class_ctx)
+        && !(class_ctx->sandbox_ctx && sandboxDeniesPrivateAccess(get(*m.getClass()), class_ctx)));
 }
 
 const QoreMethod* qore_class_private::runtimeFindContextCallableCommittedMethod(const char* nme,
@@ -7569,6 +9796,132 @@ const QoreMethod* qore_class_private::runtimeFindPublicCommittedMethod(const cha
         }
     }
     return nullptr;
+}
+
+bool qore_class_private::runtimeHierarchyMembersFinal() const {
+    std::vector<const qore_class_private*> stack{this};
+    std::unordered_set<const qore_class_private*> seen;
+    while (!stack.empty()) {
+        const qore_class_private* c = stack.back();
+        stack.pop_back();
+        if (!seen.insert(c).second) {
+            continue;
+        }
+        // a class that is not initialized, frozen and reachable can still change its members
+        if (!c->initialized || !c->members.isFrozen() || !c->isReachable()) {
+            return false;
+        }
+        if (c->scl) {
+            for (const BCNode* n : *c->scl) {
+                if (n->sclass) {
+                    stack.push_back(n->sclass->priv);
+                }
+            }
+        }
+    }
+    return true;
+}
+
+void qore_class_private::runtimeBuildContextStorageMembers(const qore_class_private* storage_ctx,
+        context_storage_list_t& out) const {
+    out.clear();
+    // the members that a class context uses on an object of this class are declared in this class (and the classes
+    // that it inherits) or are private:internal members of the class context itself
+    std::vector<std::pair<uint64_t, ContextStorageMember>> found;
+    std::unordered_set<std::string> seen;
+    auto consider = [&](const char* key) {
+        if (!seen.insert(key).second) {
+            return;
+        }
+        // as the access of the member finds it
+        const QoreMemberInfo* info = runtimeGetMemberInfo(key, storage_ctx);
+        if (!info || !runtimeCheckMemberAccess(info, storage_ctx)) {
+            return;
+        }
+        const qore_class_private* member_ctx = info->getClassContext(storage_ctx);
+        if (member_ctx) {
+            found.push_back({info->getDeclSeq(), {key, member_ctx}});
+        }
+    };
+    for (const auto& i : members.getList()) {
+        consider(i.first);
+    }
+    if (storage_ctx != this) {
+        for (const auto& i : storage_ctx->members.getList()) {
+            consider(i.first);
+        }
+    }
+    // the order of their declaration, whatever the order of the member maps
+    std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    out.reserve(found.size());
+    for (const auto& f : found) {
+        out.push_back(f.second);
+    }
+}
+
+const qore_class_private::context_storage_list_t& qore_class_private::runtimeGetContextStorageMembers(
+        const qore_class_private* storage_ctx, context_storage_list_t& tmp) const {
+    for (ContextStorageNode* n = context_storage_head.load(std::memory_order_acquire); n; n = n->next) {
+        if (n->ctx == storage_ctx) {
+            return n->list;
+        }
+    }
+    runtimeBuildContextStorageMembers(storage_ctx, tmp);
+    if (!runtimeHierarchyMembersFinal()) {
+        return tmp;
+    }
+    std::unique_ptr<ContextStorageNode> node(new ContextStorageNode{storage_ctx, std::move(tmp), nullptr});
+    node->next = context_storage_head.load(std::memory_order_acquire);
+    // another thread can publish the node of the class context first: its list is the same
+    while (!context_storage_head.compare_exchange_weak(node->next, node.get(), std::memory_order_acq_rel,
+            std::memory_order_acquire)) {
+        for (ContextStorageNode* n = node->next; n; n = n->next) {
+            if (n->ctx == storage_ctx) {
+                return n->list;
+            }
+        }
+    }
+    return node.release()->list;
+}
+
+bool qore_class_private::runtimeFindAllMembersPublic() const {
+    // the members of a class that is not initialized or frozen are not known yet: they are checked one by one
+    if (!initialized || !members.isFrozen()) {
+        return false;
+    }
+    bool all_public = !members.hasInternalEntries();
+    // the members declared in the class and in the classes that it inherits, checked as code outside the class's
+    // hierarchy sees them
+    std::vector<const qore_class_private*> stack{this};
+    std::unordered_set<const qore_class_private*> seen;
+    // a class that can still get members can change the result
+    bool cacheable = true;
+    while (all_public && !stack.empty()) {
+        const qore_class_private* c = stack.back();
+        stack.pop_back();
+        if (!seen.insert(c).second) {
+            continue;
+        }
+        cacheable = cacheable && c->isReachable();
+        for (const auto& i : c->members.getList()) {
+            if (runtimeIsPrivateMemberIntern(i.first, true)) {
+                all_public = false;
+                break;
+            }
+        }
+        if (c->scl) {
+            for (const BCNode* n : *c->scl) {
+                if (n->sclass) {
+                    stack.push_back(n->sclass->priv);
+                }
+            }
+        }
+    }
+    // cached only once no member can be added any more to a class that was checked (see addMemberApi())
+    if (cacheable) {
+        runtime_all_members_public.store(all_public ? 1 : 0, std::memory_order_release);
+    }
+    return all_public;
 }
 
 bool qore_class_private::runtimeIsPrivateMemberIntern(const char* str, bool toplevel) const {
@@ -7673,7 +10026,7 @@ QoreValue qore_class_private::evalMemberGate(QoreObject* self, const char* nme, 
     assert(nme);
     printd(5, "qore_class_private::evalMemberGate() member: %s\n", nme);
     // do not run memberGate method if we are already in it...
-    if (!memberGate || memberGate->inMethod(self))
+    if (!memberGate || qore_method_ops(memberGate).inMethod(self))
         return QoreValue();
 
     ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
@@ -7719,7 +10072,7 @@ int qore_class_private::checkMethodForEval(const QoreObject* self, const char* n
     }
     QoreClass* qc = nullptr;
     if (pseudo_classes_find_method(NT_OBJECT, nme, qc)
-            || (methodGate && !methodGate->inMethod(const_cast<QoreObject*>(self)))) {
+            || (methodGate && !qore_method_ops(methodGate).inMethod(const_cast<QoreObject*>(self)))) {
         return 0;
     }
     xsink->raiseException("METHOD-DOES-NOT-EXIST", "no method %s::%s() has been defined and no pseudo-method " \
@@ -7762,6 +10115,10 @@ QoreValue qore_class_private::getMemberCode(QoreObject* self, const char* nme, c
     }
     const qore_class_private* member_class_ctx = mi->getClassContext(class_ctx);
     qore_object_private* obj_priv = qore_object_private::get(*self);
+    // the sandboxed read rule (qore#7033)
+    if (obj_priv->checkSandboxedMemberRead(nme, class_ctx, class_ctx, xsink)) {
+        return QoreValue();
+    }
     QoreValue mv{};
     bool exists = false;
     {
@@ -7815,6 +10172,10 @@ static QORE_INTERN_NOINLINE QoreValue qore_eval_missing_method(const qore_class_
     if (mi) {
         const qore_class_private* member_class_ctx = mi->getClassContext(class_ctx);
         qore_object_private* obj_priv = qore_object_private::get(*self);
+        // the sandboxed read rule (qore#7033)
+        if (obj_priv->checkSandboxedMemberRead(nme, class_ctx, class_ctx, xsink)) {
+            return QoreValue();
+        }
         QoreValue mv{};
         bool exists = false;
         {
@@ -7849,7 +10210,7 @@ static QORE_INTERN_NOINLINE QoreValue qore_eval_missing_method(const qore_class_
                     if (call_args.needsDeref() && (!Lexical || ref->getType() == NT_RUNTIME_CLOSURE)) {
                         return qore_invoke_call_ref_given_args(ref, *call_args, xsink);
                     }
-                    if constexpr (Lexical) return ref->invokeLexical(*call_args, xsink, policy);
+                    if constexpr (Lexical) return qore_resolved_call_reference_node_ops(ref).invokeLexical(*call_args, xsink, policy);
                     else return ref->invoke(*call_args, xsink);
                 }
             }
@@ -7867,7 +10228,7 @@ static QORE_INTERN_NOINLINE QoreValue qore_eval_missing_method(const qore_class_
         }
         return qore_method_private::evalPseudoMethodWithPolicy<Lexical>(policy, *w, xsink, rc, nullptr, self,
             *call_args);
-    } else if (qcp.methodGate && !qcp.methodGate->inMethod(self)) { // call methodGate with unknown method name and arguments
+    } else if (qcp.methodGate && !qore_method_ops(qcp.methodGate).inMethod(self)) { // call methodGate with unknown method name and arguments
         // the object is checked again after the arguments (issue #6056)
         QoreListNodeEvalOptionalRefHolder call_args(xsink);
         if (qore_eval_missing_method_args(self, nme, args, class_ctx, call_args, xsink)) {
@@ -7941,6 +10302,60 @@ QoreValue qore_class_private::evalMethod(LexicalSemanticPolicy policy, QoreObjec
     return evalMethodImpl<true>(policy, self, nme, args, class_ctx, rc, xsink, explicit_type_param_instantiation, pgm_ctx);
 }
 
+template <bool Lexical>
+QoreValue qore_class_private::evalMethodFromCallerImpl(LexicalSemanticPolicy policy, QoreObject* self,
+        const char* nme, const QoreListNode* args, const qore_class_private* caller_ctx, RuntimeConfig& rc,
+        ExceptionSink* xsink) const {
+    assert(self);
+    assert(caller_ctx);
+    qore_object_private* self_priv = qore_object_private::get(*self);
+    // a deleted object and a copy are handled as by a call without a class context
+    if (self_priv->status == OS_DELETED || !strcmp(nme, "copy")) {
+        return evalMethodImpl<Lexical>(policy, self, nme, args, nullptr, rc, xsink);
+    }
+    // the lookup of a call without a class context: a method found, or an error raised, is as before; a method that
+    // a privately inherited (private, not private:internal) parent class declares raises BASE-CLASS-IS-PRIVATE here,
+    // as that edge is also visible to the code of the base classes of the object's class, whose dispatchers can take
+    // a method name from their input
+    const QoreMethod* w = getMethodForEval(nme, self_priv->pgm, nullptr, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    if (!w) {
+        // a public method that the class context reaches through a private:internal parent class of its own, which
+        // a lookup without a class context does not follow and which only the code of the class context can follow
+        // (qore#6859); a method that is not public is not called
+        w = getMethodForEval(nme, self_priv->pgm, caller_ctx, xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        if (w && w->getAccess() != Public) {
+            w = nullptr;
+        }
+    }
+    if (w) {
+        // without a class context, so that only the public variants of the method can be called, as before
+        if (qore_method_private::get(*w)->static_flag) {
+            return qore_method_private::evalStaticOnObject<Lexical>(policy, *w, xsink, rc, self, args, nullptr,
+                nullptr, nullptr);
+        }
+        return qore_method_private::evalWithPolicy<Lexical>(policy, *w, xsink, rc, self, args, nullptr, nullptr,
+            nullptr, nullptr);
+    }
+    return qore_eval_missing_method<Lexical>(*this, policy, self, nme, args, nullptr, rc, xsink);
+}
+
+QoreValue qore_class_private::evalMethodFromCaller(QoreObject* self, const char* nme, const QoreListNode* args,
+        const qore_class_private* caller_ctx, RuntimeConfig& rc, ExceptionSink* xsink) const {
+    return evalMethodFromCallerImpl<false>({}, self, nme, args, caller_ctx, rc, xsink);
+}
+
+QoreValue qore_class_private::evalMethodFromCaller(LexicalSemanticPolicy policy, QoreObject* self, const char* nme,
+        const QoreListNode* args, const qore_class_private* caller_ctx, RuntimeConfig& rc,
+        ExceptionSink* xsink) const {
+    return evalMethodFromCallerImpl<true>(policy, self, nme, args, caller_ctx, rc, xsink);
+}
+
 QoreObject* qore_class_private::execSystemConstructor(QoreObject* self, int code, va_list args) const {
     assert(system_constructor);
     const_cast<qore_class_private*>(this)->initialize();
@@ -7982,6 +10397,351 @@ bool qore_class_private::isSandboxedCode() const {
     return p ? qore_program_is_sandboxed(p) : released_sandboxed.load();
 }
 
+bool qore_class_private::isRestrictedDestructorCode() const {
+    // builtin classes are trusted, also when a module created them while a sandboxed Program was current; the code of a
+    // class of a trusted (governed) sandbox runs its destructor with the deferral of trusted code (qore#7737)
+    // the permanent mark of a class that restricted code committed counts as well, also after the host relaxed the
+    // sandbox of its Program (as for the other rules, see qore_calling_class_is_restricted())
+    return !sys && (sandbox_ctx || isRestrictedCode());
+}
+
+bool qore_class_private::isRestrictedCode() const {
+    // a builtin class is judged by its source Program like any other class: a builtin class without one (as most are)
+    // has no released state either and is not restricted; one that a module created for a Program has that Program's
+    QoreProgram* p = spgm.load();
+    if (!p) {
+        // the state of a released Program is not known: the sandbox state is true whenever it would be
+        return released_sandboxed.load();
+    }
+    // the current Program cannot be deleted while the thread runs in it
+    if (p == getProgram()) {
+        return qore_program_is_restricted(p);
+    }
+    // the sandboxes of another Program are read with a reference to it, outside dataLock(), whose sections take no
+    // other lock
+    class ProgramRefHolder {
+    public:
+        ProgramRefHolder(QoreProgram* p) : p(p) {
+        }
+        ~ProgramRefHolder() {
+            if (p) {
+                p->deref();
+            }
+        }
+        QoreProgram* p;
+    } ref(getReferencedSourceProgram());
+    if (!ref.p) {
+        // a Program that is being deleted (no reference can be taken while spgm is still set) fails closed; a
+        // released one has its recorded state
+        std::lock_guard<std::mutex> al(dataLock());
+        return spgm.load() ? true : released_sandboxed.load();
+    }
+    return qore_program_is_restricted(ref.p);
+}
+
+bool qore_class_private::isSandboxDeclared(bool unknown) const {
+    if (sys) {
+        return false;
+    }
+    // a class declared by code that its sandbox trusts (a host's Program whose sandbox makes its I/O interruptible
+    // and allows uncontrolled APIs) keeps the private access of trusted code (qore#7635)
+    if (committed) {
+        return sandbox_ctx;
+    }
+    if (isRestrictedCode()) {
+        return true;
+    }
+    // a class being parsed: the sandbox of the code that parses it is attached to the Program only when the code is
+    // committed, so it is counted here as the commit will count it; it can be read only in the parsing thread, for
+    // the class of the Program that it parses: otherwise the state cannot be told
+    QoreProgram* p = spgm.load();
+    if (!p || p != getProgram()) {
+        return unknown;
+    }
+    const qore_program_private* pp = qore_program_private::get(*p);
+    if (!pp->parsingLocked()) {
+        return unknown;
+    }
+    return pp->pendingCreatorSandboxIsRestricted();
+}
+
+bool qore_class_private::sandboxDeniesPrivateAccess(const qore_class_private* decl,
+        const qore_class_private* class_ctx) {
+    if (!decl || !class_ctx || class_ctx->sys || decl->isClassContext(class_ctx)) {
+        return false;
+    }
+    // a state that cannot be told counts as sandboxed for the code's class and as trusted for the declaring class:
+    // both refuse the access
+    return class_ctx->isSandboxDeclared(true) && !decl->isSandboxDeclared(false);
+}
+
+int qore_class_private::parseCheckSandboxPrivateAccess(const QoreProgramLocation* loc, const qore_class_private* decl,
+        const qore_class_private* class_ctx, const char* kind, const char* what) {
+    if (!sandboxDeniesPrivateAccess(decl, class_ctx)) {
+        return 0;
+    }
+    parse_error(*loc, "illegal access to private %s '%s' of class '%s' in class '%s': a class declared by sandboxed "
+        "code cannot use the private declarations of a class declared by trusted code, which are private:internal "
+        "for it", kind, what, decl->name.c_str(), class_ctx->name.c_str());
+    return -1;
+}
+
+int qore_class_private::parseCheckSandboxBaseConstructor(const QoreProgramLocation* loc,
+        const AbstractQoreFunctionVariant* v, const qore_class_private* class_ctx) {
+    if (!v || !class_ctx) {
+        return 0;
+    }
+    assert(dynamic_cast<const MethodVariantBase*>(v));
+    const MethodVariantBase* mvb = reinterpret_cast<const MethodVariantBase*>(v);
+    if (mvb->getAccess() != Private || !sandboxDeniesPrivateAccess(mvb->getClassPriv(), class_ctx)) {
+        return 0;
+    }
+    const char* cname = mvb->getClassPriv()->name.c_str();
+    parse_error(*loc, "illegal call of a private constructor of class '%s' in the base class constructor call of "
+        "class '%s': a private constructor of a class declared by trusted code cannot be called from a class "
+        "declared by sandboxed code, for which it is private:internal; give class '%s' a constructor that is not "
+        "private for its subclasses to call", cname, class_ctx->name.c_str(), cname);
+    return -1;
+}
+
+int qore_class_private::parseCheckSandboxMethodAccess(const QoreProgramLocation* loc, const QoreMethod* m,
+        const qore_class_private* class_ctx, bool base_call, const qore_class_private* objclass) {
+    if (!m || !class_ctx) {
+        return 0;
+    }
+    ClassAccess ma = qore_method_private::getAccess(*m);
+    // a public method that the class of the object reaches only through the private inheritance of a class that
+    // trusted code declared
+    if (ma == Public) {
+        const qore_class_private* oc = objclass ? objclass : class_ctx;
+        if (class_ctx->isSandboxDeclared(true) && oc->sandboxPathAccess(*get(*m->getClass()), false) == 1) {
+            parse_error(*loc, "illegal access to method '%s' of class '%s' in class '%s': a class declared by "
+                "sandboxed code cannot use the methods that a class declared by trusted code inherits privately",
+                m->getName(), m->getClass()->getName(), class_ctx->name.c_str());
+            return -1;
+        }
+        return 0;
+    }
+    if (ma != Private || qore_method_private::get(*m)->isAbstract()) {
+        return 0;
+    }
+    // an override calls the version of a base class: it is called on the object of the override, and only the variant
+    // that the override overrides can be selected (see parseGetSandboxSuperVariant())
+    if (base_call && parseGetSandboxSuperVariant(m, class_ctx)) {
+        return 0;
+    }
+    return parseCheckSandboxPrivateAccess(loc, get(*m->getClass()), class_ctx, "method", m->getName());
+}
+
+//! returns true if the parameter types of the two signatures are the same
+static bool sandbox_same_param_types(const AbstractFunctionSignature* a, const AbstractFunctionSignature* b) {
+    if (a->numParams() != b->numParams()) {
+        return false;
+    }
+    for (unsigned i = 0; i < a->numParams(); ++i) {
+        if (!QoreTypeInfo::equal(a->getParamTypeInfo(i), b->getParamTypeInfo(i))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+const AbstractQoreFunctionVariant* qore_class_private::parseGetSandboxSuperVariant(const QoreMethod* m,
+        const qore_class_private* class_ctx) {
+    if (!m || !class_ctx || m->isStatic() || get(*m->getClass())->isClassContext(class_ctx)) {
+        return nullptr;
+    }
+    // only in the code of a variant of the method of the class context that overrides the method: the code of a
+    // closure, of another method or of a constructor has no parse code variant, or the variant of another method
+    const AbstractQoreFunctionVariant* cv = get_parse_code_variant();
+    if (!cv) {
+        return nullptr;
+    }
+    assert(dynamic_cast<const MethodVariantBase*>(cv));
+    const MethodVariantBase* cmv = reinterpret_cast<const MethodVariantBase*>(cv);
+    if (!cmv->getClassPriv()->isClassContext(class_ctx) || strcmp(cmv->method()->getName(), m->getName())) {
+        return nullptr;
+    }
+    // the variant of the method with the parameter types of the variant that is parsed: the variant it overrides
+    QoreFunction* bf = qore_method_private::get(*m)->getFunction();
+    bf->resolvePendingSignatures();
+    const AbstractFunctionSignature* cs = cv->getSignature();
+    QoreFunctionIterator bi(*bf);
+    while (bi.next()) {
+        const MethodVariantBase* bv = reinterpret_cast<const MethodVariantBase*>(bi.getVariant());
+        if (sandbox_same_param_types(cs, bv->getSignature())) {
+            return bv;
+        }
+    }
+    return nullptr;
+}
+
+int qore_class_private::sandboxPathAccess(const qore_class_private& target, bool restricted) const {
+    if (target.isClassContext(this)) {
+        return restricted ? 1 : 2;
+    }
+    if (!scl) {
+        return 0;
+    }
+    int rv = 0;
+    for (auto& i : *scl) {
+        if (!(*i).sclass) {
+            continue;
+        }
+        int r = get(*(*i).sclass)->sandboxPathAccess(target, restricted
+            || ((*i).getAccess() > Public && !isSandboxDeclared(false)));
+        if (r == 2) {
+            return 2;
+        }
+        if (r) {
+            rv = 1;
+        }
+    }
+    return rv;
+}
+
+namespace {
+//! the private variants that the variant search made now in this thread may select (see QoreSandboxSuperCall)
+thread_local QoreSandboxSuperCall sandbox_super_call;
+//! the private variants that the variant search of the call being parsed may select
+thread_local QoreSandboxSuperCallPending sandbox_super_call_pending;
+}
+
+bool qore_class_private::isSandboxSuperCallVariant(const AbstractQoreFunctionVariant* v) {
+    const QoreSandboxSuperCall& sc = sandbox_super_call;
+    if (v == sc.variant && v) {
+        return true;
+    }
+    if (!sc.constructor) {
+        return false;
+    }
+    // a constructor of the base class, also of another copy of the declaration of the class (a class imported into
+    // the Program)
+    const MethodVariantBase* mvb = reinterpret_cast<const MethodVariantBase*>(v);
+    return mvb->method() == sc.constructor || (!strcmp(mvb->method()->getName(), "constructor")
+        && mvb->getClassPriv()->isClassContext(get(*sc.constructor->getClass())));
+}
+
+bool qore_class_private::runtimeTakeSandboxSuperCall(const AbstractQoreFunctionVariant* v, const QoreObject* self) {
+    QoreSandboxSuperCall& sc = sandbox_super_call;
+    if (!v || v != sc.variant || !self || self != sc.self) {
+        return false;
+    }
+    // used up: no other call in the scope of the setting can use it
+    sc.variant = nullptr;
+    return true;
+}
+
+QoreSandboxSuperCall qore_class_private::setSandboxSuperCall(const QoreSandboxSuperCall& sc) {
+    QoreSandboxSuperCall old = sandbox_super_call;
+    sandbox_super_call = sc;
+    return old;
+}
+
+QoreSandboxSuperCallPending qore_class_private::setSandboxSuperCallPending(const QoreSandboxSuperCallPending& p) {
+    QoreSandboxSuperCallPending old = sandbox_super_call_pending;
+    sandbox_super_call_pending = p;
+    return old;
+}
+
+QoreSandboxSuperCall qore_class_private::getSandboxSuperCallPending(const void* node) {
+    const QoreSandboxSuperCallPending& p = sandbox_super_call_pending;
+    return node && p.node == node ? p.sc : QoreSandboxSuperCall();
+}
+
+void qore_class_private::initSandboxAccess() {
+    // the sandbox of the code that the commit commits is attached to the Program (isRestrictedCode()), but code
+    // parsed for restricted code by code that a trusting sandbox governs is restricted too (qore#7635)
+    QoreProgram* p = spgm.load();
+    sandbox_ctx = !sys && (isRestrictedCode() || (p && p == getProgram()
+        && qore_program_private::get(*p)->commitParsedByRestrictedCaller()));
+    if (!sandbox_ctx) {
+        return;
+    }
+    for (const auto& i : members.getList()) {
+        const QoreMemberInfo* mi = i.second;
+        if (!mi->local() && mi->declaredNonPublic() && mi->getClass() && !mi->getClass()->isSandboxDeclared(false)) {
+            sandbox_private_members = true;
+            return;
+        }
+    }
+}
+
+bool qore_class_private::isSandboxSerializable() const {
+    if (!scl || !QC_SANDBOXSERIALIZABLE) {
+        return false;
+    }
+    for (const BCNode* bc : *scl) {
+        if (bc->sclass && qore_class_private::get(*bc->sclass) == qore_class_private::get(*QC_SANDBOXSERIALIZABLE)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void qore_class_private::initSandboxSerialization() {
+    QoreClassHierarchyIterator ci(*cls);
+    while (ci.next()) {
+        if (ci.isVirtual()) {
+            continue;
+        }
+        const qore_class_private* qc = qore_class_private::get(ci.get());
+        if (qc->sys || !qc->sandboxSerializationProtected()) {
+            continue;
+        }
+        QoreClassMemberIterator mi(ci.get());
+        while (mi.next()) {
+            const QoreExternalNormalMember& m = mi.getMember();
+            if (m.getAccess() == Public) {
+                continue;
+            }
+            sandbox_serial_state = true;
+            if (!m.isTransient()) {
+                sandbox_deserial_refused = true;
+                return;
+            }
+        }
+    }
+}
+
+const qore_class_private* qore_class_private::sandboxSerialProtectedDecl(const char* mname, bool& internal) const {
+    const QoreMemberInfo* mi = members.find(mname);
+    if (!mi || !mi->declaredNonPublic()) {
+        return nullptr;
+    }
+    internal = mi->isLocalInternal();
+    // a local member is declared by this class
+    const qore_class_private* decl = mi->getClass();
+    if (!decl) {
+        decl = this;
+    }
+    return decl->sandboxSerializationProtected() ? decl : nullptr;
+}
+
+bool qore_class_private::hasNonPublicState() const {
+    QoreClassHierarchyIterator ci(*cls);
+    while (ci.next()) {
+        if (ci.isVirtual()) {
+            continue;
+        }
+        {
+            QoreClassMemberIterator mi(ci.get());
+            while (mi.next()) {
+                if (mi.getMember().getAccess() != Public) {
+                    return true;
+                }
+            }
+        }
+        QoreClassStaticMemberIterator si(ci.get());
+        while (si.next()) {
+            if (si.getMember().getAccess() != Public) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 void qore_class_private::execDestructor(QoreObject* self, RuntimeConfig& rc, ExceptionSink* xsink) const {
     QoreSandboxProvenanceHelper provenance(self);
     //printd(5, "qore_class_private::execDestructor() %s::destructor() o: %p scl: %p sml: %p, self: %p, "
@@ -7996,7 +10756,7 @@ void qore_class_private::execDestructor(QoreObject* self, RuntimeConfig& rc, Exc
         {
             // the cancellation rule for destructors applies to each class in the hierarchy on its own; see
             // QoreDestructorCancelHelper
-            QoreDestructorCancelHelper dch(isSandboxedCode());
+            QoreDestructorCancelHelper dch(isRestrictedDestructorCode());
             if (!dch.skip()) {
                 if (destructor) {
                     destructor->priv->evalSystemDestructor(self, rc, &de);
@@ -8012,7 +10772,7 @@ void qore_class_private::execDestructor(QoreObject* self, RuntimeConfig& rc, Exc
     } else {
         if (destructor || sys) {
             // see above
-            QoreDestructorCancelHelper dch(isSandboxedCode());
+            QoreDestructorCancelHelper dch(isRestrictedDestructorCode());
             if (!dch.skip()) {
                 if (destructor) {
                     destructor->priv->evalDestructor(self, rc, &de);
@@ -8041,7 +10801,7 @@ void qore_class_private::execBaseClassDestructor(QoreObject* self, RuntimeConfig
     //  name.c_str(), destructor, sys);
     if (destructor || sys) {
         // the cancellation rule for destructors is decided for this class; see QoreDestructorCancelHelper
-        QoreDestructorCancelHelper dch(isSandboxedCode());
+        QoreDestructorCancelHelper dch(isRestrictedDestructorCode());
         if (!dch.skip()) {
             if (destructor) {
                 destructor->priv->evalDestructor(self, rc, &de);
@@ -8064,7 +10824,7 @@ void qore_class_private::execBaseClassSystemDestructor(QoreObject* self, Runtime
     ExceptionSink de;
     if (destructor || sys) {
         // the cancellation rule for destructors is decided for this class; see QoreDestructorCancelHelper
-        QoreDestructorCancelHelper dch(isSandboxedCode());
+        QoreDestructorCancelHelper dch(isRestrictedDestructorCode());
         if (!dch.skip()) {
             if (destructor) {
                 destructor->priv->evalSystemDestructor(self, rc, &de);
@@ -8118,8 +10878,17 @@ QoreObject* qore_class_private::execCopyImpl(LexicalSemanticPolicy policy, QoreO
     // check for illegal private calls
     if (copyMethod && copyMethod->isPrivate() && cls != getStackClass()) {
         xsink->raiseException("METHOD-IS-PRIVATE", "%s::copy() is private and cannot be accessed externally",
-            name.c_str());
+            memberDiagnosticName());
         return nullptr;
+    }
+
+    qore_object_private* old_priv = qore_object_private::get(*old);
+    // a shared object is copied for sandboxed code only by a class that declares copy() (qore#7667); checked before
+    // anything is made, so that a refused copy runs no code
+    if (old_priv->isShared()) [[unlikely]] {
+        if (old_priv->checkSharedCopy(*this, xsink)) {
+            return nullptr;
+        }
     }
 
     QoreProgram* object_pgm = cls->getProgram();
@@ -8128,7 +10897,11 @@ QoreObject* qore_class_private::execCopyImpl(LexicalSemanticPolicy policy, QoreO
     }
     ReferenceHolder<QoreObject> self(new QoreObject(cls, object_pgm, (QoreHashNode*)nullptr), xsink);
     qore_object_private* self_priv = qore_object_private::get(**self);
-    qore_object_private* old_priv = qore_object_private::get(*old);
+    // the copy holds the state of the source object, so it keeps the source's creation provenance, also when that is
+    // none (an object of trusted code), instead of that of the code that copies it: copying does not give sandboxed
+    // code an object of its own with the state of an object that its sandbox did not create (qore#7033); the copy is
+    // not shared with any other code yet
+    self_priv->setCopyProvenance(*old_priv);
     if (self_priv->copyData(xsink, *old_priv)) {
         return nullptr;
     }
@@ -8144,14 +10917,29 @@ QoreObject* qore_class_private::execCopyImpl(LexicalSemanticPolicy policy, QoreO
     return *xsink ? nullptr : self.release();
 }
 
+bool qore_class_private::hasUserCopyMethod() const {
+    if (copyMethod && copyMethod->isUser()) {
+        return true;
+    }
+    // the copy methods of the base classes that run (see BCSMList::execCopyMethodsImpl())
+    if (scl) {
+        for (const class_virt_pair_t& i : scl->sml.view()) {
+            if (!i.second) {
+                const QoreMethod* m = i.first->priv->copyMethod;
+                if (m && m->isUser()) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 int qore_class_private::addBaseClassesToSubclass(QoreClass* child, bool is_virtual) {
     //printd(5, "qore_class_private::addBaseClassesToSubclass() this: %p '%s' sc: %p '%s' is_virtual: %d scl: %p\n",
     //  this, name.c_str(), sc, sc->getName(), is_virtual, scl);
-    if (scl && scl->addBaseClassesToSubclass(cls, child, is_virtual)) {
-        return -1;
-    }
     assert(child->priv->scl);
-    return child->priv->scl->sml.add(child, cls, is_virtual);
+    return child->priv->linkBaseClass(cls, is_virtual, AncestryLinkMode::Parse, nullptr);
 }
 
 namespace {
@@ -8169,6 +10957,13 @@ struct AddBaseClassesFrame {
 }
 
 int BCList::addBaseClassesToSubclass(QoreClass* thisparent, QoreClass* child, bool is_virtual) {
+    std::unique_lock<std::mutex> al = qore_class_private::lockAncestryIfLinked(*child->priv);
+    return addBaseClassesToSubclassIntern(thisparent, child, is_virtual);
+}
+
+int BCList::addBaseClassesToSubclassIntern(QoreClass* thisparent, QoreClass* child, bool is_virtual,
+        BCSMList* target, AncestryErrorCapture* cap) {
+    BCSMList& t = target ? *target : child->priv->scl->sml;
     // the classes of the hierarchy, from thisparent to the class whose base classes are being added; each is added to
     // the subclass after its own base classes, in the order of the recursion that this replaces:
     // BCNode::addBaseClassesToSubclass() -> qore_class_private::addBaseClassesToSubclass() for each base class, then
@@ -8197,6 +10992,10 @@ int BCList::addBaseClassesToSubclass(QoreClass* thisparent, QoreClass* child, bo
                 continue;
             }
             if (n.sclass->priv->scl && n.sclass->priv->scl->findInHierarchy(*child->priv)) {
+                if (cap) {
+                    cap->set(nullptr, n.loc, std::string("OOPS ") + child->getName());
+                    return -1;
+                }
                 parse_error(*n.loc, "OOPS %s", child->getName());
                 return -1;
             }
@@ -8206,7 +11005,7 @@ int BCList::addBaseClassesToSubclass(QoreClass* thisparent, QoreClass* child, bo
         }
         // the base classes of the class have been added: the class list of the class, then the class itself, unless
         // it is thisparent, which the caller adds
-        if (l && l->sml.addBaseClassesToSubclass(f.cls, child, f.is_virtual)) {
+        if (l && l->sml.addBaseClassesToSubclass(f.cls, child, f.is_virtual, &t, cap)) {
             return -1;
         }
         QoreClass* cls = f.cls;
@@ -8214,7 +11013,7 @@ int BCList::addBaseClassesToSubclass(QoreClass* thisparent, QoreClass* child, bo
         stack.pop();
         if (!stack.empty()) {
             assert(child->priv->scl);
-            if (child->priv->scl->sml.add(child, cls, virt)) {
+            if (t.add(child, cls, virt, cap)) {
                 return -1;
             }
         }
@@ -8222,7 +11021,7 @@ int BCList::addBaseClassesToSubclass(QoreClass* thisparent, QoreClass* child, bo
     return 0;
 }
 
-int qore_class_private::addUserMethod(const char* mname, MethodVariantBase* f, bool n_static) {
+int qore_class_private::addUserMethod(const char* mname, MethodVariantBase* f, bool n_static, int64_t decl_seq) {
     // FIXME: set class name at parse time
     const char* tname = name.c_str();
     printd(5, "QoreClass::addUserMethod(%s, umv: %p, priv: %d, static: %d) this: %p %s\n", mname, f, f->isPrivate(),
@@ -8328,6 +11127,10 @@ int qore_class_private::addUserMethod(const char* mname, MethodVariantBase* f, b
         }
 
         m = new QoreMethod(cls, mfb, n_static);
+        // a method that the loader of an AOT image creates has the sequence of its declaration (issue #7169)
+        if (decl_seq >= 0) {
+            m->priv->decl_seq = static_cast<uint64_t>(decl_seq);
+        }
     }
 
     // add this variant to the method
@@ -8563,16 +11366,18 @@ void QoreClass::setSystemConstructor(q_system_constructor_t m) {
 QoreListNode* QoreClass::getMethodList() const {
     QoreListNode* l = new QoreListNode(stringTypeInfo);
 
-    for (hm_method_t::const_iterator i = priv->hm.begin(), e = priv->hm.end(); i != e; ++i)
-        l->push(new QoreStringNode(i->first), nullptr);
+    for (QoreMethod* m : qore_methods_in_declaration_order(priv->hm)) {
+        l->push(new QoreStringNode(m->getNameStr()), nullptr);
+    }
     return l;
 }
 
 QoreListNode* QoreClass::getStaticMethodList() const {
     QoreListNode* l = new QoreListNode(stringTypeInfo);
 
-    for (hm_method_t::const_iterator i = priv->shm.begin(), e = priv->shm.end(); i != e; ++i)
-        l->push(new QoreStringNode(i->first), nullptr);
+    for (QoreMethod* m : qore_methods_in_declaration_order(priv->shm)) {
+        l->push(new QoreStringNode(m->getNameStr()), nullptr);
+    }
     return l;
 }
 
@@ -8584,6 +11389,9 @@ int qore_class_private::parseInitPartial() {
     if (parse_init_partial_called || sys || committed) {
         return 0;
     }
+
+    // the class names only its own type parameters (qore#7136)
+    DeclarationTypeParamScopeHelper type_param_scope;
 
     int err = parseResolveHierarchy();
 
@@ -8634,6 +11442,10 @@ int qore_class_private::parseInitPartialIntern() {
 
                 // copy pending abstract changes from parent classes to the local class
 
+                // the variants that the class was given by its parent classes before they made their keys from their
+                // resolved types are keyed again (qore#7331)
+                ahm.parseResolveSignatures(*this);
+
                 // get parent's abstract method map
                 AbstractMethodMap& mm = (*i)->sclass->priv->ahm;
 
@@ -8642,18 +11454,20 @@ int qore_class_private::parseInitPartialIntern() {
                     amap_t::iterator vi = ahm.find(ai->first);
                     printd(5, "qore_class_private::parseInitPartialIntern() this: %p '%s' checking '%s::%s()' "
                         "found: %d\n", this, name.c_str(), (*i)->sclass->getName(), ai->first.c_str(), vi != ahm.end());
-                    if (vi != ahm.end()) {
-                        vi->second->parseMergeBase(*(ai->second));
-                        continue;
-                    }
-                    std::unique_ptr<AbstractMethod> m(new AbstractMethod(ahm.relaxed_match));
                     // see if there are pending normal variants...
                     hm_method_t::iterator mi = hm.find(ai->first);
                     printd(5, "qore_class_private::parseInitPartialIntern() this: %p '%s' looking for local "
                         "'%s': %d\n", this, name.c_str(), ai->first.c_str(), mi != hm.end());
-                    m->parseMergeBase(*(ai->second), mi == hm.end()
+                    MethodFunctionBase* f = mi == hm.end()
                         ? nullptr
-                        : qore_method_private::get(*mi->second)->getFunction());
+                        : qore_method_private::get(*mi->second)->getFunction();
+                    if (vi != ahm.end()) {
+                        // the class's own variants implement the variants of every parent class (qore#7330)
+                        vi->second->parseMergeBase(*(ai->second), f);
+                        continue;
+                    }
+                    std::unique_ptr<AbstractMethod> m(new AbstractMethod(ahm.relaxed_match));
+                    m->parseMergeBase(*(ai->second), f);
                     if (!m->empty()) {
                         ahm.insert(amap_t::value_type(ai->first, m.release()));
                     }
@@ -8689,6 +11503,9 @@ int qore_class_private::parseInit() {
     if (committed) {
         return 0;
     }
+
+    // the class names only its own type parameters (qore#7136)
+    DeclarationTypeParamScopeHelper type_param_scope;
 
     // make sure initialize() is called first
     int err = initialize();
@@ -8755,6 +11572,63 @@ int qore_class_private::parseInit() {
 
 namespace {
 
+//! what walk_parent_classes() does after visiting a parent class
+enum class ParentWalk {
+    Skip,       //!< the parent class's own parent classes are not visited
+    Descend,    //!< its parent classes are visited before the next parent class
+    Stop,       //!< the walk ends
+};
+
+//! Visits the parent classes of \a qc depth-first, in the order of the recursion that it replaces (qore#7539)
+/** For each parent class, in the order of each inheritance list, \a visit(const BCNode&, const qore_class_private&) is
+    called (the class can be taken as a reference that is not const); with ParentWalk::Descend, the parent class's own
+    parent classes are visited before the next one.  A visitor that takes a third argument,
+    const qore_class_private&, is also given the class whose inheritance list has the parent class (the class that
+    inherits it directly, qore#7410).  The walk
+    has a stack of its own, not a recursion, as the depth of a hierarchy could exhaust the thread's stack.
+
+    @param require_valid true to descend only into a hierarchy that is valid (BCList::valid)
+*/
+template <typename F>
+void walk_parent_classes(const qore_class_private& qc, bool require_valid, F visit) {
+    struct Frame {
+        const BCList* list;
+        size_t next;
+        //! the class whose inheritance list is \a list
+        const qore_class_private* child;
+    };
+    // in place for the common depth, so that a walk of a common hierarchy allocates nothing
+    HierarchyWalkStack<Frame> stack;
+    if (qc.scl && (!require_valid || qc.scl->valid)) {
+        stack.push({qc.scl, 0, &qc});
+    }
+    while (!stack.empty()) {
+        Frame& f = stack.back();
+        if (f.next >= f.list->size()) {
+            stack.pop();
+            continue;
+        }
+        const BCNode* n = (*f.list)[f.next++];
+        if (!n->sclass) {
+            continue;
+        }
+        qore_class_private& pc = *qore_class_private::get(*n->sclass);
+        ParentWalk r;
+        if constexpr (std::is_invocable_v<F&, const BCNode&, qore_class_private&, const qore_class_private&>) {
+            r = visit(*n, pc, *f.child);
+        } else {
+            r = visit(*n, pc);
+        }
+        if (r == ParentWalk::Stop) {
+            return;
+        }
+        if (r == ParentWalk::Descend && pc.scl && (!require_valid || pc.scl->valid)) {
+            // f is not used after this: the stack can be reallocated
+            stack.push({pc.scl, 0, &pc});
+        }
+    }
+}
+
 bool is_special_method_name(const char* name) {
     return !strcmp(name, "constructor") || !strcmp(name, "destructor") || !strcmp(name, "copy")
         || !strcmp(name, "methodGate") || !strcmp(name, "memberGate") || !strcmp(name, "memberNotification");
@@ -8762,27 +11636,26 @@ bool is_special_method_name(const char* name) {
 
 void collect_base_method_names(const qore_class_private& qc, bool is_static, std::set<std::string>& names,
         std::unordered_set<qore_classid_t>& visited) {
+    auto add_names = [&](const qore_class_private& c) {
+        const hm_method_t& map = is_static ? c.shm : c.hm;
+        for (const auto& i : map) {
+            if (is_special_method_name(i.second->getName())) {
+                continue;
+            }
+            names.insert(i.first);
+        }
+    };
     if (!visited.insert(qc.classID).second) {
         return;
     }
-
-    const hm_method_t& map = is_static ? qc.shm : qc.hm;
-    for (const auto& i : map) {
-        if (is_special_method_name(i.second->getName())) {
-            continue;
+    add_names(qc);
+    walk_parent_classes(qc, false, [&](const BCNode&, const qore_class_private& pc) {
+        if (!visited.insert(pc.classID).second) {
+            return ParentWalk::Skip;
         }
-        names.insert(i.first);
-    }
-
-    if (!qc.scl) {
-        return;
-    }
-
-    for (auto& i : *qc.scl) {
-        if (i->sclass) {
-            collect_base_method_names(*qore_class_private::get(*i->sclass), is_static, names, visited);
-        }
-    }
+        add_names(pc);
+        return ParentWalk::Descend;
+    });
 }
 
 bool local_overrides_all_base_variants(MethodFunctionBase& local_func, MethodFunctionBase& base_func,
@@ -8935,16 +11808,9 @@ QoreString build_base_class_list(const std::set<std::string>& bases) {
 void collect_final_methods(const qore_class_private& qc, bool is_static,
         std::vector<std::pair<std::string, const MethodFunctionBase*>>& finals,
         std::unordered_set<qore_classid_t>& visited) {
-    if (!qc.scl) {
-        return;
-    }
-    for (auto& i : *qc.scl) {
-        if (!i->sclass) {
-            continue;
-        }
-        const qore_class_private& pc = *qore_class_private::get(*i->sclass);
+    walk_parent_classes(qc, false, [&](const BCNode&, const qore_class_private& pc) {
         if (!visited.insert(pc.classID).second) {
-            continue;
+            return ParentWalk::Skip;
         }
         const hm_method_t& map = is_static ? pc.shm : pc.hm;
         for (const auto& mi : map) {
@@ -8956,49 +11822,35 @@ void collect_final_methods(const qore_class_private& qc, bool is_static,
                 finals.emplace_back(mi.first, f);
             }
         }
-        collect_final_methods(pc, is_static, finals, visited);
-    }
+        return ParentWalk::Descend;
+    });
 }
 
 // returns the first method of the given name found depth-first in the parent classes, as calls are resolved
 const MethodFunctionBase* find_first_parent_method(const qore_class_private& qc, const std::string& name,
         bool is_static) {
     QORE_CLASS_HIERARCHY_STEP();
-    if (!qc.scl) {
-        return nullptr;
-    }
-    for (auto& i : *qc.scl) {
-        if (!i->sclass) {
-            continue;
-        }
-        const qore_class_private& pc = *qore_class_private::get(*i->sclass);
+    const MethodFunctionBase* rv = nullptr;
+    walk_parent_classes(qc, false, [&](const BCNode&, const qore_class_private& pc) {
+        QORE_CLASS_HIERARCHY_STEP();
         const hm_method_t& map = is_static ? pc.shm : pc.hm;
         hm_method_t::const_iterator mi = map.find(name);
         if (mi != map.end()) {
-            return qore_method_private::get(*mi->second)->getFunction();
+            rv = qore_method_private::get(*mi->second)->getFunction();
+            return ParentWalk::Stop;
         }
-        const MethodFunctionBase* f = find_first_parent_method(pc, name, is_static);
-        if (f) {
-            return f;
-        }
-    }
-    return nullptr;
+        return ParentWalk::Descend;
+    });
+    return rv;
 }
 
 // collects the non-static methods of the parent classes, with their names
 void collect_parent_methods(const qore_class_private& qc,
         std::vector<std::pair<std::string, const MethodFunctionBase*>>& methods,
         std::unordered_set<qore_classid_t>& visited) {
-    if (!qc.scl) {
-        return;
-    }
-    for (auto& i : *qc.scl) {
-        if (!i->sclass) {
-            continue;
-        }
-        const qore_class_private& pc = *qore_class_private::get(*i->sclass);
+    walk_parent_classes(qc, false, [&](const BCNode&, const qore_class_private& pc) {
         if (!visited.insert(pc.classID).second) {
-            continue;
+            return ParentWalk::Skip;
         }
         for (const auto& mi : pc.hm) {
             if (is_special_method_name(mi.second->getName())) {
@@ -9006,8 +11858,8 @@ void collect_parent_methods(const qore_class_private& qc,
             }
             methods.emplace_back(mi.first, qore_method_private::get(*mi.second)->getFunction());
         }
-        collect_parent_methods(pc, methods, visited);
-    }
+        return ParentWalk::Descend;
+    });
 }
 
 } // namespace
@@ -9055,27 +11907,26 @@ namespace {
 //! the methods of the parent's parents (as BCList::parseAddAncestors() builds the list)
 void collect_hierarchy_functions(const qore_class_private& qc, const std::string& name, bool is_static, ilist_t& out,
         std::unordered_set<const qore_class_private*>& visited) {
-    if (!qc.scl || !qc.scl->valid) {
-        return;
-    }
-    for (auto& i : *qc.scl) {
-        QoreClass* pc = i->sclass;
-        if (!pc) {
-            continue;
-        }
-        qore_class_private* pcp = qore_class_private::get(*pc);
+    walk_parent_classes(qc, true, [&](const BCNode& n, qore_class_private& pcp, const qore_class_private& child) {
         // a class that the walk has seen again (a diamond, or a cycle that was not rejected yet) adds nothing: its
         // methods come first where it was seen first
-        if (!visited.insert(pcp).second) {
-            continue;
+        if (!visited.insert(&pcp).second) {
+            return ParentWalk::Skip;
         }
-        const QoreMethod* w = is_static ? pcp->parseFindLocalStaticMethod(name.c_str())
-            : pcp->parseFindLocalMethod(name.c_str());
+        const QoreMethod* w = is_static ? pcp.parseFindLocalStaticMethod(name.c_str())
+            : pcp.parseFindLocalMethod(name.c_str());
         if (w) {
-            out.push_back(INode(qore_method_private::get(*w)->getFunction(), i->access));
+            owner_set_t owners;
+            if (n.access == Internal) {
+                std::shared_ptr<InternalOwnerIndex> index = std::make_shared<InternalOwnerIndex>();
+                owners = make_owner_set(index);
+                // the class that inherits the parent class directly, not the class the walk started from (qore#7410)
+                owners->add(index->get(&child));
+            }
+            out.push_back(INode(qore_method_private::get(*w)->getFunction(), n.access, owners));
         }
-        collect_hierarchy_functions(*pcp, name, is_static, out, visited);
-    }
+        return ParentWalk::Descend;
+    });
 }
 
 } // namespace
@@ -9083,6 +11934,7 @@ void collect_hierarchy_functions(const qore_class_private& qc, const std::string
 #ifdef DEBUG
 std::atomic<int64> qore_generic_parent_check_steps{0};
 std::atomic<int64> qore_class_hierarchy_walk_steps{0};
+std::atomic<int64> qore_live_internal_owner_sets{0};
 #endif
 
 namespace {
@@ -9112,7 +11964,9 @@ typedef std::set<std::pair<const qore_class_private*, std::string>> generic_pare
 /** Each parent class is expanded once for the type arguments that the walk gives it (\a expanded): a class reached
     again through another path (a diamond) gives the instantiations that it gave when it was first reached, which are
     collected and compared already, so a walk takes steps linear in the parent class edges of the hierarchy, not in
-    its paths, which a lattice of classes multiplies with each level (qore#6423).  Leaving them out changes neither
+    its paths, which a lattice of classes multiplies with each level (qore#6423).  Each level checks the stack: a
+    hierarchy too deep for the thread's stack gives the parse error of the stack limit (\a stack_error is set, the
+    instantiations are not compared; qore#7539).  Leaving them out changes neither
     the first two different instantiations found nor the paths that they are reported through: an instantiation that
     is reached again was compared with every other when it was first collected.  The type arguments are compared by
     name: a type parameter left in them is one of the class whose instantiations are checked, the same on every path,
@@ -9120,9 +11974,14 @@ typedef std::set<std::pair<const qore_class_private*, std::string>> generic_pare
 */
 bool collect_generic_parents(const qore_class_private& cls, const QoreTypeInfo* source, const std::string& via,
         std::vector<GenericParentSeen>& seen, std::unordered_set<const qore_class_private*>& path,
-        generic_parents_expanded_t& expanded, GenericParentSeen*& first, GenericParentSeen& second) {
+        generic_parents_expanded_t& expanded, GenericParentSeen*& first, GenericParentSeen& second,
+        const QoreProgramLocation* loc, bool& stack_error) {
     if (!cls.scl || !cls.scl->valid) {
         return true;
+    }
+    if (parse_check_stack(loc)) {
+        stack_error = true;
+        return false;
     }
     for (auto& i : *cls.scl) {
         QORE_GENERIC_PARENT_CHECK_STEP();
@@ -9171,7 +12030,7 @@ bool collect_generic_parents(const qore_class_private& cls, const QoreTypeInfo* 
         }
         path.insert(pcp);
         const bool ok = collect_generic_parents(*pcp, pti ? subst : nullptr, pvia, seen, path, expanded, first,
-            second);
+            second, loc, stack_error);
         path.erase(pcp);
         if (!ok) {
             return false;
@@ -9192,8 +12051,14 @@ int qore_class_private::parseCheckGenericParentInstantiations() const {
     generic_parents_expanded_t expanded;
     GenericParentSeen* first = nullptr;
     GenericParentSeen second;
-    if (collect_generic_parents(*this, nullptr, std::string(), seen, path, expanded, first, second)) {
+    bool stack_error = false;
+    if (collect_generic_parents(*this, nullptr, std::string(), seen, path, expanded, first, second, loc,
+            stack_error)) {
         return 0;
+    }
+    // the parse error of the stack limit was raised
+    if (stack_error) {
+        return -1;
     }
     parse_error(*loc, "class '%s' inherits generic class '%s' with different type arguments: '%s' through '%s' and "
         "'%s' through '%s'", name.c_str(), second.base->getName(), generic_parent_name(first->type).c_str(),
@@ -9391,6 +12256,10 @@ int qore_class_private::parseResolveHierarchy() {
             return 0;
         }
 
+        // the base classes are named in the class's own type parameters, also when the hierarchy is resolved on
+        // demand while generic code is parsed (qore#7136)
+        DeclarationTypeParamScopeHelper type_param_scope;
+
         qcp_set_t qcp_set = {this};
         // issue #2657: initialize class hierarchy first before initializing code and members
         return initializeHierarchy(qcp_set);
@@ -9399,23 +12268,246 @@ int qore_class_private::parseResolveHierarchy() {
     return 0;
 }
 
-void qore_class_private::parseResolveAbstract() {
+//! returns true if resolving the abstract methods of the class \a qc gives it a method of its own of the name, which it
+//! does not have yet (the test of AbstractMethodMap::parseInit(), qore#7411)
+static bool parse_abstract_creates_method(const qore_class_private& qc, const char* mname) {
+    if (qc.parse_resolve_abstract || qc.committed || qc.sys || !qc.scl || qc.parseFindLocalMethod(mname)) {
+        return false;
+    }
+    amap_t::const_iterator i = qc.ahm.find(mname);
+    if (i == qc.ahm.end()) {
+        return false;
+    }
+    // the class gets a method of its own of the name when a parent class has a concrete variant of an abstract variant
+    // of the name that the class has
+    for (const vmap_t::value_type& vi : i->second->vlist) {
+        ClassAccess va = Public;
+        if (qc.scl->matchNonAbstractVariant(i->first, vi.second, va, qc.cls->getTypeInfo())) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool qore_class_private::runtimeCallsOwnMethod(const QoreMethod& m, const qore_class_private& class_ctx) const {
+    return (m.getAccess() == Internal && isClassContext(&class_ctx)) || inheritsClassContext(class_ctx);
+}
+
+bool qore_class_private::parseNeedsReceiverDispatch(const QoreClass& receiver, const QoreMethod* method) {
+    if (!method || method->getAccess() != Internal) {
+        return false;
+    }
+    const qore_class_private* owner = get(*method->getClass());
+    qore_class_private* qc = get(const_cast<QoreClass&>(receiver));
+    if (qc->isClassContext(owner)) {
+        return false;
+    }
+    qc->initialize();
+    return !qc->inheritsClassContext(*owner);
+}
+
+bool qore_class_private::parseCalledAsOwnMethod(const QoreMethod& m, const qore_class_private* class_ctx) {
+    if (!class_ctx || !qore_class_private::get(*m.getClass())->sameClass(*class_ctx)) {
+        return false;
+    }
+    const qore_method_private* mp = qore_method_private::get(m);
+    return mp->getAccess() == Internal
+        || (!m.isStatic() && mp->getFunction()->hasPrivateInternalVariants() && !mp->isAbstract());
+}
+
+bool qore_class_private::parseAbstractMethodPending(const char* mname) const {
+    if (parse_resolve_abstract || committed || sys || !scl || parseFindLocalMethod(mname)) {
+        return false;
+    }
+    // the class gets a method of its own of the name when it gets one itself, or when a parent class gets one: the
+    // variants of a class that a parent class inherits with private:internal access are not reached from this class
+    // by the test of the class itself, and the method that the parent class creates implements the abstract variants
+    // of this class; the hierarchy is walked iteratively, each class once, so that the walk is linear in the hierarchy,
+    // not in its paths, as in BCList::matchNonAbstractVariant() (issue #6499)
+    std::vector<const qore_class_private*> stack{this};
+    qcp_set_t visited;
+    while (!stack.empty()) {
+        const qore_class_private* qc = stack.back();
+        stack.pop_back();
+        if (!visited.insert(const_cast<qore_class_private*>(qc)).second) {
+            continue;
+        }
+        QORE_CLASS_HIERARCHY_WALK_STEP();
+        if (parse_abstract_creates_method(*qc, mname)) {
+            return true;
+        }
+        if (qc->scl) {
+            for (const BCNode* n : *qc->scl) {
+                if (n->sclass) {
+                    stack.push_back(qore_class_private::get(*n->sclass));
+                }
+            }
+        }
+    }
+    return false;
+}
+
+const QoreTypeInfo* qore_class_private::parseAbstractMethodPendingReturnType(const char* mname,
+        const type_vec_t& arg_types, const qore_class_private* class_ctx) const {
+    assert(scl);
+    // the method that resolving the abstract methods gives the class has the variants of the methods of the name of
+    // all the classes of its hierarchy: the variant that the call is bound to is the one that the method of one of
+    // them selects for the arguments, as it is the best of its own variants and of those of its parent classes, so the
+    // type is that of the variants that they all select, if they have the same; the hierarchy is walked iteratively,
+    // each class once (issue #6499)
+    const QoreTypeInfo* rv = nullptr;
+    bool found = false;
+    // the classes to search, each with true if a path to it from the class is not public
+    std::vector<std::pair<const qore_class_private*, bool>> stack;
+    for (const BCNode* n : *scl) {
+        if (n->sclass) {
+            stack.emplace_back(qore_class_private::get(*n->sclass), n->access > Public);
+        }
+    }
+    qcp_set_t visited;
+    while (!stack.empty()) {
+        std::pair<const qore_class_private*, bool> i = stack.back();
+        stack.pop_back();
+        const qore_class_private* qc = i.first;
+        if (!visited.insert(const_cast<qore_class_private*>(qc)).second) {
+            continue;
+        }
+        QORE_CLASS_HIERARCHY_WALK_STEP();
+        const QoreMethod* m = qc->parseFindLocalMethod(mname);
+        if (m && !m->isStatic()) {
+            // the variants of a class reached through a path that is not public can be inaccessible in the method
+            // that the class gets, and the return type of a method of a generic class names its type parameters,
+            // which the specialization that the class inherits substitutes: the type is known once the call is bound
+            if (i.second || qc->cls->hasTypeParameters()) {
+                return nullptr;
+            }
+            bool runtime_possible;
+            const AbstractQoreFunctionVariant* v = qore_method_private::get(*m)->getFunction()
+                ->parseFindVariantNoDiagnostics(arg_types, class_ctx, nullptr, nullptr, nullptr, &runtime_possible);
+            if (v) {
+                const QoreTypeInfo* t = v->parseGetReturnTypeInfo();
+                if (!found) {
+                    rv = t;
+                    found = true;
+                } else if (!QoreTypeInfo::equal(rv, t)) {
+                    return nullptr;
+                }
+            } else if (runtime_possible) {
+                // a variant selected at run time can give the call another type
+                return nullptr;
+            }
+        }
+        if (qc->scl) {
+            for (const BCNode* n : *qc->scl) {
+                if (n->sclass) {
+                    stack.emplace_back(qore_class_private::get(*n->sclass), i.second || n->access > Public);
+                }
+            }
+        }
+    }
+    return rv;
+}
+
+bool qore_class_private::parseResolveAbstract() {
     // nothing is resolved again for a committed user class (see parseInitPartial())
     if (!parse_resolve_abstract && !(committed && !sys)) {
         parse_resolve_abstract = true;
 
         if (!scl) {
-            return;
+            return false;
         }
 
         // recurses to the base classes whose abstract methods are not yet resolved (see initializeHierarchy())
         if (parse_check_stack(loc)) {
-            return;
+            return false;
         }
-        scl->parseResolveAbstract();
+        bool parents_changed = scl->parseResolveAbstract();
+
+        // the methods that the parent classes have created by resolving abstract methods are in the inheritance lists
+        // of the class's methods (qore#7307)
+        parseUpdateAbstractAncestors(false);
+
+        // the variants that the class was given by a parent class that made their keys from their resolved types
+        // only after the class was initialized (a subclass initialized while its parent class is initialized: by a
+        // default argument of a method of the parent class) are keyed again; the parent classes are initialized now
+        // (qore#7331)
+        ahm.parseResolveSignatures(*this);
+
+        // the abstract variants that the parent classes have implemented since they were merged are not pending here
+        // (qore#7206)
+        ahm.parseDropResolvedInParents(*this, *scl);
 
         // search for new concrete variants of abstract variants last
-        ahm.parseInit(*this, scl);
+        abstract_dispatch_changed = ahm.parseInit(*this, scl) || parents_changed;
+        // A concrete variant installed on a method precedes the inherited variants checked during parseInit().
+        // Recheck the effective order here and in descendants that can inherit the changed method (qore#7425).
+        if (abstract_dispatch_changed && !sys && !qore_program_ops(getProgram()).parseExceptionRaised()) {
+            DeclarationTypeParamScopeHelper type_param_scope;
+            parseCheckReturnTypeHierarchy();
+        }
+    }
+    return !committed && abstract_dispatch_changed;
+}
+
+//! returns true if a parent class in \a scl or one of its ancestors has created a method by resolving an abstract
+//! method (qore#7307)
+static bool parent_created_abstract_method(const BCList& scl) {
+    for (const BCNode* n : scl) {
+        if (n->sclass && qore_class_private::get(*n->sclass)->abstract_method_created) {
+            return true;
+        }
+    }
+    return false;
+}
+
+//! returns true if the method of the name has an inheritance list
+/** As in initializeHierarchy(), where none of the special methods of a parsed class has been assigned yet
+    (checkSpecial()), and in insertBuiltinMethod(); for a class loaded from compiled code (\a aot), as in
+    QoreAOTBinaryDeserializer::commitClassesPrepare()
+*/
+static bool has_ancestor_list(const char* mname, bool aot) {
+    if (!strcmp(mname, "constructor") || !strcmp(mname, "destructor") || !strcmp(mname, "copy")) {
+        return false;
+    }
+    return aot || (strcmp(mname, "methodGate") && strcmp(mname, "memberGate") && strcmp(mname, "memberNotification"));
+}
+
+void qore_class_private::parseUpdateAbstractAncestors(bool aot) {
+    assert(scl);
+    if (!parent_created_abstract_method(*scl)) {
+        return;
+    }
+    // the subclasses build the lists of their methods again too
+    abstract_method_created = true;
+    // the access of the ancestors is computed once for the lists of the methods (qore#7410)
+    AncestorAccessCache ancestor_access;
+    for (auto& i : hm) {
+        QoreMethod* m = i.second;
+        MethodFunctionBase* f = qore_method_private::get(*m)->getFunction();
+        // a parsed class's methods are all new (a committed class is not resolved again)
+        if ((!aot && !f->committedEmpty()) || !has_ancestor_list(m->getName(), aot)) {
+            continue;
+        }
+        f->clearAncestors();
+        scl->parseAddAncestors(m, &ancestor_access);
+    }
+}
+
+void qore_class_private::runtimeUpdateAbstractAncestors() {
+    if (!scl || !parent_created_abstract_method(*scl)) {
+        return;
+    }
+    // as in parseUpdateAbstractAncestors()
+    abstract_method_created = true;
+    AncestorAccessCache ancestor_access;
+    for (auto& i : hm) {
+        QoreMethod* m = i.second;
+        // the special methods have no inheritance lists (insertBuiltinMethod())
+        if (!has_ancestor_list(m->getName(), false)) {
+            continue;
+        }
+        qore_method_private::get(*m)->getFunction()->clearAncestors();
+        scl->addAncestors(m, &ancestor_access);
     }
 }
 
@@ -9432,6 +12524,11 @@ void qore_class_private::recheckBuiltinMethodHierarchy() {
         scl->addNewStaticAncestors(i->second);
 }
 
+const qore_class_private* qore_class_private_get_new_copy(const qore_class_private* qc) {
+    assert(qc->new_copy);
+    return qore_class_private::get(*qc->new_copy);
+}
+
 void qore_class_private::resolveCopy() {
     if (resolve_copy_done)
         return;
@@ -9445,8 +12542,24 @@ void qore_class_private::resolveCopy() {
     for (hm_method_t::iterator i = shm.begin(), e = shm.end(); i != e; ++i)
         i->second->priv->func->resolveCopy();
 
-    if (scl)
-        scl->resolveCopy();
+    if (scl) {
+        // the copies of the base classes are resolved first, without the lock of the registry of ancestries, which
+        // their own resolution can take (qore#7614)
+        for (auto& i : *scl) {
+            assert((*i).sclass->priv->new_copy);
+            (*i).sclass->priv->new_copy->priv->resolveCopy();
+        }
+        std::vector<QoreClass*> released;
+        {
+            // the base classes and the list of ancestors can be read by another thread completing an ancestry; the
+            // lock is held only while they are changed: the classes replaced are released without it
+            std::unique_lock<std::mutex> al = lockAncestryIfLinked(*this);
+            scl->resolveCopy(released);
+        }
+        for (QoreClass* c : released) {
+            qore_class_private::derefClass(*c, false, false, false);
+        }
+    }
 }
 
 int qore_class_private::checkExistingVarMember(const char* dname, const QoreMemberInfoBaseAccess* mi,
@@ -9547,8 +12660,11 @@ bool qore_class_private::parseCheckPrivateClassAccess(const qore_class_private* 
     if (!opc)
         return false;
 
+    // the classes by identity, never by name and signature: a class with the name and the signature of another class
+    // has no private access to it (qore#7036)
+    const_cast<qore_class_private*>(opc)->parseResolveHierarchy();
     ClassAccess access = Public;
-    return opc->parseGetClass(*this, access) || (scl && scl->parseGetClass(*opc, access, true));
+    return opc->getAccessClassIntern(*this, access, true) || (scl && scl->getAccessClass(*opc, access, true));
 }
 
 bool qore_class_private::runtimeCheckPrivateClassAccess(const qore_class_private* qc) const {
@@ -9559,7 +12675,23 @@ bool qore_class_private::runtimeCheckPrivateClassAccess(const qore_class_private
 
     ClassAccess access = Public;
     //printd(5, "runtimeCheckPrivateClassAccess() qc: %p '%s' test: %p '%s' okl: %d okr: %d\n", qc, qc->name.c_str(), this, name.c_str(), qc->getClassIntern(*this, access, true), (scl && scl->getClass(*qc, access, true)));
-    return qc->getClassIntern(*this, access, true) || (scl && scl->getClass(*qc, access, true));
+    // the classes by identity, never by name and signature: a class with the name and the signature of another class
+    // has no private access to it (qore#7036)
+    return qc->getAccessClassIntern(*this, access, true) || (scl && scl->getAccessClass(*qc, access, true));
+}
+
+const QoreClass* qore_class_private::getContextBoundMethodClass(const QoreClass& obj_cls, const QoreClass& mcls,
+        bool& priv, const qore_class_private& class_ctx) {
+    ClassAccess access = Public;
+    // the class context, by identity, in the hierarchy of the object's class (qore#7036)
+    if (!obj_cls.priv->getAccessClassIntern(class_ctx, access, true)) {
+        return nullptr;
+    }
+    // the method's class in the hierarchy of the class context, through its private:internal parent classes as well
+    access = Public;
+    const QoreClass* rv = class_ctx.getAccessClassIntern(*mcls.priv, access, true);
+    priv = true;
+    return rv;
 }
 
 bool qore_class_private::runtimeCheckMethodVariantAccess(const QoreMethod& m, const AbstractQoreFunctionVariant* v,
@@ -9574,8 +12706,13 @@ bool qore_class_private::runtimeCheckMethodVariantAccess(const QoreMethod& m, co
     if (!class_ctx || !runtimeCheckPrivateClassAccess(*m.getClass(), class_ctx)) {
         return false;
     }
+    // a private variant of a class that trusted code declared is private:internal for the code of a class that
+    // sandboxed code declared (qore#6843)
+    if (class_ctx->sandbox_ctx && sandboxDeniesPrivateAccess(get(*m.getClass()), class_ctx)) {
+        return false;
+    }
     // a private:internal variant only from the class that declares it (see IList::getFunction())
-    return va != Internal || METHV_const(v)->getClassPriv()->equal(*class_ctx);
+    return va != Internal || METHV_const(v)->getClassPriv()->sameClass(*class_ctx);
 }
 
 qore_type_result_e qore_class_private::parseCheckCompatibleClass(const qore_class_private& oc, bool& may_not_match) const {
@@ -9608,6 +12745,7 @@ qore_type_result_e qore_class_private::parseCheckCompatibleClassIntern(const qor
     printd(5, "qore_class_private::parseCheckCompatibleClass() %p '%s' (%d %s) == %p '%s' (%d %s)\n", this, name.c_str(), classID, h1.getBuffer(), &oc, oc.name.c_str(), oc.classID, h2.getBuffer());
 #endif
 
+    // the type compatibility of classes, as in runtimeCheckCompatibleClassIntern() (qore#7036)
     if (parseEqual(oc))
         return QTI_IDENT;
 
@@ -9646,6 +12784,8 @@ qore_type_result_e qore_class_private::runtimeCheckCompatibleClass(const qore_cl
 }
 
 qore_type_result_e qore_class_private::runtimeCheckCompatibleClassIntern(const qore_class_private& oc) const {
+    // the type compatibility of classes: classes of different Programs with the same name and signature are the same
+    // type; the private inheritance below is checked with runtimeCheckPrivateClassAccess(), by identity (qore#7036)
     if (equal(oc)) {
         return QTI_IDENT;
     }
@@ -9842,6 +12982,8 @@ void QoreClass::recheckBuiltinMethodHierarchy() {
 
 void QoreClass::addBuiltinConstant(const char* name, QoreValue value, ClassAccess access,
         const QoreTypeInfo* typeInfo) {
+    // an object of a builtin constant is shared by every Program: no code can change its members (qore#6749)
+    qore_object_mark_process_constant(value);
     priv->addBuiltinConstant(name, value, access, typeInfo);
 }
 
@@ -9858,7 +13000,27 @@ void QoreClass::addBuiltinStaticVarWithAccessors(const char* name, ClassAccess a
 void QoreClass::rescanParents() {
     // rebuild parent class data
     if (priv->scl) {
+        // the lists of ancestors of the class and of the classes that the rescan reaches are appended to, and can be
+        // read by other threads: a replaced block is kept (qore#7614); the lock of the registry of ancestries is taken
+        // if any class is registered with a parent class whose ancestry is not final, as the list of a registered
+        // class that the rescan reaches can then be changed by another thread completing an ancestry.  The rescan
+        // recurses through the virtual entries of every list that it visits, and a list that is rescanned can be out
+        // of date, so the classes that it reaches are not known before it runs: any registered link takes the lock
+        // (an O(1) check, complete for the classes registered before the rescan).  A class that gets registered while
+        // the rescan runs is a class that gets base classes after it was inherited while another thread uses its
+        // subclass, which the contract of initializeBuiltin() excludes (a class is not used by other threads before
+        // its base classes are all added).
+        std::unique_lock<std::mutex> al;
+        if (qore_class_private::rescanNeedsAncestryLock()) {
+            al = qore_class_private::lockAncestry();
+        }
+        SharedSmlAppendHelper shared_append;
         priv->scl->rescanParents(this);
+#ifdef DEBUG
+        if (void (*hook)(const QoreClass*) = ancestry_publish_hook.load(std::memory_order_acquire)) {
+            hook(this);
+        }
+#endif
     }
 }
 
@@ -9923,6 +13085,7 @@ const char* QoreClass::getPath() const {
     return priv->path.c_str();
 }
 
+// the public API's type equality of classes (equal()); not private access (qore#7036)
 bool QoreClass::isEqual(const QoreClass& cls) const {
     return priv->equal(*cls.priv);
 }
@@ -10190,8 +13353,84 @@ int MethodFunctionBase::checkFinal() const {
             }
         }
     }
+    // A child class may add a variant with another signature under the name of a final method of a parent class, as
+    // long as no call of the final variant can select it (see checkFinalVariant()); a call that the final variant
+    // cannot take then reaches the new variant of the child class, which is easily unintended (issue #7111).
+    // Overriding a variant that a parent class already has under that name (the request handler pattern of
+    // SoapHandler, whose final handleRequest() has a non-final variant beside it) is not reported: the parent class
+    // designed the name for it.  The warning is in the language-traps category, which only the strict warnings
+    // enable.
+    [&]() {
+        QoreProgram* pgm = getProgram();
+        if (!pgm || !pgm->checkWarning(QP_WARN_LANGUAGE_TRAPS)) {
+            return;
+        }
+        // the first final variant under this name in the parent classes; the first entry of ilist is this method
+        const MethodFunctionBase* final_m = nullptr;
+        const MethodVariantBase* final_v = nullptr;
+        ilist_t::const_iterator ib = ilist.begin(), ie = ilist.end();
+        if (ib == ie) {
+            return;
+        }
+        ++ib;
+        for (ilist_t::const_iterator i = ib; i != ie && !final_m; ++i) {
+            const MethodFunctionBase* m = METHFB_const((*i).func);
+            if (!m->has_final) {
+                continue;
+            }
+            for (vlist_t::const_iterator vi = m->vlist.begin(), ve = m->vlist.end(); vi != ve; ++vi) {
+                const MethodVariantBase* v = METHVB_const(*vi);
+                // a private:internal variant is not inherited
+                if (v->isFinal() && v->getAccess() != Internal) {
+                    final_m = m;
+                    final_v = v;
+                    break;
+                }
+            }
+        }
+        if (!final_m) {
+            return;
+        }
+        const char* stat = isStatic() ? "static " : "";
+        for (vlist_t::const_iterator vi = vlist.begin(), ve = vlist.end(); vi != ve; ++vi) {
+            MethodVariantBase* cv = const_cast<MethodVariantBase*>(METHVB_const(*vi));
+            if (cv->isAbstract() || cv->getAccess() == Internal) {
+                continue;
+            }
+            cv->parseResolveUserSignature();
+            const AbstractFunctionSignature* csig = cv->getSignature();
+            // a variant that overrides one that a parent class has under this name
+            bool overrides = false;
+            for (ilist_t::const_iterator i = ib; i != ie; ++i) {
+                const AbstractFunctionSignature* vs = nullptr;
+                if (parseCompareResolvedSignature(METHFB_const((*i).func)->vlist, csig, vs) != QTI_NOT_EQUAL) {
+                    overrides = true;
+                    break;
+                }
+            }
+            if (overrides) {
+                continue;
+            }
+            const UserSignature* usig = dynamic_cast<const UserSignature*>(csig);
+            const QoreProgramLocation* loc = usig ? usig->getParseLocation() : &loc_builtin;
+            std::string fsig = std::string(final_m->qc->getName()) + "::" + getName() + "("
+                + final_v->getSignature()->getSignatureText() + ")";
+            QoreDiagnosticMetadata metadata("NEW-VARIANT-UNDER-FINAL-NAME",
+                "a call that the final method cannot take selects the new variant of the child class");
+            metadata.addFact("class", qc->getName());
+            metadata.addFact("method", getName());
+            metadata.addFact("final_method", fsig.c_str());
+            metadata.addSuggestion("give the new variant another name, or override a variant that a parent class has "
+                "under this name");
+            QoreStringNode* desc = new QoreStringNodeMaker("child class method %s%s::%s(%s) adds a variant under the "
+                "name of parent class method final %s%s; a call that the final method cannot take selects it",
+                stat, qc->getName(), getName(), csig->getSignatureText(), stat, fsig.c_str());
+            qore_program_private::makeParseWarning(pgm, *loc, QP_WARN_LANGUAGE_TRAPS, "LANGUAGE-TRAP", desc, metadata);
+        }
+    }();
     return 0;
 }
+
 
 int MethodFunctionBase::checkFinalResolution(const qore_class_private& cls, const MethodFunctionBase& final_func,
         bool local, const ilist_t* hierarchy) const {
@@ -10389,12 +13628,12 @@ static bool return_type_compatible(const QoreTypeInfo* parent_rt, const QoreType
 
 // returns the return type of a variant of a method as a class sees it: the type arguments of the class's parent
 // class instantiation are substituted for the type parameters of a generic parent class
-static const QoreTypeInfo* class_return_type(const qore_class_private& cls, const MethodFunctionBase* f,
-        const QoreTypeInfo* rt) {
-    if (!qore_type_contains_type_parameter(rt) || qore_class_private::sameDeclaration(f->getClass(), cls.cls)) {
+static const QoreTypeInfo* class_return_type(const qore_class_private& cls, const MethodVariantBase* v) {
+    const QoreTypeInfo* rt = v->getSignature()->getReturnTypeInfo();
+    if (!qore_type_contains_type_parameter(rt) || qore_class_private::sameDeclaration(v->getClass(), cls.cls)) {
         return rt;
     }
-    const QoreTypeInfo* receiver = cls.getConcreteParameterizedBaseTypeInfo(f->getClass(), false);
+    const QoreTypeInfo* receiver = cls.getConcreteParameterizedBaseTypeInfo(v->getClass(), false);
     return receiver ? qore_substitute_type_params_if_needed(rt, receiver) : rt;
 }
 
@@ -10420,7 +13659,7 @@ int MethodFunctionBase::checkReturnTypeResolution(const qore_class_private& cls,
         }
         pv->parseResolveUserSignature();
         const AbstractFunctionSignature* psig = pv->getSignature();
-        const QoreTypeInfo* prt = class_return_type(cls, &parent_func, psig->getReturnTypeInfo());
+        const QoreTypeInfo* prt = class_return_type(cls, pv);
         if (!QoreTypeInfo::hasType(prt)) {
             continue;
         }
@@ -10446,7 +13685,7 @@ int MethodFunctionBase::checkReturnTypeResolution(const qore_class_private& cls,
                 if (!by_position && !named_variant_may_be_selected(gv, pv)) {
                     continue;
                 }
-                const QoreTypeInfo* grt = class_return_type(cls, g, gsig->getReturnTypeInfo());
+                const QoreTypeInfo* grt = class_return_type(cls, gv);
                 if (return_type_compatible(prt, grt)) {
                     continue;
                 }
@@ -10456,20 +13695,20 @@ int MethodFunctionBase::checkReturnTypeResolution(const qore_class_private& cls,
                 const char* pname = same_name ? QoreTypeInfo::getPath(prt) : QoreTypeInfo::getName(prt);
                 QoreString desc;
                 const QoreProgramLocation* loc;
-                if (qore_class_private::sameDeclaration(g->getClass(), cls.cls)) {
+                if (qore_class_private::sameDeclaration(gv->getClass(), cls.cls)) {
                     const UserSignature* usig = dynamic_cast<const UserSignature*>(gsig);
                     loc = usig ? usig->getParseLocation() : &loc_builtin;
                     desc.sprintf("child class method %s::%s(%s) returning %s cannot %s parent class method %s::%s(%s) "
-                        "returning %s", g->getClass()->getName(), getName(), gsig->getSignatureText(), gname,
+                        "returning %s", gv->getClass()->getName(), getName(), gsig->getSignatureText(), gname,
                         gsig == override_sig ? "override" : "overload", parent_func.getClass()->getName(), getName(),
                         psig->getSignatureText(), pname);
                 } else {
                     loc = cls.loc ? cls.loc : &loc_builtin;
                     desc.sprintf("class '%s' cannot inherit method %s::%s(%s) returning %s with parent class method "
                         "%s::%s(%s) returning %s: calls of '%s' in this class are resolved in %s::%s() first",
-                        cls.name.c_str(), g->getClass()->getName(), getName(), gsig->getSignatureText(), gname,
+                        cls.name.c_str(), gv->getClass()->getName(), getName(), gsig->getSignatureText(), gname,
                         parent_func.getClass()->getName(), getName(), psig->getSignatureText(), pname, getName(),
-                        g->getClass()->getName(), getName());
+                        gv->getClass()->getName(), getName());
                 }
                 if (gsig != override_sig) {
                     desc.concat(by_position
@@ -10599,6 +13838,18 @@ static void do_variant_sig(QoreString& csig, const std::string& name, const Meth
     csig.concat('(');
     csig.concat(v->getSignature()->getSignatureText());
     csig.concat(')');
+    // the declared return type is part of the signature, with namespace paths like the parameter types: code typed
+    // with a class of one Program calls the methods of an object of the same class of another Program and takes the
+    // return types of its own declarations (qore#7457); a return type that is not declared but implied by the parse
+    // options (nothing under PO_REQUIRE_TYPES or PO_REQUIRE_PROTOTYPES) is left out, as is that of a constructor,
+    // destructor or copy method, which declares none: the same declaration parsed with and without these options is
+    // the same class
+    const AbstractFunctionSignature* sig = v->getSignature();
+    const QoreTypeInfo* rti = sig->getReturnTypeInfo();
+    if (rti && !sig->returnTypeIsImplied() && name != "constructor" && name != "destructor" && name != "copy") {
+        csig.concat(" -> ");
+        csig.concat(QoreTypeInfo::getPath(rti));
+    }
     csig.concat('\n');
 }
 
@@ -10607,11 +13858,6 @@ void MethodFunctionBase::parseSignatures(QoreString& csig, const char* mod) cons
         const MethodVariantBase* v = METHVB_const(*i);
         do_variant_sig(csig, name, v, mod);
     }
-}
-
-void MethodFunctionBase::parseCommitMethod(QoreString& csig, const char* mod) {
-    parseSignatures(csig, mod);
-    parseCommitMethod();
 }
 
 void MethodFunctionBase::parseCommitMethod() {
@@ -10630,10 +13876,21 @@ void MethodFunctionBase::replaceAbstractVariantIntern(MethodVariantBase* variant
 
     for (vlist_t::iterator i = vlist.begin(), e = vlist.end(); i != e; ++i) {
         (*i)->parseResolveUserSignature();
-        if ((*i)->isSignatureIdentical(sig, relaxed_match)) {
+        // For an abstract entry the concrete implementation is the signature accepting its calls.
+        const MethodVariantBase* entry = METHVB_const(*i);
+        bool match = entry->isAbstract()
+            ? variant->isSignatureIdentical(*entry->getSignature(), relaxed_match, nullptr, true)
+                && method_contract_satisfied(entry, variant)
+            : entry->isSignatureIdentical(sig, relaxed_match);
+        if (match) {
             pending_save.push_back(*i);
             vlist.erase(i);
             vlist.push_back(variant);
+            // the method has a concrete variant now: a call does not skip it as an abstract method, also when the
+            // abstract variant that it replaces was its only variant (qore#7277)
+            if (is_abstract) {
+                is_abstract = false;
+            }
             //printd(5, "MethodFunctionBase::replaceAbstractVariantIntern() this: %p replacing %p ::%s%s in vlist\n",
             //    this, variant, getName(), variant->getAbstractSignature());
             return;
@@ -10647,18 +13904,61 @@ void MethodFunctionBase::replaceAbstractVariantIntern(MethodVariantBase* variant
     }
 }
 
-void MethodFunctionBase::replaceAbstractVariant(MethodVariantBase* variant) {
+ClassAccess MethodFunctionBase::getImplementedVariantAccess(const MethodVariantBase* v) const {
+    ClassAccess va = v->getAccess();
+    if (pending_save.empty() || v->isAbstract()) {
+        return va;
+    }
+    bool relaxed_match = qore_class_private::get(*getClass())->ahm.relaxed_match;
+    AbstractFunctionSignature& sig = *(const_cast<MethodVariantBase*>(v)->getSignature());
+    for (const AbstractQoreFunctionVariant* i : pending_save) {
+        const MethodVariantBase* av = METHVB_const(i);
+        if (av->isAbstract() && va < av->getAccess() && av->isSignatureIdentical(sig, relaxed_match)) {
+            va = av->getAccess();
+        }
+    }
+    return va;
+}
+
+void MethodFunctionBase::replaceAbstractVariant(MethodVariantBase* variant, ClassAccess min_access) {
     replaceAbstractVariantIntern(variant);
 
+    // the variant object is the parent class's: its access in this method is recorded here: the more restrictive of
+    // the access given, that of an abstract variant of this method that it replaced, and its own (qore#7277)
     ClassAccess ma = variant->getAccess();
-    if (access > ma) {
-        access = ma;
+    {
+        ClassAccess va = getImplementedVariantAccess(variant);
+        if (va < min_access) {
+            va = min_access;
+        }
+        if (va != ma) {
+            implemented_access.emplace_back(variant, va);
+        }
+    }
+
+    // the method has the access of its least restrictive variant, now without the abstract variant replaced: a public
+    // abstract method that only a private variant of a parent class implements is private, as a method that the class
+    // implements with a private variant of its own (qore#7206); a variant that implements an abstract variant of the
+    // method has the more restrictive of both accesses, so that a private abstract method that a public variant of a
+    // privately inherited class implements stays private (qore#7277)
+    access = Internal;
+    for (vlist_t::const_iterator i = vlist.begin(), e = vlist.end(); i != e; ++i) {
+        ClassAccess va = METHVB_const(*i)->getAccess();
+        if (hasImplementedVariantAccess()) {
+            va = getVariantAccess(*i, va);
+        }
+        if (access > va) {
+            access = va;
+        }
     }
 
     if (!has_final && variant->isFinal()) {
         has_final = true;
     }
-    if (!has_private_internal_variants && ma == Internal) {
+    // a private:internal variant of a parent class is not a private:internal variant of the method's own class: the
+    // code of the class does not call the method first for it (runtimeFindCommittedMethodForEval()), as it cannot call
+    // the variant (qore#7277)
+    if (!has_private_internal_variants && ma == Internal && variant->getClass() == getClass()) {
         has_private_internal_variants = true;
     }
 }
@@ -10671,8 +13971,8 @@ MethodVariantBase* MethodFunctionBase::parseHasVariantWithSignature(MethodVarian
     for (vlist_t::const_iterator i = vlist.begin(), e = vlist.end(); i != e; ++i) {
         (*i)->parseResolveUserSignature();
         MethodVariantBase* candidate = reinterpret_cast<MethodVariantBase*>(*i);
-        if (candidate->isSignatureIdentical(sig, relaxed_match, receiver)
-                && method_const_contract_satisfied(v, candidate)) {
+        if (candidate->isSignatureIdentical(sig, relaxed_match, receiver, v->isAbstract() && !candidate->isAbstract())
+                && method_contract_satisfied(v, candidate)) {
             return candidate;
         }
     }
@@ -10709,7 +14009,8 @@ MethodVariantBase* MethodFunctionBase::runtimeHasVariantWithSignature(MethodVari
     AbstractFunctionSignature& sig = *(v->getSignature());
     for (vlist_t::const_iterator i = vlist.begin(), e = vlist.end(); i != e; ++i) {
         MethodVariantBase* candidate = reinterpret_cast<MethodVariantBase*>(*i);
-        if (candidate->isSignatureIdentical(sig, relaxed_match) && method_const_contract_satisfied(v, candidate)) {
+        if (candidate->isSignatureIdentical(sig, relaxed_match, nullptr, v->isAbstract() && !candidate->isAbstract())
+                && method_contract_satisfied(v, candidate)) {
             return candidate;
         }
     }
@@ -10718,6 +14019,11 @@ MethodVariantBase* MethodFunctionBase::runtimeHasVariantWithSignature(MethodVari
 
 QoreValue UserMethodVariant::evalMethod(QoreObject* self, CodeEvaluationHelper& ceh, ExceptionSink* xsink) const {
     //QORE_TRACE("UserMethodVariant::evalMethod()");
+    // the sandboxed rule of non-public method calls (qore#7102), in the class context of the caller: outlined, so
+    // that the frame of a method call has no more than before the rule while no code in the process is sandboxed
+    if (qore_sandboxed_code_active()) {
+        return evalCheckedMethod(self, ceh, xsink);
+    }
     if (synchronized) {
         return evalSynchronizedMethod(self, ceh, xsink);
     }
@@ -10727,6 +14033,18 @@ QoreValue UserMethodVariant::evalMethod(QoreObject* self, CodeEvaluationHelper& 
     // shared with the original declaring method. Execute the body in the
     // declaring class context so self-member access resolves private:internal
     // storage from the class where the body was parsed.
+    return eval(qmethod->getName(), &ceh, self, xsink, getClassPriv());
+}
+
+QoreValue UserMethodVariant::evalCheckedMethod(QoreObject* self, CodeEvaluationHelper& ceh,
+        ExceptionSink* xsink) const {
+    if (qore_object_private::checkSandboxedMethodCall(self, getAccess(), qmethod->getName(), xsink)) {
+        return QoreValue();
+    }
+    if (synchronized) {
+        return evalSynchronizedMethod(self, ceh, xsink);
+    }
+    assert(!*xsink);
     return eval(qmethod->getName(), &ceh, self, xsink, getClassPriv());
 }
 
@@ -10766,6 +14084,31 @@ bool BuiltinConstructorValueVariant::evalConstructor(const QoreClass& thisclass,
     return evalConstructorImpl<false>({}, thisclass, self, ceh, bcl, bceal, xsink);
 }
 
+const BuiltinConstructorValueVariant* BuiltinConstructorValueVariant::getDirectBuiltinConstructor() const {
+    // see the declaration: what the variant search and CodeEvaluationHelper check at run time for a call without
+    // arguments, other than the functional domains, cannot refuse the variant
+    if (signature.numParams() || signature.declaresTypeParameters() || signature.needsTypeParameterSubstitution()
+            || (getFlags() & (QCF_NOOP | QCF_RUNTIME_NOOP | QCF_NO_DOMAIN_THROW))
+            // (the external-information domain, which a call for a borrower restricted from it refuses, qore#7678)
+            || (getFunctionality() & (QDOM_UNCONTROLLED_API | QDOM_EXTERNAL_INFO))
+            || getAccess() != Public) {
+        return nullptr;
+    }
+    return this;
+}
+
+bool BuiltinConstructorValueVariant::evalDirectConstructor(const QoreClass& thisclass, QoreObject* self,
+        BCList* bcl, BCEAList* bceal, RuntimeConfig& rc, ExceptionSink* xsink) const {
+    // as evalConstructorImpl(), which runs the constructor with the arguments of the call: there are none
+    CodeContextHelper cch(xsink, CT_BUILTIN, "constructor", self, qore_class_private::get(thisclass));
+
+    if (constructorPreludeImpl<false>({}, thisclass, rc, self, bcl, bceal, xsink))
+        return false;
+
+    constructor(self, nullptr, rc, xsink);
+    return !qore_constructor_has_event(xsink);
+}
+
 bool BuiltinConstructorValueVariant::evalConstructor(LexicalSemanticPolicy policy, const QoreClass& thisclass, QoreObject* self,
         CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const {
     return evalConstructorImpl<true>(policy, thisclass, self, ceh, bcl, bceal, xsink);
@@ -10794,7 +14137,7 @@ bool BuiltinExternalConstructorValueVariant::evalConstructor(LexicalSemanticPoli
 }
 
 template <bool Lexical>
-QORE_INTERN_ALWAYS_INLINE int ConstructorMethodVariant::constructorPreludeImpl(LexicalSemanticPolicy policy, const QoreClass& thisclass, CodeEvaluationHelper& ceh,
+QORE_INTERN_ALWAYS_INLINE int ConstructorMethodVariant::constructorPreludeImpl(LexicalSemanticPolicy policy, const QoreClass& thisclass, RuntimeConfig& rc,
         QoreObject* self, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const {
     if (bcl) {
         const BCAList* bcal = getBaseClassArgumentList();
@@ -10805,8 +14148,8 @@ QORE_INTERN_ALWAYS_INLINE int ConstructorMethodVariant::constructorPreludeImpl(L
                 return -1;
             }
         }
-        if constexpr (Lexical) bcl->execConstructors({}, self, bceal, ceh.getRuntimeConfig(), xsink);
-        else bcl->execConstructors(self, bceal, ceh.getRuntimeConfig(), xsink);
+        if constexpr (Lexical) bcl->execConstructors({}, self, bceal, rc, xsink);
+        else bcl->execConstructors(self, bceal, rc, xsink);
         if (*xsink) {
             return -1;
         }
@@ -10875,6 +14218,91 @@ QORE_INTERN_ALWAYS_INLINE bool UserConstructorVariant::evalConstructorImpl(Lexic
 bool UserConstructorVariant::evalConstructor(const QoreClass &thisclass, QoreObject* self,
         CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const {
     return evalConstructorImpl<false>({}, thisclass, self, ceh, bcl, bceal, xsink);
+}
+
+const UserConstructorVariant* UserConstructorVariant::getDirectUserConstructor() const {
+    // computed once: the variant is called only after it has been parse-initialized, which sets what it depends on
+    int8_t rv = direct_call.load(std::memory_order_relaxed);
+    if (rv < 0) {
+        // a variant with lexical parameter policies checks its arguments with them (LexicalUserVariant::
+        // prepareCallArguments()): it is called through CodeEvaluationHelper
+        rv = (isStaticallyFastCallEligible() && !(getFlags() & QCF_NO_DOMAIN_THROW)
+            && !dynamic_cast<const LexicalUserVariant<UserConstructorVariant>*>(this)) ? 1 : 0;
+        direct_call.store(rv, std::memory_order_relaxed);
+    }
+    return rv ? this : nullptr;
+}
+
+namespace {
+//! Uninstantiates the parameters of a direct constructor call, as ~UserVariantExecHelper() does
+class QoreDirectConstructorParams {
+public:
+    QoreDirectConstructorParams(const UserSignature& sig, ExceptionSink* xsink) : sig(sig), xsink(xsink) {
+    }
+
+    ~QoreDirectConstructorParams() {
+        for (unsigned i = 0; i < bound; ++i) {
+            sig.lv[i]->uninstantiate(xsink);
+        }
+    }
+
+    //! the number of parameters instantiated
+    unsigned bound = 0;
+
+private:
+    const UserSignature& sig;
+    ExceptionSink* xsink;
+};
+}
+
+bool UserConstructorVariant::evalDirectConstructor(const QoreClass& thisclass, QoreObject* self, QoreListNode* args,
+        bool take_args, BCList* bcl, BCEAList* bceal, RuntimeConfig& rc, QoreProgram* exec_pgm,
+        ExceptionSink* xsink) const {
+    // as UserVariantExecHelper(): the Program that the call runs in is entered, unless the expression of the
+    // background operator makes the call itself (qore#7087), which is refused; then the frame boundary is set and the
+    // parameters are instantiated
+    ProgramThreadCountContextHelper ptcch(xsink, qore_check_background_direct_entry(pgm, true, xsink) ? nullptr
+        : (exec_pgm ? exec_pgm : pgm), true);
+    ThreadFrameBoundaryHelper tfbh(!*xsink);
+    // declared after the helpers above, so that the parameters are uninstantiated before them, as in
+    // UserVariantExecHelper
+    QoreDirectConstructorParams params(signature, xsink);
+    if (*xsink) {
+        return false;
+    }
+    // as UserVariantBase::setupCall(): the arguments need no conversion (see qore_eval_direct_user_constructor()), so
+    // each parameter takes its argument: the value itself from a temporary list that the call can edit, otherwise a
+    // reference
+    unsigned num_params = signature.numParams();
+    assert((args ? args->size() : 0) == num_params);
+    for (unsigned i = 0; i < num_params; ++i) {
+        QoreValue val = take_args ? qore_list_private::get(*args)->takeExists(i) : args->retrieveEntry(i).refSelf();
+        signature.lv[i]->instantiate(val, signature.getParamTypeInfo(i));
+        params.bound = i + 1;
+    }
+
+    // as evalConstructorImpl()
+    CodeContextHelper cch(xsink, CT_USER, "constructor", self, qore_class_private::get(thisclass), false);
+
+    assert(signature.selfid);
+    SelfInstantiationHelper self_helper(signature.selfid, self);
+
+    // argv for base class constructors: the call has no arguments beyond its parameters
+    if (bcl) {
+        signature.argvid->instantiate(static_cast<QoreListNode*>(nullptr));
+        ArgvContextHelper argv_helper(nullptr, xsink);
+    }
+
+    bool completed = false;
+    ReferenceHolder<QoreListNode> argv(xsink);
+    if (!constructorPreludeImpl<false>({}, thisclass, rc, self, bcl, bceal, xsink)) {
+        evalIntern("constructor", argv, nullptr, xsink, QoreConstructorCompletion{completed}).discard(xsink);
+    }
+
+    if (bcl)
+        signature.argvid->uninstantiate(xsink);
+
+    return completed;
 }
 
 bool UserConstructorVariant::evalConstructor(LexicalSemanticPolicy policy, const QoreClass &thisclass, QoreObject* self,
@@ -11030,9 +14458,8 @@ int UserCopyVariant::parseInit(QoreFunction* f) {
                 // raise parse exception if parse exceptions have not been suppressed
                 if (qore_program_ops(getProgram()).getParseExceptionSink()) {
                     QoreStringNode* desc = new QoreStringNode("the copy constructor will be passed ");
-                    QoreTypeInfo::getThisType(parent_class.getTypeInfo(), *desc);
-                    desc->concat(", but the object's parameter was defined expecting ");
-                    QoreTypeInfo::getThisType(typeInfo, *desc);
+                    QoreTypeInfo::describeTypeComparison(*desc, parent_class.getTypeInfo(),
+                        ", but the object's parameter was defined expecting ", typeInfo);
                     desc->concat(" instead");
                     qore_program_private::makeParseException(getProgram(), *signature.getParseLocation(),
                         "PARSE-TYPE-ERROR", desc);
@@ -11076,6 +14503,476 @@ void BuiltinCopyVariantBase::evalCopyImpl(LexicalSemanticPolicy policy, const Qo
     qore_object_ops(old).evalCopyMethodWithPrivateData(thisclass, this, self, ceh.getRuntimeConfig(), xsink);
 }
 
+namespace {
+//! A call of a builtin constructor or destructor made without a CodeEvaluationHelper (qore#7336)
+/** Makes what CodeEvaluationHelper makes for the call of a builtin variant whose variant is known, without arguments,
+    in a class without a Program context, in the same order, and restores it in the same order when it is destroyed:
+    the call site is taken (or hidden, for a destructor) and the pending call of a call reference is taken, the
+    object's creation context (sandbox provenance) is applied and checked for isolation, the stack is checked, the
+    pending caller parse options are taken, the receiver type, the return type and the runtime flags of the variant are
+    set, and the variant's frame is pushed on the call stack, with the same name, call type, location, statement and
+    Program.  The checks of the variant search are made by the callers (see qore_eval_direct_builtin_constructor()).
+
+    Keep this in sync with CodeEvaluationHelper::CodeEvaluationHelper(), CodeEvaluationHelper::initImpl() and
+    CodeEvaluationHelper::~CodeEvaluationHelper() (lib/Function.cpp); see design/object-construction-cost.md
+*/
+class QoreDirectBuiltinCall : public QoreStackLocation {
+public:
+    //! takes the call site (\a hide_call_site: hides it, as for a destructor) and the pending call reference call
+    QoreDirectBuiltinCall(RuntimeConfig& rc, const qore_class_private* qc, const QoreFunction* func,
+            bool hide_call_site) : rc(rc), qc(qc), func(func),
+            // the thread's data is looked up once for the whole call (qore#7336)
+            td(get_thread_data_for_native_calls()),
+            loc(hide_call_site ? hide_runtime_call_site(td, hidden_call_site_slot, hidden_call_site)
+                : take_runtime_call_location(td)) {
+        // Qore code must never be started on an async I/O thread answering a fast route, as
+        // CodeEvaluationHelper::CodeEvaluationHelper() asserts for a call (a destructor's helper does not)
+        if (!hide_call_site) {
+            QORE_ASSERT_NOT_IN_FAST_ROUTE();
+        }
+        rc_take_call_reference_call(rc, nullptr);
+    }
+
+    //! sets up the call of \a variant on \a self; returns -1 with an exception raised if the call cannot be made
+    int enter(QoreObject* self, const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink) {
+        assert(&rc == &rc_get_tls_ref());
+        assert(!self->getInstantiatedTypeInfo());
+#ifdef DEBUG
+        qore_dbg_runtime_chosen_variant = false;
+#endif
+        provenance.set(self);
+        // the receiver's code is of another tenant than the trusted build that a tenant called (qore#6536)
+        if (provenance.getContext() && qore_sandbox_check_isolation(td, xsink, "calling a method")) {
+            return -1;
+        }
+#ifdef QORE_MANAGE_STACK
+        if (check_stack(td, xsink)) {
+            return -1;
+        }
+#endif
+        // the pending caller options are taken by the call, as by any call
+        {
+            const QoreProgram* code_pgm;
+            runtime_take_call_caller_parse_options(td, code_pgm);
+        }
+        old_receiver_type_info = runtime_set_receiver_type_info(td, self->getClass()->getTypeInfo());
+        restore_receiver_type_info = true;
+        old_return_type_info = saveReturnTypeInfo(td, variant->getSignature()->getReturnTypeInfo());
+        restore_return_type_info = true;
+        old_rtflags = QoreRuntimeFlags::get(rc);
+        QoreRuntimeFlags::set(rc, static_cast<q_rt_flags_t>(variant->getFlags()));
+        restore_rtflags = true;
+        stack_loc = update_get_runtime_stack_builtin_location(td, this, stmt, pgm, old_runtime_loc, nullptr);
+        restore_stack = true;
+        return 0;
+    }
+
+    ~QoreDirectBuiltinCall() {
+        if (restore_stack) {
+            update_runtime_stack_location(td, stack_loc, old_runtime_loc);
+        }
+        if (restore_rtflags) {
+            QoreRuntimeFlags::set(rc, old_rtflags);
+        }
+        if (restore_receiver_type_info) {
+            runtime_set_receiver_type_info(td, old_receiver_type_info);
+        }
+        if (restore_return_type_info) {
+            saveReturnTypeInfo(td, old_return_type_info);
+        }
+        if (hidden_call_site) {
+            *hidden_call_site_slot = hidden_call_site;
+        }
+    }
+
+    QoreDirectBuiltinCall(const QoreDirectBuiltinCall&) = delete;
+    QoreDirectBuiltinCall& operator=(const QoreDirectBuiltinCall&) = delete;
+
+    virtual QoreProgram* getProgram() const override {
+        return pgm;
+    }
+
+    virtual const AbstractStatement* getStatement() const override {
+        return stmt;
+    }
+
+    virtual const std::string& getCallName() const override {
+        return call_name.get(qc, func);
+    }
+
+    virtual qore_call_t getCallType() const override {
+        return CT_BUILTIN;
+    }
+
+    virtual const QoreProgramLocation& getLocation() const override {
+        return loc ? *loc : loc_builtin;
+    }
+
+private:
+    RuntimeConfig& rc;
+    const qore_class_private* qc;
+    const QoreFunction* func;
+    //! the current thread's data (get_thread_data_for_native_calls())
+    void* td;
+    //! the call site hidden while the call runs, restored through the slot
+    const QoreProgramLocation** hidden_call_site_slot = nullptr;
+    const QoreProgramLocation* hidden_call_site = nullptr;
+    const QoreProgramLocation* loc;
+    QoreSandboxProvenanceHelper provenance;
+    CodeEvaluationCallName call_name;
+    QoreProgram* pgm = nullptr;
+    const AbstractStatement* stmt = nullptr;
+    const QoreStackLocation* stack_loc = nullptr;
+    const QoreProgramLocation* old_runtime_loc = nullptr;
+    const QoreTypeInfo* old_receiver_type_info = nullptr;
+    const QoreTypeInfo* old_return_type_info = nullptr;
+    q_rt_flags_t old_rtflags = 0;
+    bool restore_stack = false;
+    bool restore_rtflags = false;
+    bool restore_receiver_type_info = false;
+    bool restore_return_type_info = false;
+};
+
+//! A call of a user constructor made without a CodeEvaluationHelper (qore#7336)
+/** Makes what CodeEvaluationHelper makes for the call of a user constructor whose variant is known and whose arguments
+    need no conversion, in the same order, and restores it in the same order when it is destroyed: the call site and
+    the pending call of a call reference are taken, the object's creation context (sandbox provenance) is applied and
+    checked for isolation, the stack is checked, the pending caller parse options are taken, the Program context of the
+    class is entered (the call Program context, the Program, and its parse options), the receiver type, the return type
+    and the runtime flags of the variant are set, and the variant's frame is pushed on the call stack, with the same
+    name, call type, location, statement and Program.  A call that enters a module's Program from another Program,
+    which sets the module call's parse options override, is not made here (see qore_eval_direct_user_constructor()).
+
+    Keep this in sync with CodeEvaluationHelper::CodeEvaluationHelper(), CodeEvaluationHelper::initImpl() and
+    CodeEvaluationHelper::~CodeEvaluationHelper() (lib/Function.cpp); see design/object-construction-cost.md
+*/
+class QoreDirectUserCall : public QoreStackLocation {
+public:
+    //! takes the call site and the pending call reference call
+    QoreDirectUserCall(RuntimeConfig& rc, const qore_class_private* qc, const QoreFunction* func)
+            : rc(rc), qc(qc), func(func), td(get_thread_data_for_native_calls()), loc(take_runtime_call_location(td)) {
+        // Qore code must never be started on an async I/O thread answering a fast route (see
+        // CodeEvaluationHelper::CodeEvaluationHelper())
+        QORE_ASSERT_NOT_IN_FAST_ROUTE();
+        rc_take_call_reference_call(rc, nullptr);
+    }
+
+    //! sets up the call of \a variant on \a self in \a pgm_ctx, the Program of the class; returns -1 with an exception
+    //! raised if the call cannot be made
+    int enter(QoreObject* self, const AbstractQoreFunctionVariant* variant, QoreProgram* pgm_ctx,
+            ExceptionSink* xsink) {
+        assert(&rc == &rc_get_tls_ref());
+        assert(!self->getInstantiatedTypeInfo());
+#ifdef DEBUG
+        qore_dbg_runtime_chosen_variant = false;
+#endif
+        provenance.set(self);
+        // the receiver's code is of another tenant than the trusted build that a tenant called (qore#6536)
+        if (provenance.getContext() && qore_sandbox_check_isolation(td, xsink, "calling a method")) {
+            return -1;
+        }
+#ifdef QORE_MANAGE_STACK
+        if (check_stack(td, xsink)) {
+            return -1;
+        }
+#endif
+        // the pending caller options are taken by the call, as by any call
+        {
+            const QoreProgram* code_pgm;
+            runtime_take_call_caller_parse_options(td, code_pgm);
+        }
+        // the Program context of the class (see CodeEvaluationHelper::initImpl()); the caller has checked that the
+        // call enters no module's Program from another one
+        QoreProgram* old_pgm = pgm_ctx ? qore_get_call_program_context() : nullptr;
+        if (pgm_ctx) {
+            if (old_pgm) {
+                old_call_program_context = get_set_program_call_context(old_pgm);
+                restore_call_program_context = true;
+            }
+            // the receiver: a call of the constructor of a lent object from the code it was lent to is a call of the
+            // object as a capability (qore#7052), as in CodeEvaluationHelper::initImpl()
+            ptcch.set(xsink, pgm_ctx, true, self);
+            if (*xsink) {
+                return -1;
+            }
+            exec_pgm = pgm_ctx;
+            QoreParseOptions pgm_po = qore_program_private::getParseOptions(*pgm_ctx);
+            if (pgm_ctx != old_pgm || runtime_get_parse_options() != pgm_po) {
+                old_rc_po = rc.getParseOptions();
+                rc.setParseOptions(pgm_po);
+                swap_runtime_parse_options(pgm_po, old_runtime_stmt, old_runtime_ctx_loc, old_runtime_po);
+                restore_runtime_ctx = true;
+            }
+        }
+        old_receiver_type_info = runtime_set_receiver_type_info(td, self->getClass()->getTypeInfo());
+        restore_receiver_type_info = true;
+        old_return_type_info = saveReturnTypeInfo(td, variant->getSignature()->getReturnTypeInfo());
+        restore_return_type_info = true;
+        old_rtflags = QoreRuntimeFlags::get(rc);
+        QoreRuntimeFlags::set(rc, static_cast<q_rt_flags_t>(variant->getFlags()));
+        restore_rtflags = true;
+        // the frame shows the caller's Program for a call that entered the class's Program
+        stack_loc = update_get_runtime_stack_location(this, stmt, pgm, pgm_ctx ? old_pgm : nullptr);
+        restore_stack = true;
+        return 0;
+    }
+
+    ~QoreDirectUserCall() {
+        if (restore_stack) {
+            update_runtime_stack_location(stack_loc);
+        }
+        if (restore_runtime_ctx) {
+            rc.setParseOptions(old_rc_po);
+            update_runtime_statement_location(old_runtime_stmt, old_runtime_ctx_loc, old_runtime_po);
+        }
+        if (restore_rtflags) {
+            QoreRuntimeFlags::set(rc, old_rtflags);
+        }
+        if (restore_call_program_context) {
+            set_program_call_context(old_call_program_context);
+        }
+        if (restore_receiver_type_info) {
+            runtime_set_receiver_type_info(td, old_receiver_type_info);
+        }
+        if (restore_return_type_info) {
+            saveReturnTypeInfo(td, old_return_type_info);
+        }
+    }
+
+    QoreDirectUserCall(const QoreDirectUserCall&) = delete;
+    QoreDirectUserCall& operator=(const QoreDirectUserCall&) = delete;
+
+    //! returns the Program that the call runs in (CodeEvaluationHelper::getExecutionProgram())
+    QoreProgram* getExecutionProgram() const {
+        return exec_pgm;
+    }
+
+    virtual QoreProgram* getProgram() const override {
+        return pgm;
+    }
+
+    virtual const AbstractStatement* getStatement() const override {
+        return stmt;
+    }
+
+    virtual const std::string& getCallName() const override {
+        return call_name.get(qc, func);
+    }
+
+    virtual qore_call_t getCallType() const override {
+        return CT_USER;
+    }
+
+    virtual const QoreProgramLocation& getLocation() const override {
+        return loc ? *loc : loc_builtin;
+    }
+
+private:
+    RuntimeConfig& rc;
+    const qore_class_private* qc;
+    const QoreFunction* func;
+    //! the current thread's data (get_thread_data_for_native_calls())
+    void* td;
+    const QoreProgramLocation* loc;
+    // destroyed after the Program context (in reverse order), as the bases of CodeEvaluationHelper
+    QoreSandboxProvenanceHelper provenance;
+    ProgramThreadCountContextHelper ptcch;
+    CodeEvaluationCallName call_name;
+    QoreProgram* pgm = nullptr;
+    QoreProgram* exec_pgm = nullptr;
+    const AbstractStatement* stmt = nullptr;
+    const QoreStackLocation* stack_loc = nullptr;
+    QoreProgram* old_call_program_context = nullptr;
+    const AbstractStatement* old_runtime_stmt = nullptr;
+    const QoreProgramLocation* old_runtime_ctx_loc = nullptr;
+    QoreParseOptions old_runtime_po;
+    QoreParseOptions old_rc_po;
+    const QoreTypeInfo* old_receiver_type_info = nullptr;
+    const QoreTypeInfo* old_return_type_info = nullptr;
+    q_rt_flags_t old_rtflags = 0;
+    bool restore_stack = false;
+    bool restore_runtime_ctx = false;
+    bool restore_rtflags = false;
+    bool restore_call_program_context = false;
+    bool restore_receiver_type_info = false;
+    bool restore_return_type_info = false;
+};
+
+//! Calls a user constructor without a CodeEvaluationHelper (qore#7336)
+/** @return true if the call was made (\a completed is set as evalConstructor() returns it), false if the variant or the
+    call is not one that QoreDirectUserCall makes, and the caller makes the call through CodeEvaluationHelper; then
+    nothing has been changed
+
+    What the variant search and CodeEvaluationHelper check at run time for the call of a user constructor, and how the
+    call here keeps it:
+    - the object must not be deleted: one that is is called through CodeEvaluationHelper, which raises the error
+    - the variant: the one resolved at parse time, or, for a call without arguments and without one (the implicit
+      constructor call of a base class), the function's only variant with no inherited variants, if it is public (the
+      access check of the variant search, which a private constructor of a base class could fail)
+    - the variant's own checks: see UserConstructorVariant::getDirectUserConstructor(); a variant that declares a
+      functional domain, which the call checks against the caller, is not called here
+    - the arguments: values that need no evaluation, one for each parameter, none of them a hash or a list (which
+      UserVariantBase::setupCall() filters), each accepted by its parameter's type without a filter, exactly as
+      CodeEvaluationHelper::prepareDefaultArgsImpl() tests it (QoreTypeInfo::acceptsRuntimeValueWithoutFilter()), or
+      an object that the filter of its parameter's type, run with the same function
+      (QoreTypeInfo::acceptInputParam()) before anything else is done for the call, accepts as it is: CodeEvaluationHelper
+      then converts nothing and evaluates no default argument, and no argument is in excess
+    - a generic receiver (an object with an instantiated type): called through CodeEvaluationHelper
+    - the Program context of the class (qore_get_method_pgm_context()): entered by QoreDirectUserCall as
+      CodeEvaluationHelper enters it, except for a call that enters a module's Program from another Program (the module
+      call's parse options override): called through CodeEvaluationHelper
+    - the sandbox isolation of the object's creation context, the stack, the call frame, the runtime flags:
+      QoreDirectUserCall; the background-entry check, the Program entry and the frame boundary of
+      UserVariantExecHelper: UserConstructorVariant::evalDirectConstructor()
+    - the body: UserVariantBase::evalIntern(), as in evalConstructorImpl() (tiers, debugger, gate, cancellation)
+*/
+static bool qore_eval_direct_user_constructor(const ConstructorMethodFunction* f,
+        const AbstractQoreFunctionVariant* variant, const QoreClass& thisclass, QoreObject* self,
+        const QoreListNode* args, bool tmp_args, BCList* bcl, BCEAList* bceal, RuntimeConfig& rc,
+        ExceptionSink* xsink, bool& completed) {
+    unsigned nargs = args ? args->size() : 0;
+    // the variant is resolved at run time: the variant search checks its functional domains (see below)
+    const bool runtime_resolved = !variant;
+    if (!variant) {
+        if (nargs || !f->hasSingleCallVariant()) {
+            return false;
+        }
+        variant = f->first();
+        if (CONMV_const(variant)->getAccess() != Public) {
+            return false;
+        }
+    }
+    const UserConstructorVariant* uv = CONMV_const(variant)->getDirectUserConstructor();
+    if (!uv || !self->isValid() || self->getInstantiatedTypeInfo()) {
+        return false;
+    }
+    const UserSignature* sig = uv->getUserSignature();
+    // the arguments of a named call bound at parse time are placed by CodeEvaluationHelper
+    if (nargs != sig->numParams() || (args && qore_list_private::get(*args)->hasCallArgEvalMap())) {
+        return false;
+    }
+    for (unsigned i = 0; i < nargs; ++i) {
+        QoreValue n = args->retrieveEntry(i);
+        if (n.needsEval()) {
+            return false;
+        }
+        qore_type_t t = n.getType();
+        if (t == NT_HASH || t == NT_LIST) {
+            return false;
+        }
+        const QoreTypeInfo* pti = sig->getParamTypeInfo(i);
+        if (!QoreTypeInfo::hasType(pti) || pti->acceptsRuntimeValueWithoutFilter(n)) {
+            continue;
+        }
+        // an object is checked against a class type by the type's filter, which CodeEvaluationHelper runs for it
+        // (prepareDefaultArgsImpl()): it is run here with the same function on a reference of the value, in a sink of
+        // its own, before anything else is done for the call; an object that it refuses or replaces takes the general
+        // path, which runs it again, raises its error and resolves the variant again; one that it accepts as it is
+        // needs nothing more.  The filter of a class type depends on the value and the type only: the general path
+        // runs it with the same class context, and before the code context of the call is set
+        if (t != NT_OBJECT) {
+            return false;
+        }
+        ExceptionSink filter_xsink;
+        QoreValue v = n.refSelf();
+        QoreTypeInfo::acceptInputParam(pti, i, sig->getName(i), v, &filter_xsink);
+        bool same = !filter_xsink && v.getType() == NT_OBJECT && v.get<const QoreObject>() == n.get<const QoreObject>();
+        v.discard(&filter_xsink);
+        if (!same || filter_xsink) {
+            filter_xsink.clear();
+            return false;
+        }
+    }
+    QoreSourceProgramHolder spgm_holder(xsink);
+    QoreProgram* mpgm = qore_get_method_pgm_context(thisclass, spgm_holder);
+    if (!*xsink && mpgm) {
+        // a call that enters a module's Program from another Program sets the module call's parse options override
+        // (CodeEvaluationHelper::initImpl()), which is not made here
+        QoreProgram* old_pgm = qore_get_call_program_context();
+        QoreProgram* caller_pgm = (old_pgm && old_pgm != mpgm) ? old_pgm : ::getProgram();
+        if (caller_pgm && caller_pgm != mpgm && qore_program_is_module_inline(mpgm)) {
+            return false;
+        }
+    }
+    // a variant resolved at run time is checked against the functional domains that the runtime parse options of the
+    // variant search allow, as runtimeFindVariantImpl() checks it: keep these checks in sync.  The search runs after
+    // CodeEvaluationHelper::initImpl() has set the parse options of the class's Program, if it has one; the functionality
+    // of a user variant includes the domain of its class, which it inherits from a builtin parent class, and a domain
+    // that the variant declares, which getDirectUserConstructor() excludes.  A variant that the domains refuse takes
+    // the general path, which raises the error
+    if (runtime_resolved && !*xsink && qore_get_variant_denied_domains(variant, mpgm
+            ? qore_program_private::getParseOptions(*mpgm) : runtime_get_parse_options())) {
+        return false;
+    }
+    QoreDirectUserCall call(rc, qore_class_private::get(thisclass), f);
+    // the Program of the class is being deleted (qore_get_method_pgm_context() raised the error)
+    if (*xsink || call.enter(self, variant, mpgm, xsink)) {
+        completed = false;
+        return true;
+    }
+    // a temporary list with one reference gives its values to the parameters (see CodeEvaluationHelper)
+    completed = uv->evalDirectConstructor(thisclass, self, const_cast<QoreListNode*>(args), tmp_args && args, bcl,
+        bceal, rc, call.getExecutionProgram(), xsink);
+    return true;
+}
+
+//! Calls a builtin constructor without arguments without a CodeEvaluationHelper (qore#7336)
+/** @return true if the call was made (\a completed is set as evalConstructor() returns it), false if the variant or the
+    call is not one that QoreDirectBuiltinCall makes, and the caller makes the call through CodeEvaluationHelper; then
+    nothing has been changed
+
+    What the variant search (QoreFunction::runtimeFindVariantImpl()) and CodeEvaluationHelper check at run time for
+    the call of a builtin constructor without arguments, and how the call here keeps it:
+    - the object must not be deleted (CodeEvaluationHelper::CodeEvaluationHelper()): one that is is called through
+      CodeEvaluationHelper, which raises the error
+    - the variant: a function with one variant only and no inherited variants, and the variant resolved at parse time,
+      if any, is that one; the search could select no other
+    - the parameters, the flags that the search tests (QCF_NOOP, QCF_RUNTIME_NOOP), the uncontrolled API domain
+      (check_sandbox_uncontrolled_api()), the type parameters and the access of the variant: see
+      BuiltinConstructorValueVariant::getDirectBuiltinConstructor(); a variant without parameters has no argument
+      to convert or to default (CodeEvaluationHelper::prepareCallArgumentsImpl(), processDefaultArgs())
+    - the functional domains of a variant resolved at run time (runtimeFindVariantImpl()): checked here with the same
+      function and the same runtime parse options; a variant that they refuse is called through CodeEvaluationHelper,
+      which raises the error (keep this in sync with runtimeFindVariantImpl() in lib/Function.cpp)
+    - a generic receiver (an object with an instantiated type): called through CodeEvaluationHelper
+    - the Program context of the class (qore_get_method_pgm_context()): a class with one is called through
+      CodeEvaluationHelper
+    - the sandbox isolation of the object's creation context, the stack, and the call frame: QoreDirectBuiltinCall
+*/
+static bool qore_eval_direct_builtin_constructor(const ConstructorMethodFunction* f,
+        const AbstractQoreFunctionVariant* variant, const QoreClass& thisclass, QoreObject* self, BCList* bcl,
+        BCEAList* bceal, RuntimeConfig& rc, ExceptionSink* xsink, bool& completed) {
+    if (!f->hasSingleCallVariant()) {
+        return false;
+    }
+    const AbstractQoreFunctionVariant* v = f->first();
+    if (variant && variant != v) {
+        return false;
+    }
+    const BuiltinConstructorValueVariant* bv = CONMV_const(v)->getDirectBuiltinConstructor();
+    if (!bv || !self->isValid() || self->getInstantiatedTypeInfo()) {
+        return false;
+    }
+    // a variant resolved at run time is checked against the functional domains that the runtime parse options allow,
+    // as runtimeFindVariantImpl() checks it: keep these checks in sync
+    if (!variant && qore_get_variant_denied_domains(v, runtime_get_parse_options())) {
+        return false;
+    }
+    QoreSourceProgramHolder spgm_holder(xsink);
+    if (qore_get_method_pgm_context(thisclass, spgm_holder)) {
+        return false;
+    }
+    QoreDirectBuiltinCall call(rc, qore_class_private::get(thisclass), f, false);
+    // the Program of the class is being deleted (qore_get_method_pgm_context() raised the error)
+    if (*xsink || call.enter(self, v, xsink)) {
+        completed = false;
+        return true;
+    }
+    completed = bv->evalDirectConstructor(thisclass, self, bcl, bceal, rc, xsink);
+    return true;
+}
+}
+
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE bool ConstructorMethodFunction::evalConstructorImpl(LexicalSemanticPolicy policy, const AbstractQoreFunctionVariant* variant,
         const QoreClass& thisclass, QoreObject* self, const QoreListNode* args, BCList* bcl, BCEAList* bceal,
@@ -11084,6 +14981,17 @@ QORE_INTERN_ALWAYS_INLINE bool ConstructorMethodFunction::evalConstructorImpl(Le
     // QoreListNodeEvalOptionalRefHolder::evalIntern()), so that converting an argument needs no copy of the list,
     // which referenced every argument again
     assert(!tmp_args || !args || args->reference_count() == 1);
+    // a builtin constructor called without arguments is called without a CodeEvaluationHelper (qore#7336)
+    if constexpr (!Lexical) {
+        bool completed;
+        if (!qore_direct_object_calls_disabled()
+                && ((!args && qore_eval_direct_builtin_constructor(this, variant, thisclass, self, bcl, bceal, rc,
+                        xsink, completed))
+                    || qore_eval_direct_user_constructor(this, variant, thisclass, self, args, tmp_args, bcl, bceal,
+                        rc, xsink, completed))) {
+            return completed;
+        }
+    }
     QoreSourceProgramHolder spgm_holder(xsink);
     QoreProgram* mpgm = qore_get_method_pgm_context(thisclass, spgm_holder);
     CodeEvaluationHelper ceh = tmp_args
@@ -11163,6 +15071,24 @@ void DestructorMethodFunction::evalDestructor(const QoreClass& thisclass, QoreOb
     if (pgm_ctx && ct == CT_BUILTIN && native_entry.runWithoutContext(pgm_ctx, xsink)) {
         pgm_ctx = nullptr;
     }
+    // a builtin destructor of a class without a Program context is called without a CodeEvaluationHelper
+    // (qore#7336): QoreDirectBuiltinCall makes what CodeEvaluationHelper makes for it.  The variant is the class's
+    // only one, so there is no variant search, and it has no parameters; the uncontrolled API domain (which
+    // check_sandbox_uncontrolled_api() exempts for a destructor after a test of the sandbox), a deleted object (which
+    // CodeEvaluationHelper refuses), a generic receiver, and a variant flagged QCF_NO_DOMAIN_THROW (which a debug
+    // build's CodeEvaluationHelper verifies) are left to CodeEvaluationHelper
+    if (!pgm_ctx && ct == CT_BUILTIN && !(variant->getFunctionality() & QDOM_UNCONTROLLED_API)
+            && !(variant->getFlags() & QCF_NO_DOMAIN_THROW) && self->isValid() && !self->getInstantiatedTypeInfo()
+            && !qore_direct_object_calls_disabled()) {
+        // a destructor is called by no call expression: the call site is hidden (see below)
+        QoreDirectBuiltinCall call(rc, qore_class_private::get(thisclass), this, true);
+        // the Program of the class is being deleted (qore_get_method_pgm_context() raised the error)
+        if (*xsink || call.enter(self, variant, xsink)) {
+            return;
+        }
+        DESMV_const(variant)->evalDestructor(thisclass, self, rc, xsink);
+        return;
+    }
     // a destructor is called by no call expression: its frame is located where the code that runs it is, and it can
     // run between a call site and the frame that takes it, as when a temporary value is released
     CodeEvaluationHelper ceh(xsink, rc, this, variant, "destructor", (QoreListNode*)nullptr, self,
@@ -11200,6 +15126,10 @@ QORE_INTERN_ALWAYS_INLINE QoreValue NormalMethodFunction::evalMethodImpl(Lexical
     //  self->getClass()->getName(), variant->getClass()->getName(), variant, mv, mv->isPrivate(),
     //  qore_class_private::runtimeCheckPrivateClassAccess(*mv->getClass()), runtime_get_class(),
     //  runtime_get_class() ? runtime_get_class()->name.c_str() : "n/a");
+    // the sandboxed rule of non-public method calls (qore#7102), for every kind of variant
+    if (qore_sandboxed_code_active() && qore_check_method_variant_call(self, mv, mname, xsink)) {
+        return QoreValue();
+    }
 
     if constexpr (Lexical) return mv->evalLexicalMethod(self, ceh, xsink);
     else return mv->evalMethod(self, ceh, xsink);
@@ -11222,6 +15152,10 @@ QoreValue NormalMethodFunction::evalMethodGivenArgs(ExceptionSink* xsink, Runtim
     if (mv->isAbstract()) {
         xsink->raiseException("ABSTRACT-VARIANT-ERROR", "cannot call abstract variant %s::%s(%s) directly", cname,
             mname, mv->getSignature()->getSignatureText());
+        return QoreValue();
+    }
+    // the sandboxed rule of non-public method calls (qore#7102), for every kind of variant
+    if (qore_sandboxed_code_active() && qore_check_method_variant_call(self, mv, mname, xsink)) {
         return QoreValue();
     }
     return mv->evalMethod(self, ceh, xsink);
@@ -11324,7 +15258,7 @@ void qore_raise_deleted_missing_method_call_after_args(QoreObject* self, const c
     // the target that qore_eval_missing_method() chooses: a member holding a call reference, then a pseudo-method,
     // then methodGate()
     const qore_class_private* qcp = qore_class_private::get(*self->getClass());
-    bool gate = qcp->methodGate && !qcp->methodGate->inMethod(self);
+    bool gate = qcp->methodGate && !qore_method_ops(qcp->methodGate).inMethod(self);
     if (gate) {
         // the class context that a read of the member would use (runtimeGetCallableMemberInfo() clears it if it
         // cannot access the private members of the object's class)
@@ -11404,6 +15338,10 @@ QORE_INTERN_ALWAYS_INLINE QoreValue NormalMethodFunction::evalMethodTmpArgsImpl(
     //  "(%p %s)\n",getClassName(), mname, mv->getSignature()->getSignatureText(), self->getClass()->getName(),
     //  variant, mv, mv->isPrivate(), qore_class_private::runtimeCheckPrivateClassAccess(*mv->getClass()),
     //  runtime_get_class(), runtime_get_class() ? runtime_get_class()->name.c_str() : "n/a");
+    // the sandboxed rule of non-public method calls (qore#7102), for every kind of variant
+    if (qore_sandboxed_code_active() && qore_check_method_variant_call(self, mv, mname, xsink)) {
+        return QoreValue();
+    }
 
     if constexpr (Lexical) return mv->evalLexicalMethod(self, ceh, xsink);
     else return mv->evalMethod(self, ceh, xsink);
@@ -11478,8 +15416,9 @@ QORE_INTERN_ALWAYS_INLINE QoreValue StaticMethodFunction::evalMethodImpl(Lexical
     if (check_self && qore_check_static_call_receiver(check_self, variant, mname, xsink)) {
         return QoreValue();
     }
-    // issue #4964: set class ctx
-    ObjectSubstitutionHelper osh(nullptr, cctx);
+    // issue #4964: set class ctx; a call that gives none (a variant resolved at run time) keeps the caller's, as
+    // CodeEvaluationHelper does, so that a builtin static method sees its caller's class context (qore#7146)
+    ObjectSubstitutionHelper osh(nullptr, qore_given_class_ctx(cctx), !cctx);
     if constexpr (Lexical) return METHV_const(variant)->evalLexicalMethod(nullptr, ceh, xsink);
     else return METHV_const(variant)->evalMethod(nullptr, ceh, xsink);
 }
@@ -11513,8 +15452,9 @@ QoreValue StaticMethodFunction::evalMethodGivenArgs(ExceptionSink* xsink, Runtim
     if (*xsink) {
         return QoreValue();
     }
-    // issue #4964: set class ctx
-    ObjectSubstitutionHelper osh(nullptr, cctx);
+    // issue #4964: set class ctx; a call that gives none (a variant resolved at run time) keeps the caller's, as
+    // CodeEvaluationHelper does, so that a builtin static method sees its caller's class context (qore#7146)
+    ObjectSubstitutionHelper osh(nullptr, qore_given_class_ctx(cctx), !cctx);
     return METHV_const(variant)->evalMethod(nullptr, ceh, xsink);
 }
 
@@ -11583,6 +15523,10 @@ static QoreValue eval_normal_method_named(const NormalMethodFunction& f, Excepti
             f.getClassName(), mname, mv->getSignature()->getSignatureText());
         return QoreValue();
     }
+    // the sandboxed rule of non-public method calls (qore#7102), for every kind of variant
+    if (qore_sandboxed_code_active() && qore_check_method_variant_call(self, mv, mname, xsink)) {
+        return QoreValue();
+    }
     // a legacy AST call runs a builtin variant with its own semantic policy
     return policy.isDefault() ? mv->evalMethod(self, ceh, xsink) : mv->evalLexicalMethod(self, ceh, xsink);
 }
@@ -11647,8 +15591,9 @@ static QoreValue eval_static_method_named(const StaticMethodFunction& f, Excepti
     if (check_self && qore_check_static_call_receiver(check_self, variant, f.getName(), xsink)) {
         return QoreValue();
     }
-    // issue #4964: set class ctx
-    ObjectSubstitutionHelper osh(nullptr, cctx);
+    // issue #4964: set class ctx; a call that gives none (a variant resolved at run time) keeps the caller's, as
+    // CodeEvaluationHelper does, so that a builtin static method sees its caller's class context (qore#7146)
+    ObjectSubstitutionHelper osh(nullptr, qore_given_class_ctx(cctx), !cctx);
     // a legacy AST call runs a builtin variant with its own semantic policy
     return policy.isDefault() ? METHV_const(variant)->evalMethod(nullptr, ceh, xsink)
         : METHV_const(variant)->evalLexicalMethod(nullptr, ceh, xsink);
@@ -11675,9 +15620,26 @@ const qore_class_private* MethodVariantBase::getClassPriv() const {
 }
 
 const char* MethodVariantBase::getAbstractSignature() {
-    if (asig.empty())
-        getSignature()->addAbstractParameterSignature(asig);
-    return asig.c_str();
+    if (!asig_set) {
+        std::string key;
+        asig_resolved = getSignature()->addAbstractSignatureKey(key);
+        asig.swap(key);
+        asig_set = true;
+    }
+    return asig_remade ? resolved_asig.c_str() : asig.c_str();
+}
+
+void MethodVariantBase::parseResolveAbstractSignature() {
+    assert(hasParseAbstractSignature());
+    assert(!asig_remade);
+    parseResolveUserSignature();
+    std::string key;
+    asig_resolved = getSignature()->addAbstractSignatureKey(key);
+    // the signature is resolved now
+    assert(asig_resolved);
+    // asig is kept unchanged: maps can still have it as a key
+    resolved_asig.swap(key);
+    asig_remade = true;
 }
 
 thread_local const QoreLexicalMethodRegistrationHelper* QoreLexicalMethodRegistrationHelper::active = nullptr;
@@ -11800,27 +15762,42 @@ QoreValue BuiltinNormalMethodVariantBase::evalPseudoMethod(const QoreValue n, Co
     });
 }
 
+std::vector<QoreMethod*> qore_methods_in_declaration_order(const hm_method_t& m) {
+    std::vector<QoreMethod*> v;
+    v.reserve(m.size());
+    for (auto& i : m) {
+        v.push_back(i.second);
+    }
+    std::sort(v.begin(), v.end(), [](const QoreMethod* a, const QoreMethod* b) {
+        return qore_method_private::getDeclSeq(*a) < qore_method_private::getDeclSeq(*b);
+    });
+    return v;
+}
+
 class qmi_priv {
 public:
-    hm_method_t& m;
-    hm_method_t::iterator i;
+    //! the methods in the order of their declaration
+    std::vector<QoreMethod*> v;
+    //! the index of the current method; the size of the vector before the first call to next()
+    size_t i;
+    bool started = false;
 
-    DLLLOCAL qmi_priv(hm_method_t& n_m) : m(n_m) {
-        i = m.end();
+    DLLLOCAL qmi_priv(hm_method_t& n_m) : v(qore_methods_in_declaration_order(n_m)), i(0) {
     }
 
     DLLLOCAL bool next() {
-        if (i == m.end()) {
-            i = m.begin();
-        } else {
+        if (!started) {
+            started = true;
+            i = 0;
+        } else if (i < v.size()) {
             ++i;
         }
-        return i != m.end();
+        return i < v.size();
     }
 
     DLLLOCAL const QoreMethod* getMethod() const {
-        assert(i != m.end());
-        return i->second;
+        assert(started && i < v.size());
+        return v[i];
     }
 };
 #define HMI_CAST(p) (reinterpret_cast<qmi_priv*>(p))
@@ -11857,7 +15834,7 @@ const QoreMethod* QoreStaticMethodIterator::getMethod() const {
 
 // FIXME: eliminate this method; move injected fields to local, always copy classes with priv by reference
 QoreMemberInfo::QoreMemberInfo(const QoreMemberInfo& old, const qore_class_private* cls) :
-    QoreMemberInfoBaseAccess(old, old.access),
+    QoreMemberInfoBaseAccess(old, old.access, !old.pending_init_next),
     accessors(old.accessors),
     // the new class owner is in the initial position for a member that it declares; a member that it inherits keeps
     // the class that declares it, as its inheritance list and its context map do, or an object of a subclass of the
@@ -11866,16 +15843,22 @@ QoreMemberInfo::QoreMemberInfo(const QoreMemberInfo& old, const qore_class_priva
     decl_cls(old.is_local ? cls : old.decl_cls),
     cls_list(old.cls_list),
     cls_context_map(old.cls_context_map ? new cls_context_map_t(*old.cls_context_map) : nullptr),
-    member_info_list(old.member_info_list ? new member_info_list_t(*old.member_info_list) : nullptr), is_local(old.is_local) {
+    member_info_list(old.member_info_list ? new member_info_list_t(*old.member_info_list) : nullptr),
+    decl_seq(old.decl_seq), is_local(old.is_local), decl_non_public(old.decl_non_public) {
+    deferInitializerCopy(old);
 }
 
 QoreMemberInfo::QoreMemberInfo(const QoreMemberInfo& old, const qore_class_private* cls, ClassAccess cls_access) :
-    QoreMemberInfoBaseAccess(old, (old.access == Internal) ? Inaccessible : QORE_MAX(old.access, cls_access)),
+    QoreMemberInfoBaseAccess(old, (old.access == Internal) ? Inaccessible : QORE_MAX(old.access, cls_access),
+        !old.pending_init_next),
     accessors(old.accessors),
     decl_cls(old.decl_cls),
     cls_list(old.cls_list),
     cls_context_map(old.cls_context_map ? new cls_context_map_t(*old.cls_context_map) : nullptr),
-    member_info_list(old.member_info_list ? new member_info_list_t(*old.member_info_list) : nullptr), is_local(false) {
+    member_info_list(old.member_info_list ? new member_info_list_t(*old.member_info_list) : nullptr), is_local(false),
+    // a member that a class that trusted code declared inherits through private inheritance is not public for the
+    // classes that sandboxed code declares and that inherit it (qore#6843)
+    decl_non_public(old.declaredNonPublic() || (cls_access > Public && !cls->isSandboxDeclared(false))) {
     //printd(5, "QoreMemberInfo::QoreMemberInfo() copy cls: %p '%s' member_info_list: %p old.access: '%s' "
     //    "new.access: '%s' context_map: %p (%d) member_info_list: %p (%d)\n", cls, cls->name.c_str(),
     //    member_info_list, privpub(old.access), privpub(access), cls_context_map,
@@ -11901,6 +15884,42 @@ QoreMemberInfo::QoreMemberInfo(const QoreMemberInfo& old, const qore_class_priva
             //    member_info_list, privpub(old.access));
         }
     }
+    deferInitializerCopy(old);
+}
+
+void QoreMemberInfo::deferInitializerCopy(const QoreMemberInfo& old) {
+    if (old.pending_init_next) {
+        pending_init_next = old.pending_init_next;
+        old.pending_init_next = this;
+    }
+}
+
+QoreMemberInfo::~QoreMemberInfo() {
+    if (pending_init_next) {
+        QoreMemberInfo* prev = pending_init_next;
+        while (prev->pending_init_next != this) {
+            prev = prev->pending_init_next;
+        }
+        prev->pending_init_next = pending_init_next;
+    }
+    delete cls_context_map;
+    delete member_info_list;
+}
+
+void QoreMemberInfo::finishInitializer(bool resolved) {
+    while (pending_init_next != this) {
+        QoreMemberInfo* copy = pending_init_next;
+        pending_init_next = copy->pending_init_next;
+        copy->pending_init_next = nullptr;
+        assert(copy->exp.isNothing() && !copy->parseTypeInfo);
+        copy->typeInfo = typeInfo;
+        copy->initializer_filter = initializer_filter;
+        copy->initializer_type_info = initializer_type_info;
+        if (resolved) {
+            copy->exp = exp.refSelf();
+        }
+    }
+    pending_init_next = nullptr;
 }
 
 void QoreMemberInfo::addContextAccess(const QoreMemberInfo& mi) {
@@ -12191,11 +16210,26 @@ static bool qore_ancestor_member_initialized(const qore_class_private* cls, cons
     return false;
 }
 
+int QoreMemberInfoBase::parseResolveDeclaredType() {
+    if (typeInfo || !parseTypeInfo) {
+        return 0;
+    }
+    int err = 0;
+    typeInfo = QoreParseTypeInfo::resolveAndDelete(parseTypeInfo, loc, err);
+    parseTypeInfo = nullptr;
+    return err;
+}
+
 int QoreMemberInfo::parseInit(const char* name, LocalVar& selfid) {
     if (init) {
         return 0;
     }
     init = true;
+    // An initializer can reenter inheritance resolution while its expression or type is being replaced.
+    // Only the declaring member owns the parse node. Publish its resolved state to surviving copies on exit.
+    pending_init_next = this;
+    bool resolved = false;
+    ON_BLOCK_EXIT([&] { finishInitializer(resolved); });
 
     int err = 0;
     if (!typeInfo) {
@@ -12256,9 +16290,8 @@ int QoreMemberInfo::parseInit(const char* name, LocalVar& selfid) {
             if (qore_program_ops(getProgram()).getParseExceptionSink()) {
                 QoreStringNode* desc = new QoreStringNode("initialization expression for ");
                 desc->sprintf("%s member '%s' returns ", privpub(access), name);
-                QoreTypeInfo::getThisType(argTypeInfo, *desc);
-                desc->concat(", but the member was declared as ");
-                QoreTypeInfo::getThisType(typeInfo, *desc);
+                QoreTypeInfo::describeTypeComparison(*desc, argTypeInfo, ", but the member was declared as ",
+                    typeInfo);
                 qore_program_private::makeParseException(getProgram(), *loc, "PARSE-TYPE-ERROR", desc);
             }
             if (!err) {
@@ -12266,6 +16299,7 @@ int QoreMemberInfo::parseInit(const char* name, LocalVar& selfid) {
             }
         }
     }
+    resolved = !err;
     return err;
 }
 
@@ -12274,6 +16308,10 @@ int QoreVarInfo::parseInit(const char* name) {
         return 0;
     }
     QoreMemberInfoBaseAccess::init = true;
+
+    // the static variable names only its class's type parameters, also when it is first used in generic code
+    // (qore#7136)
+    DeclarationTypeParamScopeHelper type_param_scope;
 
     int err = 0;
     if (!typeInfo) {
@@ -12328,9 +16366,8 @@ int QoreVarInfo::parseInit(const char* name) {
             if (qore_program_ops(getProgram()).getParseExceptionSink()) {
                 QoreStringNode* desc = new QoreStringNode("initialization expression for ");
                 desc->sprintf("%s class static variable '%s' returns ", privpub(access), name);
-                QoreTypeInfo::getThisType(argTypeInfo, *desc);
-                desc->concat(", but the variable was declared as ");
-                QoreTypeInfo::getThisType(typeInfo, *desc);
+                QoreTypeInfo::describeTypeComparison(*desc, argTypeInfo, ", but the variable was declared as ",
+                    typeInfo);
                 qore_program_private::makeParseException(getProgram(), *loc, "PARSE-TYPE-ERROR", desc);
             }
             if (!err) {
@@ -12547,9 +16584,9 @@ std::string QoreMemberMap::dbgCheckIndex() const {
 }
 #endif
 
-QoreMemberInfo* QoreMemberMap::findIndexed(const MemberIndex& idx, const char* name) {
+QoreMemberInfo* QoreMemberMap::findIndexed(const MemberIndex& idx, const char* name, size_t len) {
     QORE_CLASS_HIERARCHY_STEP();
-    MemberIndex::const_iterator i = idx.find(std::string_view(name));
+    MemberIndex::const_iterator i = idx.find(std::string_view(name, len));
     return i == idx.end() ? nullptr : i->second;
 }
 
@@ -12603,13 +16640,23 @@ QoreClassHolder::~QoreClassHolder() {
 QoreBuiltinClass::QoreBuiltinClass(QoreProgram* pgm, const char* name, const char* path, int64 n_domain)
         : QoreClass(name, path, n_domain) {
     setSystem();
+    // its base classes are added by the module that creates it (qore#7614)
+    priv->openBuiltinAncestry();
     priv->spgm = pgm;
     priv->deref_source_program = false;
+    // the class can be held only by its objects, which outlive the Program that it was created for if the module does
+    // not add the class to a namespace of the Program (qore#7797)
+    if (pgm) {
+        pgm->depRef();
+        priv->dep_source_program = true;
+    }
 }
 
 QoreBuiltinClass::QoreBuiltinClass(const char* name, const char* path, int64 n_domain)
         : QoreClass(name, path, n_domain) {
     setSystem();
+    // its base classes are added by the module that creates it (qore#7614)
+    priv->openBuiltinAncestry();
 }
 
 QoreBuiltinClass::QoreBuiltinClass(const QoreBuiltinClass& old) : QoreClass(old) {
@@ -12808,10 +16855,9 @@ const char* QoreClassStaticMemberIterator::getName() const {
 
 class qore_class_hierarchy_iterator {
 public:
-    DLLLOCAL qore_class_hierarchy_iterator(const qore_class_private& qc) : qc(qc) {
-        if (qc.scl) {
-            i = qc.scl->sml.end();
-        }
+    DLLLOCAL qore_class_hierarchy_iterator(const qore_class_private& qc) : qc(qc),
+            // the ancestors as they are when the iteration starts (qore#7614)
+            v(qc.scl ? qc.scl->sml.view() : BCSMList::View(nullptr, 0)), i(v.end()) {
     }
 
     DLLLOCAL bool next() {
@@ -12823,15 +16869,15 @@ public:
             do_class = true;
             return true;
         }
-        if (i == qc.scl->sml.end()) {
+        if (i == v.end()) {
             if (do_class) {
                 do_class = false;
                 return false;
             }
-            i = qc.scl->sml.begin();
+            i = v.begin();
         } else {
             ++i;
-            if (i == qc.scl->sml.end()) {
+            if (i == v.end()) {
                 if (!do_class) {
                     do_class = true;
                     return true;
@@ -12839,7 +16885,7 @@ public:
             }
 
         }
-        return i != qc.scl->sml.end();
+        return i != v.end();
     }
 
     DLLLOCAL const QoreClass& get() const {
@@ -12851,7 +16897,7 @@ public:
     }
 
     DLLLOCAL bool valid() const {
-        return do_class || (qc.scl && i != qc.scl->sml.end());
+        return do_class || (qc.scl && i != v.end());
     }
 
     DLLLOCAL bool isVirtual() const {
@@ -12864,6 +16910,7 @@ public:
 
 private:
     const qore_class_private& qc;
+    BCSMList::View v;
     BCSMList::const_iterator i;
     bool do_class = false;
 };
@@ -12892,10 +16939,9 @@ bool QoreClassHierarchyIterator::isVirtual() const {
 
 class qore_class_destructor_hierarchy_iterator {
 public:
-    DLLLOCAL qore_class_destructor_hierarchy_iterator(const qore_class_private* qc) : qc(qc) {
-        if (qc->scl) {
-            i = qc->scl->sml.rend();
-        }
+    DLLLOCAL qore_class_destructor_hierarchy_iterator(const qore_class_private* qc) : qc(qc),
+            // the ancestors as they are when the iteration starts (qore#7614)
+            v(qc->scl ? qc->scl->sml.view() : BCSMList::View(nullptr, 0)), i(v.rend()) {
     }
 
     DLLLOCAL bool next() {
@@ -12908,7 +16954,7 @@ public:
             do_class = true;
             return true;
         }
-        if (!do_class && i == qc->scl->sml.rend()) {
+        if (!do_class && i == v.rend()) {
             do_class = true;
             return true;
         }
@@ -12916,12 +16962,12 @@ public:
             do_class = false;
         }
 
-        if (i == qc->scl->sml.rend()) {
-            i = qc->scl->sml.rbegin();
+        if (i == v.rend()) {
+            i = v.rbegin();
         } else {
             ++i;
         }
-        return i != qc->scl->sml.rend();
+        return i != v.rend();
     }
 
     DLLLOCAL const QoreClass* get() const {
@@ -12933,7 +16979,7 @@ public:
     }
 
     DLLLOCAL bool valid() const {
-        return do_class || (qc->scl && i != qc->scl->sml.rend());
+        return do_class || (qc->scl && i != v.rend());
     }
 
     DLLLOCAL bool isVirtual() const {
@@ -12946,6 +16992,7 @@ public:
 
 private:
     const qore_class_private* qc;
+    BCSMList::View v;
     BCSMList::const_reverse_iterator i;
     bool do_class = false;
 };
@@ -12971,4 +17018,34 @@ const QoreClass* QoreClassDestructorHierarchyIterator::get() const {
 
 bool QoreClassDestructorHierarchyIterator::isVirtual() const {
     return priv->isVirtual();
+}
+
+bool MethodFunctionBase::hasInheritedPublicVariant() const {
+    // a method has the variants of the methods of the same name of its ancestors (the inherited variants of the
+    // language documentation); one of them that is public, on a public path, and that no variant of the method itself
+    // overrides with the same signature, can be called from outside the class hierarchy: a private variant of the
+    // same signature overrides it (qore#6062)
+    for (IList::const_iterator i = ilist.begin() + 1, e = ilist.end(); i != e; ++i) {
+        if (i->access() != Public) {
+            continue;
+        }
+        const VList& ancestor_variants = static_cast<const MethodFunctionBase*>(i->func)->vlist;
+        for (vlist_t::const_iterator vi = ancestor_variants.begin(), ve = ancestor_variants.end(); vi != ve; ++vi) {
+            const MethodFunctionBase* af = static_cast<const MethodFunctionBase*>(i->func);
+            ClassAccess va = METHVB_const(*vi)->getAccess();
+            // the access of the variant in the ancestor's method (qore#7277)
+            if (af->hasImplementedVariantAccess()) {
+                va = af->getVariantAccess(*vi, va);
+            }
+            if (va != Public) {
+                continue;
+            }
+            const AbstractFunctionSignature* vs;
+            if (QoreFunction::parseCompareResolvedSignature(vlist, (*vi)->getSignature(), vs)
+                    != QTI_IDENT) {
+                return true;
+            }
+        }
+    }
+    return false;
 }

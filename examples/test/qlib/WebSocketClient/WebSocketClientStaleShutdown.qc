@@ -34,6 +34,9 @@ class LifecycleWsConnection inherits WebSocketConnection {
         bool discord;
         #! the heartbeat interval sent in HELLO
         int hbi = 45000;
+        #! acknowledge heartbeats; a gateway that does not stands for one whose acknowledgements come later than
+        #! the heartbeat interval, as on a slow host (qore#7088)
+        bool ack = True;
     }
 
     private {
@@ -63,7 +66,7 @@ class LifecycleWsConnection inherits WebSocketConnection {
         if (discord) {
             # heartbeats are acknowledged; other gateway messages are ignored
             auto h = parse_json(msg);
-            if (h.typeCode() == NT_HASH && h.op == 1) {
+            if (h.typeCode() == NT_HASH && h.op == 1 && ack) {
                 send(make_json({"op": 11}));
             }
             return;
@@ -78,6 +81,9 @@ class LifecycleWsHandler inherits WebSocketHandler {
         c.discord = exists hdr."x-discord";
         if (hdr."x-hbi") {
             c.hbi = hdr."x-hbi".toInt();
+        }
+        if (exists hdr."x-no-ack") {
+            c.ack = False;
         }
         return c;
     }
@@ -1014,8 +1020,8 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
         hash<string, int> proto_case_count = {"h1": 0, "h2": 0, "h3": 0};
         #! the index within its protocol of the first case of each of the four parts of HTTP/2 and of HTTP/3
         const ProtoPartFirstCase = (0, 14, 28, 41);
-        #! the host of the clients' URLs: "localhost", or in part 11 a name with both address families
-        string host = "localhost";
+        #! the host of the clients' URLs: "127.0.0.1", or in part 11 a name with both address families
+        string host = "127.0.0.1";
         #! part 11: the name, the silent IPv6 ports and the attempt counters of the race
         *HappyEyeballsRace race;
         #! part 11: the reason that the race cannot be made here, if any (the cases skip)
@@ -1132,7 +1138,9 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
         addPartCase(10, "replaced connection reported closed before a connection that failed to start",
             \replacedClosedBeforeUnstartedTest());
         addPartCase(10, "Discord: concurrent stops of a heartbeat leave the new connection's heartbeat",
-            \discordHeartbeatStopRaceTest());
+            \discordHeartbeatStopRaceTest(), True);
+        addPartCase(10, "Discord: concurrent stops of a heartbeat leave the new connection's heartbeat, with "
+            "acknowledgements later than the interval", \discordHeartbeatStopRaceTest(), False);
         addPartCase(10, "Discord: a superseded reconnect keeps the HELLO watchdog of the new connection",
             \discordWatchdogSupersededReconnectTest());
         addPartCase(10, "Discord: a connect that fails keeps the HELLO watchdog of the connection",
@@ -1246,10 +1254,10 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
         if (part == 11) {
             startRaceListeners();
         } else {
-            ports.h1 = server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+            ports.h1 = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
             try {
                 ports.h2 = server.addListener(<HttpListenerOptionInfo>{
-                    "node": "localhost",
+                    "node": "127.0.0.1",
                     "service": 0,
                     "cert": new SSLCertificate(TestCertificates::CertPem),
                     "key": new SSLPrivateKey(TestCertificates::KeyPem),
@@ -1257,7 +1265,7 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
                     "enable_h3": False,
                 }).port;
                 ports.h3 = server.addListener(<HttpListenerOptionInfo>{
-                    "node": "localhost",
+                    "node": "127.0.0.1",
                     "service": 0,
                     "cert": new SSLCertificate(TestCertificates::CertPem),
                     "key": new SSLPrivateKey(TestCertificates::KeyPem),
@@ -3283,7 +3291,7 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
     #! once, and the destructor shuts the connection manager down instead of waiting for the connect timeout
     destroyDuringTlsHandshakeTest(string http_version) {
         Socket srv();
-        srv.bindINET("localhost", "0");
+        srv.bindINET("127.0.0.1", "0");
         srv.listen();
         int port = srv.getSocketInfo().port;
         Queue accepted();
@@ -3526,13 +3534,20 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
 
     #! The close of a connection and the HELLO of the connection replacing it both stop the old heartbeat; the
     #! stopper that ends last does not touch the heartbeat that the HELLO started for the new connection
-    discordHeartbeatStopRaceTest() {
+    #! \a acks False: the gateway never acknowledges a heartbeat, as when its acknowledgements come later than the
+    #! 100 ms interval on a slow host; the case is about the stops of a heartbeat, so the client ignores the
+    #! acknowledgements (qore#7088)
+    discordHeartbeatStopRaceTest(bool acks) {
         HbDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger});
         on_exit {
             d.releaseAll();
             delete d;
         }
+        d.ignore_late_ack = True;
         hash<auto> hdr = {"X-Discord": "1", "X-Hbi": "100"};
+        if (!acks) {
+            hdr."X-No-Ack" = "1";
+        }
         # connection A and its heartbeat, held in its next heartbeat
         d.block_hb = True;
         d.connect({"hdr": hdr});
@@ -3570,11 +3585,15 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
         assertEq(cid_b, st.cid, "the heartbeat is the new connection's");
         assertEq(1, st.running, "its thread runs");
         assertEq(100, st.interval);
-        # and it beats
-        d.release_hb = new Counter(1);
-        d.block_hb = True;
-        assertEq("hb-blocked", d.events.get(LifecycleWsClient::HandoffTimeout));
-        d.release_hb.dec();
+        # and it beats, twice: the zombie check of the second beat finds whether the first was acknowledged, which a
+        # gateway that does not acknowledge in time never does (qore#7088): the case ignores it, as it is about the
+        # stops of the heartbeat
+        for (int i = 0; i < 2; ++i) {
+            d.release_hb = new Counter(1);
+            d.block_hb = True;
+            assertEq("hb-blocked", d.events.get(LifecycleWsClient::HandoffTimeout), "beat " + (i + 1));
+            d.release_hb.dec();
+        }
         d.disconnect();
         assertEq(-1, d.hbState().cid, "the disconnect stopped the heartbeat");
     }
@@ -4818,7 +4837,7 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
     #! A connectAsync() worker waiting for the handshake response of a silent server is canceled by the destructor
     handshakeCanceledOnDestroyTest() {
         Socket srv();
-        srv.bindINET("localhost", "0");
+        srv.bindINET("127.0.0.1", "0");
         srv.listen();
         int port = srv.getSocketInfo().port;
         Queue server_events();
@@ -4945,6 +4964,14 @@ class HelloDiscord inherits DiscordWebSocketClient {
     sendData(auto value) {
     }
 
+    #! the IDENTIFY and RESUME messages (qore#7887)
+    private sendSensitiveData(auto value, auto log_value) {
+    }
+
+    bool sendDataOnConnection(int cid, auto value) {
+        return True;
+    }
+
     private startHeartbeatThreadIntern() {
     }
 
@@ -5024,6 +5051,9 @@ class HbDiscord inherits DiscordWebSocketClient {
         int closing_tid = 0;
         #! the next zombie check finds a zombie
         bool force_zombie = False;
+        #! the zombie checks find no zombie whether or not the heartbeat was acknowledged: for cases about other
+        #! things than the acknowledgement, whose 100 ms interval a slow round trip exceeds (qore#7088)
+        bool ignore_late_ack = False;
         #! forced reconnects are not made
         bool fail_reconnect = False;
         #! gets "destroyed:<tid>" from the destructor and "waiting-threads" from the base destructor
@@ -5084,7 +5114,8 @@ class HbDiscord inherits DiscordWebSocketClient {
         map $1.getCount() ? $1.dec() : NOTHING, (release_hb, release_closing, release_zombie);
     }
 
-    sendData(auto v) {
+    #! runs the test's hooks for a message that is about to be sent; False if it is to be dropped
+    private bool hookSend(auto v) {
         if (handoff_in_beat && v.typeCode() == NT_HASH && v.op == 1) {
             handoff_in_beat = False;
             *DiscordHeartbeat h;
@@ -5097,16 +5128,36 @@ class HbDiscord inherits DiscordWebSocketClient {
         }
         if (block_hb && v.typeCode() == NT_HASH && v.op == 1) {
             block_hb = False;
+            # read before the beat is reported: once it has the report, the test can release the beat and set up the
+            # next one, giving release_hb a new counter that this beat would wait for (qore#7392); and a test can
+            # release its reference to the client before it releases the beat
+            Counter release = release_hb;
+            bool drop = drop_held_hb;
             hb_tids.push(gettid());
             events.push("hb-blocked");
-            # read before the wait, which the test ends by releasing its reference to the client
-            bool drop = drop_held_hb;
-            release_hb.waitForZero(LifecycleWsClient::HandoffTimeout);
+            release.waitForZero(LifecycleWsClient::HandoffTimeout);
             if (drop) {
-                return;
+                return False;
             }
         }
-        DiscordWebSocketClient::sendData(v);
+        return True;
+    }
+
+    sendData(auto v) {
+        if (hookSend(v)) {
+            DiscordWebSocketClient::sendData(v);
+        }
+    }
+
+    #! the IDENTIFY and RESUME messages (qore#7887)
+    private sendSensitiveData(auto v, auto log_value) {
+        if (hookSend(v)) {
+            DiscordWebSocketClient::sendSensitiveData(v, log_value);
+        }
+    }
+
+    bool sendDataOnConnection(int cid, auto v) {
+        return hookSend(v) ? DiscordWebSocketClient::sendDataOnConnection(cid, v) : False;
     }
 
     private closingConnection() {
@@ -5153,7 +5204,9 @@ class HbDiscord inherits DiscordWebSocketClient {
             force_zombie = False;
             return True;
         }
-        return DiscordWebSocketClient::heartbeatZombieCheck();
+        # the base check marks the next heartbeat as in flight in either case
+        bool zombie = DiscordWebSocketClient::heartbeatZombieCheck();
+        return ignore_late_ack ? False : zombie;
     }
 
     private bool reconnectIntern(*int cid) {
@@ -5221,6 +5274,14 @@ class WdDiscord inherits DiscordWebSocketClient {
     }
 
     sendData(auto v) {
+    }
+
+    #! the IDENTIFY and RESUME messages (qore#7887)
+    private sendSensitiveData(auto v, auto log_value) {
+    }
+
+    bool sendDataOnConnection(int cid, auto v) {
+        return True;
     }
 
     private hash<auto> connectUnlocked(*hash<auto> hdr0, *reference<hash<auto>> info, *bool reconnect) {

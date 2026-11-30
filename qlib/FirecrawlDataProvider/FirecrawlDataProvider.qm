@@ -59,6 +59,15 @@ module FirecrawlDataProvider {
                 "multi-page crawling, batch scraping, URL discovery, web search, "
                 "AI-powered extraction, document parsing, and autonomous agent tasks.",
             "scheme": "firecrawlrest",
+            "processing": <DataProviderProcessingInfo>{
+                "locality": "external",
+                "external_recipient": "firecrawl.dev",
+            },
+            "billing": <DataProviderBillingInfo>{
+                "model": "metered",
+                "source": "https://www.firecrawl.dev/pricing",
+                "effective_date": 2026-11-25,
+            },
             "logo": FirecrawlDataProvider::FirecrawlLogo,
             "logo_file_name": "firecrawl-logo.svg",
             "logo_mime_type": MimeTypeSvg,
@@ -74,13 +83,21 @@ module FirecrawlDataProvider {
             "app": FirecrawlDataProvider::AppName,
             "path": "/scrape",
             "action": "scrape",
-            "display_name": "Scrape a Web Page",
+            "billing": <DataProviderBillingInfo>{"unit": "credit"},
+            "display_name": "Scrape a web page",
             "short_desc": "Scrape a single web page and return its content",
             "desc": "Scrapes a single web page at the given URL and returns its content "
                 "in the requested formats (markdown, HTML, links, images, etc.).\n\n"
                 "Supports browser actions, geolocation, proxy configuration, and "
                 "content filtering via include/exclude tags.",
             "action_code": DPAT_API,
+            "mutates_state": True,
+            # Firecrawl stores fresh scrapes in its cache by default.
+            "read_only_options": (
+                {"path": ("storeInCache",), "values": (False,), "allow_missing": False},
+                {"path": ("actions",), "values": ((),)},
+                {"path": ("profile", "saveChanges"), "values": (False,)},
+            ),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 FirecrawlScrapeRequestDataType::Fields{"url",}, {
                     "required": True,
@@ -103,7 +120,8 @@ module FirecrawlDataProvider {
             "app": FirecrawlDataProvider::AppName,
             "path": "/batch-scrape",
             "action": "batch-scrape",
-            "display_name": "Batch Scrape Web Pages",
+            "billing": <DataProviderBillingInfo>{"unit": "credit"},
+            "display_name": "Batch scrape web pages",
             "short_desc": "Scrape multiple web pages in batch",
             "desc": "Scrapes multiple web pages in batch and returns their content. "
                 "Supports the same scrape options as the single scrape action.\n\n"
@@ -133,7 +151,7 @@ module FirecrawlDataProvider {
             "app": FirecrawlDataProvider::AppName,
             "path": "/cancel-batch-scrape",
             "action": "cancel-batch-scrape",
-            "display_name": "Cancel a Batch Scrape",
+            "display_name": "Cancel a batch scrape",
             "short_desc": "Cancel an in-progress batch scrape job",
             "desc": "Cancels an in-progress batch scrape job by its ID.",
             "action_code": DPAT_API,
@@ -153,10 +171,12 @@ module FirecrawlDataProvider {
             "app": FirecrawlDataProvider::AppName,
             "path": "/get-batch-scrape-status",
             "action": "get-batch-scrape-status",
-            "display_name": "Get Batch Scrape Status",
+            "billing": <DataProviderBillingInfo>{"model": "included"},
+            "display_name": "Get batch scrape status",
             "short_desc": "Get the status and results of a batch scrape job",
             "desc": "Gets the current status and results of a batch scrape job by its ID.",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 FirecrawlGetBatchScrapeStatusRequestDataType::Fields{"id",}, {
                     "required": True,
@@ -177,7 +197,8 @@ module FirecrawlDataProvider {
             "app": FirecrawlDataProvider::AppName,
             "path": "/crawl",
             "action": "crawl",
-            "display_name": "Crawl a Website",
+            "billing": <DataProviderBillingInfo>{"unit": "credit"},
+            "display_name": "Crawl a website",
             "short_desc": "Crawl a website and return scraped data for all pages",
             "desc": "Crawls a website starting from the given URL and returns scraped "
                 "data for all discovered pages.\n\n"
@@ -208,10 +229,12 @@ module FirecrawlDataProvider {
             "app": FirecrawlDataProvider::AppName,
             "path": "/get-crawl-status",
             "action": "get-crawl-status",
-            "display_name": "Get Crawl Status",
+            "billing": <DataProviderBillingInfo>{"model": "included"},
+            "display_name": "Get crawl status",
             "short_desc": "Get the status and results of a crawl job",
             "desc": "Gets the current status and results of a crawl job by its ID.",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 FirecrawlGetCrawlStatusRequestDataType::Fields{"id",}, {
                     "required": True,
@@ -228,7 +251,7 @@ module FirecrawlDataProvider {
             "app": FirecrawlDataProvider::AppName,
             "path": "/cancel-crawl",
             "action": "cancel-crawl",
-            "display_name": "Cancel a Crawl",
+            "display_name": "Cancel a crawl",
             "short_desc": "Cancel an in-progress crawl job",
             "desc": "Cancels an in-progress crawl job by its ID.",
             "action_code": DPAT_API,
@@ -252,13 +275,15 @@ module FirecrawlDataProvider {
             "app": FirecrawlDataProvider::AppName,
             "path": "/map",
             "action": "map",
-            "display_name": "Map a Website",
+            "billing": <DataProviderBillingInfo>{"unit": "credit"},
+            "display_name": "Map a website",
             "short_desc": "Discover all URLs on a website without scraping content",
             "desc": "Maps a website to discover all URLs without scraping page content. "
                 "Returns a list of discovered links.\n\n"
                 "Supports search filtering, subdomain inclusion, sitemap usage, and "
                 "geolocation settings.",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 FirecrawlMapRequestDataType::Fields{"url",}, {
                     "required": True,
@@ -281,13 +306,21 @@ module FirecrawlDataProvider {
             "app": FirecrawlDataProvider::AppName,
             "path": "/search",
             "action": "search",
-            "display_name": "Search the Web",
+            "billing": <DataProviderBillingInfo>{"unit": "credit"},
+            "display_name": "Search the web",
             "short_desc": "Search the web and return scraped results",
             "desc": "Searches the web for the given query and returns scraped results "
                 "for matching pages.\n\n"
                 "Supports time filtering, geographic location, country codes, and "
                 "scrape options for result pages.",
             "action_code": DPAT_API,
+            "mutates_state": True,
+            # A plain search does not scrape. When scraping, the same write conditions apply as for scrape.
+            "read_only_options": (
+                {"path": ("scrapeOptions", "storeInCache"), "values": (False,), "allow_missing": False, "allow_missing_parent": True},
+                {"path": ("scrapeOptions", "actions"), "values": ((),)},
+                {"path": ("scrapeOptions", "profile", "saveChanges"), "values": (False,)},
+            ),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 FirecrawlSearchRequestDataType::Fields{"query",}, {
                     "required": True,
@@ -314,7 +347,8 @@ module FirecrawlDataProvider {
             "app": FirecrawlDataProvider::AppName,
             "path": "/extract",
             "action": "extract",
-            "display_name": "Extract Structured Data",
+            "billing": <DataProviderBillingInfo>{"unit": "credit"},
+            "display_name": "Extract structured data",
             "short_desc": "Extract structured data from web pages using AI",
             "desc": "Extracts structured data from one or more web pages using AI.\n\n"
                 "Provide a natural language prompt and/or a JSON Schema to guide the "
@@ -343,10 +377,12 @@ module FirecrawlDataProvider {
             "app": FirecrawlDataProvider::AppName,
             "path": "/get-extract-status",
             "action": "get-extract-status",
-            "display_name": "Get Extraction Status",
+            "billing": <DataProviderBillingInfo>{"model": "included"},
+            "display_name": "Get extraction status",
             "short_desc": "Get the status and results of an extraction job",
             "desc": "Gets the current status and results of an extraction job by its ID.",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 FirecrawlGetExtractStatusRequestDataType::Fields{"id",}, {
                     "required": True,
@@ -367,7 +403,8 @@ module FirecrawlDataProvider {
             "app": FirecrawlDataProvider::AppName,
             "path": "/agent",
             "action": "agent",
-            "display_name": "Run AI Agent",
+            "billing": <DataProviderBillingInfo>{"unit": "credit"},
+            "display_name": "Run AI agent",
             "short_desc": "Use an AI agent to find and extract data from the web",
             "desc": "Uses an AI agent to find and extract data from the web based on a "
                 "natural language prompt.\n\n"
@@ -397,7 +434,7 @@ module FirecrawlDataProvider {
             "app": FirecrawlDataProvider::AppName,
             "path": "/cancel-agent",
             "action": "cancel-agent",
-            "display_name": "Cancel an Agent Job",
+            "display_name": "Cancel an agent job",
             "short_desc": "Cancel an in-progress agent job",
             "desc": "Cancels an in-progress agent job by its ID.",
             "action_code": DPAT_API,
@@ -417,10 +454,12 @@ module FirecrawlDataProvider {
             "app": FirecrawlDataProvider::AppName,
             "path": "/get-agent-status",
             "action": "get-agent-status",
-            "display_name": "Get Agent Status",
+            "billing": <DataProviderBillingInfo>{"model": "included"},
+            "display_name": "Get agent status",
             "short_desc": "Get the status and results of an agent job",
             "desc": "Gets the current status and results of an agent job by its ID.",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 FirecrawlGetAgentStatusRequestDataType::Fields{"id",}, {
                     "required": True,
@@ -441,7 +480,8 @@ module FirecrawlDataProvider {
             "app": FirecrawlDataProvider::AppName,
             "path": "/parse",
             "action": "parse",
-            "display_name": "Parse a Document",
+            "billing": <DataProviderBillingInfo>{"unit": "credit"},
+            "display_name": "Parse a document",
             "short_desc": "Upload a document and convert it to LLM-ready data",
             "desc": "Uploads a local or non-public document (PDF, DOCX, XLSX, HTML, etc.) "
                 "up to 50 MB and converts it to clean, LLM-ready content in the requested "

@@ -840,15 +840,14 @@ bool applyCaptureFailure(OnnxContentIdentityMode mode, OnnxContentIdentity& iden
     // best effort: report the failure as an unknown identity rather than failing the load
     std::string reason;
     if (*xsink) {
-        const QoreValue err = xsink->getExceptionErr();
-        const QoreValue desc = xsink->getExceptionDesc();
-        // the reason is copied with its length, so that it is not cut at a NUL character
-        if (desc.getType() == NT_STRING) {
-            const QoreStringNode* str = desc.get<const QoreStringNode>();
-            reason.assign(str->c_str(), str->size());
-        } else if (err.getType() == NT_STRING) {
-            const QoreStringNode* str = err.get<const QoreStringNode>();
-            reason.assign(str->c_str(), str->size());
+        // the values of an exception are read in either string representation; the reason is copied with its
+        // length, so that it is not cut at a NUL character
+        QoreStringDataHelper desc(xsink->getExceptionDesc());
+        QoreStringDataHelper err(xsink->getExceptionErr());
+        if (desc) {
+            reason.assign(desc.c_str(), desc.size());
+        } else if (err) {
+            reason.assign(err.c_str(), err.size());
         }
         xsink->clear();
     }
@@ -981,7 +980,8 @@ bool captureFromBytes(std::vector<char>&& model_bytes, const std::string& base_d
         const OnnxExternalFileCapture& file = identity.files[file_index[ref.location]];
         const int64_t file_size = static_cast<int64_t>(file.data.size());
         const int64_t length = ref.length < 0 ? file_size - ref.offset : ref.length;
-        if (ref.offset > file_size || length < 0 || ref.offset + length > file_size) {
+        // the range must be in the file; its end is not computed, as offset + length can exceed int64
+        if (ref.offset > file_size || length < 0 || length > file_size - ref.offset) {
             xsink->raiseException(ML_ONNX_CONTENT_IDENTITY_ERROR,
                 "the ONNX model declares an external tensor at offset %lld with length %lld in "
                 "'%s', but that file holds only %lld bytes", (long long)ref.offset,

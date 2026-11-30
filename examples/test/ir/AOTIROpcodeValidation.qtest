@@ -12,7 +12,7 @@
 
 class AOTIROpcodeValidationTest inherits QUnit::Test {
     constructor() : Test("AOT IR opcode validation", "1.0", \ARGV) {
-        addTestCase("unsupported opcodes in Expr and Invoke payloads", \nativeValidation());
+        addTestCase("unsupported opcodes in Expr and Invoke payloads and in the verifier", \nativeValidation());
         set_return_value(main());
     }
 
@@ -24,14 +24,15 @@ class AOTIROpcodeValidationTest inherits QUnit::Test {
         }
         string prefix;
         foreach string name in (("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH")) {
-            if (ENV{name}) {
+            if (ENV{name}) { # live-provider-optin: LD_LIBRARY_PATH and DYLD_LIBRARY_PATH for the child command
+                # live-provider-optin: LD_LIBRARY_PATH and DYLD_LIBRARY_PATH for the child command
                 prefix += name + "=" + shellQuote(ENV{name}) + " ";
             }
         }
         int rc;
         string output = backquote(prefix + shellQuote(native) + " 2>&1", \rc);
         assertEq(0, rc, output);
-        assertEq("PASS: 10 AOT IR opcode validation checks\n", output);
+        assertEq("PASS: 14 AOT IR opcode validation checks\n", output);
     }
 
     private static string shellQuote(string value) {

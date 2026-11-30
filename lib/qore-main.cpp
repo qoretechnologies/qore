@@ -33,6 +33,7 @@
 #include <qore/DBI.h>
 #include <qore/QoreHttpClientObject.h>
 
+#include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/QoreSandboxLimits.h"
 #include "qore/intern/QoreSignal.h"
 #include "qore/intern/ModuleInfo.h"
@@ -44,6 +45,7 @@
 #include "qore/intern/QoreJIT.h"
 #include "qore/intern/qore_stdio.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
+#include "qore/intern/QoreMiscMembersOps.h"
 
 #include <atomic>
 #include <cerrno>
@@ -156,12 +158,16 @@ static std::string qore_canonicalize_path(const char* path) {
     return std::string(path);
 }
 
-static bool qore_check_duplicate_libqore() {
+//! Returns true if more than one libqore is loaded
+/** @param self_path set to the canonical path of this libqore, which the module manager uses (see
+    QoreModuleManager::init()): dladdr() is costly with glibc, which reads every dynamic symbol of the library
+*/
+static bool qore_check_duplicate_libqore(std::string& self_path) {
     std::set<std::string> paths;
 
     Dl_info info;
     if (dladdr((void*)&qore_check_duplicate_libqore, &info) && info.dli_fname) {
-        std::string self_path = qore_canonicalize_path(info.dli_fname);
+        self_path = qore_canonicalize_path(info.dli_fname);
         if (!self_path.empty()) {
             paths.insert(self_path);
         }
@@ -212,15 +218,22 @@ static bool qore_check_duplicate_libqore() {
 
 void qore_init(qore_license_t license, const char* def_charset, bool show_module_errors, int n_qore_library_options) {
     qore_ensure_standard_fds();
+    // an allocation failure that no code can handle is reported before the process ends (qore#7466)
+    qore_install_terminate_handler();
 
     qore_license = license;
     qore_library_options = n_qore_library_options;
+    // a value that is not valid is reported now, at the start of the process (qore#7027)
+    qore_init_module_cleanup_timeout();
+    qore_init_module_cleanup_handover_grace();
 
+    // the canonical path of this libqore, for the module manager
+    std::string libqore_path;
 #if defined(DARWIN) || defined(__linux__)
     static bool duplicate_checked = false;
     if (!duplicate_checked) {
         duplicate_checked = true;
-        if (qore_check_duplicate_libqore()) {
+        if (qore_check_duplicate_libqore(libqore_path)) {
             _exit(1);
         }
     }
@@ -324,7 +337,7 @@ void qore_init(qore_license_t license, const char* def_charset, bool show_module
     }
 
     qore_string_init();
-    QoreHttpClientObject::static_init();
+    qore_http_client_object_ops::static_init();
 
     // initialize random number generator
     if (!(qore_library_options & QLO_DO_NOT_SEED_RNG)) {
@@ -346,7 +359,9 @@ void qore_init(qore_license_t license, const char* def_charset, bool show_module
     init_qore_threads();
 
     // initialize charset encoding support
-    QEM.init(def_charset);
+    qore_encoding_manager_ops(QEM).init(def_charset);
+    // ARGV and QORE_ARGV are made before the default encoding is set (qore#7045)
+    qore_tag_argv_encoding();
 
     // init character maps
     init_charmaps();
@@ -357,7 +372,7 @@ void qore_init(qore_license_t license, const char* def_charset, bool show_module
     init_qore_types();
 
     // init module subsystem
-    QMM.init(show_module_errors);
+    QMM.init(show_module_errors, libqore_path.empty() ? nullptr : libqore_path.c_str());
 
 #ifdef HAVE_SIGNAL_HANDLING
     // init signals
@@ -393,6 +408,13 @@ void qore_init(qore_license_t license, const char* def_charset, bool show_module
     qore_initialized.store(true, std::memory_order_relaxed);
 }
 
+//! Set when cleanup leaves the library allocated for a foreign thread, including one found by clearRemainingPrograms().
+static std::atomic<bool> cleanup_left_for_foreign_thread{false};
+
+bool qore_cleanup_left_library() {
+    return qore_module_cleanup_abandoned() || cleanup_left_for_foreign_thread.load(std::memory_order_acquire);
+}
+
 // NOTE: we do not cleanup in reverse initialization order
 // the threading subsystem is deleted before the modules are
 // unloaded in case there are any module-specific thread
@@ -406,6 +428,9 @@ void qore_cleanup() {
     // would otherwise run forever, run first, unless they have run already (see ~QoreProgramHelper())
     qore_run_exit_hooks(nullptr);
     qore_counter_ops(thread_counter).waitForZero();
+
+    // the process-end callbacks of the modules run before anything is torn down (qore#7191)
+    qore_run_process_end_callbacks(QPE_CLEANUP);
 
     // set shutdown flag for external modules
     qore_shutdown.store(true, std::memory_order_relaxed);
@@ -441,6 +466,17 @@ void qore_cleanup() {
     // first delete all user modules (runs module del handlers, stops ThreadPools)
     QMM.delUser();
 
+    // the module cleanup stopped waiting for work that it handed over to other threads (qore#7239): those threads can
+    // still run in the Programs of the modules and on the workers of the asynchronous I/O controller, so neither is
+    // stopped nor torn down; the library is left as it is and its memory is released with the process
+    if (qore_module_cleanup_abandoned()) {
+        printd(5, "qore_cleanup() leaving the library as it is: the module cleanup stopped waiting for handed-over "
+            "work\n");
+        // a background compile still in LLVM is waited for, so that no compile is in LLVM when this function returns
+        QoreJIT::instance().finishDetachedCompile();
+        return;
+    }
+
     // stop the global async I/O controller after modules are done using it;
     // must happen before waitForZero() because the controller's ThreadPool
     // threads (QTF_EXTERNAL_LIFECYCLE) won't exit until the controller stops
@@ -475,7 +511,10 @@ void qore_cleanup() {
     // a foreign thread runs module code that nothing will end: the modules and their Programs are left as they are,
     // reachable, until the process ends (see qore_program_private::leaveForeignThreads()); the other Programs are
     // cleared as usual
-    const bool modules_left = qore_foreign_threads_in_module_code.load(std::memory_order_acquire);
+    // so are they when a Program was left to a foreign thread before (the Program of the script, whose teardown at the
+    // end of the process stopped waiting for the foreign threads in it: qore#6904), as its code can use them
+    const bool modules_left = qore_foreign_threads_in_module_code.load(std::memory_order_acquire)
+        || qore_program_private::hasLeftPrograms();
     if (!modules_left) {
         qore_release_module_program_pins();
 
@@ -489,6 +528,10 @@ void qore_cleanup() {
     // thread data are released below (qore#6045)
     // no thread can be started by that code: the threads have been waited for and are not waited for again
     qore_thread_start_closed.store(true, std::memory_order_release);
+#ifdef DEBUG
+    // the value that a test keeps to this point (dbg_keep_until_cleanup(); qore#7540)
+    qore_dbg_release_cleanup_holder();
+#endif
     qore_program_private::clearRemainingPrograms();
 
     // a Program that a foreign thread runs in was left as it is (see qore_program_private::leaveForeignThreads()): the
@@ -496,6 +539,7 @@ void qore_cleanup() {
     // system namespace, the thread data), so the library is not torn down any further; everything that remains is
     // reachable and is released with the process
     if (modules_left || qore_program_private::hasLeftPrograms()) {
+        cleanup_left_for_foreign_thread.store(true, std::memory_order_release);
         printd(5, "qore_cleanup() leaving the library as it is: a Program was left for a foreign thread\n");
         // a background compile still in LLVM is waited for, so that no compile is in LLVM when this function returns
         // (issue #6296); the engine stays, as the foreign thread can still run compiled code

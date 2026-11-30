@@ -72,21 +72,21 @@ module HttpServerAsyncIo {
     - @ref HttpServerAsyncIo::HttpAsyncTarget "HttpAsyncTarget" - Callback interface for HTTP events, including the
       end of a WebSocket connection or SSE stream that a request left open
       (@ref HttpServerAsyncIo::HttpAsyncTarget::onPersistentRequestEnd() "onPersistentRequestEnd()")
+    - @ref HttpServerAsyncIo::HttpAcceptErrorBackoff "HttpAcceptErrorBackoff" - The delay before an accept operation is
+      submitted again after the previous one ended with an error
     - @ref HttpServerAsyncIo::HttpPersistentRequestEnd "HttpPersistentRequestEnd" - Reports the end of such a
       connection to the target of its request
     - @ref HttpServerAsyncIo::HttpAsyncSocketIoController "HttpAsyncSocketIoController" - HTTP-aware I/O controller
 
     @subsection httpserverasyncio_abstract Protocol-Agnostic Abstractions
 
-    These abstract classes provide a unified interface for SSE and WebSocket connections
-    regardless of the underlying HTTP protocol version (HTTP/1.x or HTTP/2):
+    These abstract classes provide a unified interface for SSE connections regardless of the underlying HTTP protocol
+    version (HTTP/1.x, HTTP/2 or HTTP/3):
 
     - @ref HttpServerAsyncIo::AbstractSseConnection "AbstractSseConnection" - Protocol-agnostic SSE interface
     - @ref HttpServerAsyncIo::AbstractSseEventSource "AbstractSseEventSource" - Source of the events of an SSE response
       that pushes them when they occur, so that open streams do not hold the threads of the handler pool
-    - @ref HttpServerAsyncIo::AbstractWebSocketConnection "AbstractWebSocketConnection" - Protocol-agnostic WebSocket interface
     - @ref HttpServerAsyncIo::Http1SseConnection "Http1SseConnection" - HTTP/1.x SSE wrapper
-    - @ref HttpServerAsyncIo::Http1WebSocketConnection "Http1WebSocketConnection" - HTTP/1.x WebSocket wrapper
 
     @section httpserverasyncio_sse_buffer Bounded Server-Sent Events Streams
 
@@ -152,6 +152,19 @@ public namespace HttpServerAsyncIo {
 
     #! Result info for HTTP request callbacks
     public hashdecl HttpRequestResultInfo {
+        #! An object that the controller keeps until it has handed the response to its I/O
+        /** The controller releases it in the thread that handled the result (a thread of its handler pool or its
+            callback dispatcher, never an I/O thread), once the response has been given to the I/O: sent, or queued
+            for the I/O thread, which sends it independently of the target; for an HTTP/2 or HTTP/3 request, after the
+            request's stream has been cleaned up.  A target keeps with it what the request needs until then: the
+            HttpServer module keeps the request's server, so that a server whose last reference the program released
+            while the request ran is destroyed only after the request's response has been handed to the I/O
+            (qore#7509).  A result that hands the connection to a handler (\c dedicated, \c streaming) has none.
+
+            @since HttpServerAsyncIo 1.0
+        */
+        *object request_hold;
+
         #! The request was a \c HEAD request
         /** The response has no message body and no \c Content-Length is added to it; a \c Content-Length in \c hdr is
             sent as it is (RFC 9110 section 9.3.2).  The socket methods that send the response check this: the body must be

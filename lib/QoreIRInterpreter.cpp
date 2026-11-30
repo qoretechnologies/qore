@@ -88,7 +88,7 @@
 // Compile-time guard: forces review of interpreter dispatch when opcodes change.
 // Update this value after verifying the new opcode is handled (or deliberately
 // falls through to the default case).
-static_assert(QORE_IR_MAX_OPCODE == 443,
+static_assert(QORE_IR_MAX_OPCODE == 447,
     "New IR opcode added — review QoreIRInterpreter.cpp dispatch switch "
     "and update this assertion.  Also check QoreIRToLLVM.cpp.");
 #include <qore/intern/QoreJIT.h>
@@ -110,6 +110,7 @@ static_assert(QORE_IR_MAX_OPCODE == 443,
 #include <qore/intern/QoreRemoveOperatorNode.h>
 #include <qore/intern/QoreDeleteOperatorNode.h>
 
+
 extern "C" uint64_t qore_rt_list_index_selectors(uint64_t left_bits, const uint8_t* kinds,
         int32_t count, const uint64_t* selector_bits, int32_t string_index_char, ExceptionSink* xsink);
 extern "C" uint64_t qore_rt_background_static_method_name_call_aot(const char* qualified_name,
@@ -123,8 +124,11 @@ static bool qore_ir_interpreter_use_unique_hash_literal_insert() {
 
 static bool qore_ir_interpreter_is_type_name_builtin_call(const QoreValue& expr) {
     const auto* call = expr.hasNode() ? qore_get_function_call_node(expr.getInternalNode()) : nullptr;
-    // only the Qore builtins, never a user or module function with the same name
-    if (!call || !qore_rt_is_qore_builtin_function(call->getFunctionEntry())) {
+    // only the Qore builtins, never a user or module function with the same name; a callee without builtin variants is
+    // rejected here, without the call to the full check: the interpreter checks every call with one argument, and
+    // almost no callee is a builtin (qore#7691)
+    const FunctionEntry* fe = call ? call->getFunctionEntry() : nullptr;
+    if (!fe || !fe->hasBuiltin() || !qore_rt_is_qore_builtin_function(fe)) {
         return false;
     }
     const char* name = call->getName();
@@ -153,11 +157,10 @@ static bool qore_ir_try_string_no_arg_pseudo_fast_path(bool pseudo, bool base_kn
         return false;
     }
     switch (intrinsic) {
-        case QoreIRIntrinsic::StringLength: {
-            QoreStringValueHelper str(base);
-            res = QoreValue(static_cast<int64>(qore_string_private::characterCount(**str, xsink)));
+        case QoreIRIntrinsic::StringLength:
+            // an exception has the frame of <string>::length() (qore#7711)
+            res = fromBits(qore_rt_pseudo_string_length_xsink_noguard(toBits(base), xsink));
             return true;
-        }
         case QoreIRIntrinsic::StringLower:
             res = fromBits(qore_rt_pseudo_string_lwr_noguard(toBits(base), xsink));
             return true;
@@ -174,20 +177,20 @@ static bool qore_ir_try_string_no_arg_pseudo_fast_path(bool pseudo, bool base_kn
 
 static bool qore_ir_try_safe_value_no_arg_pseudo_fast_path(bool pseudo, bool base_safe_value_dispatch,
         QoreIRIntrinsic intrinsic, const QoreValue& base, int nargs, QoreValue& res) {
-    if (!pseudo || !base_safe_value_dispatch || nargs) {
+    // the intrinsic is tested before the argument count: in QoreIRInterpreter::execute(), into which this is inlined,
+    // the intrinsic is in a register and the argument count can be spilled to the stack; written in this order, the
+    // common case (another intrinsic) is decided without reloading the argument count (qore#7272)
+    if (!pseudo || !base_safe_value_dispatch || intrinsic != QoreIRIntrinsic::ToNumber || nargs) {
         return false;
     }
-    if (intrinsic == QoreIRIntrinsic::ToNumber) {
-        res = fromBits(qore_rt_pseudo_toNumber(toBits(base)));
-        return true;
-    }
-    return false;
+    res = fromBits(qore_rt_pseudo_toNumber(toBits(base)));
+    return true;
 }
 
 static bool qore_ir_try_string_arg_pseudo_fast_path(bool pseudo, bool base_known_string,
         bool arg0_known_string, bool arg0_known_assigned_int, bool arg1_known_assigned_int,
         QoreIRIntrinsic intrinsic, const QoreValue& base, uint64_t* nanboxed_args,
-        int nargs, QoreValue& res, ExceptionSink* xsink) {
+        int nargs, QoreValue& res, ExceptionSink* xsink, bool function_form) {
     // read the environment once per process, and only after the cheap guards: this runs on every
     // string pseudo-method call in the interpreter, and getenv() is a linear scan of the environment
     static constinit QoreEnvFlag disabled_env("QORE_DISABLE_IR_GUARDED_STRING_PSEUDO");
@@ -204,11 +207,15 @@ static bool qore_ir_try_string_arg_pseudo_fast_path(bool pseudo, bool base_known
         return true;
     }
 
+    // a call of the function index(), rindex() or substr() that the lowering made as a call of the pseudo-method
+    // (\a function_form) has the function's fast path, as its exception has the function's frame (qore#7711)
     if (intrinsic == QoreIRIntrinsic::StringFind && arg0_known_string
             && fromBits(nanboxed_args[0]).getType() == NT_STRING
             && (nargs == 1 || (nargs == 2 && arg1_known_assigned_int))) {
         int64_t offset = nargs == 2 ? fromBits(nanboxed_args[1]).getAsBigInt() : 0;
-        res = fromBits(qore_rt_pseudo_string_find_noguard(toBits(base), nanboxed_args[0], offset, xsink));
+        res = fromBits(!function_form
+            ? qore_rt_pseudo_string_find_noguard(toBits(base), nanboxed_args[0], offset, xsink)
+            : qore_fast_index_string(toBits(base), nanboxed_args[0], offset, xsink));
         return true;
     }
 
@@ -216,7 +223,9 @@ static bool qore_ir_try_string_arg_pseudo_fast_path(bool pseudo, bool base_known
             && fromBits(nanboxed_args[0]).getType() == NT_STRING
             && (nargs == 1 || (nargs == 2 && arg1_known_assigned_int))) {
         int64_t offset = nargs == 2 ? fromBits(nanboxed_args[1]).getAsBigInt() : -1;
-        res = fromBits(qore_rt_pseudo_string_rfind_noguard(toBits(base), nanboxed_args[0], offset, xsink));
+        res = fromBits(!function_form
+            ? qore_rt_pseudo_string_rfind_noguard(toBits(base), nanboxed_args[0], offset, xsink)
+            : qore_fast_rindex_string(toBits(base), nanboxed_args[0], offset, xsink));
         return true;
     }
 
@@ -224,12 +233,40 @@ static bool qore_ir_try_string_arg_pseudo_fast_path(bool pseudo, bool base_known
             && (nargs == 1 || (nargs == 2 && arg1_known_assigned_int))) {
         int64_t start = fromBits(nanboxed_args[0]).getAsBigInt();
         int64_t length = nargs == 2 ? fromBits(nanboxed_args[1]).getAsBigInt() : 0;
-        res = fromBits(qore_rt_pseudo_string_substr_noguard(toBits(base), start, length,
-            nargs == 2 ? 1 : 0, xsink));
+        res = fromBits(!function_form
+            ? qore_rt_pseudo_string_substr_noguard(toBits(base), start, length, nargs == 2 ? 1 : 0, xsink)
+            : qore_fast_substr_string(toBits(base), start, length, nargs == 2 ? 1 : 0, xsink));
         return true;
     }
 
     return false;
+}
+
+//! the type of the target of a weak reference of type \a t, or \a t for a value of any other type
+static QORE_INTERN_ALWAYS_INLINE qore_type_t qore_ir_pseudo_weak_target_type(qore_type_t t) {
+    switch (t) {
+        case NT_WEAKREF:
+            return NT_OBJECT;
+        case NT_WEAKREF_HASH:
+            return NT_HASH;
+        case NT_WEAKREF_LIST:
+            return NT_LIST;
+        default:
+            return t;
+    }
+}
+
+//! the type name of the target of a weak reference of type \a t
+static const char* qore_ir_pseudo_weak_target_type_name(qore_type_t t) {
+    switch (t) {
+        case NT_WEAKREF:
+            return "object";
+        case NT_WEAKREF_HASH:
+            return "hash";
+        default:
+            assert(t == NT_WEAKREF_LIST);
+            return "list";
+    }
 }
 
 static bool qore_ir_try_common_no_arg_pseudo_fast_path(QoreIRIntrinsic intrinsic,
@@ -240,10 +277,16 @@ static bool qore_ir_try_common_no_arg_pseudo_fast_path(QoreIRIntrinsic intrinsic
 
     qore_type_t base_type = base.getType();
     switch (intrinsic) {
+        // the pseudo-methods of a weak reference are those of its target, as the call gives them the target
+        // (qore#7363): its type is the type of the target
         case QoreIRIntrinsic::TypeCode:
-            res = QoreValue(static_cast<int64_t>(base_type));
+            res = QoreValue(static_cast<int64_t>(qore_ir_pseudo_weak_target_type(base_type)));
             return true;
         case QoreIRIntrinsic::Type:
+            if (base_type != qore_ir_pseudo_weak_target_type(base_type)) [[unlikely]] {
+                res = QoreValue::makeStringValue(qore_ir_pseudo_weak_target_type_name(base_type));
+                return true;
+            }
             res = QoreValue::makeStringValue(base.getTypeName());
             return true;
         case QoreIRIntrinsic::Size:
@@ -387,7 +430,7 @@ static QoreHashNode* makeImplicitHashForLValueType(const QoreTypeInfo* typeInfo,
         return new QoreHashNode(sti);
     }
 
-    const TypedHashDecl* thd = QoreTypeInfo::getUniqueReturnHashDecl(typeInfo);
+    const TypedHashDecl* thd = QoreTypeInfo::getUniqueReturnHashDecl(qore_get_value_type(typeInfo));
     if (thd) {
         QoreStringNode* desc = new QoreStringNodeMaker("Cannot implicitly create typed hash '%s' "
             "with an assignment; to address this error, declare the typed hash before the assignment",
@@ -502,6 +545,9 @@ static bool guardPredicate(QoreIROpcode opcode, const QoreValue& value, const Qo
 #include <qore/intern/qore_date_private.h>
 #include "qore/intern/QoreValueExceptionOps.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
+#include "qore/intern/QoreMiscMembersOps.h"
+#include "qore/intern/QoreForkHandlers.h"
+
 
 #ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
 // the trace switches, which the interpreter reads on every return of a function, read from the environment once
@@ -596,8 +642,10 @@ static QoreValue evalAndRef(AbstractQoreNode* node, ExceptionSink* xsink) {
 // exception as unhandled. A successful call result must also be released if argument cleanup raises.
 static QoreValue evalTmpCallAndRef(AbstractFunctionCallNode* node, ExceptionSink* xsink) {
     QoreValue result = evalAndRef(node, xsink);
+    // the values are released in their order, as the release of the list releases them; a list of buildArgList()
+    // that the called code did not keep goes back to the thread's spare lists (qore#8056)
     if (QoreListNode* args = node->takeArgs()) {
-        args->deref(xsink);
+        thread_release_call_args(args, xsink);
     }
     if (xsink && *xsink) {
         result.discard(xsink);
@@ -606,6 +654,33 @@ static QoreValue evalTmpCallAndRef(AbstractFunctionCallNode* node, ExceptionSink
     return result;
 }
 
+//! Calls a function through its call node with the evaluated arguments \a args (buildArgList(),
+//! buildArgListFromIROperands()), which it releases when the call has returned, as evalTmpCallAndRef() releases those
+//! of a copy of the node made with them
+/** Without the copy, which allocates, and with an argument list that goes back to the thread's spare lists, the call of
+    a function whose variant is matched at run time allocates nothing (qore#8056).  Out of line: the frame of
+    QoreIRInterpreter::execute() is on the stack at every level of a recursion of IR code.
+*/
+static QORE_INTERN_NOINLINE QoreValue evalTmpFunctionCall(const FunctionCallNode& call, QoreListNode* args,
+        ExceptionSink* xsink) {
+    QoreValue result;
+    {
+        // also released when a C++ exception unwinds the call
+        QoreCallArgsHolder holder(args, xsink);
+        result = call.evalWithTmpArgs(args, rc_get_current_ref(), xsink);
+    }
+    if (xsink && *xsink) {
+        result.discard(xsink);
+        return QoreValue();
+    }
+    return result;
+}
+
+// defined in JITRuntime.cpp (issue #7267)
+DLLLOCAL QoreObject* qore_rt_self_call_fast_object(const SelfFunctionCallNode* call);
+DLLLOCAL bool qore_rt_try_self_call_fast_object(QoreObject* self, const SelfFunctionCallNode* call, uint64_t* args,
+        uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink, uint64_t& result);
+
 // Overload for QoreValue (used with ValueHolder::operator->())
 static QoreValue evalAndRef(QoreValue& val, ExceptionSink* xsink) {
     if (!val.hasNode()) {
@@ -613,7 +688,6 @@ static QoreValue evalAndRef(QoreValue& val, ExceptionSink* xsink) {
     }
     return evalAndRef(val.getInternalNode(), xsink);
 }
-
 
 static QoreValue getListAssignmentValue(QoreValue value, int64_t index) {
     if (value.getType() == NT_LIST) {
@@ -640,6 +714,13 @@ static inline qore_type_t qore_ir_value_node_type(const QoreValue& value) {
     return n ? n->getType() : NT_NOTHING;
 }
 
+//! Returns true if the load of an "auto" local paired with a generic += (auto_local_string_append) borrows a value
+//! of the node type \a type: the operation changes a string, a list or a hash that the local holds alone in place
+//! (qore_rt_add_assign_local_any(); qore#6279, qore#7421)
+static inline bool qore_ir_auto_local_add_borrows(qore_type_t type) {
+    return type == NT_STRING || type == NT_LIST || type == NT_HASH;
+}
+
 // The mode in which a store assigns the given value: a store in AssignmentMode::Element (the variable of a foreach
 // loop) assigns a weak reference as it is, as the AST interpreter assigns each element, and any other value as a
 // Normal store does
@@ -651,16 +732,31 @@ static inline AssignmentMode getStoreMode(AssignmentMode mode, const QoreValue& 
 // interpreter reads it (AbstractQoreNode::eval()), which for a weak reference to an object that has been destroyed is
 // the destroyed object, so that it exists and a method call through it raises OBJECT-ALREADY-DELETED; any other value
 // is returned as it is.  The weak reference keeps the target allocated.
+// The list or hash of a weak reference is returned borrowed only to reads that keep nothing of it while it is
+// referenced; takeWeakReferenceTarget() gives it with a reference of its own.
 static QoreValue getWeakReferenceTarget(const QoreValue& value) {
     switch (value.getType()) {
         case NT_WEAKREF:
             return QoreValue(value.get<const WeakReferenceNode>()->get());
         case NT_WEAKREF_HASH:
-            return QoreValue(value.get<const WeakHashReferenceNode>()->get());
+            return QoreValue(value.get<const WeakHashReferenceNode>()->borrow());
         case NT_WEAKREF_LIST:
-            return QoreValue(value.get<const WeakListReferenceNode>()->get());
+            return QoreValue(value.get<const WeakListReferenceNode>()->borrow());
         default:
             return value;
+    }
+}
+
+// Returns the target of a weak reference with a new reference, as getWeakReferenceTarget() reads it; the list or hash
+// of a weak reference is read with lock(), as a new empty one that cannot be changed if it was freed (qore#7198)
+static QoreValue takeWeakReferenceTarget(const QoreValue& value) {
+    switch (value.getType()) {
+        case NT_WEAKREF_HASH:
+            return QoreValue(value.get<const WeakHashReferenceNode>()->lock());
+        case NT_WEAKREF_LIST:
+            return QoreValue(value.get<const WeakListReferenceNode>()->lock());
+        default:
+            return getWeakReferenceTarget(value).refSelf();
     }
 }
 
@@ -671,7 +767,7 @@ static bool normalizeWeakReferenceForAssignment(QoreValue& value, ValueHolder& h
     if (!isWeakReferenceType(value.getType())) {
         return false;
     }
-    holder = getWeakReferenceTarget(value).refSelf();
+    holder = takeWeakReferenceTarget(value);
     value = *holder;
     return true;
 }
@@ -683,7 +779,7 @@ static bool evaluateOwnedWeakReferenceResult(QoreValue& value, ExceptionSink* xs
         return false;
     }
     ValueHolder old(value, xsink);
-    value = getWeakReferenceTarget(*old).refSelf();
+    value = takeWeakReferenceTarget(*old);
     return true;
 }
 
@@ -693,11 +789,41 @@ static void evaluateOwnedListElement(QoreValue& value, ExceptionSink* xsink) {
     evaluateOwnedWeakReferenceResult(value, xsink);
 }
 
+// Returns true if the square-brackets operator on a value of type \a t reads a list element, which can be a weak
+// reference that evaluateOwnedListElement() reads as its target: an element of a list, or one of the list that a
+// reference element names, as the operator reads through it (qore#6662)
+static QORE_INTERN_ALWAYS_INLINE bool qore_ir_index_reads_list_element(qore_type_t t) {
+    return t == NT_LIST || t == NT_REFERENCE;
+}
+
 #ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
 // As evaluateOwnedListElement() for a list element borrowed from its list; the target is returned borrowed as well:
 // the weak reference held by the list keeps it allocated
 static QoreValue getBorrowedListElement(const QoreListNode* l, size_t i) {
     return getWeakReferenceTarget(l->retrieveEntry(i));
+}
+
+//! Applies the container access \a op to the value that the reference \a left names (qore#6662)
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD QoreValue qore_ir_eval_binary_through_reference(QoreIROpcode op,
+        const QoreValue& left, const QoreValue& right, ExceptionSink* xsink) {
+    ValueHolder value(qore_read_access_base(left, xsink), xsink);
+    if (*xsink || value->getType() == NT_REFERENCE) {
+        return QoreValue();
+    }
+    return QoreIRInterpreter::evalBinary(op, *value, right, xsink);
+}
+
+//! Returns the member \a key of the value that the reference \a ref names, as the native helpers read it (qore#6662)
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD QoreValue qore_ir_hash_key_access_through_reference(const QoreValue& ref,
+        const char* key, bool preserve_weak_result, ExceptionSink* xsink) {
+    ValueHolder value(qore_read_access_base(ref, xsink), xsink);
+    if (*xsink || value->getType() == NT_REFERENCE) {
+        return QoreValue();
+    }
+    uint64_t bits = toBits(*value);
+    return fromBits(preserve_weak_result
+        ? qore_rt_hash_key_access_for_call(bits, key, xsink)
+        : qore_rt_hash_key_access(bits, key, xsink));
 }
 
 QoreValue QoreIRInterpreter::evalPluginComparison(QoreIROpcode op, const QoreValue& left, const QoreValue& right,
@@ -996,6 +1122,17 @@ int QoreIRInterpreter::execStatement(QoreIROpcode op, const AbstractStatement* s
 static thread_local QoreIROpcode tls_last_silent_fail_opcode = QoreIROpcode::ConstNothing;
 static thread_local const QoreProgramLocation* tls_last_silent_fail_loc = nullptr;
 
+//! records the instruction that execute() dispatches, for silent-failure tracing
+/** Out of line, as qore_ir_restore_innermost_tls(): an inline store in execute()'s dispatch loop lets GCC keep the
+    address of the thread-local variables of this file live across execute(), in a slot of its frame, when they are
+    accessed through TLS descriptors (-mtls-dialect=gnu2, issue #7006); only called with tracing enabled
+*/
+static QORE_INTERN_NOINLINE void qore_ir_record_silent_fail(const QoreIRInstruction* inst) {
+    assert(inst);
+    tls_last_silent_fail_opcode = inst->opcode;
+    tls_last_silent_fail_loc = inst->loc;
+}
+
 void QoreIRInterpreter::dumpLastSilentFail(const char* tag) {
     const QoreProgramLocation* loc = tls_last_silent_fail_loc;
     fprintf(stderr, "[ir-silent-fail:%s] opcode=%d @ %s:%d\n",
@@ -1082,8 +1219,27 @@ static QORE_INTERN_ALWAYS_INLINE void qore_ir_reset_vector(V& v, size_t n, const
     }
 }
 
+//! A temp scope mark: the size of the cleanup vector (IRCleanupSlots::size()) when the scope was entered
+/** The mark's sentinel (UINT32_MAX) is the entry at that index while the scope is open: IRCleanupSlots moves the marks
+    down with the entries that a removal moves (qore#6569)
+*/
+struct IRTempCleanupMark {
+    uint32_t scope_id;
+    size_t cleanup_size;
+};
+
 class IRCleanupSlots {
 public:
+    //! sets the temp scope marks of the frame, which a removal of a temp entry moves down (see eraseTempEntry())
+    void setMarks(std::vector<IRTempCleanupMark>* n_marks) {
+        marks = n_marks;
+    }
+
+    //! returns true if the entry at the given index is a sentinel: the one of the temp scope mark of that size
+    bool isSentinel(size_t i) const {
+        return i < entries.size() && entries[i] == UINT32_MAX;
+    }
+
     //! clears all entries and resizes the per-slot counts to the value pool size
     /** @param n_slot_owned the slots that own their value (indexed by value id), if any
     */
@@ -1123,24 +1279,6 @@ public:
             eraseEntry(id);
         }
         return true;
-    }
-
-    //! removes all pushes for the id, as removeAll(), and returns the index that its entry had among the temp entries
-    //! (those that IRCallFrame::TempCleanupMark::cleanup_size counts), or SIZE_MAX if it had none there
-    size_t removeAllIndexed(uint32_t id) {
-        if (id >= counts.size() || !counts[id]) {
-            return SIZE_MAX;
-        }
-        counts[id] = 0;
-        if (isSlotOwned(id)) {
-            eraseEntry(id);
-            return SIZE_MAX;
-        }
-        auto it = std::find(entries.begin(), entries.end(), id);
-        assert(it != entries.end());
-        size_t index = static_cast<size_t>(it - entries.begin());
-        entries.erase(it);
-        return index;
     }
 
     //! removes all pushes for the id
@@ -1270,6 +1408,8 @@ private:
     std::vector<uint32_t> counts;
     //! the slots that own their value, indexed by value id; null if none
     const std::vector<uint8_t>* slot_owned = nullptr;
+    //! the temp scope marks of the frame (IRCallFrame::temp_cleanup_marks)
+    std::vector<IRTempCleanupMark>* marks = nullptr;
 
 public:
     //! Returns true if the slot is one whose value a Return gives (see QORE_IR_SLOT_RETURN)
@@ -1289,10 +1429,54 @@ private:
     }
 
     void eraseEntry(uint32_t id) {
-        std::vector<uint32_t>& list = isSlotOwned(id) ? slot_owned_entries : entries;
-        auto it = std::find(list.begin(), list.end(), id);
-        assert(it != list.end());
-        list.erase(it);
+        if (isSlotOwned(id)) {
+            auto it = std::find(slot_owned_entries.begin(), slot_owned_entries.end(), id);
+            assert(it != slot_owned_entries.end());
+            slot_owned_entries.erase(it);
+            return;
+        }
+        eraseTempEntry(id);
+    }
+
+    //! removes the temp entry of the id, and moves the marks of the temp scopes entered after it was pushed down
+    /** The entries after it move down, the sentinels of those scopes with them: each mark keeps the index of its
+        sentinel, so that the release of its scope releases its own temps and its sentinel, and no other (qore#6569).
+        A removal that left the marks in place (only ReleaseOwnedTemp moved them, #5992) made the release of the scope
+        leave its sentinel, which stayed until the release of the scope that it was in: one more entry for each
+        iteration of a loop whose body releases a temp of the loop, as foldl does with the value that its expression
+        keeps, which each later removal of an entry pushed after them searched through.
+    */
+    void eraseTempEntry(uint32_t id) {
+        // the entry is searched from the end, where the entries that are removed usually are (the temps of the
+        // innermost scope, such as the arguments of a call); a sentinel passed on the way is that of a temp scope
+        // entered after the entry was pushed, whose mark the removal moves
+        size_t index = entries.size();
+        bool below_mark = false;
+        while (true) {
+            assert(index);
+            uint32_t e = entries[--index];
+            if (e == id) {
+                break;
+            }
+            if (e == UINT32_MAX) {
+                below_mark = true;
+            }
+        }
+        entries.erase(entries.begin() + index);
+        if (below_mark) {
+            moveMarksDown(index);
+        }
+    }
+
+    //! moves the marks entered after the temp entry at the given index was pushed down, as the entry was removed
+    /** The marks are ordered by their size, and each open one has its sentinel in the entries.  Out of line, as only a
+        removal of an entry pushed before an open temp scope runs it
+    */
+    QORE_INTERN_NOINLINE void moveMarksDown(size_t index) {
+        assert(marks && !marks->empty() && marks->back().cleanup_size > index);
+        for (size_t i = marks->size(); i && (*marks)[i - 1].cleanup_size > index; --i) {
+            --(*marks)[i - 1].cleanup_size;
+        }
     }
 };
 
@@ -1385,7 +1569,34 @@ public:
 
     //! Returns true if the slot is that of an object local, whose object has a real reference from the slot
     DLLLOCAL bool isRealSlot(size_t i) const {
-        return i < real_slots.size() && real_slots[i];
+        return i < real_slots.size() && (real_slots[i] & RealSlot);
+    }
+
+    //! Takes over the value of the slot of an IR-only local of the function that a handler runs for, with its reference
+    /** The value that the slot holds, a copy of \a parent_value with a reference of its own, is released (the
+        function's reference keeps it), and the slot takes \a parent_value, which is left NOTHING; the slot is that of
+        an object local if the function's slot is (\a real); giveBack() returns the value (#5951)
+    */
+    DLLLOCAL void takeOver(size_t i, QoreValue& parent_value, bool real, ExceptionSink* xsink) {
+        slots[i].discard(xsink);
+        slots[i] = parent_value;
+        parent_value = QoreValue();
+        if (real_slots.size() <= i) {
+            real_slots.resize(slots.size(), 0);
+        }
+        real_slots[i] |= TakenSlot | (real ? RealSlot : 0);
+    }
+
+    //! Returns true if the slot took over its value from the function that the handler runs for (see takeOver())
+    DLLLOCAL bool isTakenSlot(size_t i) const {
+        return i < real_slots.size() && (real_slots[i] & TakenSlot);
+    }
+
+    //! Returns the value of a slot that took over its value, with its reference, and leaves the slot NOTHING
+    DLLLOCAL QoreValue giveBack(size_t i) {
+        QoreValue v = slots[i];
+        slots[i] = QoreValue();
+        return v;
     }
 
     //! Sets the slots of the object locals of the function the frame runs (see interpreter_real_slots)
@@ -1448,6 +1659,20 @@ public:
         return removeHandedOverReturn(i);
     }
 
+    //! Replaces the handed-over return with \a v, whose reference it takes, and returns the value before, whose
+    //! reference passes to the caller, if one was handed over (qore#7753)
+    DLLLOCAL __attribute__((noinline, cold)) bool swapHandedOverReturn(QoreValue v, QoreValue& prev) {
+        size_t i = findHandedOverReturn();
+        if (i == NoHandedOver) {
+            held_returns.push_back(handedOverMarker());
+            held_returns.push_back(v);
+            return false;
+        }
+        prev = held_returns[i];
+        held_returns[i] = v;
+        return true;
+    }
+
     //! Releases the handed-over return, if any (QoreIROpcode::ReleaseHandedOverReturn, #6137)
     DLLLOCAL __attribute__((noinline, cold)) void releaseHandedOverReturn(ExceptionSink* xsink) {
         size_t i = findHandedOverReturn();
@@ -1500,7 +1725,11 @@ public:
 
 private:
     std::vector<QoreValue> slots;
-    //! non-zero for the slots of object locals (see QoreIRFunction::real_reference_locals); empty if none
+    //! the slot of an object local (see QoreIRFunction::real_reference_locals)
+    static constexpr uint8_t RealSlot = 1;
+    //! a slot that took over its value from the function that the handler runs for (see takeOver())
+    static constexpr uint8_t TakenSlot = 2;
+    //! RealSlot and TakenSlot for each slot; empty if none
     std::vector<uint8_t> real_slots;
     //! the values of a return that an exception interrupted, released after the locals of the frame (#5920), and the
     //! handed-over return after its marker (see findHandedOverReturn())
@@ -1743,19 +1972,29 @@ static __attribute__((noinline, cold)) void releaseOperatorIterators(
     }
 }
 
-//! Restores the implicit arguments and elements open at \a inst, innermost first (see QoreIRInterpreter::execute())
+//! Restores the implicit arguments and elements open at \a inst that the frame's exit restores at the point \a when,
+//! innermost first (see QoreIRInterpreter::execute())
 /** Only an exception that leaves the frame calls it, so it is kept out of the interpreter's loop: inlined into the
-    unwinding code at each of its many call sites, it made the compiler generate worse code for the normal path
+    unwinding code at each of its many call sites, it made the compiler generate worse code for the normal path.
+
+    The contexts of operators are restored before the handlers and the temporaries of the frame
+    (QoreIRExceptionExitRestore::BeforeHandlers), the element of a foreach statement after the handlers, which run
+    with it (QoreIRExceptionExitRestore::AfterHandlers, qore#7379); a foreach statement's push encloses those of the
+    operators in its body, so restoring them in two passes keeps the order innermost first.
 */
 template <typename Values>
 static __attribute__((noinline, cold)) void restoreOpenImplicitContexts(const QoreIRFunction& func,
-        const QoreIRInstruction* inst, Values& values, ExceptionSink* xsink) {
+        const QoreIRInstruction* inst, Values& values, QoreIRExceptionExitRestore when, ExceptionSink* xsink) {
+    assert(when != QoreIRExceptionExitRestore::None);
     auto it = func.interpreter_open_implicit_contexts.find(inst);
     if (it == func.interpreter_open_implicit_contexts.end()) {
         return;
     }
     for (size_t i = it->second.size(); i > 0; --i) {
         const QoreIRInstruction* push = it->second[i - 1];
+        if (push->restore_on_exception_exit != when) {
+            continue;
+        }
         uint32_t id = push->result.id;
         if (id >= values.size()) {
             continue;
@@ -1765,11 +2004,7 @@ static __attribute__((noinline, cold)) void restoreOpenImplicitContexts(const Qo
             continue;
         }
         // as PopImplicitArg does
-        const QoreListNode* current = thread_get_implicit_args();
-        if (current) {
-            const_cast<QoreListNode*>(current)->deref(xsink);
-        }
-        thread_set_implicit_args(values[id].template get<QoreListNode>());
+        thread_pop_implicit_args(values[id].template get<QoreListNode>(), xsink);
     }
 }
 
@@ -1901,12 +2136,18 @@ struct IRCallFrame {
     enum LocalSlotFlag : uint8_t { LocalOwned = 1, ReadThroughReference = 2 };
     std::vector<uint8_t> local_owned_slots;
     //! a temp scope mark: the size of the cleanup vector when the scope was entered
-    struct TempCleanupMark {
-        uint32_t scope_id;
-        size_t cleanup_size;
-    };
-    //! the marks of the temp scopes entered (PushTempMark), pooled with the frame so that a call does not allocate them
+    using TempCleanupMark = IRTempCleanupMark;
+    //! the marks of the temp scopes entered (PushTempMark), pooled with the frame so that a call does not allocate them;
+    //! a removal of one of cleanup's entries keeps each mark at its sentinel (IRCleanupSlots::eraseTempEntry())
     std::vector<TempCleanupMark> temp_cleanup_marks;
+
+    DLLLOCAL IRCallFrame() {
+        cleanup.setMarks(&temp_cleanup_marks);
+    }
+
+    // the cleanup slots point to the frame's marks
+    IRCallFrame(const IRCallFrame&) = delete;
+    IRCallFrame& operator=(const IRCallFrame&) = delete;
 
     // Reset all fields for reuse.  clear() retains capacity, so no heap
     // allocation after the first call at each recursion depth.
@@ -2069,6 +2310,11 @@ struct IRCallFrame {
     //! the statements that the frame is in while a debugger is attached (#5816); reset when first used in a call; last,
     //! so that the members used in every call keep their offsets
     QoreIRDebugNest dbg_nest;
+    //! a release in a reflective frame (QoreIRFunction::reflective_frame) may have run a destructor that replaced a
+    //! local by name: the next instruction invalidates the caches of the locals (qore#7646); set and read only by a
+    //! reflective frame (and on an exception branch), and not reset for a call: a value left by an earlier call of the
+    //! pooled frame only makes a reflective frame invalidate its caches once more, so that other frames pay nothing
+    bool reflective_release_pending = false;
 };
 #endif // QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
 
@@ -2136,22 +2382,13 @@ static QORE_IR_COLD_NOINLINE uint32_t qore_ir_exception_branch_temp_scope(const 
 }
 
 //! Removes the temp entry of a value that ReleaseOwnedTemp releases
-/** The marks of the temp scopes entered after the entry was pushed count it (cleanup_size): they are moved down with
-    the entries after it, so that the release of each of those scopes still releases its own temps (#5992: the value
-    of a return that a handler's return replaces is a temp of the replaced return's statement).
+/** The marks of the temp scopes entered after the entry was pushed count it (cleanup_size): the removal moves them down
+    with the entries after it, as every removal does (IRCleanupSlots::eraseTempEntry()), so that the release of each of
+    those scopes still releases its own temps (#5992: the value of a return that a handler's return replaces is a temp
+    of the replaced return's statement).  Out of line, as the interpreter loop runs it only for a ReleaseOwnedTemp.
 */
-static QORE_INTERN_NOINLINE void qore_ir_remove_released_temp(IRCleanupSlots& cleanup,
-        std::vector<IRCallFrame::TempCleanupMark>& marks, uint32_t id) {
-    size_t index = cleanup.removeAllIndexed(id);
-    if (index == SIZE_MAX) {
-        return;
-    }
-    for (size_t i = marks.size(); i; --i) {
-        if (marks[i - 1].cleanup_size <= index) {
-            break;
-        }
-        --marks[i - 1].cleanup_size;
-    }
+static QORE_INTERN_NOINLINE void qore_ir_remove_released_temp(IRCleanupSlots& cleanup, uint32_t id) {
+    cleanup.removeAll(id);
 }
 
 struct IRCallFramePool {
@@ -2231,6 +2468,18 @@ int64 q_get_ir_innermost_instantiated_local_entries() {
     return tls_innermost_ir_instantiated_locals
         ? static_cast<int64>(tls_innermost_ir_instantiated_locals->size()) : 0;
 }
+
+//! restores the innermost cleanup vector and instantiated locals of the caller of execute() on every exit of it
+/** Out of line: with the store at execute()'s exit inline, GCC keeps the address of the thread-local variables of
+    this file, which the stores at its entry computed, live across execute() in a slot of its frame when they are
+    accessed through TLS descriptors (-mtls-dialect=gnu2), which each level of a recursion of interpreted code pays
+    (issue #7006); a call here computes the address itself, as the stores at the entry do
+*/
+static QORE_INTERN_NOINLINE void qore_ir_restore_innermost_tls(const IRCleanupSlots* prev,
+        const std::vector<const LocalVar*>* prev_instantiated_locals) noexcept {
+    tls_innermost_ir_cleanup = prev;
+    tls_innermost_ir_instantiated_locals = prev_instantiated_locals;
+}
 #endif // QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
 
 // Lightweight wrapper around a std::vector<QoreValue> that provides operator[]
@@ -2306,12 +2555,16 @@ static QoreValue makePluginArgsList(const std::vector<QoreIRValue>& operands,
 static QoreListNode* buildArgListFromIROperands(
         const std::vector<QoreIRValue>& operands,
         size_t first, size_t end,
-        const IRValueSlots& values) {
+        const IRValueSlots& values, bool spare_list = false) {
     if (first >= end) {
         return nullptr;
     }
-    QoreListNode* arg_list = new QoreListNode(autoTypeInfo);
-    qore_list_private* priv = qore_list_private::get(*arg_list);
+    // with spare_list, the list of a call that releases it with thread_release_call_args() when it has returned goes
+    // back to the thread's spare lists (see buildArgList(); qore#8056); a list that is kept with a node that another
+    // thread evaluates (a background expression) is a new one
+    // held until it is returned: the reservation can fail with std::bad_alloc; the list holds no value then
+    QoreCallArgsHolder arg_list(spare_list ? thread_take_call_args() : new QoreListNode(autoTypeInfo), nullptr);
+    qore_list_private* priv = qore_list_private::get(**arg_list);
     priv->reserve(end - first);
     for (size_t i = first; i < end; ++i) {
         QoreValue val = getIRValue(values, operands[i]);
@@ -2320,7 +2573,260 @@ static QoreListNode* buildArgListFromIROperands(
         }
         priv->pushIntern(val);
     }
-    return arg_list;
+    return arg_list.release();
+}
+
+//! The storage of a thread for the temporary arrays of the IR interpreter's calls (qore#5728)
+/** The arrays of a call with many arguments (the NaN-boxed arguments, the counts of the slots given as arguments)
+    are taken here and given back when the call ends, so that a call allocates nothing once the thread has made one
+    of its size: a call that allocated them on the heap made its cost depend on the state of the allocator.
+
+    The storage is a stack: an array is taken on top of the arrays taken before it, and given back by resetting the
+    stack to the mark taken before it (IRCallScratchArray), so a call made while an array is taken (a call made by a
+    destructor that releases an argument, a nested or recursive call) takes its arrays on top of it and gives them back
+    before the array below it is given back.  The arrays are in blocks that never move: a block is added when the
+    blocks do not have the room for an array, so an array keeps its address until it is given back.
+*/
+class IRCallScratch {
+public:
+    //! the place of the top of the stack: the block of the next array and the words used in it
+    struct Mark {
+        size_t block;
+        size_t used;
+    };
+
+    DLLLOCAL IRCallScratch() = default;
+    IRCallScratch(const IRCallScratch&) = delete;
+    IRCallScratch& operator=(const IRCallScratch&) = delete;
+
+    //! returns the top of the stack, to which reset() gives back the arrays taken after it
+    DLLLOCAL Mark mark() const {
+        return {cur, used};
+    }
+
+    //! takes an array of \a n words on top of the stack, valid until the stack is reset to a mark taken before it
+    /** @throw std::bad_alloc if a block cannot be allocated; the stack is then unchanged
+    */
+    DLLLOCAL uint64_t* take(size_t n) {
+        assert(n);
+        if (cur < blocks.size() && blocks[cur].size - used >= n) {
+            uint64_t* p = blocks[cur].data.get() + used;
+            used += n;
+            return p;
+        }
+        return takeNewBlock(n);
+    }
+
+    //! gives back the arrays taken after \a m was taken
+    /** When the stack is empty again and its blocks hold more than MaxKeptWords, the blocks after the first are freed
+        (and the first as well if it is larger), so that a deep recursion of calls of many arguments does not keep its
+        storage for the rest of the thread's life.  The storage is trimmed only when the stack is empty: a thread whose
+        outermost frame keeps an array taken for its whole life keeps the blocks, and code that recurses past
+        MaxKeptWords again and again from an empty stack allocates them again each time, once per outermost call
+    */
+    DLLLOCAL void reset(const Mark& m) {
+        assert(m.block < cur || (m.block == cur && m.used <= used));
+        cur = m.block;
+        used = m.used;
+        if (__builtin_expect(!cur && !used && total_words > MaxKeptWords, 0)) {
+            trim();
+        }
+    }
+
+private:
+    struct Block {
+        std::unique_ptr<uint64_t[]> data;
+        size_t size = 0;
+    };
+    //! the first block's size in words, and the least size of a block
+    static constexpr size_t MinBlockSize = 256;
+    //! the words that the blocks keep when the stack is empty (1 MB)
+    static constexpr size_t MaxKeptWords = 128 * 1024;
+
+    //! the blocks; those after the block of the top of the stack (cur) hold no array that is taken
+    std::vector<Block> blocks;
+    //! the index of the block of the top of the stack
+    size_t cur = 0;
+    //! the words used in blocks[cur]
+    size_t used = 0;
+    //! the words of all blocks
+    size_t total_words = 0;
+
+    //! frees the blocks when the stack is empty: all but the first, and the first too if it is larger than MaxKeptWords
+    DLLLOCAL QORE_INTERN_NOINLINE void trim() {
+        assert(!cur && !used);
+        blocks.resize(blocks[0].size > MaxKeptWords ? 0 : 1);
+        total_words = blocks.empty() ? 0 : blocks[0].size;
+    }
+
+    //! takes the array in the next block, which is added or replaced by a larger one if it does not have the room
+    DLLLOCAL QORE_INTERN_NOINLINE uint64_t* takeNewBlock(size_t n) {
+        // the block of the top of the stack is used when nothing in it is taken, otherwise the next one; neither holds
+        // an array that is taken, so it can be replaced
+        size_t k = (cur < blocks.size() && !used) ? cur : (blocks.empty() ? 0 : cur + 1);
+        assert(k <= blocks.size());
+        if (k == blocks.size() || blocks[k].size < n) {
+            size_t size = std::max(n, k ? blocks[k - 1].size * 2 : MinBlockSize);
+            // allocated before the stack is changed, so that a failure leaves it unchanged
+            std::unique_ptr<uint64_t[]> data(new uint64_t[size]);
+            if (k == blocks.size()) {
+                blocks.emplace_back();
+            }
+            total_words = total_words - blocks[k].size + size;
+            blocks[k].data = std::move(data);
+            blocks[k].size = size;
+        }
+        cur = k;
+        used = n;
+        return blocks[k].data.get();
+    }
+};
+
+// not a thread_local object with a destructor (qore#5778), as TlFramePool
+struct IRCallScratchTag {};
+typedef QoreThreadLocalObject<IRCallScratch, IRCallScratchTag> TlCallScratch;
+
+//! An array taken from the thread's IRCallScratch, given back when the object is destroyed (qore#5728)
+/** Given back on every path, an exception included; an object that took nothing gives nothing back.  The objects
+    must be destroyed in the reverse order of the arrays that they took, as locals of C++ frames are
+*/
+class IRCallScratchBuffer {
+public:
+    DLLLOCAL IRCallScratchBuffer() = default;
+
+    DLLLOCAL ~IRCallScratchBuffer() {
+        if (scratch) {
+            scratch->reset(m);
+        }
+    }
+
+    IRCallScratchBuffer(const IRCallScratchBuffer&) = delete;
+    IRCallScratchBuffer& operator=(const IRCallScratchBuffer&) = delete;
+
+    //! takes an array of \a n words; the object must not have taken one
+    /** @return the array, which data() returns afterwards
+
+        @throw std::bad_alloc if the storage cannot grow; nothing is then taken
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE uint64_t* take(size_t n) {
+        assert(!scratch);
+        IRCallScratch& s = TlCallScratch::get();
+        IRCallScratch::Mark mk = s.mark();
+        // the storage is set only once the array is taken: a failure gives nothing back
+        p = s.take(n);
+        m = mk;
+        scratch = &s;
+        return p;
+    }
+
+    //! returns the array taken; an array must have been taken
+    DLLLOCAL uint64_t* data() const {
+        assert(scratch);
+        return p;
+    }
+
+private:
+    //! the thread's scratch storage, if an array was taken from it; the only member that an object that takes
+    //! nothing sets, so that a call that needs no array costs a store and a test
+    IRCallScratch* scratch = nullptr;
+    //! the array taken; set by take()
+    uint64_t* p;
+    //! the top of the scratch storage before the array was taken; set by take()
+    IRCallScratch::Mark m;
+};
+
+//! An array of \a n words for a call: in the object up to \a SMALL words, otherwise in the thread's IRCallScratch
+/** Given back when the object is destroyed, on every path, an exception included (qore#5728).  An array in the object
+    costs a store and a test more than a plain array on the stack: the object keeps the thread's storage only when it
+    took the array from it, and the mark only then
+*/
+template <size_t SMALL>
+class IRCallScratchArray {
+public:
+    //! \a n can be negative, for no words
+    DLLLOCAL explicit IRCallScratchArray(int64_t n) {
+        if (__builtin_expect(n > static_cast<int64_t>(SMALL), 0)) {
+            takeScratch(static_cast<size_t>(n));
+        } else {
+            p = buf;
+        }
+    }
+
+    DLLLOCAL ~IRCallScratchArray() {
+        if (__builtin_expect(scratch != nullptr, 0)) {
+            scratch->reset(m);
+        }
+    }
+
+    IRCallScratchArray(const IRCallScratchArray&) = delete;
+    IRCallScratchArray& operator=(const IRCallScratchArray&) = delete;
+
+    DLLLOCAL uint64_t* data() {
+        return p;
+    }
+
+private:
+    uint64_t buf[SMALL];
+    uint64_t* p;
+    //! the thread's scratch storage, if the array was taken from it
+    IRCallScratch* scratch = nullptr;
+    //! the top of the scratch storage before the array was taken; set only when it was taken
+    IRCallScratch::Mark m;
+
+    DLLLOCAL QORE_INTERN_NOINLINE void takeScratch(size_t n) {
+        IRCallScratch& s = TlCallScratch::get();
+        IRCallScratch::Mark mk = s.mark();
+        // the storage is set only once the array is taken: a failure gives nothing back
+        p = s.take(n);
+        m = mk;
+        scratch = &s;
+    }
+};
+
+//! the arguments of a call of up to this number are in the C++ frame of the call
+static constexpr int QORE_IR_CALL_ARG_STACK_MAX = 8;
+
+//! The NaN-boxed arguments of a call: in the C++ frame of the call up to QORE_IR_CALL_ARG_STACK_MAX arguments
+typedef IRCallScratchArray<QORE_IR_CALL_ARG_STACK_MAX> IRCallArgArray;
+
+//! The arguments of a call as NaN-boxed values read from their slots, which keep their references (issue #7267)
+class IRSelfCallArgs {
+public:
+    DLLLOCAL IRSelfCallArgs(const IRValueSlots& values, const std::vector<QoreIRValue>& operands)
+            : nargs(static_cast<int>(operands.size())), arg_array(nargs) {
+        uint64_t* args = arg_array.data();
+        for (int i = 0; i < nargs; ++i) {
+            args[i] = toBits(getIRValue(values, operands[i]));
+        }
+    }
+
+    IRSelfCallArgs(const IRSelfCallArgs&) = delete;
+    IRSelfCallArgs& operator=(const IRSelfCallArgs&) = delete;
+
+    //! returns the arguments, or nullptr if there are none
+    DLLLOCAL uint64_t* get() {
+        return nargs ? arg_array.data() : nullptr;
+    }
+
+    DLLLOCAL int size() const {
+        return nargs;
+    }
+
+private:
+    int nargs;
+    //! the arguments; a call of many arguments takes them from the thread's scratch storage (qore#5728)
+    IRCallArgArray arg_array;
+};
+
+//! Returns the node as a CallReferenceCallNode if it is a named call through a call reference, otherwise nullptr
+/** Out of line: the main loop of QoreIRInterpreter::execute() tests for it only in the fallback of a Call that is
+    not a function call, and the inlined type test there changes the code of the loop's other paths (+2 to +8
+    instructions per iteration of the IR rows in callgrind)
+*/
+static __attribute__((noinline)) const CallReferenceCallNode* qore_ir_named_call_reference_call(
+        const AbstractQoreNode* n) {
+    const CallReferenceCallNode* crc = qore_get_call_reference_call_node(n);
+    return (crc && crc->getRuntimeArgNames()) ? crc : nullptr;
 }
 
 // Attempt the decomposed-background path for one of the five supported inner
@@ -2400,7 +2906,7 @@ static std::pair<bool, QoreValue> runDecomposedBackground(
         return {true, result};
     }
     // background callref(args) — call-ref pre-evaluated in operand 0
-    if (auto* crcn = dynamic_cast<const CallReferenceCallNode*>(inner)) {
+    if (auto* crcn = qore_get_call_reference_call_node(inner)) {
         QoreValue callee = getIRValue(values, operands[0]);
         if (callee.needsRef()) {
             callee.refSelf();
@@ -2468,6 +2974,32 @@ static bool hasCleanupEntry(const IRCleanupSlots& cleanup, uint32_t id) {
 }
 
 #ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
+//! Takes the reference that the container operand \a vid of a container store owns
+/** Called before releaseContainerBookkeepingRefs() clears the operand slot: an lvalue load of a local that holds a weak
+    reference to a list or hash reads the container with a reference of its own (qore#7198), which keeps the container
+    until the store has changed it; the caller releases it after the store.  An operand that borrows its value (every
+    other lvalue load) and the value of the local's initializer (\a container_slot_id) give nothing.
+
+    Out of line, as the frame of QoreIRInterpreter::execute() is on the stack at every level of a recursion of
+    interpreted code: as a lambda of execute() with its holds in the scope of the opcode, it made that frame 48 B larger
+    (qore#7355)
+*/
+static QORE_INTERN_NOINLINE QoreValue qore_ir_take_owned_container_operand(IRCallFrame& frame,
+        uint32_t container_slot_id, uint32_t vid) {
+    if (vid >= frame.values.size()
+            || (container_slot_id != UINT32_MAX && container_slot_id < frame.local_init_slots.size()
+                && frame.local_init_slots[container_slot_id] == vid)
+            || !removeCleanupEntry(frame.cleanup, vid)) {
+        return QoreValue();
+    }
+    QoreValue rv = frame.values[vid];
+    frame.values[vid] = QoreValue();
+    if (vid < frame.load_slot_registered.size()) {
+        frame.load_slot_registered[vid] = false;
+    }
+    return rv;
+}
+
 // Sets a value slot without discarding the previous value. Only use this for
 // scalar or borrowed values; owned node values in loop-reexecuted slots must
 // use setValueSlot() so the previous iteration's value is released.
@@ -2489,12 +3021,53 @@ static inline void setValueSlot(IRValueSlots& values,
     values[id] = new_val;
 }
 
+//! Executes ReadReferenceThrough: the referenced value of a reference element, or the value itself (qore#6662)
+/** @return true if an exception was raised
+*/
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD bool qore_ir_exec_read_reference_through(IRValueSlots& values,
+        IRCleanupSlots& cleanup, const QoreIRInstruction* inst, ExceptionSink* xsink) {
+    QoreValue res = fromBits(qore_rt_read_access_base(toBits(getIRValue(values, inst->operands[0])), xsink));
+    if (xsink && *xsink) {
+        res.discard(xsink);
+        return true;
+    }
+    setValueSlot(values, inst->result.id, res, xsink);
+    if (res.needsRef()) {
+        cleanup.push_back(inst->result.id);
+    }
+    return false;
+}
+
 static inline void setOwnedValueSlot(IRValueSlots& values, IRCleanupSlots& cleanup,
         uint32_t id, QoreValue new_val, ExceptionSink* xsink) {
     setValueSlot(values, id, new_val, xsink);
     if (new_val.needsRef()) {
         cleanup.push_back(id);
     }
+}
+
+//! list.string.join or list.string.join.identity-map: sets the result of the join of <list>::join(), or of join() if
+//! the instruction is a call of join(), in its slot; returns false for an exception (qore#7731)
+/** Out of line, so that the interpreter loop has only its call (see qore_ir_push_temp_mark_pair())
+*/
+static QORE_INTERN_NOINLINE bool qore_ir_exec_list_join(const QoreIRInstruction* inst, IRValueSlots& values,
+        IRCleanupSlots& cleanup, ExceptionSink* xsink) {
+    // the interpreter always has a sink; an instruction without its operands, which the verifier rejects, raises its
+    // error as an exception of the instruction, which a handler in the frame catches
+    assert(xsink);
+    if (inst->operands.size() < 2) {
+        xsink->raiseException("IR-EXEC-ERROR", "binary op missing operands");
+        return false;
+    }
+    QoreValue res = fromBits(qore_rt_list_string_join_inst(inst,
+        inst->opcode == QoreIROpcode::ListStringJoinIdentityMap, toBits(getIRValue(values, inst->operands[0])),
+        toBits(getIRValue(values, inst->operands[1])), xsink));
+    if (xsink && *xsink) {
+        res.discard(xsink);
+        return false;
+    }
+    setOwnedValueSlot(values, cleanup, inst->result.id, res, xsink);
+    return true;
 }
 
 //! Pushes the marks of the two nested temp scopes of a QoreIROpcode::PushTempMarkPair (qore#6444)
@@ -2525,6 +3098,8 @@ static QORE_INTERN_NOINLINE void qore_ir_drain_innermost_temp_scope(IRValueSlots
         ExceptionSink* xsink) {
     assert(!marks.empty());
     size_t cleanup_size = marks.back().cleanup_size;
+    // the mark's sentinel is the entry at its size (qore#6569)
+    assert(cleanup.isSentinel(cleanup_size));
     while (cleanup.size() > cleanup_size) {
         uint32_t id = cleanup.back();
         cleanup.pop_back();
@@ -2545,9 +3120,8 @@ static QORE_INTERN_NOINLINE void qore_ir_drain_innermost_temp_scope(IRValueSlots
 /** The general drain (cleanupToTempScope()) selects the last mark with the scope's id: before the drain, it is the
     innermost one, whose size both drains release down to; after it, the temps down to that size and the mark are gone,
     and no temp is held by a weak-reference load or borrowed (whose bookkeeping the fast drain leaves out).  The
-    sentinel of the mark is not always at that size: the removal of a temp entry pushed before the mark moves the
-    entries after it down without the mark (except for ReleaseOwnedTemp, qore_ir_remove_released_temp()), as both
-    drains find (qore#6444, qore#6541).
+    sentinel of the mark is at that size, as the removal of a temp entry pushed before the mark moves the mark down
+    with the entries after it (qore#6444, qore#6541, qore#6569).
 
     Out of line, so that the locals of the checks are not in the frame of QoreIRInterpreter::execute() of a debug
     build, which every level of a recursion of IR code has on its stack (qore#6609: the checks made inline cost 48
@@ -2616,6 +3190,14 @@ static void cleanupValues(IRValueSlots& values, IRCleanupSlots& cleanup,
     cleanup.clear();
 }
 
+//! releases the values of a frame whose unwinding failed for lack of memory (qore#7466); out of line and given only
+//! the frame, so that the handler of QoreIRInterpreter::execute() that calls it does not enlarge its frame
+static __attribute__((noinline, cold)) void qore_ir_release_failed_unwind_values(IRCallFrame& frame,
+        const QoreIRFunction& func, ExceptionSink* xsink, std::vector<std::string>* cleanup_log) {
+    IRValueSlots values{frame.values};
+    cleanupValues(values, frame.cleanup, xsink, true, cleanup_log, &func.interpreter_exception_release_groups);
+}
+
 //! Returns true if a local variable of the given type can hold a reference (reference r = \x;), whose value is that
 //! of the referenced lvalue
 static bool qore_ir_type_may_hold_reference(const QoreTypeInfo* ti) {
@@ -2657,6 +3239,14 @@ static void ensureLocalInstantiated(LocalVar* var, IRLocalVarSet& locals,
 
         if (!skip_instantiation) {
             var->instantiate(QoreParseOptions());
+        } else if (locally_uninst) {
+            // a pre-instantiated local that UninstantiateLocal cleared at the end of its block stays on the stack,
+            // marked as cleared (LocalVarValue::del()); the block runs again, so the entry is active again, as an
+            // instantiation would make it, and reflection gives it (qore#7640); the interpreter's stores do not all
+            // take the variable's lvalue (see LocalVarValue::getLValue() for the compiled tiers)
+            if (LocalVarValue* lvar = thread_try_find_lvar(var)) {
+                lvar->block_cleared = false;
+            }
         }
         // Clear the "locally uninstantiated" flag if present
         if (locally_uninstantiated) {
@@ -2789,13 +3379,51 @@ private:
     }
 };
 
+//! Returns true if \a lvar in \a slot_id is a local that the handler \a func declares itself in a slot of the function
+//! that it runs for (not a local of the function that the handler uses), whose value the handler releases (#6002)
+static bool qore_ir_is_handler_own_slot_local(const QoreIRFunction& func, const LocalVar* lvar, uint32_t slot_id) {
+    return lvar && slot_id < func.parent_slot_count
+        && !func.pre_instantiated_locals.count(reinterpret_cast<const void*>(lvar));
+}
+
+//! Returns the local that the handler \a func declares itself in \a slot of the function that it runs for, if any (see
+//! qore_ir_is_handler_own_slot_local())
+/** Only called on the unwind path (a lookup in the function's slots, which allocates nothing), so that a frame keeps
+    no reference for it (qore#6831)
+*/
+static QORE_INTERN_NOINLINE const LocalVar* qore_ir_handler_own_slot_local(const QoreIRFunction& func, size_t slot) {
+    if (slot >= func.parent_slot_count) {
+        return nullptr;
+    }
+    for (auto& [lvar, slot_id] : func.local_var_slots) {
+        if (slot_id == slot && qore_ir_is_handler_own_slot_local(func, lvar, slot_id)) {
+            return lvar;
+        }
+    }
+    return nullptr;
+}
+
 //! A frame leaving by an exception releases each lexical local at its recorded enclosing statement. Keep
 //! the location lookup, saved TLS state and restoration out of both normal cache-release loops.
+/** @param locals the locals of the frame's slots
+    @param own_locals the locals that a handler frame declares in the slots of the function that it shares, which
+    \a locals does not give (qore#6831); null to look them up in the function being unwound
+*/
 template <typename Visit, typename Release>
 static QORE_INTERN_NOINLINE void qore_ir_release_unwinding_slots(const IRCallFrame& frame,
-        const std::vector<const LocalVar*>& locals, const Visit& visit, const Release& release) {
+        const std::vector<const LocalVar*>& locals, const std::vector<const LocalVar*>* own_locals,
+        const Visit& visit, const Release& release) {
     visit([&](size_t i) {
-        IRLocalUnwindLocation location(frame, i < locals.size() ? locals[i] : nullptr);
+        const LocalVar* var = i < locals.size() ? locals[i] : nullptr;
+        if (!var) {
+            if (own_locals) {
+                var = i < own_locals->size() ? (*own_locals)[i] : nullptr;
+            } else if (i < frame.unwinding_function->parent_slot_count) {
+                // only a handler frame has slots of the function that it runs for
+                var = qore_ir_handler_own_slot_local(*frame.unwinding_function, i);
+            }
+        }
+        IRLocalUnwindLocation location(frame, var);
         release(i);
     });
 }
@@ -2873,9 +3501,31 @@ static void cleanupInstantiatedLocals(const std::vector<const LocalVar*>& locals
 }
 
 // Forward declarations — defined after execute() with other evalXxxEquals helpers
-static QoreValue evalPlusEquals(const QoreValue& lvalue, const QoreValue& right, ExceptionSink* xsink);
+//! out of line: its LValueHelper and QoreBindRetry are not in the frame of QoreIRInterpreter::execute() (qore#7391)
+static QORE_INTERN_NOINLINE QoreValue evalPlusEquals(const QoreValue& lvalue, const QoreValue& right,
+        ExceptionSink* xsink);
 QoreValue doPlusEqualsOnLValue(LValueHelper& v, ValueHolder& right, ExceptionSink* xsink);
 QoreValue doMinusEqualsOnLValue(LValueHelper& v, const QoreValue& right, ExceptionSink* xsink);
+
+//! Makes the retries of a store to a local whose first round recorded reference elements to bind (qore#7391)
+/** The local holds a reference to a member or to a global or closure-bound variable, or is closure-bound: its lvalue is
+    locked, and the first round of the store left its helper \a first pending, which is released here with its locks.
+    The references are bound with no lvalue lock held, and the local is resolved again for each round (a reference
+    that it holds is resolved again, as for any use of it); the store assigns the value that the last round converted.
+    Out of line and cold: the first round is made by the caller with the cost of the byte that enables the retry.
+*/
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_ir_assign_local_bind_retry(LValueHelper& first,
+        LocalVar* var, const char* desc, ExceptionSink* xsink) {
+    QoreBindRetry retry;
+    first.releaseForBindRetry(retry);
+    qore_store_bind_retry_rounds(retry, xsink, false,
+        [var](LValueHelper& helper) -> int {
+            return var->getLValue(helper, false, true);
+        },
+        [desc](LValueHelper& helper, QoreValue v) -> int {
+            return helper.assign(v, desc);
+        });
+}
 
 //! Assigns a value to a local on the runtime stack
 /** @param desc the description of the lvalue in a type error: "<lvalue>", or "<foreach lvalue assignment>" for an
@@ -2890,9 +3540,15 @@ static void assignLocalVarValue(LocalVar* var, const QoreValue& value, Exception
     if (var->getLValue(helper, false, true)) {
         return;
     }
+    // a store whose check records reference elements (the local's lvalue is locked: it holds a reference to a member
+    // or to a global or closure-bound variable) is made again out of line after they have been bound with no lvalue
+    // lock held; the first round resolves the local once (qore#7391)
+    helper.enableBindRetry();
     // refSelf before assign — assign takes ownership of the reference
     QoreValue stored = value.needsRef() ? value.refSelf() : value;
-    helper.assign(stored, desc);
+    if (helper.assign(stored, desc) && helper.isBindPending()) [[unlikely]] {
+        qore_ir_assign_local_bind_retry(helper, var, desc, xsink);
+    }
 }
 
 // Variant of assignLocalVarValue that TRANSFERS ownership of value's reference
@@ -2915,8 +3571,12 @@ static void assignLocalVarValueTransfer(LocalVar* var, QoreValue value, Exceptio
         value.discard(xsink);
         return;
     }
+    // see assignLocalVarValue() (qore#7391)
+    helper.enableBindRetry();
     // Transfer: no refSelf. helper.assign takes ownership of the passed ref.
-    helper.assign(value, desc);
+    if (helper.assign(value, desc) && helper.isBindPending()) [[unlikely]] {
+        qore_ir_assign_local_bind_retry(helper, var, desc, xsink);
+    }
 }
 
 //! Mirrors a value that the IR slot cache already holds to the thread's local variable, if it has one
@@ -2934,7 +3594,12 @@ static void mirrorLocalVarValueTransfer(LocalVar* var, QoreValue value, Exceptio
         value.discard(xsink);
         return;
     }
-    helper.assign(value);
+    // see assignLocalVarValue() (qore#7391)
+    helper.enableBindRetry();
+    if (helper.assign(value) && helper.isBindPending()) [[unlikely]] {
+        // the variable was found above, on this thread, where it stays instantiated
+        qore_ir_assign_local_bind_retry(helper, var, "<lvalue>", xsink);
+    }
 }
 
 //! Returns the value stored in an IR-only local, with the reference its slot owns
@@ -3032,30 +3697,65 @@ static ClosureVarValue* resolve_closure_var_value(const LocalVar* var) {
 // ClosureVarValue so that changes are visible outside the IR interpreter.
 static ClosureVarValue* findClosureVarValueForIR(LocalVar* var);
 
+//! Makes the retries of assignClosureVarValue() after its first round recorded reference elements (qore#7391)
+/** Out of line and cold: \a first, the helper of the first round, is released with its locks, the references are bound
+    with no lvalue lock held, and the variable is resolved again for each round; the other arguments are those of
+    assignClosureVarValue()
+*/
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_ir_assign_closure_bind_retry(LValueHelper& first, LocalVar* var,
+        ClosureVarValue* cv, bool initial_assignment, const char* desc, AssignmentMode mode, QoreValue* converted,
+        ExceptionSink* xsink) {
+    auto resolve = [var, cv, initial_assignment](LValueHelper& helper) -> int {
+        return cv ? cv->getLValue(helper, false, initial_assignment)
+            : var->getLValue(helper, false, initial_assignment);
+    };
+    auto assign = [desc, mode, converted, xsink](LValueHelper& helper, QoreValue stored) -> int {
+        if (helper.assign(stored, desc, true, mode)) {
+            return -1;
+        }
+        if (converted) {
+            *converted = helper.getReferencedValue();
+            evaluateOwnedWeakReferenceResult(*converted, xsink);
+        }
+        return 0;
+    };
+    qore_store_bind_retry_continue(first, resolve, assign);
+}
+
+//! Assigns a value to a closure variable
+/** @param mode the mode of the assignment: a weak or opaque assignment is given the value assigned, whose type the
+    assignment checks before it makes the weak or opaque reference that the variable holds, as the AST interpreter
+    does (LValueHelper::assign(); qore#6979)
+    @param converted if not null, the value that the variable holds after a weak or opaque assignment, as the value
+    of the assignment: the value assigned, converted to the variable's type, with a weak reference replaced by its
+    target (qore#7084), owned by the caller, or no value if the assignment raised an exception
+*/
 static void assignClosureVarValue(LocalVar* var, const QoreValue& value, ExceptionSink* xsink,
-        bool initial_assignment = false, const char* desc = "<lvalue>") {
+        bool initial_assignment = false, const char* desc = "<lvalue>", AssignmentMode mode = AssignmentMode::Normal,
+        QoreValue* converted = nullptr) {
     if (!var) {
         return;
     }
-    ClosureVarValue* cv = findClosureVarValueForIR(var);
-    if (!cv) {
-        // Closure variable not found — fall back to local stack assignment.
-        // This happens when a function has closureUse() variables but executes
-        // in its own body context (not as a closure).
-        LValueHelper helper(xsink);
-        if (var->getLValue(helper, false, initial_assignment)) {
-            return;
-        }
-        QoreValue stored = value.needsRef() ? value.refSelf() : value;
-        helper.assign(stored, desc);
-        return;
-    }
     LValueHelper helper(xsink);
-    if (cv->getLValue(helper, false, initial_assignment)) {
+    ClosureVarValue* cv = findClosureVarValueForIR(var);
+    // a closure variable that is not found is assigned in the local's storage: a function that has closureUse()
+    // variables can execute in its own body context (not as a closure)
+    if (cv ? cv->getLValue(helper, false, initial_assignment) : var->getLValue(helper, false, initial_assignment)) {
         return;
     }
-    QoreValue stored = value.needsRef() ? value.refSelf() : value;
-    helper.assign(stored, desc);
+    // a store whose check records reference elements is made again out of line after they have been bound with no
+    // lvalue lock held (qore#7391)
+    helper.enableBindRetry();
+    if (helper.assign(value.needsRef() ? value.refSelf() : value, desc, true, mode)) {
+        if (helper.isBindPending()) [[unlikely]] {
+            qore_ir_assign_closure_bind_retry(helper, var, cv, initial_assignment, desc, mode, converted, xsink);
+        }
+        return;
+    }
+    if (converted) {
+        *converted = helper.getReferencedValue();
+        evaluateOwnedWeakReferenceResult(*converted, xsink);
+    }
 }
 
 static ClosureVarValue* findClosureVarValueForIR(LocalVar* var) {
@@ -3085,28 +3785,82 @@ static bool incrementClosureVarIntFast(LocalVar* var, int64_t delta, int64_t& re
 
 // Variant of assignClosureVarValue that TRANSFERS ownership of value's reference.
 // See assignLocalVarValueTransfer for rationale.
+//! Makes the retries of assignClosureVarValueTransfer() after its first round recorded reference elements (qore#7391)
+/** Out of line and cold; see qore_ir_assign_closure_bind_retry()
+*/
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_ir_assign_closure_transfer_bind_retry(LValueHelper& first,
+        LocalVar* var, ClosureVarValue* cv) {
+    auto resolve = [var, cv](LValueHelper& helper) -> int {
+        return cv ? cv->getLValue(helper, false) : var->getLValue(helper, false, false);
+    };
+    auto assign = [](LValueHelper& helper, QoreValue stored) -> int {
+        return helper.assign(stored);
+    };
+    qore_store_bind_retry_continue(first, resolve, assign);
+}
+
 static void assignClosureVarValueTransfer(LocalVar* var, QoreValue value, ExceptionSink* xsink) {
     if (!var) {
         value.discard(xsink);
         return;
     }
     ClosureVarValue* cv = findClosureVarValueForIR(var);
-    if (!cv) {
-        // Fall back to local stack assignment
-        LValueHelper helper(xsink);
-        if (var->getLValue(helper, false, false)) {
-            value.discard(xsink);
-            return;
-        }
-        helper.assign(value);
-        return;
-    }
     LValueHelper helper(xsink);
-    if (cv->getLValue(helper, false)) {
+    // without a closure variable, the value is assigned in the local's storage
+    if (cv ? cv->getLValue(helper, false) : var->getLValue(helper, false, false)) {
         value.discard(xsink);
         return;
     }
-    helper.assign(value);
+    // a store whose check records reference elements is made again out of line after they have been bound with no
+    // lvalue lock held; a retry assigns the value that the first round converted (qore#7391)
+    helper.enableBindRetry();
+    if (helper.assign(value) && helper.isBindPending()) [[unlikely]] {
+        qore_ir_assign_closure_transfer_bind_retry(helper, var, cv);
+    }
+}
+
+//! Resolves the global variable \a var in \a helper for a store (qore#7391)
+/** A global variable holding a reference is assigned through it, as LValueHelper::doLValue() resolves the variable of
+    an assignment in the AST interpreter
+*/
+static QORE_INTERN_ALWAYS_INLINE int qore_ir_resolve_global_var(LValueHelper& helper, Var* var) {
+    if (var->getLValue(helper, false)) {
+        return -1;
+    }
+    if (const ReferenceNode* ref = helper.getReference()) {
+        helper.clearPtr();
+        if (helper.doLValue(ref, false)) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+//! Makes the retries of assignGlobalVarValueStored() after its first round recorded reference elements (qore#7391)
+/** Out of line and cold: \a first, the helper of the first round, is released with its locks, the references are bound
+    with no lvalue lock held, and the variable is resolved again for each round
+
+    @return see assignGlobalVarValueStored()
+*/
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD QoreValue qore_ir_assign_global_bind_retry(LValueHelper& first, Var* var,
+        AssignmentMode mode, ExceptionSink* xsink) {
+    QoreValue rv;
+    auto resolve = [var](LValueHelper& helper) -> int {
+        return qore_ir_resolve_global_var(helper, var);
+    };
+    auto assign = [mode, &rv, xsink](LValueHelper& helper, QoreValue stored) -> int {
+        if (helper.assign(stored, "<lvalue>", true, mode)) {
+            return -1;
+        }
+        // see assignGlobalVarValueStored()
+        rv = helper.getReferencedValue();
+        if (mode == AssignmentMode::Weak || mode == AssignmentMode::Opaque) {
+            evaluateOwnedWeakReferenceResult(rv, xsink);
+        }
+        return 0;
+    };
+    qore_store_bind_retry_continue(first, resolve, assign);
+    return rv;
 }
 
 // Write-through for global and thread-local variable stores: writes the value to the actual Var so that changes are
@@ -3119,31 +3873,152 @@ static void assignClosureVarValueTransfer(LocalVar* var, QoreValue value, Except
     @return the value the variable holds, with a reference for the caller, or no value if the assignment raised an
     exception
 */
-static QoreValue assignGlobalVarValueStored(Var* var, const QoreValue& value, ExceptionSink* xsink) {
+static QoreValue assignGlobalVarValueStored(Var* var, const QoreValue& value, ExceptionSink* xsink,
+        AssignmentMode mode = AssignmentMode::Normal) {
     if (!var) {
         return QoreValue();
     }
     LValueHelper helper(xsink);
-    if (var->getLValue(helper, false)) {
+    if (qore_ir_resolve_global_var(helper, var)) {
         return QoreValue();
     }
-    // a global variable holding a reference is assigned through it, as LValueHelper::doLValue() resolves the
-    // variable of an assignment in the AST interpreter
+    // a weak or opaque assignment is given the value assigned, whose type the assignment checks before it makes the
+    // weak or opaque reference that the variable holds, as the AST interpreter does (qore#6979); a store whose check
+    // records reference elements is made again out of line after they have been bound with no lvalue lock held
+    // (qore#7391)
+    helper.enableBindRetry();
+    QoreValue stored = value.needsRef() ? value.refSelf() : value;
+    if (helper.assign(stored, "<lvalue>", true, mode)) {
+        if (helper.isBindPending()) [[unlikely]] {
+            return qore_ir_assign_global_bind_retry(helper, var, mode, xsink);
+        }
+        return QoreValue();
+    }
+    // the value of a weak or opaque assignment is read while the helper keeps a container that the variable's type
+    // made of the value (the converted copy that an opaque reference owns, or the list that a softlist variable makes
+    // of a value that is not a list; qore#7084, qore#7237)
+    QoreValue rv = helper.getReferencedValue();
+    if (mode == AssignmentMode::Weak || mode == AssignmentMode::Opaque) {
+        evaluateOwnedWeakReferenceResult(rv, xsink);
+    }
+    return rv;
+}
+
+//! Resolves the member \a key of \a obj in \a helper for a store (qore#7391)
+static QORE_INTERN_ALWAYS_INLINE int qore_ir_resolve_object_member(LValueHelper& helper, QoreObject* obj,
+        const char* key, const qore_class_private* class_ctx, ExceptionSink* xsink) {
+    if (qore_object_private::getLValue(*obj, key, helper, class_ctx, false, xsink)) {
+        return -1;
+    }
+    if (!class_ctx) {
+        qore_auto_vlock_ops(helper.vl).addMemberNotification(obj, key);
+    }
+    // a member that holds a reference is assigned through it, as the AST interpreter assigns it (qore#6661)
     if (const ReferenceNode* ref = helper.getReference()) {
         helper.clearPtr();
         if (helper.doLValue(ref, false)) {
-            return QoreValue();
+            return -1;
         }
     }
-    QoreValue stored = value.needsRef() ? value.refSelf() : value;
-    if (helper.assign(stored)) {
-        return QoreValue();
+    return 0;
+}
+
+//! Makes the retries of assignObjectMemberValue() after its first round recorded reference elements (qore#7391)
+/** Out of line and cold: \a first, the helper of the first round, is released with its locks, the references are bound
+    with no lvalue lock held, and the member is resolved again for each round, which adds its member notification
+    again; \a res, if given, is set to the value stored (qore#7589)
+*/
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_ir_assign_object_member_bind_retry(LValueHelper& first,
+        QoreObject* obj, const char* key, const qore_class_private* class_ctx, ExceptionSink* xsink, QoreValue* res) {
+    auto resolve = [obj, key, class_ctx, xsink](LValueHelper& helper) -> int {
+        return qore_ir_resolve_object_member(helper, obj, key, class_ctx, xsink);
+    };
+    auto assign = [res](LValueHelper& helper, QoreValue stored) -> int {
+        if (helper.assign(stored)) {
+            return -1;
+        }
+        // the value of the assignment is the value stored, as the AST interpreter gives it (qore#7589)
+        if (res) {
+            *res = helper.getReferencedValue();
+        }
+        return 0;
+    };
+    qore_store_bind_retry_continue(first, resolve, assign);
+}
+
+//! gives the value stored by a store instruction whose value is used to its result slot, or releases it after an
+//! exception (qore#7589)
+static void qore_ir_set_store_result(IRValueSlots& values, IRCleanupSlots& cleanup, uint32_t result_id, QoreValue rv,
+        ExceptionSink* xsink) {
+    if (xsink && *xsink) {
+        rv.discard(xsink);
+        return;
     }
-    return helper.getReferencedValue();
+    setOwnedValueSlot(values, cleanup, result_id, rv, xsink);
+}
+
+// The store instructions (HashKeyStore, HashKeyStoreDynamic, ListIndexStore) whose value is used give the value stored
+// as their result (qore#7589); the functions below make the store and set the result: out of line, so that
+// QoreIRInterpreter::execute() keeps the code of a store whose value is not used as it is and makes only a test of the
+// result for one whose value is used
+
+//! assigns a key of a hash through the reference that it holds (qore#6661) or to the key, setting the result
+static __attribute__((noinline)) void qore_ir_store_hash_key_result(QoreHashNode* h, const char* key,
+        const QoreValue& val, ExceptionSink* xsink, IRValueSlots& values, IRCleanupSlots& cleanup,
+        uint32_t result_id) {
+    QoreValue rv;
+    if (!qore_assign_through_element_reference(h->getKeyValue(key), val, xsink, rv)) {
+        qore_hash_private::setKeyValueCanonicalBorrowed(*h, key, val, xsink, &rv);
+    }
+    qore_ir_set_store_result(values, cleanup, result_id, rv, xsink);
+}
+
+//! assigns a key of a hash created for the store, setting the result
+static __attribute__((noinline)) void qore_ir_store_new_hash_key_result(QoreHashNode* h, const char* key,
+        const QoreValue& val, ExceptionSink* xsink, IRValueSlots& values, IRCleanupSlots& cleanup,
+        uint32_t result_id) {
+    QoreValue rv;
+    qore_hash_private::setKeyValueCanonicalBorrowed(*h, key, val, xsink, &rv);
+    qore_ir_set_store_result(values, cleanup, result_id, rv, xsink);
+}
+
+//! assigns an element of a list that holds a reference through it (qore#6661), setting the result
+static __attribute__((noinline)) bool qore_ir_assign_through_list_element_result(const QoreValue& cur,
+        const QoreValue& val, ExceptionSink* xsink, IRValueSlots& values, IRCleanupSlots& cleanup,
+        uint32_t result_id) {
+    QoreValue rv;
+    if (!qore_assign_through_element_reference(cur, val, xsink, rv)) {
+        return false;
+    }
+    qore_ir_set_store_result(values, cleanup, result_id, rv, xsink);
+    return true;
+}
+
+//! sets the result to the element of a list that the store stored
+static __attribute__((noinline)) void qore_ir_list_store_result(const QoreListNode* l, size_t index,
+        IRValueSlots& values, IRCleanupSlots& cleanup, uint32_t result_id, ExceptionSink* xsink) {
+    qore_ir_set_store_result(values, cleanup, result_id, l->retrieveEntry(index).refSelf(), xsink);
+}
+
+//! assigns an element of a container that a local designates through a weak reference
+//! (qore_weak_local_container_store()), setting the result if \a result_id is not 0
+static __attribute__((noinline)) bool qore_ir_weak_container_store(const LocalVar* lv,
+        const AbstractQoreNode* container, const char* key, int64 index, const QoreValue& val, ExceptionSink* xsink,
+        IRValueSlots& values,
+        IRCleanupSlots& cleanup, uint32_t result_id) {
+    if (!result_id) {
+        return qore_weak_local_container_store(lv, container, key, index, val, xsink);
+    }
+    QoreValue rv;
+    if (!qore_weak_local_container_store(lv, container, key, index, val, xsink, &rv)) {
+        return false;
+    }
+    qore_ir_set_store_result(values, cleanup, result_id, rv, xsink);
+    return true;
 }
 
 static void assignObjectMemberValue(QoreObject* obj, const char* key, const QoreValue& value,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink, QoreValue* res = nullptr) {
     const qore_class_private* class_ctx = runtime_get_class();
     if (class_ctx && !qore_class_private::runtimeCheckPrivateClassAccess(*obj->getClass(), class_ctx)) {
         // a class on the private:internal path to the member uses it (issue #6800)
@@ -3151,24 +4026,38 @@ static void assignObjectMemberValue(QoreObject* obj, const char* key, const Qore
     }
 
     LValueHelper helper(xsink, true);
-    if (qore_object_private::getLValue(*obj, key, helper, class_ctx, false, xsink)) {
+    if (qore_ir_resolve_object_member(helper, obj, key, class_ctx, xsink)) {
         return;
     }
-    if (!class_ctx) {
-        helper.vl.addMemberNotification(obj, key);
-    }
-    // a member that holds a reference is assigned through it, as the AST interpreter assigns it (qore#6661)
-    if (const ReferenceNode* ref = helper.getReference()) {
-        helper.clearPtr();
-        if (helper.doLValue(ref, false)) {
-            return;
-        }
-    }
 
+    // a store whose check records reference elements is made again out of line after they have been bound with no
+    // lvalue lock held (qore#7391)
+    helper.enableBindRetry();
     QoreValue stored = value.needsRef() ? value.refSelf() : value;
-    helper.assign(stored);
+    if (helper.assign(stored)) {
+        if (helper.isBindPending()) [[unlikely]] {
+            qore_ir_assign_object_member_bind_retry(helper, obj, key, class_ctx, xsink, res);
+        }
+        return;
+    }
+    // the value of the assignment is the value stored, as the AST interpreter gives it (qore#7589)
+    if (res) {
+        *res = helper.getReferencedValue();
+    }
 }
 
+//! assigns a member of an object for a hash store instruction, setting the result if \a result_id is not 0 (qore#7589)
+static __attribute__((noinline)) void qore_ir_assign_object_member(QoreObject* obj, const char* key,
+        const QoreValue& value, ExceptionSink* xsink, IRValueSlots& values, IRCleanupSlots& cleanup,
+        uint32_t result_id) {
+    if (!result_id) {
+        assignObjectMemberValue(obj, key, value, xsink);
+        return;
+    }
+    QoreValue rv;
+    assignObjectMemberValue(obj, key, value, xsink, &rv);
+    qore_ir_set_store_result(values, cleanup, result_id, rv, xsink);
+}
 
 static void updateLocalVarFromLvalue(
         IRLocalVarSet& instantiated_locals,
@@ -3209,10 +4098,16 @@ static void updateLocalVarFromLvalue(
 }
 #endif // QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
 
+//! Returns a new list of the evaluated arguments of a call
+/** The list is one of the thread's spare implicit argument lists if it has one (thread_take_call_args()): a call that
+    releases it with thread_release_call_args() once it has returned (evalTmpCallAndRef()) allocates no list for its
+    arguments (qore#8056); a list released otherwise is freed as any other.
+*/
 static QoreListNode* buildArgList(const IRValueSlots& values,
         const std::vector<QoreIRValue>& operands, size_t start_index, ExceptionSink* xsink) {
-    QoreListNode* args = new QoreListNode(autoTypeInfo);
-    qore_list_private* priv = qore_list_private::get(*args);
+    // held until it is returned: the reservation can fail with std::bad_alloc
+    QoreCallArgsHolder args(thread_take_call_args(), xsink);
+    qore_list_private* priv = qore_list_private::get(**args);
     priv->reserve(operands.size() - start_index);
     for (size_t i = start_index; i < operands.size(); ++i) {
         QoreValue val = getIRValue(values, operands[i]);
@@ -3221,7 +4116,7 @@ static QoreListNode* buildArgList(const IRValueSlots& values,
         // (e.g., hash<string, bool> -> hash<auto>) from arguments
         priv->pushIntern(stored);
     }
-    return args;
+    return args.release();
 }
 
 #ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
@@ -3487,6 +4382,14 @@ static bool buildValueUseCounts(const QoreIRFunction& func,
                 continue;
             }
             qore_ir_visit_value_operands(*inst, [&](QoreIRValue operand) {
+                // The comparison just after CopyCallArg observes its snapshot before the call. It
+                // does not take a reference or require the argument after the call has consumed it.
+                if (inst->opcode == QoreIROpcode::ReleaseCallArgSource && inst_pos
+                        && inst->operands.size() == 2 && operand.id == inst->operands[1].id
+                        && block->instructions[inst_pos - 1]->opcode == QoreIROpcode::CopyCallArg
+                        && block->instructions[inst_pos - 1]->result.id == operand.id) {
+                    return;
+                }
                 countIRValueUse(counts, operand);
             });
             if ((inst->opcode == QoreIROpcode::GuardNotNothing || inst->opcode == QoreIROpcode::GuardType)
@@ -3533,7 +4436,8 @@ static bool buildValueUseCounts(const QoreIRFunction& func,
                 // a RefSelf gives the value a reference of the frame's own: the value of a fold or of a functional
                 // operator over a single value, whose source has been released (see lowerWithSourceRelease()), which
                 // a call takes over as a call's value (f(foldl $1 + $2, l); issue #6262)
-                def_by_call[inst->result.id] = arg_start >= 0 || qore_ir_is_sequence_temp(inst)
+                def_by_call[inst->result.id] = arg_start >= 0 || inst->opcode == QoreIROpcode::CopyCallArg
+                    || qore_ir_is_sequence_temp(inst)
                     || inst->opcode == QoreIROpcode::RefSelf;
                 def_by_variable_read[inst->result.id] = qore_ir_reads_variable_for_call_arg(inst->opcode);
                 def_inst[inst->result.id] = inst;
@@ -3795,6 +4699,13 @@ static bool interpreterEffectSummaryStatsEnabled() {
     return enabled;
 }
 
+// Both nonzero values protect a cross-block slot during block-local cleanup. A store in the
+// sole normal continuation of an invoke can still move its result.
+enum : uint8_t {
+    CrossBlockSlot = 1,
+    MovableInvokeSlot = 2,
+};
+
 static bool buildInterpreterAnalysis(const QoreIRFunction& func, ExceptionSink* xsink) {
     std::vector<uint32_t> value_use_counts;
     std::vector<uint8_t> dot_eval_only_bases;
@@ -3805,6 +4716,8 @@ static bool buildInterpreterAnalysis(const QoreIRFunction& func, ExceptionSink* 
     // the result is cached for every thread that runs the function: a cancellation pending in the thread that runs
     // it first must not change it
     std::vector<uint8_t> reused_call_args;
+    std::unordered_set<uint32_t> invoke_store_moves;
+    qore_ir_find_invoke_store_moves(func, invoke_store_moves, nullptr);
     bool reuse_complete = qore_ir_find_reused_call_args(func, reused_call_args, nullptr);
     assert(reuse_complete);
     (void)reuse_complete;
@@ -3914,7 +4827,7 @@ static bool buildInterpreterAnalysis(const QoreIRFunction& func, ExceptionSink* 
         }
         if (slot_multi_use_block[id] || slot_multi_def_block[id]
                 || slot_def_block[id] == no_block || slot_def_block[id] != slot_use_block[id]) {
-            cross_block_slots[id] = 1;
+            cross_block_slots[id] = invoke_store_moves.count(id) ? MovableInvokeSlot : CrossBlockSlot;
         }
     }
     int max_param_idx = -1;
@@ -3995,6 +4908,18 @@ static bool buildInterpreterAnalysis(const QoreIRFunction& func, ExceptionSink* 
         }
     }
     func.interpreter_value_use_counts = std::move(value_use_counts);
+    {
+        std::vector<uint8_t> weak_results(func.max_value_id + 1, 0);
+        for (const auto& b : func.blocks) {
+            for (const auto& inst_ptr : b->instructions) {
+                uint32_t id = qore_ir_weak_store_result(inst_ptr.get());
+                if (id != UINT32_MAX && id < weak_results.size()) {
+                    weak_results[id] = 1;
+                }
+            }
+        }
+        func.interpreter_weak_store_results = std::move(weak_results);
+    }
     func.interpreter_dot_eval_only_bases = std::move(dot_eval_only_bases);
     // a call with an argument that it can consume gives the references of its temporary arguments to the callee (see
     // IRConsumedCallArgs); the others, which the flag tells apart with no test of their arguments, are made with the
@@ -4700,7 +5625,10 @@ static inline __attribute__((always_inline)) void releaseGivenCallArgs(uint64_t*
     without a reference of its own, until release(), which releases a reference that the call did not release and
     clears the slots, when the call returns.
 
-    Nothing is allocated or initialized for a call that gives nothing.
+    Nothing is initialized for a call that gives nothing.  The buffers of a call of more than SMALL arguments are taken
+    from the thread's scratch storage (IRCallScratch) when the object is created, also for a call that gives nothing,
+    so that they are below any array that the caller takes while it gives the arguments; nothing is allocated once the
+    thread has made a call of that size (qore#5728).
 */
 class IRGivenCallArgs {
 public:
@@ -4708,6 +5636,12 @@ public:
 
     DLLLOCAL __attribute__((always_inline)) IRGivenCallArgs(int n_nargs, ExceptionSink* n_xsink)
             : nargs(n_nargs), xsink(n_xsink) {
+        // the buffers of a call of many arguments are taken now, before any array that the caller takes from the
+        // thread's scratch storage while it gives the arguments, which it gives back first (qore#5728)
+        if (__builtin_expect(nargs > SMALL, 0)) {
+            static_assert(sizeof(uint64_t*) == sizeof(uint64_t) && sizeof(QoreValue*) == sizeof(uint64_t));
+            heap.take(static_cast<size_t>(nargs) * 3);
+        }
     }
 
     //! a call that gives nothing costs a test
@@ -4755,8 +5689,9 @@ private:
     uint64_t small_owned[SMALL];
     uint64_t* small_cleanups[SMALL];
     QoreValue* small_slots[SMALL];
-    //! the owned values, the cleanup slots and the argument slots of a call with more than SMALL arguments, if any
-    uint64_t* heap;
+    //! the owned values, the cleanup slots and the argument slots of a call with more than SMALL arguments, taken
+    //! from the thread's scratch storage; given back after the destructor released what the call did not release
+    IRCallScratchBuffer heap;
 
     DLLLOCAL QORE_INTERN_NOINLINE void releaseIntern() {
         for (int i = 0; i < nargs; ++i) {
@@ -4768,12 +5703,9 @@ private:
         releaseGivenCallArgs(cleanups, nargs, xsink);
     }
 
-    //! releases what the call did not release and frees the buffers
+    //! releases what the call did not release; the buffers are given back with the object
     DLLLOCAL QORE_INTERN_NOINLINE void finish() {
         releaseIntern();
-        if (heap) {
-            delete[] heap;
-        }
     }
 
     DLLLOCAL void init() {
@@ -4781,14 +5713,13 @@ private:
             owned = small_owned;
             cleanups = small_cleanups;
             slots = small_slots;
-            heap = nullptr;
         } else {
-            // one allocation: the owned values, the cleanup slots, then the argument slots
-            static_assert(sizeof(uint64_t*) == sizeof(uint64_t) && sizeof(QoreValue*) == sizeof(uint64_t));
-            heap = new uint64_t[nargs * 3];
-            owned = heap;
-            cleanups = reinterpret_cast<uint64_t**>(heap + nargs);
-            slots = reinterpret_cast<QoreValue**>(heap + nargs * 2);
+            // one array, taken by the constructor: the owned values, the cleanup slots, then the argument slots
+            uint64_t* words = heap.data();
+            assert(words);
+            owned = words;
+            cleanups = reinterpret_cast<uint64_t**>(words + nargs);
+            slots = reinterpret_cast<QoreValue**>(words + nargs * 2);
         }
         for (int i = 0; i < nargs; ++i) {
             owned[i] = 0;
@@ -4994,7 +5925,11 @@ static int8_t ensureInterpreterResolvedInlineIRCallState(DirectCallInst* inst, c
             : QORE_IR_INLINE_UNCHECKED;
     }
 
-    if (!variant || inst->has_ref_args || !method) {
+    // a callee with reference parameters is inlined as well: its parameters are bound on the runtime stack
+    // (QORE_IR_INLINE_BOXED_PARAMS, as QoreIRFunction::direct_params_eligible excludes them), where its body reads
+    // and writes the referenced lvalues through them as a call does, and the caller reloads its locals after the call
+    // (has_ref_args; issue #7271)
+    if (!variant || !method) {
         return reject();
     }
     if (reject_copy_method && !strcmp(method->getName(), "copy")) {
@@ -5015,6 +5950,9 @@ static int8_t ensureInterpreterResolvedInlineIRCallState(DirectCallInst* inst, c
     if (!callee_ir || !sig
             || sig->needsTypeParameterSubstitution()
             || !callee_ir->ast_visible_body_locals.empty()
+            // a function whose handlers take over the slots of its IR-only locals runs in a frame of its own (see
+            // qore_ir_take_parent_ir_only_slots(), #5951)
+            || !callee_ir->handler_ir_locals.empty()
             || callee_ir->hasTypeSpecialization()
             // a call that can give a temporary to a parameter that takes its argument over is made by the call path,
             // which releases the reference that the caller gave once the parameter holds one of its own; whether a
@@ -5140,9 +6078,13 @@ class QoreIRInlineCallStackLocation : public QoreStackLocation {
 public:
     //! \a call_name must outlive the location: the variant's name (UserVariantBase::getCallName()), which is built
     //! once, so that a call does not build or copy it (qore#6623)
+    /** @param caller_pgm the Program of the code that makes the call, which the frame records as a call frame does
+        (see update_get_runtime_stack_location()), for a location pushed once the thread has entered the callee's
+        Program; nullptr for one pushed in the caller's Program (qore#7079)
+    */
     DLLLOCAL QoreIRInlineCallStackLocation(const QoreProgramLocation* loc, const std::string& call_name,
-            qore_call_t call_type)
-            : loc(loc), call_name(&call_name), call_type(call_type) {
+            qore_call_t call_type, QoreProgram* caller_pgm = nullptr)
+            : loc(loc), call_name(&call_name), call_type(call_type), stack_helper(this, stmt, pgm, caller_pgm) {
     }
 
     DLLLOCAL const QoreProgramLocation& getLocation() const override {
@@ -5173,8 +6115,11 @@ private:
     // written by stack_helper through its constructor's output references, so they take no initializers
     const AbstractStatement* stmt;
     QoreProgram* pgm;
-    // last: pushes this location once it is fully constructed and pops it before any member is destroyed
-    QoreProgramStackLocationHelper stack_helper{this, stmt, pgm};
+    // last: pushes this location once it is fully constructed and pops it before any member is destroyed; the
+    // caller's Program is given to it by the constructor rather than kept in a member, as the frame records it as the
+    // location is pushed and the location never reads it again: a member would add 8 bytes to the frame of every
+    // inline IR call, which is a level of a recursion (examples/test/qore/stack/recursion-frame-budget.qtest)
+    QoreProgramStackLocationHelper stack_helper;
 };
 
 //! Returns the location of the call stack frame of an inline call: the call site, as for an AST call
@@ -5189,6 +6134,15 @@ static const QoreProgramLocation* qore_ir_call_frame_location(const QoreIRInstru
     const UserSignature* sig = uvb ? uvb->getUserSignature() : nullptr;
     return sig ? sig->getParseLocation() : nullptr;
 }
+
+//! The inline call state of a call of a function with reference parameters whose callee is native code (issue #7271)
+/** The callee would be inlined but for its native code: the payload is readable, as for an eligible state, and the
+    state is positive, so that a call with arguments whose last use is the call takes the path that gives them to the
+    call (irCallDirectGiven()), where tryExecuteInterpreterInlineIRFunction() declines to inline it and the fast call
+    path makes the call (qore_rt_call_fast_consume_args()), which binds the parameters as the generic call path does.
+    The decision is made once for the call site, so that the generic call path of other calls tests nothing for it.
+*/
+static constexpr int8_t QORE_IR_INLINE_NATIVE_REF_CALL = 3;
 
 static int8_t ensureInterpreterInlineIRFunctionState(QoreIRCallDirectInstruction* inst,
         QoreProgram* caller_pgm, int nargs, const QoreIRFunction* caller_ir) {
@@ -5214,7 +6168,9 @@ static int8_t ensureInterpreterInlineIRFunctionState(QoreIRCallDirectInstruction
     if (!caller_pgm) {
         caller_pgm = getProgram();
     }
-    if (!inst->variant || inst->has_ref_args || !caller_pgm) {
+    // a callee with reference parameters is inlined as well (see ensureInterpreterResolvedInlineIRCallState(); issue
+    // #7271)
+    if (!inst->variant || !caller_pgm) {
         return reject();
     }
     // Resolve from the variant rather than from the instruction's own cache: the payload is
@@ -5225,7 +6181,10 @@ static int8_t ensureInterpreterInlineIRFunctionState(QoreIRCallDirectInstruction
     // takes and enters the Program that defined it, as the call path does (see
     // tryExecuteInterpreterInlineIRFunction()); a call with an explicit Program of its own that did not define the
     // function is made from that Program, which only the call path enters (see QoreFunction::evalFunction())
-    if (!uvb || !uvb->pgm || (inst->pgm && inst->pgm != uvb->pgm) || uvb->hasCachedFunction()
+    // a callee with reference parameters that is native code takes the fast call path
+    // (QORE_IR_INLINE_NATIVE_REF_CALL)
+    const bool native_ref_callee = uvb && inst->has_ref_args && uvb->hasCachedFunction();
+    if (!uvb || !uvb->pgm || (inst->pgm && inst->pgm != uvb->pgm) || (uvb->hasCachedFunction() && !native_ref_callee)
             || !uvb->isStaticallyFastCallEligible()) {
         return reject();
     }
@@ -5240,6 +6199,9 @@ static int8_t ensureInterpreterInlineIRFunctionState(QoreIRCallDirectInstruction
     if (!callee_ir || !sig
             || sig->needsTypeParameterSubstitution()
             || !callee_ir->ast_visible_body_locals.empty()
+            // a function whose handlers take over the slots of its IR-only locals runs in a frame of its own (see
+            // qore_ir_take_parent_ir_only_slots(), #5951)
+            || !callee_ir->handler_ir_locals.empty()
             // an inlined call has no frame of its own on the thread-local variable stack
             || callee_ir->needs_call_frame
             || callee_ir->hasTypeSpecialization()
@@ -5263,9 +6225,10 @@ static int8_t ensureInterpreterInlineIRFunctionState(QoreIRCallDirectInstruction
     // a class, and when the callee's body does not observe it
     inst->cached_switches_context = !(caller_ir && qore_ir_function_runs_without_context(*caller_ir))
         && !qore_ir_body_is_context_free(inst->variant, *callee_ir);
-    int8_t eligible_state = callee_ir->direct_params_eligible
-        && nargs >= static_cast<int>(sig->numParams())
-        && qore_ir_callee_single_variant(inst->func)
+    int8_t eligible_state = native_ref_callee ? QORE_IR_INLINE_NATIVE_REF_CALL
+        : callee_ir->direct_params_eligible
+            && nargs >= static_cast<int>(sig->numParams())
+            && qore_ir_callee_single_variant(inst->func)
         ? QORE_IR_INLINE_DIRECT_PARAMS : QORE_IR_INLINE_BOXED_PARAMS;
     inst->inline_ir_state.store(eligible_state, std::memory_order_release);
     return eligible_state;
@@ -6028,6 +6991,10 @@ bool qore_ir_get_aot_scalar_leaf(const QoreIRFunction* ir, const UserVariantBase
 
 bool qore_ir_try_execute_native_leaf(QoreIRCallDirectInstruction* inst,
         uint64_t* args, int nargs, QoreValue& result, const QoreClosureBase* closure) {
+    // no code runs in an entry refused for the isolation of a trusted build (qore#6536)
+    if (qore_sandbox_isolation_refused()) {
+        return false;
+    }
     if (irFunctionDebuggerAttached(inst->cached_callee_ir) || !ensureInterpreterNativeLeafState(inst, nargs)) {
         return false;
     }
@@ -6586,6 +7553,9 @@ private:
     class CalleeOverride {
     public:
         DLLLOCAL CalleeOverride(QoreProgram* exec_pgm, const UserVariantBase* uvb, QoreProgram* caller_pgm) {
+            // the inline calls run code in the Program that compiled it, or module code: code compiled in another
+            // Program than the one it runs in is called through the call helper, which holds that Program (qore#7202)
+            assert(!uvb->pgm || exec_pgm == uvb->pgm || qore_program_is_module_inline(uvb->pgm));
             qore_set_user_call_runtime_po_override(helper, exec_pgm, uvb, nullptr, caller_pgm);
         }
 
@@ -6597,6 +7567,22 @@ private:
     CalleeOverride po_override;
     QoreProgramLocationHelper loc_helper;
 };
+
+//! Runs the body of a plain function that an inline call of the IR interpreter runs in another Program with the call
+//! Program context of that Program (qore#7394)
+/** Out of line, so that the frames of the inline calls within one Program, such as the levels of a recursion, hold
+    neither the helper nor its code; the helper restores the caller's call Program context on every exit
+*/
+static QORE_INTERN_NOINLINE bool qore_ir_execute_inline_body_in_call_program_context(QoreProgram* exec_pgm,
+        const QoreIRFunction* callee_ir, QoreValue& ir_return_value, ExceptionSink* xsink, const UserVariantBase* uvb,
+        const IRDirectParams* direct_params) {
+    // the caller runs the body here only when the call entered another Program (exec_pgm is not the caller's); six
+    // arguments, so that the frame of the inline call passes none on the stack; the thread data is looked up here
+    QoreFunctionCallProgramContextHelper call_ctx(exec_pgm, nullptr);
+    return QoreIRInterpreter::execute(*callee_ir, ir_return_value, xsink,
+        nullptr, nullptr, nullptr, callee_ir->cached_pre_instantiated,
+        nullptr, uvb->getDebugEntryStatementBlock(), exec_pgm, false, direct_params);
+}
 
 //! Runs a plain function inline in the interpreter, if it can
 /** @param thread_data the current thread's data (RuntimeLocationCache::thread_data), for the switch of the object and
@@ -6627,7 +7613,10 @@ static bool tryExecuteInterpreterInlineIRFunction(QoreIRCallDirectInstruction* i
 
     const UserVariantBase* uvb = inst->cached_uvb;
     if (uvb->hasCachedFunction()) {
-        inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
+        // a callee with reference parameters keeps the payload: its calls take the fast call path
+        // (QORE_IR_INLINE_NATIVE_REF_CALL)
+        inst->inline_ir_state.store(inst->has_ref_args ? QORE_IR_INLINE_NATIVE_REF_CALL : QORE_IR_INLINE_INELIGIBLE,
+            std::memory_order_release);
         return false;
     }
     // the function runs in the Program that defined it (see qore_get_function_pgm_context()), which is kept for the
@@ -6641,7 +7630,10 @@ static bool tryExecuteInterpreterInlineIRFunction(QoreIRCallDirectInstruction* i
     }
     // entering the Program refuses a call into a Program that has been deleted (PROGRAM-ERROR), as the call path
     // does: a reference to it, such as a call reference stored in another Program, keeps it registered
-    ProgramThreadCountContextHelper ptcch(xsink, exec_pgm, true);
+    // a call that the expression of the background operator makes itself is checked; the call's frame is pushed
+    // after the Program is entered; a refused call does not enter it (qore#7087)
+    ProgramThreadCountContextHelper ptcch(xsink,
+        qore_check_background_direct_entry(uvb ? uvb->pgm : exec_pgm, false, xsink) ? nullptr : exec_pgm, true);
     if (xsink && *xsink) {
         result = QoreValue();
         return true;
@@ -6654,8 +7646,9 @@ static bool tryExecuteInterpreterInlineIRFunction(QoreIRCallDirectInstruction* i
 
     const QoreIRFunction* callee_ir = inst->cached_callee_ir;
     const UserSignature* sig = uvb->getUserSignature();
+    // the frame records the caller's Program, as a call frame does (qore#7079)
     QoreIRInlineCallStackLocation stack_loc(qore_ir_call_frame_location(inst, uvb),
-        uvb->getCallName(), inst->variant ? inst->variant->getCallType() : CT_USER);
+        uvb->getCallName(), inst->variant ? inst->variant->getCallType() : CT_USER, caller_pgm);
     // the inlined body runs with the callee's runtime parse options, as a call of the function does
     QoreIRInlineCalleeParseOptionsHelper callee_po(xsink, exec_pgm, uvb, caller_pgm);
     if (xsink && *xsink) {
@@ -6701,9 +7694,14 @@ static bool tryExecuteInterpreterInlineIRFunction(QoreIRCallDirectInstruction* i
         if (inst->cached_switches_context) {
             callee_context.emplace(thread_data);
         }
-        ok = QoreIRInterpreter::execute(*callee_ir, ir_return_value, xsink,
-            nullptr, nullptr, nullptr, callee_ir->cached_pre_instantiated,
-            nullptr, uvb->getDebugEntryStatementBlock(), exec_pgm, false, direct_params);
+        // the body of a plain function that the call runs in another Program runs with that Program's call Program
+        // context, out of line (qore#7394); a call within one Program keeps the caller's, which is that Program's
+        ok = __builtin_expect(exec_pgm && exec_pgm != caller_pgm, 0)
+            ? qore_ir_execute_inline_body_in_call_program_context(exec_pgm, callee_ir, ir_return_value, xsink, uvb,
+                direct_params)
+            : QoreIRInterpreter::execute(*callee_ir, ir_return_value, xsink,
+                nullptr, nullptr, nullptr, callee_ir->cached_pre_instantiated,
+                nullptr, uvb->getDebugEntryStatementBlock(), exec_pgm, false, direct_params);
         if (ok && !(xsink && *xsink)) {
             acceptInterpreterIRReturnType(sig, inst->cached_return_type, nullptr, ir_return_value, xsink);
         }
@@ -6742,7 +7740,20 @@ static bool tryExecuteInterpreterInlineIRFunction(QoreIRCallDirectInstruction* i
     return true;
 }
 
-static const AbstractQoreFunctionVariant* getSingleInterpreterMethodVariant(const QoreMethod* method);
+//! returns true if the sandboxed rule of non-public method calls refuses the call (qore#7102); outlined from the
+//! inline method call path, which runs it only while code in the process is sandboxed
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD bool interpreterInlineMethodCallDenied(const AbstractQoreFunctionVariant* inst_variant,
+        const QoreMethod* method, QoreObject* self, ExceptionSink* xsink) {
+    if (!method || method->isStatic()) {
+        return false;
+    }
+    // the variant the inlined call evaluates (see executeInterpreterInlineIRMethodTarget()): a runtime-resolved target
+    // reaches the inline path only after the cache proved that the single own variant is selected
+    const AbstractQoreFunctionVariant* access_variant = inst_variant
+        ? inst_variant : qore_method_private::get(*method)->getFunction()->first();
+    return access_variant && qore_object_private::checkSandboxedMethodCall(self,
+        METHV_const(access_variant)->getAccess(), method->getName(), xsink);
+}
 
 template <bool GIVEN = false, typename DirectMethodInst>
 static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const QoreMethod* method,
@@ -6750,10 +7761,21 @@ static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const
         uint64_t* args, int nargs, QoreValue& result, ExceptionSink* xsink,
         bool* may_invalidate_external_caches = nullptr, uint64_t** arg_cleanups = nullptr) {
     QoreSandboxProvenanceHelper provenance(self);
+    // no code runs in an entry refused for the isolation of a trusted build: the regular call path raises it
+    // (qore#6536)
+    if (qore_sandbox_isolation_refused()) {
+        return false;
+    }
     const UserVariantBase* uvb = inst->cached_uvb;
     if (uvb->hasCachedFunction()) {
         inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
         return false;
+    }
+    // the sandboxed rule of non-public method calls (qore#7102), in the class context of the caller; outlined
+    if (qore_sandboxed_code_active()
+            && interpreterInlineMethodCallDenied(inst->variant, method, self, xsink)) {
+        result = QoreValue();
+        return true;
     }
     // the method's code belongs to the Program of its class, which is kept for the whole inlined call (see
     // QoreSourceProgramHolder); a class without a source Program is not inlined: the regular call path reports it
@@ -6766,7 +7788,11 @@ static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const
         return false;
     }
     QoreProgram* method_caller_pgm = getProgram();
-    ProgramThreadCountContextHelper ptcch(xsink, exec_pgm, true);
+    // a call that the expression of the background operator makes itself is checked; the call's frame is pushed
+    // after the Program is entered; a refused call does not enter it (qore#7087)
+    ProgramThreadCountContextHelper ptcch(xsink,
+        qore_check_background_direct_entry(uvb ? uvb->pgm : exec_pgm, false, xsink) ? nullptr : exec_pgm, true,
+        self);
     if (xsink && *xsink) {
         result = QoreValue();
         return true;
@@ -6777,8 +7803,9 @@ static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const
 
     const QoreIRFunction* callee_ir = inst->cached_callee_ir;
     const UserSignature* sig = uvb->getUserSignature();
+    // the frame records the caller's Program, as a call frame does (qore#7079)
     QoreIRInlineCallStackLocation stack_loc(qore_ir_call_frame_location(inst, uvb),
-        uvb->getCallName(), inst->variant ? inst->variant->getCallType() : CT_USER);
+        uvb->getCallName(), inst->variant ? inst->variant->getCallType() : CT_USER, method_caller_pgm);
     // the inlined body runs with the method's runtime parse options and restrictions, as a call of the method does
     QoreIRInlineCalleeParseOptionsHelper callee_po(QoreIRInlineCalleeParseOptionsHelper::HotInline(), xsink,
         exec_pgm, uvb, method_caller_pgm);
@@ -6793,11 +7820,13 @@ static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const
     // derived class, but the variant's body resolves private:internal members
     // against the class where the variant is defined.  This mirrors
     // UserMethodVariant::evalMethod(), which uses the variant's getClassPriv().
+    // A runtime-resolved target reaches this path only after the cache proved the single own variant is selected.
     const AbstractQoreFunctionVariant* eval_variant = inst->variant
-        ? inst->variant : getSingleInterpreterMethodVariant(method);
+        ? inst->variant : qore_method_private::get(*method)->getFunction()->first();
     const qore_class_private* method_ctx = eval_variant
         ? METHV_const(eval_variant)->getClassPriv() : qore_class_private::get(*method->getClass());
-    ObjectSubstitutionHelper osh(self, method_ctx);
+    // the call Program context of the method's frame is set as a call of the method sets it (qore#7079)
+    ObjectSubstitutionHelper osh(self, method_ctx, QoreSetCallProgramContext(), xsink);
     const LocalVar* selfid = sig->selfid ? sig->selfid : findIRSelfLocalForInterpreter(callee_ir);
     SelfInstantiationHelper self_helper(selfid, self);
 
@@ -6829,6 +7858,11 @@ static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const
     bool ok = QoreIRInterpreter::execute(*callee_ir, ir_return_value, xsink,
         nullptr, nullptr, nullptr, callee_ir->cached_pre_instantiated,
         nullptr, uvb->getDebugEntryStatementBlock(), exec_pgm, false, direct_params);
+    // the return value is checked in the callee's frame, before its parameters and the arguments that the caller gave
+    // are released, as the AST interpreter checks it in the return statement (qore#7762)
+    if (ok && !(xsink && *xsink)) {
+        acceptInterpreterIRReturnType(sig, inst->cached_return_type, receiver_type_info, ir_return_value, xsink);
+    }
     if constexpr (GIVEN) {
         // with an exception pending, the value of the return is released before the parameters, which hold the last
         // references of the arguments that the caller gave to the call, as the AST interpreter releases it (#6039)
@@ -6850,9 +7884,6 @@ static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const
         releaseGivenCallArgs(arg_cleanups, nargs, xsink);
     }
 
-    if (!(xsink && *xsink)) {
-        acceptInterpreterIRReturnType(sig, inst->cached_return_type, receiver_type_info, ir_return_value, xsink);
-    }
     if (xsink && *xsink) {
         ir_return_value.discard(xsink);
         result = QoreValue();
@@ -6892,16 +7923,6 @@ static QORE_INTERN_ALWAYS_INLINE bool tryExecuteInterpreterInlineIRMethod(Direct
         inline_state, args, nargs, result, xsink, may_invalidate_external_caches, arg_cleanups);
 }
 
-static const AbstractQoreFunctionVariant* getSingleInterpreterMethodVariant(const QoreMethod* method) {
-    if (!method) {
-        return nullptr;
-    }
-    const qore_method_private* priv = qore_method_private::get(*method);
-    const QoreFunction* func = priv ? priv->getFunction() : nullptr;
-    // a single own variant is the one a call resolves to only if no inherited variant can match instead
-    return func && func->numVariants() == 1 && !func->hasInheritedVariants() ? func->first() : nullptr;
-}
-
 template <bool GIVEN = false, typename DotEvalInst>
 static bool tryExecuteInterpreterInlineIRDotEvalMethod(DotEvalInst* inst, QoreValue base,
         const char* method_name, const QoreTypeParamInstantiation* explicit_inst, QoreProgram* caller_pgm,
@@ -6926,7 +7947,12 @@ static bool tryExecuteInterpreterInlineIRDotEvalMethod(DotEvalInst* inst, QoreVa
         return false;
     }
 
-    if (!self->isValid()) {
+    if (int entry = qore_object_private::checkFastCallEntry(self)) [[unlikely]] {
+        if (entry > 0) {
+            // another thread destroys the object: the regular call path refuses the call while the destructor runs,
+            // as the AST interpreter does (qore_object_private::startCall(), qore#7509)
+            return false;
+        }
         // as the AST interpreter raises it (issue #5784)
         qore_raise_deleted_method_call(xsink, self, method_name, inst->qc, inst->method, inst->variant);
         result = QoreValue();
@@ -6948,7 +7974,7 @@ static bool tryExecuteInterpreterInlineIRDotEvalMethod(DotEvalInst* inst, QoreVa
                 || inst->cached_object_class_serial != qore_class_private::get(*object_class)->getInstanceSerial()) {
             return false;
         }
-        if (!inst->cached_method->isPrivate()) {
+        if (!inst->cached_needs_class_ctx) {
             return executeInterpreterInlineIRMethodTarget<GIVEN>(inst, inst->cached_method, self, nullptr,
                 state, args, nargs, result, xsink, may_invalidate_external_caches, arg_cleanups);
         }
@@ -6984,11 +8010,12 @@ static bool tryExecuteInterpreterInlineIRDotEvalMethod(DotEvalInst* inst, QoreVa
     }
 
     const QoreMethod* method = inst->method;
+    const bool inherited_receiver = method && inst->qc && object_class != inst->qc
+        && object_class != method->getClass();
     const AbstractQoreFunctionVariant* variant = inst->variant;
-    // Reject a receiver this statically resolved method does not apply to before claiming:
-    // a polymorphic call site takes this branch on every call and must not pay for a CAS
-    // pair it can never make progress with.
-    if (method && (inst->qc && object_class != inst->qc) && object_class != method->getClass()) {
+    // A static method and a Program copy of the class use the statically bound dispatch rules.
+    if (inherited_receiver && (method->isStatic() || object_class->getID() == inst->qc->getID()
+            || object_class->getID() == method->getClass()->getID())) {
         return false;
     }
 
@@ -7003,21 +8030,35 @@ static bool tryExecuteInterpreterInlineIRDotEvalMethod(DotEvalInst* inst, QoreVa
         return false;
     }
 
-    if (!method) {
+    bool needs_class_ctx = inherited_receiver;
+    if (!method || inherited_receiver) {
         if (!strcmp(method_name, "copy")) {
             inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
             return false;
         }
         const qore_class_private* priv = qore_class_private::get(*object_class);
-        method = priv->getMethodForEval(method_name, self->getProgram(), class_ctx, xsink);
+        const QoreMethod* selected = priv->getMethodForEval(method_name, self->getProgram(), class_ctx, xsink);
         if (xsink && *xsink) {
             result = QoreValue();
             return true;
         }
-        if (!method) {
+        if (method && selected != method) {
+            // This receiver needs ordinary dispatch. Avoid resolving the same call twice on every execution.
+            inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
             return false;
         }
-        variant = getSingleInterpreterMethodVariant(method);
+        if (!selected) {
+            return false;
+        }
+        method = selected;
+        const auto* function = qore_method_private::get(*method)->getFunction();
+        const auto* selected_variant = function->getSinglePositionalMethodVariant(nargs);
+        needs_class_ctx |= function->hasInheritedVariants();
+        if (variant && selected_variant != variant) {
+            inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
+            return false;
+        }
+        variant = selected_variant;
         if (!variant) {
             inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
             return false;
@@ -7037,6 +8078,7 @@ static bool tryExecuteInterpreterInlineIRDotEvalMethod(DotEvalInst* inst, QoreVa
 
     inst->cached_object_class = object_class;
     inst->cached_object_class_serial = qore_class_private::get(*object_class)->getInstanceSerial();
+    inst->cached_needs_class_ctx = needs_class_ctx || method->isPrivate();
     inst->cached_class_ctx = class_ctx;
     inst->cached_class_ctx_serial = class_ctx ? class_ctx->getInstanceSerial() : 0;
     inst->cached_method = method;
@@ -7095,7 +8137,10 @@ static bool tryExecuteInterpreterInlineIRStaticMethod(QoreIRCallStaticDirectInst
         inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
         return false;
     }
-    ProgramThreadCountContextHelper ptcch(xsink, exec_pgm, true);
+    // a call that the expression of the background operator makes itself is checked; the call's frame is pushed
+    // after the Program is entered; a refused call does not enter it (qore#7087)
+    ProgramThreadCountContextHelper ptcch(xsink,
+        qore_check_background_direct_entry(uvb ? uvb->pgm : exec_pgm, false, xsink) ? nullptr : exec_pgm, true);
     if (xsink && *xsink) {
         result = QoreValue();
         return true;
@@ -7107,8 +8152,9 @@ static bool tryExecuteInterpreterInlineIRStaticMethod(QoreIRCallStaticDirectInst
 
     const QoreIRFunction* callee_ir = inst->cached_callee_ir;
     const UserSignature* sig = uvb->getUserSignature();
+    // the frame records the caller's Program, as a call frame does (qore#7079)
     QoreIRInlineCallStackLocation stack_loc(qore_ir_call_frame_location(inst, uvb),
-        uvb->getCallName(), inst->variant ? inst->variant->getCallType() : CT_USER);
+        uvb->getCallName(), inst->variant ? inst->variant->getCallType() : CT_USER, caller_pgm);
     // the inlined body runs with the static method's runtime parse options and restrictions, as a call of the
     // method does: module code also with the restrictions of its caller
     QoreIRInlineCalleeParseOptionsHelper callee_po(xsink, exec_pgm, uvb, caller_pgm);
@@ -7147,8 +8193,9 @@ static bool tryExecuteInterpreterInlineIRStaticMethod(QoreIRCallStaticDirectInst
         // the parameters are bound in the caller's object and class context; the body of a static method runs
         // without an object in the class of its variant, as a call of the method does (UserVariantBase::eval()), and
         // so is the check of its return value, before the parameters are released
-        CalleeContextHelper method_context(thread_data,
-            METHV_const(uvb->getAbstractFunctionVariant())->getClassPriv());
+        // the call Program context of the method's frame is set as a call of the method sets it (qore#7079)
+        CalleeProgramContextHelper method_context(thread_data,
+            METHV_const(uvb->getAbstractFunctionVariant())->getClassPriv(), xsink);
         ok = QoreIRInterpreter::execute(*callee_ir, ir_return_value, xsink,
             nullptr, nullptr, nullptr, callee_ir->cached_pre_instantiated,
             nullptr, uvb->getDebugEntryStatementBlock(), exec_pgm, false, direct_params);
@@ -7291,6 +8338,11 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
 
     auto* cb = static_cast<const QoreClosureBase*>(node);
     QoreSandboxProvenanceHelper provenance(cb);
+    // no code runs in an entry refused for the isolation of a trusted build: the regular call path raises it
+    // (qore#6536)
+    if (qore_sandbox_isolation_refused()) {
+        return false;
+    }
     auto* uf = static_cast<UserClosureFunction*>(cb->getFunction());
     if (!uf || !uf->numVariants()) {
         return false;
@@ -7375,6 +8427,9 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
         if (!callee_ir || !sig
                 || sig->needsTypeParameterSubstitution()
                 || !callee_ir->ast_visible_body_locals.empty()
+                // a function whose handlers take over the slots of its IR-only locals runs in a frame of its own (see
+                // qore_ir_take_parent_ir_only_slots(), #5951)
+                || !callee_ir->handler_ir_locals.empty()
                 // an inlined call has no frame of its own on the thread-local variable stack
                 || callee_ir->needs_call_frame
                 || callee_ir->hasTypeSpecialization()
@@ -7416,7 +8471,7 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
     }
     // the increment runs without entering the closure's Program, which is the caller's here: once its deletion has
     // started, the call path decides, as for the AST interpreter (qore#5822)
-    if (nargs == 0 && simple_increment && !uvb->pgm_deleted.load(std::memory_order_acquire)
+    if (nargs == 0 && simple_increment && !uvb->fastCallBlocked()
             && tryExecuteSimpleClosureIncrement(cb, simple_increment->local,
                 simple_increment->delta, result, xsink)) {
         if (may_invalidate_external_caches) {
@@ -7455,15 +8510,17 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
         // the captured object is checked where the closure uses it (self, its members and its methods), as with
         // AST and JIT execution: a closure that does not use the object can be called after it was destroyed
         closure_self_ctx.emplace(self);
-        object_ctx.emplace(self, cb->getClassCtx());
+        // the call Program context of the closure's frame is set as a call of the closure sets it (qore#7079)
+        object_ctx.emplace(self, cb->getClassCtx(), QoreSetCallProgramContext(), xsink);
     }
     // A closure without a captured object runs without an object in the class context it was created in, as with AST
     // and JIT execution (see execClosureDirect() in JITRuntime.cpp): a closure created in a static method keeps the
     // lexical class context of the method, which gives it access to the class's private members (such as a private
     // constructor), and one created outside a class has no class context, whatever its caller's
-    std::optional<CalleeContextHelper> closure_context;
+    std::optional<CalleeProgramContextHelper> closure_context;
     if (!self) {
-        closure_context.emplace(get_thread_data_for_native_calls(), cb->getClassCtx());
+        // the call Program context of the closure's frame is set as a call of the closure sets it (qore#7079)
+        closure_context.emplace(get_thread_data_for_native_calls(), cb->getClassCtx(), xsink);
     }
 
     const LocalVar* selfid = sig->selfid ? sig->selfid : findIRSelfLocalForInterpreter(callee_ir);
@@ -7500,6 +8557,11 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
     bool ok = QoreIRInterpreter::execute(*callee_ir, ir_return_value, xsink,
         nullptr, nullptr, nullptr, callee_ir->cached_pre_instantiated,
         nullptr, uvb->getDebugEntryStatementBlock(), uvb->pgm, false, direct_params);
+    // the return value is checked in the callee's frame, before its parameters and the arguments that the caller gave
+    // are released, as the AST interpreter checks it in the return statement (qore#7762)
+    if (ok && !(xsink && *xsink)) {
+        acceptInterpreterIRReturnType(sig, nullptr, nullptr, ir_return_value, xsink);
+    }
     if constexpr (GIVEN) {
         // with an exception pending, the value of the return is released before the parameters, which hold the last
         // references of the arguments that the caller gave to the call, as the AST interpreter releases it (#6039)
@@ -7520,9 +8582,6 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
         releaseGivenCallArgs(arg_cleanups, nargs, xsink);
     }
 
-    if (!(xsink && *xsink)) {
-        acceptInterpreterIRReturnType(sig, nullptr, nullptr, ir_return_value, xsink);
-    }
     if (xsink && *xsink) {
         ir_return_value.discard(xsink);
         result = QoreValue();
@@ -7536,28 +8595,15 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
     return true;
 }
 
-static void countCallArgOccurrences(const IRValueSlots& values,
-        const std::vector<QoreIRValue>& operands, size_t start_index,
-        const std::vector<uint32_t>& value_use_counts,
-        std::unordered_map<uint32_t, uint32_t>& occurrences) {
-    occurrences.clear();
-    occurrences.reserve(operands.size() - start_index);
-    for (size_t i = start_index; i < operands.size(); ++i) {
-        QoreIRValue operand = operands[i];
-        if (operand.isValid() && operand.id < values.size()
-                && operand.id < value_use_counts.size()) {
-            ++occurrences[operand.id];
-        }
-    }
-}
-
-//! Up to this number of arguments, a call's arguments are counted by scanning them, which allocates nothing
+//! Up to this number of arguments, a call's arguments are counted by scanning them
 /** A call checks and releases the slots of its arguments on every call (see hasLastUseCallArgSlots() and
-    consumeLastUseCallArgSlots()); a hash map of the occurrences cost an allocation per call
+    consumeLastUseCallArgSlots()); a call of more arguments counts them in a sorted array (IRCallArgCounts), as the
+    scan takes a time quadratic in their number.  Neither allocates once the thread has made a call of the size
+    (qore#5728): a hash map of the occurrences cost an allocation per argument and per call.
 */
 static constexpr size_t QORE_IR_CALL_ARG_SCAN_MAX = 16;
 
-//! returns true if \a operand is a slot whose uses are counted (see countCallArgOccurrences())
+//! returns true if \a operand is a slot whose uses are counted (see hasLastUseCallArgSlots())
 static inline bool isCountedCallArg(const IRValueSlots& values, const std::vector<uint32_t>& value_use_counts,
         QoreIRValue operand) {
     return operand.isValid() && operand.id < values.size() && operand.id < value_use_counts.size();
@@ -7573,6 +8619,80 @@ static inline uint32_t countCallArgId(const std::vector<QoreIRValue>& operands, 
     }
     return rv;
 }
+
+//! The number of times that each slot whose uses are counted is an argument of a call (qore#5728)
+/** For a call of more than QORE_IR_CALL_ARG_SCAN_MAX arguments: an array of the slots' ids, each with its number of
+    occurrences, sorted by id, taken from the thread's scratch storage (IRCallScratch) and given back when the object
+    is destroyed, on every path; a call made while it is taken (by a destructor that the release of an argument runs)
+    takes its own arrays above it.  An entry's count is set to 0 once it has been taken (see take()).
+*/
+class IRCallArgCounts {
+public:
+    DLLLOCAL IRCallArgCounts(const IRValueSlots& values, const std::vector<QoreIRValue>& operands,
+            size_t start_index, const std::vector<uint32_t>& value_use_counts) {
+        assert(operands.size() > start_index);
+        // an entry is the id in the high 32 bits and the count in the low 32 bits, so that the entries sort by id
+        uint64_t* e = buf.take(operands.size() - start_index);
+        size_t n = 0;
+        for (size_t i = start_index, end = operands.size(); i < end; ++i) {
+            if (isCountedCallArg(values, value_use_counts, operands[i])) {
+                e[n++] = static_cast<uint64_t>(operands[i].id) << 32;
+            }
+        }
+        std::sort(e, e + n);
+        // one entry for each id, with its count
+        size_t u = 0;
+        for (size_t i = 0; i < n;) {
+            uint64_t id_bits = e[i];
+            uint32_t count = 0;
+            for (; i < n && e[i] == id_bits; ++i) {
+                ++count;
+            }
+            e[u++] = id_bits | count;
+        }
+        entries = e;
+        size = u;
+    }
+
+    //! returns the number of occurrences of \a id, a counted argument of the call, and sets it to 0
+    /** @return the number, or 0 if it was taken before
+    */
+    DLLLOCAL uint32_t take(uint32_t id) {
+        uint64_t* p = find(id);
+        uint32_t count = static_cast<uint32_t>(*p);
+        *p = static_cast<uint64_t>(id) << 32;
+        return count;
+    }
+
+    //! returns the number of entries, one for each slot
+    DLLLOCAL size_t entryCount() const {
+        return size;
+    }
+
+    //! returns the id of the slot of entry \a i
+    DLLLOCAL uint32_t id(size_t i) const {
+        assert(i < size);
+        return static_cast<uint32_t>(entries[i] >> 32);
+    }
+
+    //! returns the number of occurrences of the slot of entry \a i
+    DLLLOCAL uint32_t count(size_t i) const {
+        assert(i < size);
+        return static_cast<uint32_t>(entries[i]);
+    }
+
+private:
+    IRCallScratchBuffer buf;
+    uint64_t* entries = nullptr;
+    size_t size = 0;
+
+    DLLLOCAL uint64_t* find(uint32_t id) {
+        uint64_t key = static_cast<uint64_t>(id) << 32;
+        uint64_t* p = std::lower_bound(entries, entries + size, key);
+        assert(p != entries + size && (*p >> 32) == id);
+        return p;
+    }
+};
 
 //! releases the slot of an argument whose last use is the call (see consumeLastUseCallArgSlots())
 static inline void releaseLastUseCallArgSlot(IRValueSlots& values, IRCleanupSlots& cleanup, uint32_t id,
@@ -7617,6 +8737,28 @@ static inline void giveLastUseCallArgSlot(IRValueSlots& values, IRCleanupSlots& 
     given.give(pos, slot);
 }
 
+//! giveLastUseCallArgSlots() for a call of more than QORE_IR_CALL_ARG_SCAN_MAX arguments, out of line (qore#5728)
+static QORE_IR_COLD_NOINLINE void giveLastUseCallArgSlotsCounted(IRValueSlots& values, IRCleanupSlots& cleanup,
+        const std::vector<QoreIRValue>& operands, size_t start_index,
+        const std::vector<uint32_t>& value_use_counts,
+        const std::unordered_map<uint32_t, int32_t>* borrowed_slots, const std::vector<int32_t>& borrowed_temps,
+        IRGivenCallArgs& given) {
+    IRCallArgCounts counts(values, operands, start_index, value_use_counts);
+    // last argument first: an argument given twice is given at its last position, where it is found first
+    for (size_t i = operands.size(); i > start_index; --i) {
+        QoreIRValue operand = operands[i - 1];
+        if (!isCountedCallArg(values, value_use_counts, operand)) {
+            continue;
+        }
+        uint32_t occurrences_in_args = counts.take(operand.id);
+        if (!occurrences_in_args || value_use_counts[operand.id] != occurrences_in_args) {
+            continue;
+        }
+        giveLastUseCallArgSlot(values, cleanup, operand.id, static_cast<int>(i - 1 - start_index), borrowed_slots,
+            borrowed_temps, given);
+    }
+}
+
 //! Gives the references of the arguments whose last use is the call to the call (see consumeLastUseCallArgSlots())
 /** The arguments must have been read from their slots before; an argument given twice is given at its last position
 */
@@ -7646,25 +8788,33 @@ static void giveLastUseCallArgSlots(IRValueSlots& values, IRCleanupSlots& cleanu
         }
         return;
     }
-    std::unordered_map<uint32_t, uint32_t> occurrences;
-    countCallArgOccurrences(values, operands, start_index, value_use_counts, occurrences);
-    for (size_t i = operands.size(); i > start_index; --i) {
-        QoreIRValue operand = operands[i - 1];
-        auto it = operand.isValid() ? occurrences.find(operand.id) : occurrences.end();
-        if (it == occurrences.end()) {
-            continue;
-        }
-        uint32_t id = operand.id;
-        uint32_t occurrences_in_args = it->second;
-        occurrences.erase(it);
-        if (value_use_counts[id] != occurrences_in_args) {
-            continue;
-        }
-        giveLastUseCallArgSlot(values, cleanup, id, static_cast<int>(i - 1 - start_index), borrowed_slots,
-            borrowed_temps, given);
-    }
+    giveLastUseCallArgSlotsCounted(values, cleanup, operands, start_index, value_use_counts, borrowed_slots,
+        borrowed_temps, given);
 }
 #endif
+
+//! consumeLastUseCallArgSlots() for a call of more than QORE_IR_CALL_ARG_SCAN_MAX arguments, out of line (qore#5728)
+static QORE_IR_COLD_NOINLINE void consumeLastUseCallArgSlotsCounted(IRValueSlots& values, IRCleanupSlots& cleanup,
+        const std::vector<QoreIRValue>& operands, size_t start_index,
+        const std::vector<uint32_t>& value_use_counts,
+        const std::unordered_map<uint32_t, int32_t>* borrowed_slots, const std::vector<int32_t>& borrowed_temps,
+        ExceptionSink* xsink) {
+    IRCallArgCounts counts(values, operands, start_index, value_use_counts);
+    // last argument first, as the AST interpreter releases the parameters that took the arguments over when the
+    // callee returns (an argument given twice is released at its last position, where it is found first)
+    for (size_t i = operands.size(); i > start_index; --i) {
+        QoreIRValue operand = operands[i - 1];
+        if (!isCountedCallArg(values, value_use_counts, operand)) {
+            continue;
+        }
+        // released once
+        uint32_t occurrences_in_args = counts.take(operand.id);
+        if (!occurrences_in_args || value_use_counts[operand.id] != occurrences_in_args) {
+            continue;
+        }
+        releaseLastUseCallArgSlot(values, cleanup, operand.id, borrowed_slots, borrowed_temps, xsink);
+    }
+}
 
 static void consumeLastUseCallArgSlots(IRValueSlots& values, IRCleanupSlots& cleanup,
         const std::vector<QoreIRValue>& operands, size_t start_index,
@@ -7692,28 +8842,24 @@ static void consumeLastUseCallArgSlots(IRValueSlots& values, IRCleanupSlots& cle
         }
         return;
     }
-    std::unordered_map<uint32_t, uint32_t> occurrences;
-    countCallArgOccurrences(values, operands, start_index, value_use_counts, occurrences);
-    // last argument first, as the AST interpreter releases the parameters that took the arguments over when the
-    // callee returns (an argument given twice is released at its last position)
-    for (size_t i = operands.size(); i > start_index; --i) {
-        QoreIRValue operand = operands[i - 1];
-        auto it = operand.isValid() ? occurrences.find(operand.id) : occurrences.end();
-        if (it == occurrences.end()) {
-            continue;
-        }
-        uint32_t id = operand.id;
-        uint32_t occurrences_in_args = it->second;
-        // released once
-        occurrences.erase(it);
-        if (value_use_counts[id] != occurrences_in_args) {
-            continue;
-        }
-        releaseLastUseCallArgSlot(values, cleanup, id, borrowed_slots, borrowed_temps, xsink);
-    }
+    consumeLastUseCallArgSlotsCounted(values, cleanup, operands, start_index, value_use_counts, borrowed_slots,
+        borrowed_temps, xsink);
 }
 
 #ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
+//! hasLastUseCallArgSlots() for a call of more than QORE_IR_CALL_ARG_SCAN_MAX arguments, out of line (qore#5728)
+static QORE_IR_COLD_NOINLINE bool hasLastUseCallArgSlotsCounted(const IRValueSlots& values,
+        const std::vector<QoreIRValue>& operands, size_t start_index, const std::vector<uint32_t>& value_use_counts) {
+    IRCallArgCounts counts(values, operands, start_index, value_use_counts);
+    for (size_t i = 0, e = counts.entryCount(); i < e; ++i) {
+        uint32_t id = counts.id(i);
+        if (value_use_counts[id] == counts.count(i) && values[id].needsRef()) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool hasLastUseCallArgSlots(const IRValueSlots& values, const std::vector<QoreIRValue>& operands,
         size_t start_index, const std::vector<uint32_t>& value_use_counts) {
     if (operands.size() - start_index <= QORE_IR_CALL_ARG_SCAN_MAX) {
@@ -7737,17 +8883,7 @@ static bool hasLastUseCallArgSlots(const IRValueSlots& values, const std::vector
         }
         return false;
     }
-    std::unordered_map<uint32_t, uint32_t> occurrences;
-    countCallArgOccurrences(values, operands, start_index, value_use_counts, occurrences);
-    for (const auto& [id, occurrences_in_args] : occurrences) {
-        if (value_use_counts[id] != occurrences_in_args) {
-            continue;
-        }
-        if (values[id].needsRef()) {
-            return true;
-        }
-    }
-    return false;
+    return hasLastUseCallArgSlotsCounted(values, operands, start_index, value_use_counts);
 }
 
 //! Takes the value of an operand out of its slot when the instruction is its only use and the slot holds a reference
@@ -7798,6 +8934,43 @@ static QoreValue newComplexFromOperand(IRValueSlots& values, IRCleanupSlots& cle
     }
     return rv;
 }
+
+//! Gives the result of += on an lvalue without a value the reference of its operand's temporary (qore#7342)
+/** The result is the value added with a reference of its own (qore_compound_assign_value()); when the operand is a
+    list or hash that a weak reference designates, held by an owned temporary whose only use is the operation, the
+    temporary's reference is released here, so that the result holds the reference that the temporary held, as the AST
+    interpreter gives the operand's reference to the lvalue (doPlusEqualsOnLValue()), and a local variable that takes
+    it moves it as from an assignment.  Any other value stays in its temporary until the end of the statement: the
+    result holds it then, but its temporary is released at the same point as in the AST interpreter.
+
+    The caller calls it only when the result is the node of the operand (addAssignGaveOperand()).
+*/
+static QORE_INTERN_NOINLINE __attribute__((cold)) void releaseAddAssignOperand(const QoreIRFunction& func,
+        IRValueSlots& values, IRCleanupSlots& cleanup, QoreIRValue operand, const QoreValue& res,
+        const std::vector<uint32_t>& value_use_counts, const std::unordered_map<uint32_t, int32_t>& borrowed_slots,
+        const std::vector<int32_t>& borrowed_temps, ExceptionSink* xsink) {
+    if (!operand.isValid() || operand.id >= values.size()) {
+        return;
+    }
+    const QoreValue& v = values[operand.id];
+    if (!v.isPlainPointer() || v.getPtr() != res.getPtr() || !qore_weak_designated_container(res.getPtr())
+            // the value of a weak or opaque store stays held by the statement (qore#7342)
+            || (operand.id < func.interpreter_weak_store_results.size()
+                && func.interpreter_weak_store_results[operand.id])) {
+        return;
+    }
+    uint64_t owned;
+    takeSoleUseOperand(values, cleanup, operand, value_use_counts, borrowed_slots, borrowed_temps, owned);
+    if (owned) {
+        // the result holds the container, so releasing the temporary's reference runs no destructor
+        fromBits(owned).discard(xsink);
+    }
+}
+
+//! returns true if \a res, the result of += , is the node of its operand \a right, as when the lvalue had no value
+static QORE_INTERN_ALWAYS_INLINE bool addAssignGaveOperand(const QoreValue& res, const QoreValue& right) {
+    return res.isPlainPointer() && right.isPlainPointer() && res.getPtr() == right.getPtr();
+}
 #endif // QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
 
 static QoreValue raiseIRAstFallback(ExceptionSink* xsink, const char* kind,
@@ -7825,6 +8998,15 @@ static QoreValue raiseIRAstFallback(ExceptionSink* xsink, const char* kind,
             line);
     }
     return QoreValue();
+}
+
+//! list.string.join or list.string.join.identity-map: the join of <list>::join() or, if the instruction is a call of
+//! join(), of join(), so that an exception has the frame of the builtin that the code calls (qore#7731)
+static QoreValue qore_ir_eval_list_join(const QoreIRInstruction* inst, QoreIROpcode op, QoreValue separator,
+        QoreValue list, ExceptionSink* xsink) {
+    assert(op == QoreIROpcode::ListStringJoin || op == QoreIROpcode::ListStringJoinIdentityMap);
+    return fromBits(qore_rt_list_string_join_inst(inst, op == QoreIROpcode::ListStringJoinIdentityMap,
+        toBits(separator), toBits(list), xsink));
 }
 
 // Evaluate an invoke instruction by dispatching to the appropriate eval method.
@@ -8059,8 +9241,6 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
         case QoreIROpcode::FusedMapFoldlSumOffsetFloat:
         case QoreIROpcode::FoldlStringJoin:
         case QoreIROpcode::FoldrStringJoin:
-        case QoreIROpcode::ListStringJoin:
-        case QoreIROpcode::ListStringJoinIdentityMap:
         case QoreIROpcode::RangeAny:
         case QoreIROpcode::RangeInt:
         case QoreIROpcode::RangeFloat:
@@ -8071,6 +9251,12 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
                 return fromBits(qore_rt_add_assign_local_any(toBits(left), toBits(right), xsink));
             }
             return QoreIRInterpreter::evalBinary(op, left, right, xsink);
+        }
+        case QoreIROpcode::ListStringJoin:
+        case QoreIROpcode::ListStringJoinIdentityMap: {
+            QoreValue left = inv->operands.size() > 0 ? getIRValue(values, inv->operands[0]) : QoreValue();
+            QoreValue right = inv->operands.size() > 1 ? getIRValue(values, inv->operands[1]) : QoreValue();
+            return qore_ir_eval_list_join(inv, op, left, right, xsink);
         }
         // Ternary computation opcodes.  These can be emitted as Invoke
         // instructions inside try/on_error regions so exceptions branch to the
@@ -8168,7 +9354,7 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
                     assert(sq->hasStringIndexChar() && sq->hasNegativeOffsets());
                     QoreValue out = QoreSquareBracketsOperatorNode::doSquareBrackets(
                         lhs_val, rhs_val, true, true, true, xsink);
-                    if (lhs_val.getType() == NT_LIST && !(xsink && *xsink)) {
+                    if (qore_ir_index_reads_list_element(lhs_val.getType()) && !(xsink && *xsink)) {
                         evaluateOwnedListElement(out, xsink);
                     }
                     return out;
@@ -8196,6 +9382,10 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
                         QoreStringNodeValueHelper key(rhs_val);
                         return o->evalMember(*key, xsink);
                     }
+                    // a member of a reference element is a member of the referenced value (qore#6662)
+                    if (lt == NT_REFERENCE) {
+                        return qore_hash_object_deref_through_reference(lhs_val, rhs_val, xsink);
+                    }
                     return QoreValue();
                 }
             }
@@ -8205,11 +9395,27 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
                 QoreValue arg = getIRValue(values, inv->operands[0]);
                 return fromBits(qore_rt_pseudo_type(toBits(arg)));
             }
+            // an unqualified call of a method of self (m()) on an object of the class of the call or of the method
+            // takes the fast method call path, with the references of the arguments given to the call (issue #7267);
+            // a call that cannot take it is made below, with the arguments as they were
+            if (op == QoreIROpcode::CallMethod) {
+                if (const SelfFunctionCallNode* self_call = qore_get_self_function_call_node(
+                        inv->expr.getInternalNode())) {
+                    if (QoreObject* self = qore_rt_self_call_fast_object(self_call)) {
+                        IRSelfCallArgs self_args(values, inv->operands);
+                        uint64_t result;
+                        if (qore_rt_try_self_call_fast_object(self, self_call, self_args.get(),
+                                GIVEN ? given->get() : nullptr, self_args.size(), xsink, result)) {
+                            return fromBits(result);
+                        }
+                    }
+                }
+            }
             QoreListNode* arg_list = buildArgListFromIROperands(inv->operands, 0,
-                inv->operands.size(), values);
+                inv->operands.size(), values, true);
             if (xsink && *xsink) {
                 if (arg_list) {
-                    arg_list->deref(xsink);
+                    thread_release_call_args(arg_list, xsink);
                 }
                 return QoreValue();
             }
@@ -8229,11 +9435,10 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
                         RuntimeNamedFunctionCallNode clone(*call, arg_list);
                         res = evalTmpCallAndRef(&clone, xsink);
                     } else {
-                        FunctionCallNode clone(*call, arg_list);
-                        res = evalTmpCallAndRef(&clone, xsink);
+                        res = evalTmpFunctionCall(*call, arg_list, xsink);
                     }
                     used_operands = true;
-                } else if (auto* crc = dynamic_cast<const CallReferenceCallNode*>(inv->expr.getInternalNode());
+                } else if (auto* crc = qore_get_call_reference_call_node(inv->expr.getInternalNode());
                         crc && crc->getRuntimeArgNames()) {
                     // a named call through a call reference or closure: the callable is the first operand
                     res = crc->evalRuntimeNamedWithArgs(arg_list, xsink);
@@ -8272,7 +9477,7 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
                 }
             }
             if (!used_operands && arg_list) {
-                arg_list->deref(xsink);
+                thread_release_call_args(arg_list, xsink);
             }
             if (used_operands) {
                 return res;
@@ -8366,9 +9571,11 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
             object_type_info = qore_substitute_type_params_if_needed(object_type_info);
             // Build NaN-boxed arg array from pre-computed IR operands
             int nargs = static_cast<int>(inv->operands.size());
-            constexpr int SMALL_BUF = 8;
-            uint64_t nb_buf[SMALL_BUF];
-            uint64_t* nb_args = nargs <= SMALL_BUF ? nb_buf : new uint64_t[nargs];
+            // many arguments are in the thread's scratch storage, given back on every path (qore#5728)
+            uint64_t nb_args_buf[QORE_IR_CALL_ARG_STACK_MAX];
+            IRCallScratchBuffer nb_args_scratch;
+            uint64_t* nb_args = nargs <= QORE_IR_CALL_ARG_STACK_MAX
+                ? nb_args_buf : nb_args_scratch.take(static_cast<size_t>(nargs));
             for (int i = 0; i < nargs; ++i) {
                 nb_args[i] = toBits(getIRValue(values, inv->operands[i]));
             }
@@ -8385,7 +9592,6 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
                     priv->pushIntern(val);
                 }
             }
-            if (nargs > SMALL_BUF) delete[] nb_args;
             // the argument list took references of its own: it holds the last ones of the arguments given to the
             // call, which the constructor moves into its parameters, as the AST interpreter does
             bool tmp_args = false;
@@ -8616,7 +9822,7 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
             QoreValue push_val = inv->operands.size() > 1 ? getIRValue(values, inv->operands[1]) : QoreValue();
             if (inv->list_push_in_place && list_val.getType() == NT_LIST) {
                 QoreListNode* l = list_val.get<QoreListNode>();
-                qore_list_private::pushCanonical(*l, push_val.refSelf(), xsink);
+                qore_list_private::pushCanonicalRaising(*l, push_val.refSelf(), xsink);
                 // refSelf: result shares same list pointer as operand; both are in
                 // cleanup, so both need their own reference
                 return xsink && *xsink ? QoreValue() : list_val.refSelf();
@@ -8676,9 +9882,11 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
                         : qore_rt_call_closure_1(ref_bits, arg0, xsink));
                 }
                 // N-arg path: use stack buffer for small arg counts
-                constexpr int SMALL_BUF = 8;
-                uint64_t small_buf[SMALL_BUF];
-                uint64_t* args = nargs <= SMALL_BUF ? small_buf : new uint64_t[nargs];
+                // many arguments are in the thread's scratch storage, given back on every path (qore#5728)
+                uint64_t args_buf[QORE_IR_CALL_ARG_STACK_MAX];
+                IRCallScratchBuffer args_scratch;
+                uint64_t* args = nargs <= QORE_IR_CALL_ARG_STACK_MAX
+                    ? args_buf : args_scratch.take(static_cast<size_t>(nargs));
                 for (int i = 0; i < nargs; ++i) {
                     args[i] = toBits(getIRValue(values, inv->operands[i + 1]));
                 }
@@ -8690,9 +9898,6 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
                 uint64_t result_bits = inline_done ? 0 : (GIVEN
                     ? qore_rt_call_closure_fast_consume_args(ref_bits, args, arg_cleanups, nargs, xsink)
                     : qore_rt_call_closure_fast(ref_bits, args, nargs, xsink));
-                if (nargs > SMALL_BUF) {
-                    delete[] args;
-                }
                 return inline_done ? inline_result : fromBits(result_bits);
             }
             return raiseIRAstFallback(xsink, "invoke", func, block, ip, inv, op, inv->expr);
@@ -8985,6 +10190,10 @@ struct IRHandlerHandOver {
     bool replaced = false;
     //! the count of the values handed over in the run (QoreHandlerRunContext::hand_over_count, #6552)
     uint64_t count = 0;
+    //! true if a debugger's request in a later handler of the run can resume the return whose values the first
+    //! hand-over releases (a ScopeExit with paths, qore#7531): data is kept, as the typed release of a return that a
+    //! handler lowered inline replaces keeps it (QoreIRBuilder::createReleaseReplacedReturn(), #7022)
+    bool keep_data = false;
 
     //! Releases the value of the return slot \a id if it holds a reference of its own to it: a borrowed value has none
     void releaseReturnSlot(uint32_t id, ExceptionSink* xsink) {
@@ -8993,12 +10202,30 @@ struct IRHandlerHandOver {
                 || (id < f.borrowed_temp_remaining.size() && f.borrowed_temp_remaining[id] > 0)) {
             return;
         }
-        qore_ir_remove_released_temp(f.cleanup, f.temp_cleanup_marks, id);
+        qore_ir_remove_released_temp(f.cleanup, id);
         QoreValue v = f.values[id];
         f.values[id] = QoreValue();
         v.discard(xsink);
     }
 };
+
+// the run of a handler out of line by the IR interpreter (see below)
+struct IRHandlerRunInfo;
+// Returns the run of the innermost handler of the thread if it keeps the value that its first hand-over replaces: a
+// debugger is attached, and the hand-over that is being made is the run's first (qore#7753)
+static IRHandlerRunInfo* qore_ir_handler_run_keeps_replaced();
+// Keeps \a prev, whose reference passes, in \a run if its release cannot be observed, else releases it (qore#7753)
+static void qore_ir_handler_run_keep_replaced(IRHandlerRunInfo& run, QoreValue prev, ExceptionSink* xsink);
+// What the first hand-over of a run replaced: nothing of an earlier handler, a value that the run kept, or an object,
+// which was released
+enum class IRHandlerReplaced : uint8_t {
+    None,
+    Kept,
+    Released,
+};
+// Takes what the first hand-over of the innermost handler run of the thread replaced: the value that the run keeps,
+// whose reference passes to \a prev (qore#7753)
+static IRHandlerReplaced qore_ir_handler_run_take_replaced(QoreValue& prev);
 
 // The value of a return statement of a handler run while an exception or a thread_exit leaves its block replaces the
 // value of the return that the unwind interrupted, as in the AST interpreter, where the handler runs with a reference to
@@ -9060,11 +10287,58 @@ static QORE_INTERN_NOINLINE void qore_ir_handler_hand_over_return(void* data, Qo
         h.replaced = true;
         if (h.return_values) {
             for (const QoreIRValue& v : *h.return_values) {
+                if (h.keep_data && v.id < h.frame->values.size()
+                        && !qore_return_release_observable(h.frame->values[v.id])) {
+                    continue;
+                }
                 h.releaseReturnSlot(v.id, xsink);
             }
         }
     }
+    // the first hand-over of a run replaces the value that a run of an earlier handler handed over: while a debugger
+    // is attached, the run keeps it if its release cannot be observed, so that a request that abandons the run's
+    // return restores it, as the AST interpreter restores it (qore#7753); an object is released at once, as there
+    // (qore#7022)
+    // (only debug IR has the paths of a debugger's requests, whose ScopeExits keep the data of the return: keep_data)
+    if (h.keep_data) [[unlikely]] {
+        if (IRHandlerRunInfo* run = qore_ir_handler_run_keeps_replaced()) {
+            QoreValue prev;
+            if (h.frame->locals_slot_cache.swapHandedOverReturn(value.refSelf(), prev)) {
+                qore_ir_handler_run_keep_replaced(*run, prev, xsink);
+            }
+            return;
+        }
+    }
     h.frame->locals_slot_cache.handOverReturn(value.refSelf(), xsink);
+}
+
+// The release of what the hand-overs of a handler run left in the frame that takes them (qore_ir_handler_hand_over():
+// the values that it holds), when a debugger's request abandons the handler's return (QoreHandlerRunContext::abandon,
+// qore#7625); \a data is an IRHandlerHandOver
+static QORE_INTERN_NOINLINE __attribute__((cold)) void qore_ir_handler_abandon(void* data, ExceptionSink* xsink) {
+    static_cast<IRHandlerHandOver*>(data)->frame->locals_slot_cache.releaseHeldReturns(xsink);
+}
+
+// The same for a run in the block cleanups of a return statement past the inline cap (qore_ir_handler_hand_over_return():
+// the handed-over return, which the return then does not take); the values of the return that the first hand-over
+// released are not restored, as with a request in a later handler (qore#7531, qore#7625)
+static QORE_INTERN_NOINLINE __attribute__((cold)) void qore_ir_handler_abandon_return(void* data,
+        ExceptionSink* xsink) {
+    IRHandlerHandOver& h = *static_cast<IRHandlerHandOver*>(data);
+    // the value of an earlier handler that the run's first hand-over replaced resumes; an object was released when
+    // the hand-over replaced it, and no value resumes, as with the AST interpreter (qore#7753)
+    QoreValue prev;
+    switch (qore_ir_handler_run_take_replaced(prev)) {
+        case IRHandlerReplaced::Kept:
+            h.frame->locals_slot_cache.handOverReturn(prev, xsink);
+            return;
+        case IRHandlerReplaced::Released:
+            h.frame->locals_slot_cache.handOverReturn(QoreValue(), xsink);
+            return;
+        case IRHandlerReplaced::None:
+            break;
+    }
+    h.frame->locals_slot_cache.releaseHandedOverReturn(xsink);
 }
 
 // The IR interpreter's QoreIROpcode::TakeHandedOverReturn and ReleaseHandedOverReturn (#6137): the value that handlers
@@ -9106,11 +10380,184 @@ static QORE_INTERN_NOINLINE __attribute__((cold)) void qore_ir_scope_exit_handed
     }
 }
 
+// Returns true if the handler at \a i of \a handlers is the last that runs at the exit of its scope, whose handlers
+// start at \a start, as the AST interpreter decides it (StatementBlock::execExitHandlers()'s last_run, qore#7022): no
+// later handler runs in the state of the exit, and the exit is not an error exit (qore#7625)
+static bool qore_ir_handler_last_run(const std::vector<IROnBlockExitHandler>& handlers, size_t i, size_t start,
+        bool error) {
+    if (error) {
+        return false;
+    }
+    for (size_t j = i; j > start; --j) {
+        const IROnBlockExitHandler& h = handlers[j - 1];
+        if ((h.code || h.handler_ir) && (h.type == OBE_Unconditional || h.type == OBE_Success)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The value of an earlier handler that the first hand-over of a run with a debugger replaces, whose release cannot be
+// observed (data): a request that abandons the run's return restores it, as the AST interpreter restores the pending
+// return that the abandoned return replaced (PendingReturnSnapshot), and it is released with the run otherwise; the
+// run of a handler with the debug context of a debugger has one, so that a run without a debugger changes nothing
+// (qore#7753)
+struct IRHandlerKeptValue {
+    QoreValue value;
+    //! true if value holds the replaced value
+    bool has_value = false;
+    //! true if the first hand-over of the run replaced a value that an earlier handler handed over, which was an
+    //! object and was released: a request that abandons the run's return leaves no value, as the AST interpreter's
+    //! snapshot of the pending return before the request has none then (PendingReturnSnapshot)
+    bool released_replaced = false;
+
+    DLLLOCAL IRHandlerKeptValue() = default;
+    // the value is kept once
+    IRHandlerKeptValue(const IRHandlerKeptValue&) = delete;
+    IRHandlerKeptValue& operator=(const IRHandlerKeptValue&) = delete;
+
+    DLLLOCAL ~IRHandlerKeptValue() {
+        if (has_value) {
+            // data, whose release cannot raise an exception (see qore_return_release_observable())
+            ExceptionSink xsink;
+            value.discard(&xsink);
+            assert(!xsink);
+        }
+    }
+};
+
+// The run of a handler out of line by the IR interpreter, for the decision whether it takes a debugger's break or
+// continue request that ends the handler (QoreHandlerRunContext::takes_request, qore#7625)
+struct IRHandlerRunInfo {
+    //! the handlers of the scope, the index of the handler and the index of the scope's first handler
+    const std::vector<IROnBlockExitHandler>& handlers;
+    size_t index;
+    size_t start;
+    //! true if the handlers run at an error exit
+    bool error;
+    //! the ScopeExit that runs the handler, whose paths take a request of its handlers, if any
+    const QoreIRScopeExitInstruction* scope_exit = nullptr;
+    //! the run that this one forwards the values that its handlers hand over to, if any (executeHandlerBody())
+    const QoreHandlerRunContext* forwarded = nullptr;
+    //! whether the handler is the last of its exit: computed when a request asks (-1 before)
+    mutable int8_t last = -1;
+    //! the value of an earlier handler that the first hand-over of the run replaced, kept while a debugger is
+    //! attached to the run (IRHandlerKeptValue), or nullptr (qore#7753)
+    //! (not owned: executeHandlerBody() owns it for the run, which is on the stack while anything reads it: the run
+    //! itself and the runs that forward to it, nested in it; no caller reads it after the call, qore#7753)
+    IRHandlerKeptValue* kept = nullptr;
+
+    bool lastRun() const {
+        if (last < 0) {
+            last = qore_ir_handler_last_run(handlers, index, start, error) ? 1 : 0;
+        }
+        return last;
+    }
+};
+
+// documented above
+// Returns the run that keeps what the first hand-over of the innermost handler run of the thread replaces: the
+// outermost run of the chain of runs that forward to the same function and that started at the same count, as the
+// first hand-over of a run of the handlers of a block of a handler body is also the first of the runs around it that
+// it forwards to, whose return the AST interpreter's handler shares (qore#7753); nullptr if none keeps one (no debugger)
+static IRHandlerRunInfo* qore_ir_handler_run_kept_owner(QoreHandlerRunContext* ctx) {
+    if (!ctx || !ctx->run_info) {
+        return nullptr;
+    }
+    // the run_info of a context is the IRHandlerRunInfo of the run (executeHandlerBody())
+    IRHandlerRunInfo* run = const_cast<IRHandlerRunInfo*>(static_cast<const IRHandlerRunInfo*>(ctx->run_info));
+    while (run->forwarded && run->forwarded->run_info && run->forwarded->run_start_count == ctx->run_start_count) {
+        ctx = const_cast<QoreHandlerRunContext*>(run->forwarded);
+        run = const_cast<IRHandlerRunInfo*>(static_cast<const IRHandlerRunInfo*>(ctx->run_info));
+    }
+    return run->kept ? run : nullptr;
+}
+
+// documented above
+static IRHandlerRunInfo* qore_ir_handler_run_keeps_replaced() {
+    QoreHandlerRunContext* ctx = qore_handler_run_context();
+    if (!ctx || !ctx->run_info || !ctx->hand_over_count || *ctx->hand_over_count != ctx->run_start_count + 1) {
+        return nullptr;
+    }
+    IRHandlerRunInfo* run = qore_ir_handler_run_kept_owner(ctx);
+    return run && !run->kept->has_value && !run->kept->released_replaced ? run : nullptr;
+}
+
+// documented above
+static void qore_ir_handler_run_keep_replaced(IRHandlerRunInfo& run, QoreValue prev, ExceptionSink* xsink) {
+    if (qore_return_release_observable(prev)) {
+        run.kept->released_replaced = true;
+        prev.discard(xsink);
+        return;
+    }
+    run.kept->value = prev;
+    run.kept->has_value = true;
+}
+
+// documented above
+static IRHandlerReplaced qore_ir_handler_run_take_replaced(QoreValue& prev) {
+    IRHandlerRunInfo* run = qore_ir_handler_run_kept_owner(qore_handler_run_context());
+    if (!run) {
+        return IRHandlerReplaced::None;
+    }
+    if (run->kept->released_replaced) {
+        run->kept->released_replaced = false;
+        return IRHandlerReplaced::Released;
+    }
+    if (!run->kept->has_value) {
+        return IRHandlerReplaced::None;
+    }
+    run->kept->has_value = false;
+    prev = run->kept->value;
+    run->kept->value = QoreValue();
+    return IRHandlerReplaced::Kept;
+}
+
+// Returns true if the run of a handler takes a debugger's break or continue request (\a rc) that ends the handler, as
+// the AST interpreter's walk of the handler runs decides it (StatementBlock::requestTakenInFunction()): a handler that
+// is not the last of its exit takes it, and so does a loop or a switch statement of the function around the block that
+// declares the handler (the paths of the ScopeExit that runs it), or, if the request leaves that function too, the run
+// that this one forwards to; \a info is an IRHandlerRunInfo (qore#7625)
+static QORE_INTERN_NOINLINE __attribute__((cold)) bool qore_ir_handler_run_takes_request(const void* info, int rc) {
+    const IRHandlerRunInfo& run = *static_cast<const IRHandlerRunInfo*>(info);
+    if (!run.lastRun()) {
+        return true;
+    }
+    if (run.scope_exit && run.scope_exit->flow && run.scope_exit->flow->getTarget(rc)
+            && !run.scope_exit->flow->leavesFunction(rc)) {
+        return true;
+    }
+    return run.forwarded && run.forwarded->takes_request
+        && run.forwarded->takes_request(run.forwarded->run_info, rc);
+}
+
+// The IR interpreter's QoreIROpcode::HandlerAbandonReturn: releases what the handler run handed over, at once (\a rc
+// 0) or if the run takes the request \a rc (qore_handler_abandon_return(), qore#7625); returns true if the release
+// raised an exception.  Out of line and cold: only a debugger's request runs it
+static QORE_INTERN_NOINLINE __attribute__((cold)) bool qore_ir_handler_abandon_return_op(int rc,
+        ExceptionSink* xsink) {
+    // a request that leaves the handler's function, whose path is not the return path of its event: it is the
+    // request of the handler, for the frame that runs it (see executeHandlerBody())
+    if (rc) {
+        qore_ir_set_handler_flow(rc);
+    }
+    qore_handler_abandon_return(rc, xsink);
+    return xsink && *xsink;
+}
+
 // The IR interpreter's QoreIROpcode::HandlerReturn: hands the value of a return statement of a handler run out of line
 // to the function that it runs for (see QoreHandlerRunContext); returns true if the release of a replaced value
 // raised an exception
 static QORE_INTERN_NOINLINE bool qore_ir_handler_return(QoreValue value, ExceptionSink* xsink) {
+    const uint64_t count = qore_handler_run_hand_over_count();
     qore_handler_return(value, xsink);
+    // a return that hands its value over on the code of a debugger's request that ends the handler (in a handler of
+    // a block that the request leaves) replaces the request, as the AST interpreter's block takes the return of its
+    // handler (StatementBlock::execExitHandlers()): the handler ends with the return, whose value the run keeps
+    // (qore#7625)
+    if (qore_handler_run_hand_over_count() != count) [[unlikely]] {
+        qore_ir_set_handler_flow(0);
+    }
     return xsink && *xsink;
 }
 
@@ -9121,10 +10568,13 @@ static QORE_INTERN_NOINLINE bool qore_ir_handler_return(QoreValue value, Excepti
 // runs during an unwind (\a unwinding: an exception or a thread_exit), or, if \a scope_exit, the ScopeExit that runs it,
 // is one in the block cleanups of a return statement past the inline cap (hand_over_return), to the return (see
 // qore_ir_handler_hand_over_return(), #6137); \a try_returns does not apply then
+// \a run_info: the run of the handler, which decides whether it takes a debugger's break or continue request that ends
+// the handler and abandons the return of the handler (qore_ir_handler_run_takes_request(), qore#7625); without it, the
+// run takes none
 static int executeHandlerBody(const IROnBlockExitHandler& handler, ExceptionSink* obe_xsink,
         IRCallFrame* parent_frame = nullptr, const StatementBlock* dbg_statements = nullptr,
         QoreProgram* dbg_pgm = nullptr, bool unwinding = false, const std::vector<uint32_t>* try_returns = nullptr,
-        const QoreIRScopeExitInstruction* scope_exit = nullptr) {
+        const QoreIRScopeExitInstruction* scope_exit = nullptr, IRHandlerRunInfo* run_info = nullptr) {
     const QoreIRScopeExitInstruction* returning = scope_exit && scope_exit->hand_over_return ? scope_exit : nullptr;
     if (returning) {
         try_returns = nullptr;
@@ -9155,6 +10605,12 @@ static int executeHandlerBody(const IROnBlockExitHandler& handler, ExceptionSink
     // the values of the handler's return statements are handed to the frame as they execute (#6074): the value that
     // the handler's function returns is not used
     IRHandlerHandOver hand_over{parent_frame, try_returns, returning ? &returning->operands : nullptr};
+    hand_over.keep_data = returning && returning->flow;
+    // the value that the run keeps of what its first hand-over replaces, while a debugger is attached (qore#7753):
+    // declared before the run's context and its guard, so that it is released after the context is popped
+    std::optional<IRHandlerKeptValue> kept_value;
+    // a run info is given to one run
+    assert(!run_info || !run_info->kept);
     QoreHandlerRunContext run_ctx;
     IRCallFramePool& pool = TlFramePool::get();
     QoreHandlerRunContext* outer = qore_handler_run_context();
@@ -9164,17 +10620,38 @@ static int executeHandlerBody(const IROnBlockExitHandler& handler, ExceptionSink
         // go to the function that the handler runs for; where a try statement of the handler catches it, they replace
         // the value of its try block's return (#6074)
         run_ctx.forwardFrom(*outer);
+        if (run_info) {
+            run_info->forwarded = outer;
+        }
     } else {
         run_ctx.unwinding = unwinding;
         run_ctx.returning = returning != nullptr;
         if (parent_frame) {
             run_ctx.hand_over = returning ? qore_ir_handler_hand_over_return : qore_ir_handler_hand_over;
+            run_ctx.abandon = returning ? qore_ir_handler_abandon_return : qore_ir_handler_abandon;
             run_ctx.data = &hand_over;
             run_ctx.hand_over_count = &hand_over.count;
         }
     }
+    // a debugger's request that ends the handler or abandons its return asks the run (qore#7625)
+    if (run_info) {
+        run_ctx.takes_request = qore_ir_handler_run_takes_request;
+        run_ctx.run_info = run_info;
+        // a run with the debug context of a debugger keeps the value that its first hand-over replaces (qore#7753)
+        if (dbg_statements) [[unlikely]] {
+            run_info->kept = &kept_value.emplace();
+        }
+    }
+    run_ctx.run_start_count = run_ctx.hand_over_count ? *run_ctx.hand_over_count : 0;
     // the frame that execute() pushes for the handler
     run_ctx.ir_frame_index = pool.top;
+    // the locals that the handler declares in the root block of its function are released at the caller's statement
+    // of the function, which its frame gives (also the frame of a handler that runs a handler of its body, which took
+    // it the same way); the frame captured it at its start, as the lowering merges the handler's locations into those
+    // of its function (qore_ir_merge_handler_unwind_locations())
+    if (parent_frame && !handler.handler_ir->local_unwind_locations.empty()) {
+        run_ctx.body_entry_frame = parent_frame;
+    }
     QoreHandlerRunGuard run_guard(run_ctx);
     // a ScopeExit with a result gives whether a value was handed over to the function that takes the values of its
     // handlers: the delta of its count in the runs (#6552)
@@ -9189,10 +10666,33 @@ static int executeHandlerBody(const IROnBlockExitHandler& handler, ExceptionSink
                                &handler.handler_ir->pre_instantiated_cache, nullptr, dbg_statements, dbg_pgm,
                                false, nullptr, parent_slot_cache, true);
     int flow = qore_ir_take_handler_flow();
-    if (outer_flow) [[unlikely]] {
+    // the request of the handler that ran this one goes on, unless a value that this run handed over to the same
+    // function replaced it (see qore_ir_handler_return(), qore#7625)
+    if (outer_flow && !(run_ctx.hand_over_count && *run_ctx.hand_over_count != run_ctx.run_start_count
+            && outer && run_ctx.hand_over_count == outer->hand_over_count)) [[unlikely]] {
         qore_ir_set_handler_flow(outer_flow);
     }
     rv.discard(obe_xsink);
+    // a break or a continue request that ends the handler and that the run takes abandons the return of the handler,
+    // whose value was handed over to the function that the handler runs for when the return statement executed
+    // (qore_ir_handler_hand_over(), qore_ir_handler_hand_over_return()): the code of the request in the handler's
+    // body released it where the block that the request left decided it, as the AST interpreter's block does
+    // (StatementBlock::requestTakenInFunction(), QoreIROpcode::HandlerAbandonReturn); a request whose code does not
+    // decide it (the paths of a ScopeExit outside the cleanups of a return statement) releases it here, when the
+    // handler has ended; the count of the run goes back, so that a ScopeExit with a result does not see a value handed
+    // over (qore#7625)
+    if (flow == RC_BREAK || flow == RC_CONTINUE) [[unlikely]] {
+        // the run's context is still the thread's innermost one (run_guard)
+        assert(qore_handler_run_context() == &run_ctx);
+        qore_handler_abandon_return(flow, obe_xsink);
+    } else if (flow == RC_RETURN && run_ctx.hand_over_count && *run_ctx.hand_over_count != run_ctx.run_start_count)
+            [[unlikely]] {
+        // a return request after a return of the handler that handed its value over goes on with that return, as the
+        // AST interpreter's return request keeps the return value: the handler ends with its return, as with a
+        // return statement, and not with a request that the paths of the ScopeExit that ran it would take as one
+        // that replaces the value handed over (qore#7625)
+        flow = 0;
+    }
     if (count && parent_frame && *count - count_before) {
         qore_ir_scope_exit_handed_over(*parent_frame, scope_exit->result.id);
     }
@@ -9200,7 +10700,8 @@ static int executeHandlerBody(const IROnBlockExitHandler& handler, ExceptionSink
 }
 
 // Execute on_block_exit handlers in reverse order (LIFO), matching the AST's
-// StatementBlock::execIntern() semantics.  Returns the last non-zero return code, if any.
+// StatementBlock::execIntern() semantics.  Returns the request of the handlers (a normal end keeps a return and
+// replaces a break or a continue), if any.
 static int executeOnBlockExitHandlers(std::vector<IROnBlockExitHandler>& handlers, ExceptionSink* xsink,
         IRCallFrame* parent_slot_cache = nullptr, const StatementBlock* dbg_statements = nullptr,
         QoreProgram* dbg_pgm = nullptr) {
@@ -9226,10 +10727,14 @@ static int executeOnBlockExitHandlers(std::vector<IROnBlockExitHandler>& handler
                             argv_helper.reset(new SingleArgvContextHelper(except->makeExceptionObject(), xsink));
                         }
                     }
-                    // the block takes the request of the last handler run, as with the AST interpreter
-                    // (StatementBlock::execIntern())
-                    nrc = executeHandlerBody(handlers[i], &obe_xsink, parent_slot_cache, dbg_statements, dbg_pgm,
-                        error || (xsink && xsink->isThreadExit()));
+                    // the block takes the request of the last handler run, except that a handler that ends normally
+                    // keeps a return request, as with the AST interpreter (StatementBlock::execIntern(), qore#6999)
+                    IRHandlerRunInfo run_info{handlers, static_cast<size_t>(i), 0, error};
+                    const int hrc = executeHandlerBody(handlers[i], &obe_xsink, parent_slot_cache, dbg_statements,
+                        dbg_pgm, error || (xsink && xsink->isThreadExit()), nullptr, nullptr, &run_info);
+                    if (hrc || nrc != RC_RETURN) {
+                        nrc = hrc;
+                    }
                     // Restore td->catchException BEFORE clearing xsink to avoid
                     // a use-after-free window where td->catchException points to
                     // the freed exception chain
@@ -9290,6 +10795,23 @@ static int executeOnBlockExitHandlers(std::vector<IROnBlockExitHandler>& handler
 #define QORE_IR_LAMBDA_NOINLINE __attribute__((noinline))
 #else
 #define QORE_IR_LAMBDA_NOINLINE
+#endif
+
+/** For the definition of QoreIRInterpreter::execute() only: no loop alignment in its code (qore#7922).  GCC aligns
+    the labels of the dispatch loop that jumps reach most often, the fetch of the next instruction and the code after
+    the switch, to 16 bytes, and the code that falls through into them (the entry of a block, the case placed last
+    before the code after the switch) then executes the padding: up to 2 nops per pass, 5 to 49 instructions per
+    iteration of the benchmark loops, which changed with any unrelated change of the function's code.  Jump
+    alignment, whose padding is never executed, is kept.  GCC only: clang aligns no label of this function that code
+    falls through into on arm64, and has no per-function option.  Not a #pragma GCC optimize region: it gives the
+    option to the lambdas of the function too, which the templates instantiated with them outside the region then
+    cannot inline ("optimization level attribute mismatch"); the attribute of the function alone changes nothing but
+    its alignment
+*/
+#if defined(__GNUC__) && !defined(__clang__)
+#define QORE_IR_DISPATCH_NO_LOOP_ALIGN __attribute__((optimize("align-loops=1")))
+#else
+#define QORE_IR_DISPATCH_NO_LOOP_ALIGN
 #endif
 
 #ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
@@ -9485,7 +11007,8 @@ static QORE_INTERN_NOINLINE __attribute__((cold)) void qore_ir_dismiss_skip_code
                     break;
                 case QoreIROpcode::PopImplicitArg:
                 case QoreIROpcode::PopImplicitElement: {
-                    if (si->operands.empty() || pushed.count(si->operands[0].id)
+                    // the set of a foreach statement's next element (a second operand) restores nothing (qore#7379)
+                    if (si->operands.empty() || si->operands.size() > 1 || pushed.count(si->operands[0].id)
                             || si->operands[0].id >= values.size()) {
                         break;
                     }
@@ -9494,11 +11017,7 @@ static QORE_INTERN_NOINLINE __attribute__((cold)) void qore_ir_dismiss_skip_code
                         save_implicit_element(static_cast<int>(old_val.getAsBigInt()));
                     } else {
                         // as PopImplicitArg does
-                        const QoreListNode* current = thread_get_implicit_args();
-                        if (current) {
-                            const_cast<QoreListNode*>(current)->deref(xsink);
-                        }
-                        thread_set_implicit_args(old_val.get<QoreListNode>());
+                        thread_pop_implicit_args(old_val.get<QoreListNode>(), xsink);
                     }
                     break;
                 }
@@ -9573,6 +11092,8 @@ static QORE_INTERN_NOINLINE __attribute__((cold)) void qore_ir_dismiss_release_t
     assert(dc.xsink);
     assert(mark_index < f.temp_cleanup_marks.size());
     size_t cleanup_size = f.temp_cleanup_marks[mark_index].cleanup_size + (keep_mark ? 1 : 0);
+    // the mark's sentinel is the entry at its size (qore#6569)
+    assert(f.cleanup.isSentinel(f.temp_cleanup_marks[mark_index].cleanup_size));
     if (f.cleanup.size() > cleanup_size + 1) {
         f.cleanup.orderForException(cleanup_size, *dc.release_groups);
     }
@@ -9863,9 +11384,11 @@ static QORE_IR_INLINE_SITE void irCallClosure(Given& given, IRValueSlots& values
                 : qore_rt_call_closure_1(ref_bits, arg0, xsink));
         }
     } else {
-        constexpr int SMALL_BUF = 8;
-        uint64_t small_buf[SMALL_BUF];
-        uint64_t* args = nargs <= SMALL_BUF ? small_buf : new uint64_t[nargs];
+        // many arguments are in the thread's scratch storage, given back on every path (qore#5728)
+        uint64_t args_buf[QORE_IR_CALL_ARG_STACK_MAX];
+        IRCallScratchBuffer args_scratch;
+        uint64_t* args = nargs <= QORE_IR_CALL_ARG_STACK_MAX
+            ? args_buf : args_scratch.take(static_cast<size_t>(nargs));
         for (int i = 0; i < nargs; ++i) {
             args[i] = toBits(getIRValue(values, inst->operands[i + 1]));
         }
@@ -9877,9 +11400,6 @@ static QORE_IR_INLINE_SITE void irCallClosure(Given& given, IRValueSlots& values
                 ? qore_rt_call_closure_fast_consume_args(ref_bits, args, given.get(), nargs,
                     xsink)
                 : qore_rt_call_closure_fast(ref_bits, args, nargs, xsink));
-        }
-        if (nargs > SMALL_BUF) {
-            delete[] args;
         }
     }
 }
@@ -9897,7 +11417,7 @@ static QORE_IR_INLINE_SITE void irCallDirect(Given& given, IRValueSlots& values,
         bool& inline_may_invalidate_external_caches, ExceptionSink* xsink) {
     constexpr bool GIVEN = Given::GIVEN;
     if (explicit_inst) {
-        ReferenceHolder<QoreListNode> arg_list(
+        QoreCallArgsHolder arg_list(
             buildArgList(values, direct_inst->operands, 0,
                 xsink), xsink);
         // the argument list took references of its own: it holds the last ones, which the call
@@ -10075,7 +11595,7 @@ static QORE_IR_INLINE_SITE void irDotEvalMethodDirect(Given& given, QoreIRDotEva
                 direct_inst->pseudo_arg0_known_string,
                 direct_inst->pseudo_arg0_known_assigned_int,
                 direct_inst->pseudo_arg1_known_assigned_int, intrinsic,
-                base, nanboxed_args, nargs, res, xsink)) {
+                base, nanboxed_args, nargs, res, xsink, synthetic_global_call != nullptr)) {
             // Result produced by the inline string pseudo-method helper.
         } else if (synthetic_global_call
                 && synthetic_global_call->getFunction()) {
@@ -10110,9 +11630,11 @@ static QORE_IR_INLINE_SITE void irDotEvalMethodDirect(Given& given, QoreIRDotEva
             ? direct_inst->fallback_method_name
             : (direct_inst->method ? direct_inst->method->getName() : nullptr);
         bool inline_may_invalidate_external_caches = true;
+        // the inline IR path is the common one: its block is placed on the straight path of the instruction
+        // (qore#7272: without the hint, GCC placed it out of line, with a jump back, after an unrelated change)
         if (mname && tryExecuteInterpreterInlineIRDotEvalMethod<GIVEN>(direct_inst, base, mname,
                 explicit_inst, pgm, nanboxed_args, nargs, res, xsink,
-                &inline_may_invalidate_external_caches, given.get())) {
+                &inline_may_invalidate_external_caches, given.get())) [[likely]] {
             // Result produced by the inline IR path.
             called_external = inline_may_invalidate_external_caches;
         } else if (direct_inst->method && direct_inst->qc) {
@@ -10209,7 +11731,7 @@ static QORE_IR_INLINE_SITE void irInvokeDotEvalMethodDirect(Given& given,
                 de_invoke_inst->pseudo_arg0_known_string,
                 de_invoke_inst->pseudo_arg0_known_assigned_int,
                 de_invoke_inst->pseudo_arg1_known_assigned_int, intrinsic,
-                base, nanboxed_args, nargs, res, xsink)) {
+                base, nanboxed_args, nargs, res, xsink, synthetic_global_call != nullptr)) {
             // Result produced by the inline string pseudo-method helper.
         } else if (synthetic_global_call
                 && synthetic_global_call->getFunction()) {
@@ -10403,6 +11925,38 @@ DLLLOCAL QORE_IR_COLD_NOINLINE uint64_t irNewObjectGiven(const IRConsumedCallArg
     return rv;
 }
 
+//! makes an unqualified call of a method of self (m()) on an object that qore_rt_self_call_fast_object() returned,
+//! with the references of the temporary arguments that it consumes given to it (issue #7267)
+/** With the fast method call path if the call can take it; otherwise as the generic call makes it, with an argument
+    list that holds the last references of the arguments given to the call
+*/
+DLLLOCAL QORE_IR_COLD_NOINLINE QoreValue irCallSelfMethodGiven(const IRConsumedCallArgs& consumed,
+        const QoreIRInstruction* inst, const SelfFunctionCallNode* call, QoreObject* self, uint64_t* nanboxed_args,
+        int nargs, ExceptionSink* xsink) {
+    IRGivenCallArgs given(nargs, xsink);
+    consumed.give(inst, given);
+    uint64_t result;
+    if (qore_rt_try_self_call_fast_object(self, call, nanboxed_args, given.get(), nargs, xsink, result)) {
+        // a reference given to the call that it did not release is released when it returns
+        given.release();
+        return fromBits(result);
+    }
+    // the argument list takes references of its own, and the references given to the call are released: the list
+    // holds the last ones, which the call moves into its parameters, as the AST interpreter does
+    QoreListNode* arg_list = new QoreListNode(autoTypeInfo);
+    {
+        qore_list_private* priv = qore_list_private::get(*arg_list);
+        priv->reserve(nargs);
+        for (int i = 0; i < nargs; ++i) {
+            QoreValue val = fromBits(nanboxed_args[i]);
+            priv->pushIntern(val.needsRef() ? val.refSelf() : val);
+        }
+    }
+    given.release();
+    SelfFunctionCallNode clone(*call, arg_list);
+    return evalTmpCallAndRef(&clone, xsink);
+}
+
 DLLLOCAL QORE_IR_COLD_NOINLINE QoreValue irEvalInvokeGiven(const IRConsumedCallArgs& consumed,
         const QoreIRInvokeInstruction* inv, const IRValueSlots& values, ExceptionSink* xsink,
         const QoreIRFunction* func, const QoreIRBasicBlock* block, size_t ip, bool preserve_hash_key_weak_result) {
@@ -10441,6 +11995,8 @@ DLLLOCAL bool irInvokeDotEvalMethodDirectGiven(const IRConsumedCallArgs& consume
 DLLLOCAL uint64_t irNewObjectGiven(const IRConsumedCallArgs& consumed, QoreIRNewObjectInstruction* no_inst,
         const QoreClass* qc, const AbstractQoreFunctionVariant* variant, const QoreTypeInfo* object_type_info,
         uint64_t* nb_args, int nargs, ExceptionSink* xsink);
+DLLLOCAL QoreValue irCallSelfMethodGiven(const IRConsumedCallArgs& consumed, const QoreIRInstruction* inst,
+        const SelfFunctionCallNode* call, QoreObject* self, uint64_t* nanboxed_args, int nargs, ExceptionSink* xsink);
 DLLLOCAL QoreValue irEvalInvokeGiven(const IRConsumedCallArgs& consumed, const QoreIRInvokeInstruction* inv,
         const IRValueSlots& values, ExceptionSink* xsink, const QoreIRFunction* func, const QoreIRBasicBlock* block,
         size_t ip, bool preserve_hash_key_weak_result);
@@ -10536,22 +12092,80 @@ static QORE_INTERN_NOINLINE void qore_ir_release_failed_method_call(QoreListNode
         } \
     }
 
-//! runs the operation of QoreIROpcode::LValuePathTernary (splice or extract) on the lvalue at @a path_copy;
-//! returns -1 for an error, 0 for OK
-/** Out of line: its LValueHelper would otherwise be in the frame of QoreIRInterpreter::execute(), which is at its
-    stack budget (tools/stack-usage-budgets.txt)
+//! Makes the retries of a store to a local with a mode (StoreLocal) in its helper \a lvh (qore#7391)
+/** Out of line and cold: called only when the first round, made in QoreIRInterpreter::execute(), left \a lvh pending.
+    The references are bound with no lvalue lock held, and the local is resolved again in \a lvh for each round; when
+    the store is made, \a lvh holds the local, as after a store made in one round.
+
+    @return 0 if the store was made, -1 if not (an exception was raised)
 */
-static QORE_INTERN_NOINLINE int qore_ir_run_lvalue_path_ternary(const QoreIRLValuePathInstruction* path_inst,
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD int qore_ir_store_local_mode_bind_retry(LValueHelper& lvh,
+        const LocalVar* local, const char* desc, AssignmentMode mode) {
+    auto resolve = [local](LValueHelper& helper) -> int {
+        return local->getLValue(helper, false, true);
+    };
+    auto assign = [desc, mode](LValueHelper& helper, QoreValue stored) -> int {
+        return helper.assign(stored, desc, true, mode);
+    };
+    return qore_store_bind_retry_continue(lvh, resolve, assign);
+}
+
+//! Makes the retries of a store through the reference that the slot of an IR-only local holds (qore#7391)
+/** Out of line and cold: called only when the first round, made in QoreIRInterpreter::execute(), left \a lvh pending.
+    The reference is resolved again in \a lvh for each round, as for any use of it.
+*/
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_ir_reference_slot_store_bind_retry(LValueHelper& lvh,
+        const ReferenceNode& ref, const char* desc) {
+    auto resolve = [&ref](LValueHelper& helper) -> int {
+        return helper.set(ref) || !helper ? -1 : 0;
+    };
+    auto assign = [desc](LValueHelper& helper, QoreValue v) -> int {
+        return helper.assign(v, desc);
+    };
+    qore_store_bind_retry_continue(lvh, resolve, assign);
+}
+
+//! Makes the retries of the store of QoreIROpcode::LValuePathAssign in its helper \a lvh (qore#7391)
+/** Out of line and cold: called only when the first round, made in QoreIRInterpreter::execute(), left \a lvh pending.
+    The path is resolved again in \a lvh with the keys evaluated already for each round; when the store is made, \a lvh
+    holds its target, as after a store made in one round.
+
+    @return 0 if the store was made, -1 if not (an exception was raised)
+*/
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD int qore_ir_lv_path_assign_bind_retry(LValueHelper& lvh,
+        IRLVPath& path_copy, AssignmentMode mode) {
+    auto resolve = [&path_copy](LValueHelper& helper) -> int {
+        return helper.navigatePath(path_copy.data(), path_copy.size(), false);
+    };
+    auto assign = [mode](LValueHelper& helper, QoreValue v) -> int {
+        return helper.assign(v, "<lvalue>", true, mode);
+    };
+    return qore_store_bind_retry_continue(lvh, resolve, assign);
+}
+
+//! makes a round of qore_ir_run_lvalue_path_ternary(); returns -1 if the operation was not made (an exception was
+//! raised, or it is made again: qore#7391), 0 if it was
+static int qore_ir_run_lvalue_path_ternary_round(const QoreIRLValuePathInstruction* path_inst,
         IRLVPath& path_copy, const QoreValue& offset_val, const QoreValue& length_val,
-        const QoreValue& replacement_val, QoreValue& res, ExceptionSink* xsink) {
+        const QoreValue& replacement_val, QoreValue& res, QoreBindRetry& retry, ExceptionSink* xsink) {
     ReferenceHolder<QoreListNode> removed_list(xsink);
     LValueHelper lvh(xsink);
+    lvh.setBindRetry(retry);
     // as with AST execution, a hash member or list element that does not exist is created, and
     // then raises EXTRACT-ERROR below like any other lvalue that is not a list, string or binary
     if (lvh.navigatePath(path_copy.data(), path_copy.size(), false)) {
         // a vivifying navigation fails only with an exception
         assert(*xsink);
         return -1;
+    }
+    // a weak reference to a list: its list is changed; a value removed or inserted that needs a scan starts the scan
+    // of the lvalue's object (qore#7297)
+    if (lvh.getType() == NT_WEAKREF_LIST && lvh.viewWeakContainer()) {
+        return -1;
+    }
+    if (lvh.getType() == NT_LIST) {
+        lvh.changedScannedValue(lvh.getValue());
+        lvh.changedScannedValue(replacement_val);
     }
     qore_type_t vt = lvh.getType();
     if (vt == NT_NOTHING) {
@@ -10574,6 +12188,10 @@ static QORE_INTERN_NOINLINE int qore_ir_run_lvalue_path_ternary(const QoreIRLVal
         // a string enum lvalue refuses the plain string that the operation leaves, as in the AST interpreter
         // (qore#6195)
         return -1;
+    } else if (vt == NT_LIST
+            && qore_list_private::get(*lvh.getValue().get<QoreListNode>())->checkValid(xsink)) {
+        // a list freed under a weak reference cannot be changed, as by the other changes (qore#7199)
+        return -1;
     } else {
         size_t offset = static_cast<size_t>(offset_val.getAsBigInt());
         if (path_inst->ternary_op == LVTernaryOp::Splice) {
@@ -10586,10 +12204,20 @@ static QORE_INTERN_NOINLINE int qore_ir_run_lvalue_path_ternary(const QoreIRLVal
                     if (replacement_val.isNothing()) {
                         removed_list = vl->splice(offset, length);
                     } else {
-                        removed_list = qore_list_private::replace(*vl, offset, length, replacement_val, false, xsink);
+                        QoreListNode* removed;
+                        if (qore_rt_list_replace_with_bind_probe(lvh, *vl, offset, length, replacement_val, false,
+                                removed, xsink)) {
+                            return -1;
+                        }
+                        removed_list = removed;
                     }
                 }
+                // the elements taken out of a list reached through a weak reference (qore#7373)
+                if (removed_list) {
+                    lvh.removedValueThroughWeak(QoreValue(*removed_list));
+                }
             } else if (vt == NT_STRING) {
+                // note: safe; lvh.ensureUnique() above materializes any inline short string
                 QoreStringNode* vs = lvh.getValue().get<QoreStringNode>();
                 if (length_val.isNothing() && replacement_val.isNothing()) {
                     vs->splice(offset, xsink);
@@ -10637,9 +12265,16 @@ static QORE_INTERN_NOINLINE int qore_ir_run_lvalue_path_ternary(const QoreIRLVal
                     if (replacement_val.isNothing()) {
                         res = vl->extract(offset, length);
                     } else {
-                        res = qore_list_private::replace(*vl, offset, length, replacement_val, true, xsink);
+                        QoreListNode* extracted;
+                        if (qore_rt_list_replace_with_bind_probe(lvh, *vl, offset, length, replacement_val, true,
+                                extracted, xsink)) {
+                            return -1;
+                        }
+                        res = extracted;
                     }
                 }
+                // the elements taken out of a list reached through a weak reference (qore#7373)
+                lvh.removedValueThroughWeak(res);
             } else if (vt == NT_STRING) {
                 // note: safe; lvh.ensureUnique() above materializes any inline
                 // short string
@@ -10684,6 +12319,26 @@ static QORE_INTERN_NOINLINE int qore_ir_run_lvalue_path_ternary(const QoreIRLVal
     return *xsink ? -1 : 0;
 }
 
+//! runs the operation of QoreIROpcode::LValuePathTernary (splice or extract) on the lvalue at @a path_copy;
+//! returns -1 for an error, 0 for OK
+/** A splice whose replacement values need reference elements bound is made again after they have been bound with no
+    lvalue lock held, and the path is resolved again with the keys evaluated already (qore#7391).  Out of line: its
+    LValueHelper would otherwise be in the frame of QoreIRInterpreter::execute(), which is at its stack budget
+    (tools/stack-usage-budgets.txt)
+*/
+static QORE_INTERN_NOINLINE int qore_ir_run_lvalue_path_ternary(const QoreIRLValuePathInstruction* path_inst,
+        IRLVPath& path_copy, const QoreValue& offset_val, const QoreValue& length_val,
+        const QoreValue& replacement_val, QoreValue& res, ExceptionSink* xsink) {
+    QoreBindRetry retry;
+    do {
+        if (!qore_ir_run_lvalue_path_ternary_round(path_inst, path_copy, offset_val, length_val, replacement_val, res,
+                retry, xsink)) {
+            return 0;
+        }
+    } while (retry.again());
+    return -1;
+}
+
 //! Moves the values of the parameters that take their arguments over from their variables into their slots
 /** For a frame whose parameters are bound on the runtime stack (setupCall(), instantiateFastCallParams()): the slot
     then holds the reference of the variable, which is the only one to a temporary argument that the call gave, so
@@ -10716,6 +12371,56 @@ static __attribute__((noinline)) void takeOverRuntimeStackParams(const QoreIRFun
     interpreter loop, so that its variadic call does not enlarge the frame of QoreIRInterpreter::execute(), which
     every level of a recursion of interpreted code puts on the stack (qore#6540)
 */
+//! Makes the slots that a handler's frame inherits for the IR-only locals of its function IR-only in the handler
+/** A local of a function that only the IR of its on_block_exit handlers references can be IR-only
+    (QoreIRFunction::handler_ir_locals): it has no variable on the runtime stack, and the handler, which reads and
+    assigns the locals of its function in the slots that it inherits, reads and assigns it in its slot.  The handler
+    takes the function's reference to its value, so that it holds the only one while it runs, as for the locals on the
+    runtime stack (see releaseHandlerParentCache()), and an assignment of the handler releases the value at once; the
+    slot takes the value back when the handler ends (see IRLocalSlotCache::takeOver(), #5951).
+
+    The function's frame is found by its slot cache: the handler runs for the innermost frame that has it (see
+    executeHandlerBody() and qore_rt_exec_on_block_exit_impl()).  A function compiled to native code gives its handler
+    no slot cache: it puts such locals on the runtime stack while its handlers run (see
+    QoreIRToLLVM::materializeHandlerIRLocals()).
+*/
+static QORE_IR_COLD_NOINLINE void qore_ir_take_parent_ir_only_slots(std::vector<QoreValue>& parent_cache,
+        uint32_t parent_slot_count, const std::vector<bool>& handler_own_slot, IRLocalSlotCache& slots,
+        std::vector<uint8_t>& locals_ir_only, std::vector<bool>& locals_instantiated,
+        std::vector<bool>& parent_slot_dirty, ExceptionSink* xsink) {
+    IRCallFramePool& pool = TlFramePool::get();
+    IRCallFrame* parent = nullptr;
+    for (size_t i = pool.top; i; --i) {
+        IRCallFrame* frame = pool.frames[i - 1].get();
+        if (&frame->locals_slot_cache.vector() == &parent_cache) {
+            parent = frame;
+            break;
+        }
+    }
+    if (!parent) {
+        return;
+    }
+    const std::vector<uint8_t>& parent_ir_only = parent->locals_ir_only;
+    size_t count = std::min({static_cast<size_t>(parent_slot_count), parent_ir_only.size(), parent_cache.size(),
+        locals_ir_only.size(), slots.size()});
+    for (size_t i = 0; i < count; ++i) {
+        if (!parent_ir_only[i] || (i < handler_own_slot.size() && handler_own_slot[i])) {
+            continue;
+        }
+        locals_ir_only[i] = 1;
+        slots.takeOver(i, parent_cache[i], parent->locals_slot_cache.isRealSlot(i), xsink);
+        // an IR-only local lives in its slot, whatever its value: a slot that holds NOTHING is the value NOTHING, not
+        // a local that does not exist yet, which the load of the local would look for on the runtime stack, where the
+        // handler would not find it (the handler's frame marked the slot as instantiated only for a value, see the
+        // inheritance of the parent's slots)
+        if (i < locals_instantiated.size()) {
+            locals_instantiated[i] = true;
+        }
+        // written back whether or not the handler assigns it
+        parent_slot_dirty[i] = true;
+    }
+}
+
 static QORE_IR_COLD_NOINLINE void qore_ir_raise_parent_slot_count_error(const QoreIRFunction& func,
         size_t frame_slots, const std::vector<QoreValue>* parent_slot_cache, ExceptionSink* xsink) {
     xsink->raiseException("IR-ERROR", "IR function '%s' has %u parent slots, more than its frame (%zu) or that of its "
@@ -10723,6 +12428,88 @@ static QORE_IR_COLD_NOINLINE void qore_ir_raise_parent_slot_count_error(const Qo
         parent_slot_cache ? parent_slot_cache->size() : static_cast<size_t>(0));
 }
 
+//! Returns true if releasing the value can release an object, whose destructor runs user code
+static bool qore_ir_value_may_hold_object(const QoreValue& value) {
+    if (!value.hasNode()) {
+        return false;
+    }
+    switch (value.getType()) {
+        case NT_STRING:
+        case NT_BINARY:
+        case NT_NUMBER:
+        case NT_DATE:
+            return false;
+        default:
+            return true;
+    }
+}
+
+//! Returns true if the instruction, which is about to run in a reflective frame, can release a value that may hold an
+//! object: an update of an lvalue that may hold one (qore_ir_instruction_may_release_object()), the release of the
+//! temporaries of a statement (DiscardTemps) when one of them may hold an object, and a call when one of the arguments
+//! that it consumes may (qore#7646); decided before the instruction runs from the values that it will release
+static bool qore_ir_instruction_may_release_value_holding_object(const IRCallFrame& frame,
+        const QoreIRInstruction* inst) {
+    if (qore_ir_instruction_may_release_object(inst)) {
+        return true;
+    }
+    if (inst->opcode == QoreIROpcode::DiscardTemps) {
+        // the temporaries above the mark of the statement's temp scope (the nearest mark if it has none), as the
+        // dispatch releases them; all of them without a mark
+        size_t from = 0;
+        const auto& marks = frame.temp_cleanup_marks;
+        auto mark = std::find_if(marks.rbegin(), marks.rend(), [inst](const IRCallFrame::TempCleanupMark& m) {
+            return m.scope_id == inst->temp_scope_id;
+        });
+        if (mark == marks.rend() && !marks.empty()) {
+            mark = marks.rbegin();
+        }
+        if (mark != marks.rend()) {
+            from = mark->cleanup_size;
+        }
+        size_t count = frame.cleanup.size() > from ? frame.cleanup.size() - from : 0;
+        auto it = frame.cleanup.rbegin();
+        for (size_t i = 0; i < count; ++i, ++it) {
+            uint32_t id = *it;
+            if (id < frame.values.size() && qore_ir_value_may_hold_object(frame.values[id])) {
+                return true;
+            }
+        }
+        return false;
+    }
+    int arg_start = qore_ir_call_arg_start(inst);
+    if (arg_start >= 0) {
+        for (size_t i = static_cast<size_t>(arg_start); i < inst->operands.size(); ++i) {
+            uint32_t id = inst->operands[i].id;
+            if (inst->operands[i].isValid() && id < frame.values.size()
+                    && qore_ir_value_may_hold_object(frame.values[id])) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+//! the per-instruction work of the frames that need it (QoreIRInterpreter::execute()): the silent-failure trace, and the
+//! reload of a reflective frame (QoreIRFunction::reflective_frame, qore#7646) after an instruction that may have released
+//! an object, whose destructor may have replaced locals of the frame on the runtime stack
+/** @return true if the caches of the frame's locals must be invalidated before the instruction runs
+*/
+static QORE_INTERN_NOINLINE bool qore_ir_per_instruction_hooks(const QoreIRFunction& func, IRCallFrame& frame,
+        const QoreIRInstruction* inst) {
+    static constinit QoreEnvFlag trace_silent_fail_env("QORE_IR_TRACE_SILENT_FAIL");
+    if (trace_silent_fail_env.get()) {
+        qore_ir_record_silent_fail(inst);
+    }
+    if (!func.reflective_frame) {
+        return false;
+    }
+    bool invalidate = frame.reflective_release_pending;
+    frame.reflective_release_pending = qore_ir_instruction_may_release_value_holding_object(frame, inst);
+    return invalidate;
+}
+
+QORE_IR_DISPATCH_NO_LOOP_ALIGN
 bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_value, ExceptionSink* xsink,
         std::vector<std::string>* cleanup_log, const std::vector<QoreValue>* args,
         const std::vector<QoreValue>* closure, const std::unordered_set<const LocalVar*>* pre_instantiated_set,
@@ -10770,8 +12557,7 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         const IRCleanupSlots* prev;
         const std::vector<const LocalVar*>* prev_instantiated_locals;
         ~CleanupTlsGuard() {
-            tls_innermost_ir_cleanup = prev;
-            tls_innermost_ir_instantiated_locals = prev_instantiated_locals;
+            qore_ir_restore_innermost_tls(prev, prev_instantiated_locals);
         }
     } cleanup_tls_guard{tls_innermost_ir_cleanup, tls_innermost_ir_instantiated_locals};
     tls_innermost_ir_cleanup = &cleanup;
@@ -10846,7 +12632,7 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         parent_slot_to_lvar.resize(func.parent_slot_count, nullptr);
         for (auto& [lvar, slot_id] : func.local_var_slots) {
             if (lvar && slot_id < func.parent_slot_count) {
-                if (!func.pre_instantiated_locals.count(reinterpret_cast<const void*>(lvar))) {
+                if (qore_ir_is_handler_own_slot_local(func, lvar, slot_id)) {
                     handler_own_slot[slot_id] = true;
                     if (handler_own_slot_lvar.empty()) {
                         handler_own_slot_lvar.resize(func.parent_slot_count, nullptr);
@@ -10989,7 +12775,10 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
                     if (!parent_slot_dirty[i]) {
                         continue;
                     }
-                    QoreValue value = getWritebackValue(i);
+                    // a slot that took over its value gives it back, with its reference, to the slot that it took it
+                    // from, which is NOTHING (#5951)
+                    QoreValue value = locals_slot_cache.isTakenSlot(i) ? locals_slot_cache.giveBack(i)
+                        : getWritebackValue(i);
                     (*parent_slot_cache)[i].discard(xsink);
                     (*parent_slot_cache)[i] = value;
                     if (parent_slot_cache_dirty) {
@@ -11121,6 +12910,11 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
                         }
                     }
 
+                    // a weakly designated container is bound as a copy of its own, as by
+                    // LocalVar::instantiateIntern() (qore#7342)
+                    if (qore_weak_shared(val)) [[unlikely]] {
+                        val = qore_weak_share_copy(val, xsink);
+                    }
                     locals_slot_cache.set(sid, val);
                     locals_instantiated[sid] = true;
                     if (sid < locals_ir_only.size()) {
@@ -11154,7 +12948,8 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     auto addActiveIterator = [&](FunctionalOperatorInterface* iter, const QoreIRInstruction* create_inst) {
         auto it = func.interpreter_iterator_slot_boundary.find(create_inst);
         active_iterators[iter] = IRActiveIterator{it != func.interpreter_iterator_slot_boundary.end()
-            ? it->second : 0, iterator_seq++, !create_inst || !create_inst->restore_on_exception_exit};
+            ? it->second : 0, iterator_seq++,
+            !create_inst || create_inst->restore_on_exception_exit == QoreIRExceptionExitRestore::None};
     };
     auto& on_block_exit_handlers = frame.on_block_exit_handlers;
     // Catch exception stack for rethrow support
@@ -11224,9 +13019,10 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
                                         except->makeExceptionObject(), xsink));
                                 }
                             }
+                            IRHandlerRunInfo run_info{on_block_exit_handlers, i - 1, scope_start, error};
                             executeHandlerBody(on_block_exit_handlers[i - 1], &obe_xsink, &frame,
                                         dbgHandlerStatements(), dbgHandlerProgram(),
-                                        error || (xsink && xsink->isThreadExit()));
+                                        error || (xsink && xsink->isThreadExit()), nullptr, nullptr, &run_info);
                             // Restore td->catchException BEFORE clearing xsink to avoid
                             // a use-after-free window where td->catchException points to
                             // the freed exception chain
@@ -11331,7 +13127,8 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
             }
         };
         if (frame.unwinding_function) [[unlikely]] {
-            qore_ir_release_unwinding_slots(frame, func.interpreter_slot_locals, visit, release);
+            qore_ir_release_unwinding_slots(frame, func.interpreter_slot_locals, &handler_own_slot_lvar, visit,
+                release);
         } else {
             visit(release);
         }
@@ -11482,7 +13279,7 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     } iter_cleanup{active_iterators};
 
     struct SlotCacheCleanup {
-        const IRCallFrame& frame;
+        IRCallFrame& frame;
         IRLocalSlotCache& cache;
         ExceptionSink* xsink;
         const std::vector<const LocalVar*>& slot_locals;
@@ -11500,26 +13297,57 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         // they have.  The iterator of a foreach statement that is still running is released at its place among them
         // (see IRActiveIterator)
         ~SlotCacheCleanup() {
-            auto visit = [&](const auto& clear) {
+            if (frame.unwinding_function) [[unlikely]] {
+                releaseUnwinding();
+                // the frame is reused for the next call at its depth, which IRCallFramePool::push() can reset in place
+                // without clearing it: a call that does not unwind must not take the release locations of this
+                // function, which may no longer exist then (qore#6831)
+                frame.unwinding_function = nullptr;
+            } else {
                 for (size_t i = cache.size(); i; --i) {
                     releaseActiveIteratorsFrom(iters, i);
-                    clear(i - 1);
+                    releaseSlot(i - 1);
                 }
-            };
-            auto release = [&](size_t i) {
-                cache.clearSlot(i, xsink);
-                if (i < slot_locals.size() && !(i < ir_only.size() && ir_only[i])) {
-                    releaseFrameRuntimeLocal(slot_locals[i], instantiated, pre_instantiated, xsink);
-                }
-            };
-            if (frame.unwinding_function) [[unlikely]] {
-                qore_ir_release_unwinding_slots(frame, slot_locals, visit, release);
-            } else {
-                visit(release);
             }
             releaseActiveIteratorsFrom(iters, 0);
             // the value of a return that an exception interrupted, after the locals of the frame (#5920)
             cache.releaseHeldReturns(xsink);
+        }
+
+        //! releases the value of a slot, and the value of its local on the runtime stack if the frame instantiated it
+        void releaseSlot(size_t i) {
+            cache.clearSlot(i, xsink);
+            if (i < slot_locals.size() && !(i < ir_only.size() && ir_only[i])) {
+                releaseFrameRuntimeLocal(slot_locals[i], instantiated, pre_instantiated, xsink);
+            }
+        }
+
+        //! releases the slots of a frame that an exception leaves, each at its local's release location
+        //! (QoreIRFunction::local_unwind_locations)
+        /** A handler frame also releases the values of the locals that the handler declares, which are on the runtime
+            stack of the function that it runs for, at their slots' places and release locations, as
+            cleanupLocalCaches() does, not afterwards with the variables that the frame instantiated (qore#6831).  Out
+            of line, as the frame keeps nothing for it: the function of the frame is the one being unwound.
+        */
+        QORE_INTERN_NOINLINE void releaseUnwinding() {
+            const QoreIRFunction& unwound = *frame.unwinding_function;
+            // the slots last first, the iterators of foreach statements still running at their places, as above
+            qore_ir_release_unwinding_slots(frame, slot_locals, nullptr, [this](const auto& clear) {
+                for (size_t i = cache.size(); i; --i) {
+                    releaseActiveIteratorsFrom(iters, i);
+                    clear(i - 1);
+                }
+            }, [&](size_t i) {
+                releaseSlot(i);
+                // only a handler frame has slots of the function that it runs for
+                const LocalVar* own = i < unwound.parent_slot_count ? qore_ir_handler_own_slot_local(unwound, i)
+                    : nullptr;
+                if (own && !own->closureUse()) {
+                    if (LocalVarValue* lvv = thread_try_find_lvar(own)) {
+                        lvv->del(xsink);
+                    }
+                }
+            });
         }
     } slot_cache_cleanup{frame, locals_slot_cache, xsink, func.interpreter_slot_locals, locals_ir_only,
         instantiated_locals, pre_instantiated, active_iterators};
@@ -11528,6 +13356,11 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     // this frame releases its cached local references.
     ParentSlotWriteback parent_slot_writeback(func.parent_slot_count, locals_slot_cache, parent_slot_cache,
         parent_slot_to_lvar, parent_slot_dirty, parent_slot_cache_dirty, xsink);
+    // a handler takes over the slots of its function's IR-only locals, which the write-back gives back (#5951)
+    if (func.parent_slot_count && parent_slot_cache) {
+        qore_ir_take_parent_ir_only_slots(*parent_slot_cache, func.parent_slot_count, handler_own_slot,
+            locals_slot_cache, locals_ir_only, locals_instantiated, parent_slot_dirty, xsink);
+    }
 
     // Locals owned by this function.  Used by ensureLocalInstantiated() to
     // distinguish body locals from outer-scope variables (e.g. enclosing
@@ -11773,8 +13606,17 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     // These pointers remain valid for the duration of this function (same thread).
     RuntimeLocationCache rl_cache = get_runtime_location_cache();
     if (!func.local_unwind_locations.empty()) {
-        frame.body_entry_loc = *rl_cache.loc_ptr;
-        frame.body_entry_stmt = *rl_cache.stmt_ptr;
+        // a handler starts at the statement that ran it: its frame takes the caller's statement of the function that
+        // it runs for (qore#6831)
+        QoreHandlerRunContext* run_ctx = handler_frame ? qore_handler_run_context() : nullptr;
+        if (run_ctx && run_ctx->body_entry_frame) {
+            // the frame of the function, which runs the handler, so it is still there
+            frame.body_entry_loc = run_ctx->body_entry_frame->body_entry_loc;
+            frame.body_entry_stmt = run_ctx->body_entry_frame->body_entry_stmt;
+        } else {
+            frame.body_entry_loc = *rl_cache.loc_ptr;
+            frame.body_entry_stmt = *rl_cache.stmt_ptr;
+        }
     }
 
     // Debug hook support
@@ -11833,7 +13675,7 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
             return nullptr;
         }
         return qore_program_private::get(*pgm)->getStatementFromIndex(
-            dbg_inst->loc->getFile(), dbg_inst->cached_start_line + dbg_inst->loc->offset);
+            dbg_inst->loc->getFile(), dbg_inst->cached_start_line + dbg_inst->loc->offset, dbg_inst->loc);
     };
     // the statement of an exception event for the debugger: the current statement of the frame, which the
     // DebugStatement instructions set while a debugger is attached, if its location contains the instruction; the
@@ -11948,6 +13790,14 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     auto& borrowed_temp_active = frame.borrowed_temp_active;
     using TempCleanupMark = IRCallFrame::TempCleanupMark;
     auto& temp_cleanup_marks = frame.temp_cleanup_marks;
+
+    // A destructor run by the release of a value that may hold an object can replace a local of a frame that
+    // reflection can reach by name (set_local_var_value()), as a callee can: in such a frame, the caches of the locals
+    // on the runtime stack are invalidated after an instruction that can release one when it changes an lvalue
+    // (qore_ir_instruction_may_release_object()), and after the release of a temporary that is or can hold an object,
+    // before the next instruction runs (qore#7646)
+    // a release of temporaries is a reload point of a reflective frame, whatever the values: the releases only set the
+    // flag (no test), and only a reflective frame reads it, in the per-instruction hooks
 
     // Returns true if the destructor of the object that the load kept for a call whose receiver it is raised an
     // exception: only such a load (see the LoadLocal of a weak-assigned local, qore#6590) has a cleanup entry, as it
@@ -12121,6 +13971,8 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         assert(mark_index < temp_cleanup_marks.size());
         // the mark's sentinel is at cleanup_size; keeping the mark keeps its sentinel too
         size_t cleanup_size = temp_cleanup_marks[mark_index].cleanup_size + (keep_mark ? 1 : 0);
+        // the mark's sentinel is the entry at its size (qore#6569)
+        assert(cleanup.isSentinel(temp_cleanup_marks[mark_index].cleanup_size));
         // on the path of an exception (no_throw), an exception raised by a destructor is added to the one that is
         // raised, as the AST interpreter adds it when it unwinds the holders of the temporaries (see cleanupValues())
         // the sink is constructed only when it is used: an ExceptionSink allocates, and this runs at the end of every call
@@ -12213,6 +14065,8 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         if (!raising->exception_target) {
             return false;
         }
+        // the temporaries released for the handler can hold an object (see the reflective frame in the dispatch)
+        frame.reflective_release_pending = true;
         cleanupToTempScope(exceptionBranchTempScope(raising), true, false, true);
         prev_block = block;
         block = raising->exception_target;
@@ -12321,8 +14175,14 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
             qore_ir_hold_pending_returns(func, values, frame.locals_slot_cache);
         }
         dbgReportException();
-        if (!func.interpreter_open_implicit_contexts.empty() && block && ip < block->instructions.size()) {
-            restoreOpenImplicitContexts(func, block->instructions[ip].get(), values, xsink);
+        // the instruction that left the frame, whose open implicit contexts are restored in two steps (see
+        // restoreOpenImplicitContexts()); taken before the handlers run
+        const QoreIRInstruction* exit_inst = !func.interpreter_open_implicit_contexts.empty() && block
+                && ip < block->instructions.size()
+            ? block->instructions[ip].get()
+            : nullptr;
+        if (exit_inst) {
+            restoreOpenImplicitContexts(func, exit_inst, values, QoreIRExceptionExitRestore::BeforeHandlers, xsink);
         }
         if (!frame.active_iterators.empty()) {
             releaseOperatorIterators(frame.active_iterators);
@@ -12348,6 +14208,11 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         if (!frame.on_block_exit_handlers.empty()) {
             executeOnBlockExitHandlers(frame.on_block_exit_handlers, xsink, &frame,
                 dbgHandlerStatements(), dbgHandlerProgram());
+        }
+        // the elements of the foreach statements that the exception leaves, after the handlers of the blocks in
+        // their bodies ran with them (qore#7379)
+        if (exit_inst) {
+            restoreOpenImplicitContexts(func, exit_inst, values, QoreIRExceptionExitRestore::AfterHandlers, xsink);
         }
         dbgFunctionExit();
         cleanupValues(values, frame.cleanup, xsink, true, cleanup_log, &func.interpreter_exception_release_groups);
@@ -12375,14 +14240,15 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     const std::vector<int32_t>& operand_use_counts = func.interpreter_operand_use_counts;
 
     // Takes over the reference of the value of an operand that an lvalue operation stores (an assignment, += or a
-    // push) when its slot owns it (it has a cleanup entry), this is its only use, in the block defining it, and it is
+    // push) when its slot owns it and this is its only use, in its defining block or in the single-entry normal
+    // continuation of the invoke that defined it (MovableInvokeSlot), and it is
     // not a borrowed weak-reference temporary, as compiled code does (see qore_rt_lv_path_assign_consume()); the
     // slot no longer holds the value afterwards.  Handing the value over keeps a dereference with no real reference
     // from happening once the value is linked into the graph, which would make a scan that its constructor deferred.
     auto consumeLValueOperand = [&](QoreIRValue operand, const QoreValue& val) -> bool {
         uint32_t id = operand.id;
         if (!val.hasNode() || id >= value_use_counts.size() || value_use_counts[id] != 1
-                || (id < cross_block_slots.size() && cross_block_slots[id])
+                || (id < cross_block_slots.size() && cross_block_slots[id] == CrossBlockSlot)
                 || (id < return_protected_slots.size() && return_protected_slots[id])
                 || weak_load_temp_slots.find(id) != weak_load_temp_slots.end()
                 || !removeAllCleanupEntries(cleanup, id)) {
@@ -12464,7 +14330,12 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     const bool ir_verbose_enabled = ir_verbose_enabled_env.get();
     // the last instruction dispatched is recorded for dumpLastSilentFail() only when silent failures are traced
     static constinit QoreEnvFlag trace_silent_fail_env("QORE_IR_TRACE_SILENT_FAIL");
-    const bool trace_silent_fail = trace_silent_fail_env.get();
+    // the per-instruction work that only some frames do is behind one test: the silent-failure trace and the reload of
+    // a reflective frame (qore#7646)
+    const bool per_instruction_hooks = trace_silent_fail_env.get() | func.reflective_frame;
+    // the cold work of the dispatch head in one branch: the per-instruction hooks and the instruction log (see the
+    // dispatch head)
+    const bool cold_head_work = per_instruction_hooks | ir_verbose_enabled;
 
     // defined outside the dispatch loop, so that the dispatch of each instruction does not set up its captures
     auto raiseMissingAOTExpr = [&func, xsink](const QoreIRInstruction* inst, const QoreIRBasicBlock* block, size_t ip,
@@ -12479,6 +14350,12 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
             inst->result.id, expr.getTypeName(), loc ? loc->getFileValue() : "", line);
     };
 
+    // memory that an instruction needed and that no runtime helper or builtin call turned into an exception
+    // (std::bad_alloc) fails the call of the function: the frame is left as on an exception that no handler in it
+    // catches, and the caller gets MEMORY-ALLOCATION-ERROR (qore#7466); a try block of the same function does not
+    // catch it, as the dispatch of the instruction is left; the dispatch loop is not indented for the try block, which
+    // adds no instruction to the path that does not fail, though GCC allocates its registers differently
+    try {
     while (block) {
         if (ip >= block->instructions.size()) {
             if (xsink) {
@@ -12537,14 +14414,24 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         QoreIRBasicBlock* current_block = block;
 next_instruction:
         QoreIRInstruction* inst = block->instructions[ip].get();
-        // Track the last instruction dispatched so silent-failure tracing
-        // (QORE_IR_TRACE_SILENT_FAIL=1) can identify which opcode returned
-        // `ok=false` without raising an xsink exception.  Thread-local so
-        // the caller (StatementBlock::execImpl / evalTiered fallback) can
-        // read it post-return without plumbing it through the return value.
-        if (trace_silent_fail) {
-            tls_last_silent_fail_opcode = inst->opcode;
-            tls_last_silent_fail_loc = inst->loc;
+        // the per-instruction work of some frames is out of line, so that the dispatch of the others is unchanged
+        // The per-instruction hooks (the silent-failure trace and the reload of a reflective frame, qore#7646) and the
+        // instruction log share one cold branch: a call of the hooks in a branch of its own made GCC keep a value of
+        // the dispatch in one more stack slot, 16 bytes in the frame of execute(), which each level of a recursion of
+        // interpreted code puts on the stack; in one branch with the log's calls, the frame is as without the hooks.
+        // This depends on the register allocation of the compiler: qore/stack/recursion-frame-budget.qtest (release
+        // build) and tools/stack-usage-budgets.txt guard it.  The log is written before the dispatch skips the step
+        // event of a statement without a debugger, so it shows those too
+        if (cold_head_work) [[unlikely]] {
+            if (per_instruction_hooks && qore_ir_per_instruction_hooks(func, frame, inst)) {
+                invalidateExternalCaches();
+            }
+            if (ir_verbose_enabled && func.name.find("monitor") != std::string::npos) {
+                fprintf(stderr, "[IR-INSTR-PRE-%zu] func='%s' op=%d(%s) ", ip, func.name.c_str(),
+                        (int)inst->opcode, inst->opcode == QoreIROpcode::GuardNotNothing ? "GuardNotNothing" : "");
+                fprintf(stderr, "result_slot=%d\n", inst->result.id);
+                fflush(stderr);
+            }
         }
         // Unified per-line overhead: only update runtime_loc and check ephemeral refs
         // when the source line changes.  Multiple IR instructions
@@ -12592,13 +14479,6 @@ dispatch_folded_step:
                 *rl_cache.loc_ptr = inst->stmt_loc;
                 last_stmt_loc = inst->stmt_loc;
             }
-        }
-        // Log instruction execution for diagnostics (zero-cost path when disabled)
-        if (ir_verbose_enabled && func.name.find("monitor") != std::string::npos) {
-            fprintf(stderr, "[IR-INSTR-PRE-%zu] func='%s' op=%d(%s) ", ip, func.name.c_str(),
-                    (int)inst->opcode, inst->opcode == QoreIROpcode::GuardNotNothing ? "GuardNotNothing" : "");
-            fprintf(stderr, "result_slot=%d\n", inst->result.id);
-            fflush(stderr);
         }
 
         // the operation whose step event ran (qore_ir_folded_debug_step()), in the event's location
@@ -12907,7 +14787,7 @@ dispatch_folded_step_host:
                     // Track element type for correct list<T> type info at runtime
                     qore_list_private::get(*list)->setListTypeFromNewElementType(
                         push_val.getFullTypeInfo());
-                    qore_list_private::pushCanonical(*list, push_val, xsink);
+                    qore_list_private::pushCanonicalRaising(*list, push_val, xsink);
                 }
                 ++ip;
                 break;
@@ -12918,7 +14798,7 @@ dispatch_folded_step_host:
                 QoreValue result;
                 if (inst->list_push_in_place && list_val.getType() == NT_LIST) {
                     QoreListNode* l = list_val.get<QoreListNode>();
-                    qore_list_private::pushCanonical(*l, push_val.refSelf(), xsink);
+                    qore_list_private::pushCanonicalRaising(*l, push_val.refSelf(), xsink);
                     // an in-place push borrows the list from the local, which keeps its reference: when the value is
                     // rejected, the result stays empty, so the discard below does not release the local's list (the
                     // frame's locals release it); no flag is used, as execute() is at its stack budget
@@ -13048,8 +14928,23 @@ dispatch_folded_step_host:
                 if (list_val.getType() == NT_LIST) {
                     const QoreListNode* l = list_val.get<const QoreListNode>();
                     if (index >= 0 && static_cast<size_t>(index) < l->size()) {
+                        QoreValue entry = l->retrieveEntry(static_cast<size_t>(index));
+                        qore_type_t entry_type = entry.getType();
+                        if (entry_type == NT_WEAKREF_HASH || entry_type == NT_WEAKREF_LIST) {
+                            // the list or hash of a weak reference is read with a reference of its own, as a
+                            // consumer can keep it (qore#7198); the slot is owned, and released by the cleanup
+                            clearSlotForOverwrite(inst->result.id);
+                            setValueSlotDirect(values, inst->result.id, takeWeakReferenceTarget(entry));
+                            cleanup.push_back(inst->result.id);
+                            ++ip;
+                            break;
+                        }
                         result = getBorrowedListElement(l, static_cast<size_t>(index));
                     }
+                }
+                // a value left in the slot, borrowed or owned (see above), is released as it is held
+                if (values[inst->result.id].hasNode()) {
+                    clearSlotForOverwrite(inst->result.id);
                 }
                 setValueSlotDirect(values, inst->result.id, result);
                 // Do NOT add to cleanup — no owned reference (borrowed from list)
@@ -13121,11 +15016,14 @@ dispatch_folded_step_host:
                         stored = checked.release();
                         // Track element type for correct list<T> type info at runtime
                         priv->setListTypeFromNewElementType(stored.getTypeInfo());
+                        // a weakly shared container is stored as a copy of its own, as by the JIT's
+                        // qore_rt_list_set_value() (qore#7342)
+                        bool scan = qore_store_needs_scan(stored);
                         priv->getEntryReference(static_cast<size_t>(index)) = stored;
                         if (static_cast<size_t>(index) >= priv->length) {
                             priv->length = static_cast<size_t>(index) + 1;
                         }
-                        if (needs_scan(stored)) {
+                        if (scan) {
                             priv->incScanCount(1);
                         }
                     }
@@ -13482,6 +15380,15 @@ dispatch_folded_step_host:
                 ++ip;
                 break;
             }
+            case QoreIROpcode::CopyCallArg: {
+                QoreValue arg = getIRValue(values, inst->operands.front()).refSelf();
+                if (qore_weak_shared(arg)) {
+                    arg = qore_weak_share_copy(arg, xsink);
+                }
+                setOwnedValueSlot(values, cleanup, inst->result.id, arg, xsink);
+                ++ip;
+                break;
+            }
             case QoreIROpcode::RefSelf: {
                 if (inst->operands.empty()) {
                     if (xsink) {
@@ -13659,6 +15566,11 @@ dispatch_folded_step_host:
                         res = evalInvoke(inv, values, xsink, &func, block, ip, preserve_hash_key_weak_result);
                     }
                 }
+                if (inv->invoke_opcode == QoreIROpcode::AddAssignAny && inv->operands.size() > 1
+                        && !(xsink && *xsink) && addAssignGaveOperand(res, getIRValue(values, inv->operands[1]))) {
+                    releaseAddAssignOperand(func, values, cleanup, inv->operands[1], res, value_use_counts,
+                        weak_load_temp_slots, borrowed_temp_remaining, xsink);
+                }
                 // Post-invalidation: ensure slot cache is cleared after the lvalue
                 // operation modifies TLS. Always invalidate (not repopulate) since
                 // the invoke expression may be a complex lvalue.
@@ -13769,6 +15681,18 @@ dispatch_folded_step_host:
                 prev_block = block;
                 block = inv->normal_target;
                 ip = 0;
+                if (inv->auto_local_string_append) [[unlikely]] {
+                    // a generic += of an "auto" local whose load gave the reference that the local holds, which the
+                    // load's slot still holds, was made through it, once, as the AST interpreter makes it: the store
+                    // paired with it, the first instruction of the normal target, stores nothing
+                    // (QoreIRInstruction::paired_auto_add_store, qore#7421); the referenced lvalue can be another
+                    // variable whose value a slot caches
+                    if (qore_ir_value_node_type(getIRValue(values, inv->operands[0])) == NT_REFERENCE) {
+                        assert(!block->instructions.empty() && block->instructions[0]->paired_auto_add_store);
+                        cleanupLocalCaches();
+                        ip = 1;
+                    }
+                }
                 break;
             }
             case QoreIROpcode::LandingPad: {
@@ -13834,12 +15758,13 @@ dbg_dismissed_exit:
                                                 except->makeExceptionObject(), xsink));
                                         }
                                     }
+                                    IRHandlerRunInfo run_info{on_block_exit_handlers, i - 1, scope_start, error};
                                     executeHandlerBody(on_block_exit_handlers[i - 1], &obe_xsink, &frame,
                                         dbgHandlerStatements(), dbgHandlerProgram(),
                                         error || (xsink && xsink->isThreadExit()),
                                         // the try statement of this landing pad catches the exception: a handler's
                                         // return replaces the value of its try block's return (#6074)
-                                        qore_ir_exception_catch_returns(func, block));
+                                        qore_ir_exception_catch_returns(func, block), nullptr, &run_info);
                                     // Restore td->catchException BEFORE clearing xsink to avoid
                                     // a use-after-free window where td->catchException points to
                                     // the freed exception chain
@@ -14105,6 +16030,15 @@ dbg_dismissed_exit:
                                 goto load_local_done;
                             }
                         }
+                        if (cache_has_value && (cached_node_type == NT_WEAKREF_HASH
+                                || cached_node_type == NT_WEAKREF_LIST)) {
+                            // the list or hash of a weak reference that the variable of a foreach loop was assigned
+                            // is read with a reference of its own (qore#7198)
+                            out = takeWeakReferenceTarget(cached_val);
+                            local_flags = 0;
+                            result_slot_owned = true;
+                            goto load_local_done;
+                        }
                         if (cache_has_value && isWeakReferenceType(cached_node_type)) {
                             // the variable of a foreach loop that was assigned a weak reference
                             // (AssignmentMode::Element) reads as its target, which is borrowed, as
@@ -14116,6 +16050,14 @@ dbg_dismissed_exit:
                             goto load_local_done;
                         }
                         if (cache_has_value && cached_node_type == NT_REFERENCE) {
+                            if (local_inst->auto_local_string_append) [[unlikely]] {
+                                // the += paired with this load is made on the referenced lvalue, which it gets as the
+                                // reference itself (qore_rt_add_assign_local_any(), qore#7421)
+                                out = cached_val.refSelf();
+                                local_flags = IRCallFrame::LocalOwned;
+                                result_slot_owned = true;
+                                goto load_local_done;
+                            }
                             // a local holding a reference reads as the referenced lvalue: the slot holds the
                             // reference itself (see below), which is read every time, as the AST interpreter reads
                             // it; the slot of an IR-only local, such as a parameter, is the variable itself
@@ -14143,11 +16085,12 @@ dbg_dismissed_exit:
                         }
                         if (cache_has_value) {
                             if (!local_inst->auto_ref || local_inst->interpreter_borrow != QoreIRLocalInstruction::Borrow::None
-                                    || (local_inst->auto_local_string_append && cached_node_type == NT_STRING)) {
+                                    || (local_inst->auto_local_string_append
+                                        && qore_ir_auto_local_add_borrows(cached_node_type))) {
                                 // The consumer borrows this local until it mutates the value or the iterator
-                                // takes its own reference (#6638); a load that pairs with a local string append
-                                // and has no other consumers borrows the slot-cache reference so the builder
-                                // node stays unique at the mutation site (#6279; native code borrows via alloca
+                                // takes its own reference (#6638); a load that pairs with a += of a local string, list
+                                // or hash and has no other consumers borrows the slot-cache reference so the node
+                                // stays unique at the mutation site (#6279, #7421; native code borrows via alloca
                                 // loads)
                                 out = cached_val;
                                 if ((local_inst->auto_local_string_append || local_inst->string_append_local_cow
@@ -14213,18 +16156,25 @@ dbg_dismissed_exit:
                         // loop lowering emits DiscardTemps per iteration to drop the
                         // out slot's refSelf'd temp ref.
                         bool is_weak_ref_local = false;
+                        // a weak reference to a list or hash is read with a reference of its own, or as a new empty
+                        // container (qore#7198): the value is owned, but it is not cached, which would keep the list
+                        // or hash
+                        bool weak_container_local = false;
                         // a local holding a reference (reference r = \x;) is read as the value of the referenced
                         // lvalue, which can change without a store to this local (x = 10;), so that value is never
                         // cached: every load reads it through the reference, as the AST interpreter does
                         ReferenceNode* reference_value = nullptr;
-                        if ((!needs_deref && val.hasNode())
+                        // a weak reference to a list or hash reads as a list or hash with a reference of its own
+                        // (qore#7198); a cache miss is rare, as a store updates the cache
+                        if ((val.hasNode() && (!needs_deref || val.getType() == NT_LIST || val.getType() == NT_HASH))
                                 || qore_ir_type_may_hold_reference(local_inst->local->getTypeInfo())) {
                             LocalVarValue* lvv = thread_try_find_lvar(local_inst->local);
                             if (lvv) {
                                 qore_type_t raw_type = lvv->val.getType();
-                                if (raw_type == NT_WEAKREF || raw_type == NT_WEAKREF_HASH
-                                        || raw_type == NT_WEAKREF_LIST) {
+                                if (raw_type == NT_WEAKREF) {
                                     is_weak_ref_local = true;
+                                } else if (raw_type == NT_WEAKREF_HASH || raw_type == NT_WEAKREF_LIST) {
+                                    weak_container_local = true;
                                 } else if (raw_type == NT_REFERENCE) {
                                     local_flags = IRCallFrame::LocalOwned | IRCallFrame::ReadThroughReference;
                                     reference_value = reinterpret_cast<ReferenceNode*>(lvv->val.v.n);
@@ -14234,8 +16184,8 @@ dbg_dismissed_exit:
                         if (((local_inst->borrowed_local_load
                                     && (local_inst->string_append_local_cow || local_inst->list_push_local_cow))
                                 || (local_inst->auto_local_string_append && !reference_value
-                                    && val.getType() == NT_STRING))
-                                && !is_ir_only_local && !is_weak_ref_local) {
+                                    && qore_ir_auto_local_add_borrows(val.getType())))
+                                && !is_ir_only_local && !is_weak_ref_local && !weak_container_local) {
                             // eval() returned a temporary +1 ref while the TLS
                             // local remains the owner. Release that temporary
                             // and forward borrowed bits to the paired mutation.
@@ -14253,7 +16203,18 @@ dbg_dismissed_exit:
                                 // the slot holds the reference itself, which the fast path above reads through on
                                 // every load; for an IR-only local an empty slot would read as no value
                                 locals_slot_cache.set(sid, reference_value->refRefSelf());
-                            } else if (is_weak_ref_local) {
+                                if (local_inst->auto_local_string_append) [[unlikely]] {
+                                    // the += paired with this load is made on the referenced lvalue, which it gets as
+                                    // the reference itself (qore_rt_add_assign_local_any(), qore#7421)
+                                    if (needs_deref && val.needsRef()) {
+                                        val.discard(xsink);
+                                    }
+                                    out = QoreValue(reference_value->refRefSelf());
+                                    local_flags = IRCallFrame::LocalOwned;
+                                    result_slot_owned = true;
+                                    goto load_local_done;
+                                }
+                            } else if (is_weak_ref_local || weak_container_local) {
                                 // Clear cache entirely for weak-ref locals so next
                                 // access re-evaluates via TLS (weak-ref target check)
                                 locals_slot_cache.set(sid, QoreValue());
@@ -14506,7 +16467,9 @@ load_local_done:
                             // current execution context is the function's own body, not a
                             // closure. In that case, the variable lives on the local stack.
                             if (LocalVarValue* lvv = thread_try_find_lvar(local_inst->local)) {
-                                is_weak_ref_local = isWeakReferenceType(lvv->val.getType());
+                                // a weak reference to a list or hash is read with a reference of its own, or as a new
+                                // empty container, which eval() returns owned (qore#7198)
+                                is_weak_ref_local = lvv->val.getType() == NT_WEAKREF;
                                 bool needs_deref = false;
                                 out = lvv->eval(needs_deref, xsink);
                                 if (xsink && *xsink) {
@@ -14578,7 +16541,7 @@ load_local_done:
                 if (base.getType() == NT_WEAKREF) {
                     QoreObject* o = base.get<const WeakReferenceNode>()->get();
                     if (o && o->isValid()) {
-                        out = o->evalMember(hka_inst->key_name.c_str(), xsink);
+                        out = qore_object_private::evalMember(o, hka_inst->key_name, xsink);
                     }
                     if (xsink && *xsink) {
                         unwindForException();
@@ -14586,7 +16549,8 @@ load_local_done:
                         return exitAfterUnwind();
                     }
                 } else if (base.getType() == NT_WEAKREF_HASH) {
-                    const QoreHashNode* h = base.get<const WeakHashReferenceNode>()->get();
+                    // the member is read from the hash held with a reference of its own (qore#7198)
+                    ReferenceHolder<QoreHashNode> h(base.get<const WeakHashReferenceNode>()->lock(), xsink);
                     if (h) {
                         out = h->getKeyValue(hka_inst->key_name.c_str(), xsink);
                         if (xsink && *xsink) {
@@ -14609,7 +16573,17 @@ load_local_done:
                     out.refSelf();
                 } else if (base.getType() == NT_OBJECT) {
                     QoreObject* o = const_cast<QoreObject*>(base.get<const QoreObject>());
-                    out = o->evalMember(hka_inst->key_name.c_str(), xsink);
+                    out = qore_object_private::evalMember(o, hka_inst->key_name, xsink);
+                    if (xsink && *xsink) {
+                        unwindForException();
+                        cleanupLocalCaches();
+                        return exitAfterUnwind();
+                    }
+                } else if (base.getType() == NT_REFERENCE) {
+                    // a member of a reference element is a member of the referenced value, read as the native
+                    // helper reads it, which also evaluates a weak reference result (qore#6662)
+                    out = qore_ir_hash_key_access_through_reference(base, hka_inst->key_name.c_str(),
+                        preserve_weak_result, xsink);
                     if (xsink && *xsink) {
                         unwindForException();
                         cleanupLocalCaches();
@@ -14668,6 +16642,11 @@ load_local_done:
                 // enclosing catch block by the common tail below; a false return aborts without an exception
                 auto store_key = [&]() -> bool {
                     if (hash_val.getType() == NT_HASH) {
+                        // this frame's own reference to a hash read through a weak reference that the local
+                        // holds, which keeps the hash until the store has changed it (see
+                        // qore_ir_take_owned_container_operand()); in the scope of the store, not of the opcode, so
+                        // that it takes no stack in the frame of execute() (qore#7355)
+                        ValueHolder weak_container_hold(xsink);
                         QoreHashNode* h = hash_val.get<QoreHashNode>();
 
                         // Drop this frame's bookkeeping refs to the container before the
@@ -14676,18 +16655,23 @@ load_local_done:
                         // and the non-closure restriction
                         if ((hks_inst->container_lv || hks_inst->container)
                                 && !isClosureContainer(hks_inst->container_lv, hks_inst->container)) {
+                            weak_container_hold = qore_ir_take_owned_container_operand(frame,
+                                hks_inst->container_slot_id, hks_inst->operands[0].id);
                             releaseContainerBookkeepingRefs(hks_inst->container_slot_id,
                                 hks_inst->operands[0].id);
+                        }
+
+                        // check hashdecl key validity before copying or changing the hash: a key that the hashdecl
+                        // does not declare raises INVALID-MEMBER, as the AST interpreter and the store of a key
+                        // that is not constant (HashKeyStoreDynamic) raise it (qore#7365)
+                        if (qore_hash_private* hp = qore_hash_private::get(*h);
+                                hp->hashdecl && hp->checkLValueKey(hks_inst->key_name.c_str(), xsink)) {
+                            return true;
                         }
 
                         // Keep RHS referenced before COW, matching QoreAssignmentOperatorNode.
                         // This makes `h.b = h` copy the outer hash before storing the original.
                         if (h->reference_count() > 1) {
-                            // COW: create unique copy and update the local variable.
-                            // Pass new_h via TRANSFER (no refSelf) so the typed-lvalue coercion
-                            // in LValueHelper::assign takes the "unique" in-place branch for
-                            // hash<auto!> etc., leaving new_h in TLS at refcount 1.
-                            QoreHashNode* new_h = h->copy();  // refcount 1, unique
                             // Prefer container_lv (set at AOT deser time) over
                             // container->ref.id (fresh-parse path); the container
                             // VarRefNode is not serialized, so AOT-loaded closure
@@ -14704,6 +16688,17 @@ load_local_done:
                                     reinterpret_cast<const LocalVar*>(hks_inst->container->ref.id));
                                 is_closure = (hks_inst->container->getType() == VT_CLOSURE);
                             }
+                            // a hash that the local designates through a weak reference is changed, not copied, as
+                            // the AST interpreter changes it (qore#7299)
+                            if (!is_closure && qore_ir_weak_container_store(lv, h, hks_inst->key_name.c_str(), 0,
+                                    val, xsink, values, cleanup, hks_inst->result.id)) {
+                                return true;
+                            }
+                            // COW: create unique copy and update the local variable.
+                            // Pass new_h via TRANSFER (no refSelf) so the typed-lvalue coercion
+                            // in LValueHelper::assign takes the "unique" in-place branch for
+                            // hash<auto!> etc., leaving new_h in TLS at refcount 1.
+                            QoreHashNode* new_h = h->copy();  // refcount 1, unique
                             if (is_closure) {
                                 assignClosureVarValueTransfer(lv, QoreValue(new_h), xsink);
                             } else {
@@ -14722,9 +16717,12 @@ load_local_done:
                         // Make the update with already-referenced value.
                         // (hash is already in TLS and will be cleaned up normally); an element that holds a
                         // reference is assigned through it, as the AST interpreter assigns it (qore#6661)
-                        if (!qore_assign_through_element_reference(h->getKeyValue(hks_inst->key_name.c_str()), val,
-                                xsink)) {
-                            qore_hash_private::setKeyValueCanonical(*h, hks_inst->key_name.c_str(), val.refSelf(),
+                        if (hks_inst->result.isValid()) {
+                            qore_ir_store_hash_key_result(h, hks_inst->key_name.c_str(), val, xsink, values, cleanup,
+                                hks_inst->result.id);
+                        } else if (!qore_assign_through_element_reference(h->getKeyValue(hks_inst->key_name.c_str()),
+                                val, xsink)) {
+                            qore_hash_private::setKeyValueCanonicalBorrowed(*h, hks_inst->key_name.c_str(), val,
                                 xsink);
                         }
 
@@ -14765,16 +16763,23 @@ load_local_done:
                             // cannot be reported to a catch block, so the instruction aborts
                             return new_h || (xsink && *xsink);
                         }
-                        qore_hash_private::setKeyValueCanonical(*new_h, hks_inst->key_name.c_str(), val.refSelf(), xsink);
+                        // the hash was created for this store only, so a store that is rejected, or whose member
+                        // cannot be created (std::bad_alloc), leaves no value behind (qore#7763)
+                        ReferenceHolder<QoreHashNode> new_h_holder(new_h, xsink);
+                        if (hks_inst->result.isValid()) {
+                            qore_ir_store_new_hash_key_result(new_h, hks_inst->key_name.c_str(), val, xsink, values,
+                                cleanup, hks_inst->result.id);
+                        } else {
+                            qore_hash_private::setKeyValueCanonicalBorrowed(*new_h, hks_inst->key_name.c_str(), val,
+                                xsink);
+                        }
                         if (xsink && *xsink) {
-                            // the hash was created for this store only, so the rejected store leaves no value behind
-                            new_h->deref(xsink);
                             return true;
                         }
                         if (is_closure) {
-                            assignClosureVarValueTransfer(lv, QoreValue(new_h), xsink);
+                            assignClosureVarValueTransfer(lv, QoreValue(new_h_holder.release()), xsink);
                         } else {
-                            assignLocalVarValueTransfer(lv, QoreValue(new_h), xsink);
+                            assignLocalVarValueTransfer(lv, QoreValue(new_h_holder.release()), xsink);
                         }
                         if (xsink && *xsink) {
                             return true;
@@ -14787,8 +16792,8 @@ load_local_done:
                         discardContainerValueSlot(hks_inst->operands[0].id, hks_inst->container_slot_id,
                             isClosureContainer(hks_inst->container_lv, hks_inst->container));
                     } else if (hash_val.getType() == NT_OBJECT) {
-                        assignObjectMemberValue(const_cast<QoreObject*>(hash_val.get<const QoreObject>()),
-                            hks_inst->key_name.c_str(), val, xsink);
+                        qore_ir_assign_object_member(const_cast<QoreObject*>(hash_val.get<const QoreObject>()),
+                            hks_inst->key_name.c_str(), val, xsink, values, cleanup, hks_inst->result.id);
                     }
                     return true;
                 };
@@ -14808,9 +16813,6 @@ load_local_done:
                     unwindForException();
                     cleanupLocalCaches();
                     return exitAfterUnwind();
-                }
-                if (hks_inst->result.isValid()) {
-                    setValueSlot(values, hks_inst->result.id, val, xsink);
                 }
                 ++ip;
                 break;
@@ -14832,6 +16834,11 @@ load_local_done:
                         return;
                     }
                     if (hash_val.getType() == NT_HASH) {
+                        // this frame's own reference to a hash read through a weak reference that the local
+                        // holds, which keeps the hash until the store has changed it (see
+                        // qore_ir_take_owned_container_operand()); in the scope of the store, not of the opcode, so
+                        // that it takes no stack in the frame of execute() (qore#7355)
+                        ValueHolder weak_container_hold(xsink);
                         QoreHashNode* h = hash_val.get<QoreHashNode>();
 
                         // Drop this frame's bookkeeping refs to the container before the
@@ -14840,6 +16847,8 @@ load_local_done:
                         // and the non-closure restriction
                         if ((hksd_inst->container_lv || hksd_inst->container)
                                 && !isClosureContainer(hksd_inst->container_lv, hksd_inst->container)) {
+                            weak_container_hold = qore_ir_take_owned_container_operand(frame,
+                                hksd_inst->container_slot_id, hksd_inst->operands[0].id);
                             releaseContainerBookkeepingRefs(hksd_inst->container_slot_id,
                                 hksd_inst->operands[0].id);
                         }
@@ -14850,8 +16859,6 @@ load_local_done:
                         }
 
                         if (h->reference_count() > 1) {
-                            // COW: see HashKeyStore above for rationale on *Transfer variants
-                            QoreHashNode* new_h = h->copy();  // refcount 1, unique
                             LocalVar* lv;
                             bool is_closure;
                             if (hksd_inst->container_lv) {
@@ -14862,6 +16869,14 @@ load_local_done:
                                     reinterpret_cast<const LocalVar*>(hksd_inst->container->ref.id));
                                 is_closure = (hksd_inst->container->getType() == VT_CLOSURE);
                             }
+                            // a hash that the local designates through a weak reference is changed, not copied, as
+                            // the AST interpreter changes it (qore#7299)
+                            if (!is_closure && qore_ir_weak_container_store(lv, h, key_str.c_str(), 0, val,
+                                    xsink, values, cleanup, hksd_inst->result.id)) {
+                                return;
+                            }
+                            // COW: see HashKeyStore above for rationale on *Transfer variants
+                            QoreHashNode* new_h = h->copy();  // refcount 1, unique
                             if (is_closure) {
                                 assignClosureVarValueTransfer(lv, QoreValue(new_h), xsink);
                             } else {
@@ -14873,8 +16888,12 @@ load_local_done:
                             h = new_h;
                         }
                         // an element that holds a reference is assigned through it (qore#6661)
-                        if (!qore_assign_through_element_reference(h->getKeyValue(key_str.c_str()), val, xsink)) {
-                            qore_hash_private::setKeyValueCanonical(*h, key_str.c_str(), val.refSelf(), xsink);
+                        if (hksd_inst->result.isValid()) {
+                            qore_ir_store_hash_key_result(h, key_str.c_str(), val, xsink, values, cleanup,
+                                hksd_inst->result.id);
+                        } else if (!qore_assign_through_element_reference(h->getKeyValue(key_str.c_str()), val,
+                                xsink)) {
+                            qore_hash_private::setKeyValueCanonicalBorrowed(*h, key_str.c_str(), val, xsink);
                         }
                         clearLoadSlots(hksd_inst->container_slot_id);
                         uint32_t csid = hksd_inst->container_slot_id;
@@ -14903,19 +16922,24 @@ load_local_done:
                         if (!new_h || (xsink && *xsink)) {
                             return;
                         }
+                        // released if the store is rejected or its member cannot be created (qore#7763)
+                        ReferenceHolder<QoreHashNode> new_h_holder(new_h, xsink);
                         if (qore_hash_private::get(*new_h)->checkLValueKey(key_str.c_str(), xsink)) {
-                            new_h->deref(xsink);
                             return;
                         }
-                        qore_hash_private::setKeyValueCanonical(*new_h, key_str.c_str(), val.refSelf(), xsink);
+                        if (hksd_inst->result.isValid()) {
+                            qore_ir_store_new_hash_key_result(new_h, key_str.c_str(), val, xsink, values, cleanup,
+                                hksd_inst->result.id);
+                        } else {
+                            qore_hash_private::setKeyValueCanonicalBorrowed(*new_h, key_str.c_str(), val, xsink);
+                        }
                         if (xsink && *xsink) {
-                            new_h->deref(xsink);
                             return;
                         }
                         if (is_closure) {
-                            assignClosureVarValueTransfer(lv, QoreValue(new_h), xsink);
+                            assignClosureVarValueTransfer(lv, QoreValue(new_h_holder.release()), xsink);
                         } else {
-                            assignLocalVarValueTransfer(lv, QoreValue(new_h), xsink);
+                            assignLocalVarValueTransfer(lv, QoreValue(new_h_holder.release()), xsink);
                         }
                         if (xsink && *xsink) {
                             return;
@@ -14928,8 +16952,8 @@ load_local_done:
                         discardContainerValueSlot(hksd_inst->operands[0].id, hksd_inst->container_slot_id,
                             isClosureContainer(hksd_inst->container_lv, hksd_inst->container));
                     } else if (hash_val.getType() == NT_OBJECT) {
-                        assignObjectMemberValue(const_cast<QoreObject*>(hash_val.get<const QoreObject>()),
-                            key_str.c_str(), val, xsink);
+                        qore_ir_assign_object_member(const_cast<QoreObject*>(hash_val.get<const QoreObject>()),
+                            key_str.c_str(), val, xsink, values, cleanup, hksd_inst->result.id);
                     }
                 };
                 store_dynamic_key();
@@ -14944,9 +16968,6 @@ load_local_done:
                     unwindForException();
                     cleanupLocalCaches();
                     return exitAfterUnwind();
-                }
-                if (hksd_inst->result.isValid()) {
-                    setValueSlot(values, hksd_inst->result.id, val, xsink);
                 }
                 ++ip;
                 break;
@@ -14990,6 +17011,10 @@ load_local_done:
                 // try/catch in the same function
                 do {
                     if (list_val.getType() == NT_LIST) {
+                        // this frame's own reference to a list read through a weak reference that the local
+                        // holds, which keeps the list until the store has changed it (see
+                        // qore_ir_take_owned_container_operand()); in the scope of the store (qore#7355)
+                        ValueHolder weak_container_hold(xsink);
                         QoreListNode* l = list_val.get<QoreListNode>();
 
                         // Drop this frame's bookkeeping refs to the container before the
@@ -14998,6 +17023,8 @@ load_local_done:
                         // and the non-closure restriction
                         if ((lis_inst->container_lv || lis_inst->container)
                                 && !isClosureContainer(lis_inst->container_lv, lis_inst->container)) {
+                            weak_container_hold = qore_ir_take_owned_container_operand(frame,
+                                lis_inst->container_slot_id, lis_inst->operands[0].id);
                             releaseContainerBookkeepingRefs(lis_inst->container_slot_id,
                                 lis_inst->operands[0].id);
                         }
@@ -15005,9 +17032,6 @@ load_local_done:
                         // After the bookkeeping release, refcount = TLS (1) for an unshared
                         // container; trigger COW if there are additional external references.
                         if (l->reference_count() > 1) {
-                            // COW: see HashKeyStore above for rationale on *Transfer variants.
-                            // Same bug applies to list<auto!> type coercion in LValueHelper::assign.
-                            QoreListNode* new_l = l->copy();  // refcount 1, unique
                             // Prefer container_lv (resolved at AOT deser time) over
                             // container->ref.id (fresh-parse path); the container
                             // VarRefNode is not serialized, so AOT-loaded closure
@@ -15024,6 +17048,15 @@ load_local_done:
                                     reinterpret_cast<const LocalVar*>(lis_inst->container->ref.id));
                                 is_closure = (lis_inst->container->getType() == VT_CLOSURE);
                             }
+                            // a list that the local designates through a weak reference is changed, not copied, as
+                            // the AST interpreter changes it (qore#7299)
+                            if (!is_closure && qore_ir_weak_container_store(lv, l, nullptr, index, val, xsink,
+                                    values, cleanup, lis_inst->result.id)) {
+                                break;
+                            }
+                            // COW: see HashKeyStore above for rationale on *Transfer variants.
+                            // Same bug applies to list<auto!> type coercion in LValueHelper::assign.
+                            QoreListNode* new_l = l->copy();  // refcount 1, unique
                             if (is_closure) {
                                 assignClosureVarValueTransfer(lv, QoreValue(new_l), xsink);
                             } else {
@@ -15059,20 +17092,34 @@ load_local_done:
                         }
 
                         // an assignment past the end of a list whose element type does not take NOTHING would
-                        // leave a gap: setEntry() refuses it (qore#6435)
+                        // leave a gap: it is refused below for a value of another type, and by setEntry() for a value
+                        // of the element type (qore#6435)
                         if (!(xsink && *xsink)
                             // an element that holds a reference is assigned through it, as the AST interpreter
                             // assigns it, before the value is checked against the element type (qore#6661)
                             && !(static_cast<size_t>(index) < l->size()
-                                && qore_assign_through_element_reference(l->retrieveEntry(index), val, xsink))) {
+                                && (lis_inst->result.isValid()
+                                    ? qore_ir_assign_through_list_element_result(l->retrieveEntry(index), val, xsink,
+                                        values, cleanup, lis_inst->result.id)
+                                    : qore_assign_through_element_reference(l->retrieveEntry(index), val, xsink)))) {
                             // Apply element type coercion if the list has a typed value type
                             // (e.g. list<softint> converts "50" → 50 before storing)
                             const QoreTypeInfo* vti = qore_list_private::get(*l)->getValueTypeInfo();
                             QoreValue entry = val.refSelf();
-                            if (QoreTypeInfo::hasType(vti)
-                                    && !QoreTypeInfo::superSetOf(vti, entry.getTypeInfo())) {
-                                QoreTypeInfo::acceptAssignment(vti,
-                                    "<lvalue>", entry, xsink, QLVTS_List);
+                            // an untyped element (list, softlist, list<any>) strips the complex type of a container,
+                            // as the AST interpreter's assignment does (QoreTypeInfo::acceptAssignment(), qore#7573)
+                            if (QoreTypeInfo::hasType(vti)) {
+                                // a value of another type is checked after the list can be changed and after the
+                                // gap that the assignment would leave, as the AST interpreter checks it
+                                // (qore_list_private::getLValue(), qore#6631)
+                                if (!QoreTypeInfo::superSetOf(vti, entry.getTypeInfo())
+                                        && !qore_list_private::get(*l)->checkValid(xsink)
+                                        && !qore_list_private::get(*l)->checkAssignmentGap(
+                                            static_cast<size_t>(index), xsink)) {
+                                    QoreTypeInfo::acceptAssignment(vti, "<lvalue>", entry, xsink, QLVTS_List);
+                                }
+                            } else if (entry.isPointer()) {
+                                strip_untyped_list_element(vti, entry, xsink);
                             }
                             if (xsink && *xsink) {
                                 entry.discard(xsink);
@@ -15080,6 +17127,10 @@ load_local_done:
                                 // Make the update with already-referenced (and potentially coerced) value.
                                 // (list is already in TLS and will be cleaned up normally)
                                 l->setEntry(index, entry, xsink);
+                                // the value stored, which the element type can convert
+                                if (lis_inst->result.isValid() && !*xsink) {
+                                    qore_ir_list_store_result(l, index, values, cleanup, lis_inst->result.id, xsink);
+                                }
                             }
                         }
 
@@ -15129,15 +17180,27 @@ load_local_done:
                             ? lis_inst->container->getTypeInfo()
                             : (lv ? qore_substitute_type_params_if_needed(lv->getTypeInfoForLValue())
                                   : nullptr);
+                        // an untyped declaration takes an untyped list, as the AST interpreter vivifies it, so that the
+                        // local's assignment does not convert the list after the store (qore#7589)
                         const QoreTypeInfo* elemTI = QoreTypeInfo::getReturnComplexListOrNothing(varTI);
-                        QoreListNode* new_l = new QoreListNode(elemTI ? elemTI : autoTypeInfo);
+                        QoreListNode* new_l = qore_lvalue_vivifies_untyped_list(varTI)
+                            ? new QoreListNode
+                            : new QoreListNode(elemTI ? elemTI : autoTypeInfo);
                         {
                             const QoreTypeInfo* vti = qore_list_private::get(*new_l)->getValueTypeInfo();
                             QoreValue entry = val.refSelf();
-                            if (QoreTypeInfo::hasType(vti)
-                                    && !QoreTypeInfo::superSetOf(vti, entry.getTypeInfo())) {
-                                QoreTypeInfo::acceptAssignment(vti,
-                                    "<lvalue>", entry, xsink, QLVTS_List);
+                            // an untyped element (list, softlist, list<any>) strips the complex type of a container,
+                            // as the AST interpreter's assignment does (QoreTypeInfo::acceptAssignment(), qore#7573)
+                            if (QoreTypeInfo::hasType(vti)) {
+                                // a value of another type is checked after the gap that the assignment would leave,
+                                // as the AST interpreter checks it (qore_list_private::getLValue(), qore#6631)
+                                if (!QoreTypeInfo::superSetOf(vti, entry.getTypeInfo())
+                                        && !qore_list_private::get(*new_l)->checkAssignmentGap(
+                                            static_cast<size_t>(index), xsink)) {
+                                    QoreTypeInfo::acceptAssignment(vti, "<lvalue>", entry, xsink, QLVTS_List);
+                                }
+                            } else if (entry.isPointer()) {
+                                strip_untyped_list_element(vti, entry, xsink);
                             }
                             if (!(xsink && *xsink)) {
                                 new_l->setEntry(index, entry, xsink);
@@ -15148,6 +17211,9 @@ load_local_done:
                         if (xsink && *xsink) {
                             new_l->deref(xsink);
                             break;
+                        }
+                        if (lis_inst->result.isValid()) {
+                            qore_ir_list_store_result(new_l, index, values, cleanup, lis_inst->result.id, xsink);
                         }
                         if (is_closure) {
                             assignClosureVarValueTransfer(lv, QoreValue(new_l), xsink);
@@ -15177,9 +17243,6 @@ load_local_done:
                     unwindForException();
                     cleanupLocalCaches();
                     return exitAfterUnwind();
-                }
-                if (lis_inst->result.isValid()) {
-                    setValueSlot(values, lis_inst->result.id, val, xsink);
                 }
                 ++ip;
                 break;
@@ -15214,8 +17277,10 @@ load_local_done:
                     }
                     target_val = tv.getAsBigInt();
                     // the slot is set to the result below; until then it may only hold what the variable holds
+                    // the slot takes a reference of its own: the value read is released below, and an int outside the
+                    // immediate range is a node (qore#7637)
                     if (tv.getType() == NT_INT && fused_inst->target_slot_id < locals_slot_cache.size()) {
-                        locals_slot_cache.set(fused_inst->target_slot_id, tv);
+                        locals_slot_cache.set(fused_inst->target_slot_id, tv.needsRef() ? tv.refSelf() : tv);
                     }
                     if (nd && tv.needsRef()) {
                         tv.discard(xsink);
@@ -15274,9 +17339,10 @@ load_local_done:
                     // the slot caches the value the variable holds, as LoadLocal does, never the int it is read as:
                     // the source keeps its value, whatever it is (ex: an int local with no value stays without one),
                     // and the slot of an IR-only local, now marked instantiated, is the variable itself; the target
-                    // of a weak reference, which eval() gives without a reference, is not cached, as in LoadLocal
+                    // of a weak reference, which eval() gives without a reference, or with one of its own for a list or
+                    // hash (qore#7198), is not cached, as in LoadLocal
                     bool weak_source = false;
-                    if (!nd && sv.hasNode()) {
+                    if (sv.hasNode() && (!nd || sv.getType() == NT_LIST || sv.getType() == NT_HASH)) {
                         LocalVarValue* lvv = thread_try_find_lvar(fused_inst->source);
                         weak_source = lvv && isWeakReferenceType(lvv->val.getType());
                     }
@@ -15480,8 +17546,10 @@ load_local_done:
                     lhs_val = lv.getAsBigInt();
                     // a comparison only reads its operands: the slot may only cache the value the variable holds,
                     // never the int it is read as (ex: an int local with no value is read as 0 but holds none)
+                    // the slot takes a reference of its own: the value read is released below, and an int outside the
+                    // immediate range is a node (qore#7637)
                     if (lv.getType() == NT_INT && fused_inst->lhs_slot_id < locals_slot_cache.size()) {
-                        locals_slot_cache.set(fused_inst->lhs_slot_id, lv);
+                        locals_slot_cache.set(fused_inst->lhs_slot_id, lv.needsRef() ? lv.refSelf() : lv);
                     }
                     if (nd && lv.needsRef()) {
                         lv.discard(xsink);
@@ -15510,8 +17578,9 @@ load_local_done:
                     rhs_val = rv.getAsBigInt();
                     // a comparison only reads its operands: the slot may only cache the value the variable holds,
                     // never the int it is read as (ex: an int local with no value is read as 0 but holds none)
+                    // the slot takes a reference of its own, as for the left operand (qore#7637)
                     if (rv.getType() == NT_INT && fused_inst->rhs_slot_id < locals_slot_cache.size()) {
-                        locals_slot_cache.set(fused_inst->rhs_slot_id, rv);
+                        locals_slot_cache.set(fused_inst->rhs_slot_id, rv.needsRef() ? rv.refSelf() : rv);
                     }
                     if (nd && rv.needsRef()) {
                         rv.discard(xsink);
@@ -15950,9 +18019,11 @@ load_local_done:
                     qore_substitute_type_params_if_needed(no_inst->object_type_info);
                 // Build NaN-boxed arg array from pre-computed IR operand values
                 int nargs = static_cast<int>(no_inst->operands.size());
-                constexpr int SMALL_BUF = 8;
-                uint64_t nb_buf[SMALL_BUF];
-                uint64_t* nb_args = nargs <= SMALL_BUF ? nb_buf : new uint64_t[nargs];
+                // many arguments are in the thread's scratch storage, given back on every path (qore#5728)
+                uint64_t nb_args_buf[QORE_IR_CALL_ARG_STACK_MAX];
+                IRCallScratchBuffer nb_args_scratch;
+                uint64_t* nb_args = nargs <= QORE_IR_CALL_ARG_STACK_MAX
+                    ? nb_args_buf : nb_args_scratch.take(static_cast<size_t>(nargs));
                 for (int i = 0; i < nargs; ++i) {
                     nb_args[i] = toBits(getIRValue(values, no_inst->operands[i]));
                 }
@@ -15969,7 +18040,6 @@ load_local_done:
                     rv = qore_rt_new_object_nb(qc, variant, object_type_info, nb_args, nargs, xsink);
                 }
                 qore_ir_clear_call_site(rl_cache.loc_ptr);
-                if (nargs > SMALL_BUF) delete[] nb_args;
                 if (xsink && *xsink) {
                     // a constructed object whose given argument raised an exception when it was released
                     fromBits(rv).discard(xsink);
@@ -16605,7 +18675,18 @@ load_local_done:
                             LValueHelper lvh(*reinterpret_cast<const ReferenceNode*>(
                                 locals_slot_cache.storage(local_inst->slot_id).getInternalNode()), xsink);
                             if (lvh) {
-                                lvh.assign(val.needsRef() ? val.refSelf() : val, store_desc);
+                                // a store whose check records reference elements is made again out of line after
+                                // they have been bound with no lvalue lock held, and the reference is resolved again
+                                // for it (qore#7391)
+                                lvh.enableBindRetry();
+                                if (lvh.assign(val.needsRef() ? val.refSelf() : val, store_desc)
+                                        && lvh.isBindPending()) [[unlikely]] {
+                                    // raw slot: the reference is resolved again for the retry
+                                    qore_ir_reference_slot_store_bind_retry(lvh,
+                                        *reinterpret_cast<const ReferenceNode*>(
+                                            locals_slot_cache.storage(local_inst->slot_id).getInternalNode()),
+                                        store_desc);
+                                }
                             }
                         }
                         // the referenced lvalue can be another variable whose value a slot caches
@@ -16636,7 +18717,10 @@ load_local_done:
                         && values[operand.id].hasNode() && hasCleanupEntry(cleanup, operand.id)
                         && !weak_load_temp_slots.count(operand.id)
                         && !(operand.id < borrowed_temp_remaining.size()
-                            && borrowed_temp_remaining[operand.id] > 0);
+                            && borrowed_temp_remaining[operand.id] > 0)
+                        // the value of a weak or opaque store stays held by the statement (qore#7342)
+                        && !(operand.id < func.interpreter_weak_store_results.size()
+                            && func.interpreter_weak_store_results[operand.id]);
                     QoreValue stored;
                     if (transfer) {
                         // the slot's reference belongs to the local now, or is released by a failed coercion
@@ -16645,6 +18729,18 @@ load_local_done:
                         stored = coerceIRLocalValue(local_inst->local, val, xsink, true, store_desc);
                     } else {
                         stored = coerceIRLocalValue(local_inst->local, val, xsink, false, store_desc);
+                    }
+                    // a weakly shared container is stored as a copy of its own, as by an assignment (qore#7342); a
+                    // weak or opaque store keeps the container that it designates; the store paired with a += of the
+                    // local gives the container that the operation changed in place, which the local holds still, back
+                    // to the local and no new holder (QoreIRInstruction::paired_auto_add_store, qore#7421)
+                    if (store_mode != AssignmentMode::Weak && store_mode != AssignmentMode::Opaque
+                            && qore_weak_shared_local(stored)
+                            && !(local_inst->paired_auto_add_store
+                                // raw slot: the node that the local holds
+                                && locals_slot_cache.storage(local_inst->slot_id).getInternalNode()
+                                    == stored.getInternalNode())) [[unlikely]] {
+                        stored = qore_weak_share_copy(stored, xsink);
                     }
                     if (xsink && *xsink) {
                         if (inst->exception_target) {
@@ -16697,7 +18793,10 @@ load_local_done:
                     && operand.id < value_use_counts.size()
                     && value_use_counts[operand.id] == 1
                     && values[operand.id].hasNode()
-                    && hasCleanupEntry(cleanup, operand.id);
+                    && hasCleanupEntry(cleanup, operand.id)
+                    // the value of a weak or opaque store stays held by the statement (qore#7342)
+                    && !(operand.id < func.interpreter_weak_store_results.size()
+                        && func.interpreter_weak_store_results[operand.id]);
 
                 // Track this slot as local-owned for DGC container scan
                 if (operand.id >= 0) {
@@ -16714,8 +18813,44 @@ load_local_done:
                             && local_inst->slot_id < locals_lvar_cache.size()) {
                         locals_lvar_cache[local_inst->slot_id] = nullptr;
                     }
-                    LValueHelper helper(xsink);
-                    if (local_inst->local->getLValue(helper, false, true)) {
+                    // the helper releases the value that the store replaces when it is destroyed, which can run
+                    // a destructor that raises an exception: it is destroyed before the exception is checked, so
+                    // that the exception reaches the store's handler (qore#7629); the result is taken and evaluated
+                    // while the value is locked
+                    QoreValue res;
+                    bool lvalue_error = false;
+                    {
+                        LValueHelper helper(xsink);
+                        if (local_inst->local->getLValue(helper, false, true)) {
+                            lvalue_error = true;
+                        } else {
+                            // a store whose check records reference elements is made again out of line after
+                            // they have been bound with no lvalue lock held, in this helper (qore#7391)
+                            helper.enableBindRetry();
+                            // the store's own mode, not Weak: this branch is taken for every
+                            // non-Normal mode, and assigning as Weak here made '@=' on a local give up
+                            // the ownership that separates it from ':=', destroying a target whose only
+                            // reference was the opaque one; an element store assigns its weak reference as
+                            // a Normal store would assign it
+                            if (helper.assign(val.needsRef() ? val.refSelf() : val, store_desc, true, store_mode)
+                                    && helper.isBindPending()) [[unlikely]] {
+                                qore_ir_store_local_mode_bind_retry(helper, local_inst->local, store_desc,
+                                    store_mode);
+                            }
+                            if (local_inst->result.isValid() && !*xsink) {
+                                // the result of a weak or opaque assignment is the value assigned, converted to the
+                                // variable's type, as the AST interpreter gives it to its consumers (qore#7084); an
+                                // element store gives the value the variable holds
+                                res = helper.getReferencedValue();
+                                // the target of a weak or opaque result is read while the helper still holds the
+                                // temporaries of the store, which can be its only references
+                                if (store_mode == AssignmentMode::Weak || store_mode == AssignmentMode::Opaque) {
+                                    evaluateOwnedWeakReferenceResult(res, xsink);
+                                }
+                            }
+                        }
+                    }
+                    if (lvalue_error) {
                         if (branchToExceptionTarget(inst)) {
                             break;
                         }
@@ -16723,18 +18858,12 @@ load_local_done:
                         cleanupLocalCaches();
                         return exitAfterUnwind();
                     }
-                    QoreValue stored = val.needsRef() ? val.refSelf() : val;
-                    // the store's own mode, not Weak: this branch is taken for every
-                    // non-Normal mode, and assigning as Weak here made '@=' on a local give up
-                    // the ownership that separates it from ':=', destroying a target whose only
-                    // reference was the opaque one; an element store assigns its weak reference as
-                    // a Normal store would assign it
-                    helper.assign(stored, store_desc, true, store_mode);
                     if (local_inst->slot_id != UINT32_MAX
                             && local_inst->slot_id < local_init_slots.size()) {
                         local_init_slots[local_inst->slot_id] = UINT32_MAX;
                     }
                     if (xsink && *xsink) {
+                        res.discard(xsink);
                         if (inst->exception_target) {
                             cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
                             prev_block = block;
@@ -16747,7 +18876,6 @@ load_local_done:
                         return exitAfterUnwind();
                     }
                     if (local_inst->result.isValid()) {
-                        QoreValue res = helper.getReferencedValue();
                         setValueSlot(values, local_inst->result.id, res, xsink);
                         if (res.needsRef()) {
                             cleanup.push_back(local_inst->result.id);
@@ -17344,12 +19472,11 @@ load_local_done:
                 ValueHolder weak_eval_holder(xsink);
                 AssignmentMode store_mode = getStoreMode(local_inst->mode, val);
 
-                // Handle weak assignment by wrapping in WeakReferenceNode at runtime; an element store assigns a weak
-                // reference as it is
-                bool converted = false;
-                if ((store_mode == AssignmentMode::Weak || store_mode == AssignmentMode::Opaque) && val.hasNode()) {
-                    converted = qore_apply_assignment_mode(val, store_mode);
-                } else if (store_mode == AssignmentMode::Normal) {
+                // a weak or opaque assignment gives the variable the value assigned, whose type the assignment checks
+                // before it makes the weak or opaque reference, as the AST interpreter does (qore#6979); an element
+                // store assigns a weak reference as it is
+                const bool converts = store_mode == AssignmentMode::Weak || store_mode == AssignmentMode::Opaque;
+                if (store_mode == AssignmentMode::Normal) {
                     normalizeWeakReferenceForAssignment(val, weak_eval_holder, xsink);
                     if (xsink && *xsink) {
                         unwindForException();
@@ -17392,19 +19519,22 @@ load_local_done:
                         locals_instantiated[local_inst->slot_id] = true;
                     }
                 }
-                // the value is only stored in the variable: other threads can change it, so the frame keeps no copy
-                assignClosureVarValue(local_inst->local, val, xsink, local_inst->initial_assignment, store_desc);
-                if (local_inst->result.isValid()) {
-                    QoreValue res = val.needsRef() ? val.refSelf() : val;
+                // the value is only stored in the variable: other threads can change it, so the frame keeps no copy;
+                // the result of a weak or opaque assignment is the value assigned, converted to the variable's type,
+                // as the AST interpreter gives it to its consumers (qore#7084)
+                QoreValue converted_res;
+                assignClosureVarValue(local_inst->local, val, xsink, local_inst->initial_assignment, store_desc,
+                    converts ? store_mode : AssignmentMode::Normal,
+                    converts && local_inst->result.isValid() ? &converted_res : nullptr);
+                // releasing the variable's previous value can raise an exception after the value was converted
+                if (xsink && *xsink) {
+                    converted_res.discard(xsink);
+                } else if (local_inst->result.isValid()) {
+                    QoreValue res = converts ? converted_res : (val.needsRef() ? val.refSelf() : val);
                     setValueSlot(values, local_inst->result.id, res, xsink);
                     if (res.needsRef()) {
                         cleanup.push_back(local_inst->result.id);
                     }
-                }
-                // Drop the initial ownership ref from weak node creation;
-                // assignClosureVarValue() took its own ref
-                if (converted) {
-                    val.discard(xsink);
                 }
                 if (xsink && *xsink) {
                     if (inst->exception_target) {
@@ -17466,12 +19596,11 @@ load_local_done:
                 ValueHolder weak_eval_holder(xsink);
                 AssignmentMode store_mode = getStoreMode(var_inst->mode, val);
 
-                // Handle weak assignment by wrapping in WeakReferenceNode at runtime; an element store assigns a weak
-                // reference as it is
-                bool converted = false;
-                if ((store_mode == AssignmentMode::Weak || store_mode == AssignmentMode::Opaque) && val.hasNode()) {
-                    converted = qore_apply_assignment_mode(val, store_mode);
-                } else if (store_mode == AssignmentMode::Normal) {
+                // a weak or opaque assignment gives the variable the value assigned, whose type the assignment checks
+                // before it makes the weak or opaque reference, as the AST interpreter does (qore#6979); an element
+                // store assigns a weak reference as it is
+                const bool converts = store_mode == AssignmentMode::Weak || store_mode == AssignmentMode::Opaque;
+                if (store_mode == AssignmentMode::Normal) {
                     normalizeWeakReferenceForAssignment(val, weak_eval_holder, xsink);
                     if (xsink && *xsink) {
                         unwindForException();
@@ -17483,17 +19612,16 @@ load_local_done:
                 // the value is only stored in the variable: other threads can change it, so the frame keeps no copy;
                 // the result of the assignment is the value the variable holds, which the variable's type can have
                 // converted (see assignGlobalVarValueStored())
-                ValueHolder stored(assignGlobalVarValueStored(var_inst->var, val, xsink), xsink);
+                ValueHolder stored(assignGlobalVarValueStored(var_inst->var, val, xsink,
+                    converts ? store_mode : AssignmentMode::Normal), xsink);
                 if (var_inst->result.isValid() && !(xsink && *xsink)) {
+                    // the result of a weak or opaque assignment is the value assigned, converted to the variable's
+                    // type, as the AST interpreter gives it to its consumers (qore#7084)
                     QoreValue res = stored.release();
                     setValueSlot(values, var_inst->result.id, res, xsink);
                     if (res.needsRef()) {
                         cleanup.push_back(var_inst->result.id);
                     }
-                }
-                // Drop the initial ownership ref from weak node creation; assignGlobalVarValueStored() took its own
-                if (converted) {
-                    val.discard(xsink);
                 }
                 if (xsink && *xsink) {
                     if (inst->exception_target) {
@@ -17555,12 +19683,11 @@ load_local_done:
                 ValueHolder weak_eval_holder(xsink);
                 AssignmentMode store_mode = getStoreMode(var_inst->mode, val);
 
-                // Handle weak assignment by wrapping in WeakReferenceNode at runtime; an element store assigns a weak
-                // reference as it is
-                bool converted = false;
-                if ((store_mode == AssignmentMode::Weak || store_mode == AssignmentMode::Opaque) && val.hasNode()) {
-                    converted = qore_apply_assignment_mode(val, store_mode);
-                } else if (store_mode == AssignmentMode::Normal) {
+                // a weak or opaque assignment gives the variable the value assigned, whose type the assignment checks
+                // before it makes the weak or opaque reference, as the AST interpreter does (qore#6979); an element
+                // store assigns a weak reference as it is
+                const bool converts = store_mode == AssignmentMode::Weak || store_mode == AssignmentMode::Opaque;
+                if (store_mode == AssignmentMode::Normal) {
                     normalizeWeakReferenceForAssignment(val, weak_eval_holder, xsink);
                     if (xsink && *xsink) {
                         unwindForException();
@@ -17573,17 +19700,16 @@ load_local_done:
                 // is the value the variable holds, which the variable's type can have converted (ex: a softint
                 // variable stores "5" as 5, an any variable stores a hash<HD> as a plain hash; see
                 // assignGlobalVarValueStored())
-                ValueHolder stored(assignGlobalVarValueStored(var_inst->var, val, xsink), xsink);
+                ValueHolder stored(assignGlobalVarValueStored(var_inst->var, val, xsink,
+                    converts ? store_mode : AssignmentMode::Normal), xsink);
                 if (var_inst->result.isValid() && !(xsink && *xsink)) {
+                    // the result of a weak or opaque assignment is the value assigned, converted to the variable's
+                    // type, as the AST interpreter gives it to its consumers (qore#7084)
                     QoreValue res = stored.release();
                     setValueSlot(values, var_inst->result.id, res, xsink);
                     if (res.needsRef()) {
                         cleanup.push_back(var_inst->result.id);
                     }
-                }
-                // Drop the initial ownership ref from weak node creation; assignGlobalVarValueStored() took its own
-                if (converted) {
-                    val.discard(xsink);
                 }
                 if (xsink && *xsink) {
                     if (inst->exception_target) {
@@ -17643,14 +19769,8 @@ load_local_done:
                 // PopImplicitArg that restores it (or the frame's exit, see restoreOpenImplicitContexts()) runs, and
                 // only its owner releases it after that; taking a reference cost every element a reference, a cleanup
                 // entry and their release (qore#5670)
-                const QoreListNode* old_argv = thread_get_implicit_args();
-                // Create new argv with val as $1
-                QoreListNode* new_argv = nullptr;
-                if (!val.isNothing()) {
-                    new_argv = new QoreListNode(autoTypeInfo);
-                    qore_list_private::pushCanonical(*new_argv, val.refSelf(), xsink);
-                }
-                thread_set_implicit_args(new_argv);
+                // the new argv with val as $1 is one of the thread's spare lists, if it has one (qore#5694)
+                const QoreListNode* old_argv = thread_push_single_implicit_arg(val.refSelf(), true, xsink);
                 // Store old context as result for later restoration
                 setValueSlotDirect(values, inst->result.id, QoreValue(const_cast<QoreListNode*>(old_argv)));
                 ++ip;
@@ -17660,6 +19780,9 @@ load_local_done:
                 QoreValue argv_val = getIRValue(values, inst->operands[0]);
                 // Save old context
                 const QoreListNode* old_argv = thread_get_implicit_args();
+                // never a list whose free has started, which the reference would free again (see
+                // thread_pop_implicit_args())
+                assert(!old_argv || old_argv->reference_count());
                 if (old_argv) {
                     const_cast<QoreListNode*>(old_argv)->ref();
                 }
@@ -17679,14 +19802,8 @@ load_local_done:
             }
             case QoreIROpcode::PopImplicitArg: {
                 QoreValue old_val = getIRValue(values, inst->operands[0]);
-                QoreListNode* old_argv = old_val.get<QoreListNode>();
-                // Deref current argv
-                const QoreListNode* current = thread_get_implicit_args();
-                if (current) {
-                    const_cast<QoreListNode*>(current)->deref(xsink);
-                }
-                // Restore old context
-                thread_set_implicit_args(old_argv);
+                // releases the current argv (keeping a list that no code kept for reuse) and restores the old context
+                thread_pop_implicit_args(old_val.get<QoreListNode>(), xsink);
                 ++ip;
                 break;
             }
@@ -17890,6 +20007,21 @@ load_local_done:
                 setValueSlot(values, inst->result.id, res, xsink);
                 if (res.needsRef()) {
                     cleanup.push_back(inst->result.id);
+                }
+                ++ip;
+                break;
+            }
+            case QoreIROpcode::ReadReferenceThrough: {
+                // a member or an element that holds a reference gives the referenced value, with a reference of its
+                // own, read before the assignment locks its target; any other value is given as it is (qore#6662)
+                // out of line, as the instruction is rare and the loop is hot
+                if (qore_ir_exec_read_reference_through(values, cleanup, inst, xsink)) {
+                    if (branchToExceptionTarget(inst)) {
+                        break;
+                    }
+                    unwindForException();
+                    cleanupLocalCaches();
+                    return exitAfterUnwind();
                 }
                 ++ip;
                 break;
@@ -18378,8 +20510,7 @@ load_local_done:
                         // (QORE_IR_DISPATCH_FOLDED_DEBUG_STEP()): the location of the instructions, which is updated
                         // only when the line changes, is still that of the instruction before, which can be another
                         // statement on the same line or the statement that contains this one (#6248).  The
-                        // statement's location is the instruction's for lowered code; the location of the
-                        // instruction of deserialized AOT closure IR has no columns, unlike its statement's
+                        // statement's own span is also available for deserialized AOT step instructions
                         if (dbg_inst->stmt_loc && dbg_stmt->loc) {
                             *rl_cache.loc_ptr = dbg_stmt->loc;
                             last_stmt_loc = dbg_inst->stmt_loc;
@@ -18594,19 +20725,24 @@ load_local_done:
                 }
                 [[fallthrough]];
             }
+            case QoreIROpcode::ReleaseCallArgSource:
             case QoreIROpcode::ReleaseOwnedTemp: {
                 uint32_t id = inst->operands.front().id;
-                if (id < values.size() && values[id].needsRef() && hasCleanupEntry(cleanup, id)
+                // A pipeline keeps a matching value. A call keeps a distinct original temporary when
+                // the argument copied it. A single-operand release has no value to compare.
+                bool release = inst->operands.size() < 2;
+                if (!release && id < values.size()) {
+                    bool same = toBits(values[id]) == toBits(getIRValue(values, inst->operands[1]));
+                    release = inst->opcode == QoreIROpcode::ReleaseCallArgSource ? same : !same;
+                }
+                if (release && id < values.size() && values[id].needsRef() && hasCleanupEntry(cleanup, id)
+                        && (!inst->element_type || qore_return_release_observable(values[id]))
                         && (weak_load_temp_slots.empty() || !weak_load_temp_slots.count(id))
-                        && !(id < borrowed_temp_remaining.size() && borrowed_temp_remaining[id] > 0)
-                        // a value that is the kept value (a second operand, see
-                        // QoreIRBuilder::createReleaseStageInput()) stays in its slot
-                        && (inst->operands.size() < 2
-                            || toBits(values[id]) != toBits(getIRValue(values, inst->operands[1])))) {
+                        && !(id < borrowed_temp_remaining.size() && borrowed_temp_remaining[id] > 0)) {
                     // a value that is not a node has no reference to release: its entry stays for the slot's next
                     // value, as when the slot is overwritten (the release of a fused pipeline's stage value runs for
                     // each element, see QoreIRLowering::lowerLazyPipelineFused())
-                    qore_ir_remove_released_temp(cleanup, temp_cleanup_marks, id);
+                    qore_ir_remove_released_temp(cleanup, id);
                     QoreValue v = values[id];
                     values[id] = QoreValue();
                     // the value of a return that a handler's return replaced, released on the way of an exception
@@ -18650,6 +20786,22 @@ load_local_done:
                 // handler runs for, as the AST interpreter's handler has a reference to its return value (#6074)
                 if (qore_ir_handler_return(inst->operands.empty() ? QoreValue()
                         : getIRValue(values, inst->operands.front()), xsink)) {
+                    if (branchToExceptionTarget(inst)) {
+                        break;
+                    }
+                    unwindForException();
+                    cleanupLocalCaches();
+                    return false;
+                }
+                ++ip;
+                break;
+            }
+            case QoreIROpcode::HandlerAbandonReturn: {
+                // debug IR only (qore#7625): on the path of a debugger's request that abandons the return of the block
+                // that it leaves, the release of what the handler run handed over: at once, or, with the request as
+                // the operand, if the run takes it
+                if (qore_ir_handler_abandon_return_op(inst->operands.empty() ? 0
+                        : static_cast<int>(getIRValue(values, inst->operands.front()).getAsBigInt()), xsink)) {
                     if (branchToExceptionTarget(inst)) {
                         break;
                     }
@@ -18874,7 +21026,7 @@ load_local_done:
                         qore_ir_close_catch_scopes(catch_exception_stack, scope_stack.size() + 1, xsink);
                         ExceptionSink obe_xsink;
                         bool error = scope_inst->is_error || (xsink && xsink->isException());
-                        // a debugger's request that the last handler run ended with (#6201)
+                        // a debugger's request that the handlers ended with (#6201)
                         int handler_flow = 0;
                         for (size_t i = on_block_exit_handlers.size(); i > scope_start; --i) {
                             obe_type_e type = on_block_exit_handlers[i - 1].type;
@@ -18890,15 +21042,23 @@ load_local_done:
                                             argv_helper.reset(new SingleArgvContextHelper(except->makeExceptionObject(), xsink));
                                         }
                                     }
-                                    handler_flow = executeHandlerBody(on_block_exit_handlers[i - 1], &obe_xsink, &frame,
-                                        dbgHandlerStatements(), dbgHandlerProgram(),
+                                    // the run decides a request of the handler (qore#7625)
+                                    IRHandlerRunInfo run_info{on_block_exit_handlers, i - 1, scope_start, error,
+                                        scope_inst};
+                                    const int hrc = executeHandlerBody(on_block_exit_handlers[i - 1], &obe_xsink,
+                                        &frame, dbgHandlerStatements(), dbgHandlerProgram(),
                                         error || (xsink && xsink->isThreadExit()),
                                         // where a try statement of the function catches the exception, a handler's
                                         // return replaces the value of its try block's return (#6074); in the
                                         // cleanups of a return past the inline cap, the value of the return (#6137,
                                         // see executeHandlerBody())
                                         qore_ir_exception_catch_returns(func, scope_inst->exception_target),
-                                        scope_inst);
+                                        scope_inst, &run_info);
+                                    // a handler that ends normally keeps a return request of a handler before it, and
+                                    // replaces a break or a continue, as with the AST interpreter (qore#6999)
+                                    if (hrc || handler_flow != RC_RETURN) {
+                                        handler_flow = hrc;
+                                    }
                                     // Restore td->catchException BEFORE clearing xsink to avoid
                                     // a use-after-free window where td->catchException points to
                                     // the freed exception chain
@@ -19265,6 +21425,45 @@ load_local_done:
                 ++ip;
                 break;
             }
+            case QoreIROpcode::AddAssignAny:
+                if (inst->auto_local_string_append) [[unlikely]] {
+                    // a generic += of an "auto" local paired with its load and its store
+                    // (qore_ir_mark_auto_string_appends()): the helper changes a string, a list or a hash that the
+                    // local holds alone in place, and an operation whose load gave the reference that the local holds
+                    // is made through it, once, as the AST interpreter makes it, and the paired store, the next
+                    // instruction, stores nothing then (QoreIRInstruction::paired_auto_add_store, qore#7421)
+                    assert(inst->operands.size() == 2);
+                    QoreValue left = getIRValue(values, inst->operands[0]);
+                    bool through_reference = qore_ir_value_node_type(left) == NT_REFERENCE;
+                    QoreValue res = fromBits(qore_rt_add_assign_local_any(toBits(left),
+                        toBits(getIRValue(values, inst->operands[1])), xsink));
+                    if (xsink && *xsink) {
+                        res.discard(xsink);
+                        if (branchToExceptionTarget(inst)) {
+                            break;
+                        }
+                        unwindForException();
+                        cleanupLocalCaches();
+                        return exitAfterUnwind();
+                    }
+                    if (res.isPlainPointer() && addAssignGaveOperand(res, getIRValue(values, inst->operands[1]))) {
+                        releaseAddAssignOperand(func, values, cleanup, inst->operands[1], res, value_use_counts,
+                            weak_load_temp_slots, borrowed_temp_remaining, xsink);
+                    }
+                    setValueSlot(values, inst->result.id, res, xsink);
+                    if (res.needsRef()) {
+                        cleanup.push_back(inst->result.id);
+                    }
+                    ++ip;
+                    if (through_reference) {
+                        assert(ip < block->instructions.size() && block->instructions[ip]->paired_auto_add_store);
+                        // the referenced lvalue can be another variable whose value a slot caches
+                        cleanupLocalCaches();
+                        ++ip;
+                    }
+                    break;
+                }
+                [[fallthrough]];
             case QoreIROpcode::AddInt:
             case QoreIROpcode::AddFloat:
             case QoreIROpcode::AddAny:
@@ -19298,7 +21497,6 @@ load_local_done:
             case QoreIROpcode::ShrAssignAny:
             case QoreIROpcode::AddAssignInt:
             case QoreIROpcode::AddAssignFloat:
-            case QoreIROpcode::AddAssignAny:
             case QoreIROpcode::SubAssignInt:
             case QoreIROpcode::SubAssignFloat:
             case QoreIROpcode::SubAssignAny:
@@ -19374,8 +21572,6 @@ load_local_done:
             case QoreIROpcode::FusedMapFoldlSumOffsetFloat:
             case QoreIROpcode::FoldlStringJoin:
             case QoreIROpcode::FoldrStringJoin:
-            case QoreIROpcode::ListStringJoin:
-            case QoreIROpcode::ListStringJoinIdentityMap:
             case QoreIROpcode::RangeAny:
             case QoreIROpcode::RangeInt:
             case QoreIROpcode::RangeFloat:
@@ -19426,9 +21622,7 @@ load_local_done:
                 }
                 QoreValue left = getIRValue(values, inst->operands[0]);
                 QoreValue right = getIRValue(values, inst->operands[1]);
-                QoreValue res = inst->auto_local_string_append && inst->opcode == QoreIROpcode::AddAssignAny
-                    ? fromBits(qore_rt_add_assign_local_any(toBits(left), toBits(right), xsink))
-                    : QoreIRInterpreter::evalBinary(inst->opcode, left, right, xsink);
+                QoreValue res = QoreIRInterpreter::evalBinary(inst->opcode, left, right, xsink);
                 if (xsink && *xsink) {
                     res.discard(xsink);
                     // an operation with a handler in this frame - such as a compound assignment to an element of a
@@ -19440,6 +21634,15 @@ load_local_done:
                     cleanupLocalCaches();
                     return exitAfterUnwind();
                 }
+                // the result's tag first, which is in a register: the result of most operations holds no node; the
+                // operand is read again from its slot, which the operation does not change, so that it need not be
+                // kept across the call
+                if (res.isPlainPointer() && inst->opcode == QoreIROpcode::AddAssignAny) [[unlikely]] {
+                    if (addAssignGaveOperand(res, getIRValue(values, inst->operands[1]))) {
+                        releaseAddAssignOperand(func, values, cleanup, inst->operands[1], res, value_use_counts,
+                            weak_load_temp_slots, borrowed_temp_remaining, xsink);
+                    }
+                }
                 setValueSlot(values, inst->result.id, res, xsink);
                 if (res.needsRef()) {
                     cleanup.push_back(inst->result.id);
@@ -19447,6 +21650,18 @@ load_local_done:
                 ++ip;
                 break;
             }
+            case QoreIROpcode::ListStringJoin:
+            case QoreIROpcode::ListStringJoinIdentityMap:
+                if (!qore_ir_exec_list_join(inst, values, cleanup, xsink)) [[unlikely]] {
+                    if (branchToExceptionTarget(inst)) {
+                        break;
+                    }
+                    unwindForException();
+                    cleanupLocalCaches();
+                    return exitAfterUnwind();
+                }
+                ++ip;
+                break;
             case QoreIROpcode::PluginUnary:
             case QoreIROpcode::PluginBinary:
             case QoreIROpcode::PluginSubscript:
@@ -19594,7 +21809,7 @@ load_local_done:
                     ? QoreSquareBracketsOperatorNode::doSquareBrackets(left_val, right_val, true,
                         string_index_char != 0, qore_compiled_code_negative_offsets(), xsink)
                     : QoreIRInterpreter::evalBinary(inst->opcode, left_val, right_val, xsink);
-                if (inst->opcode == QoreIROpcode::ListIndexDynamic && left_val.getType() == NT_LIST
+                if (inst->opcode == QoreIROpcode::ListIndexDynamic && qore_ir_index_reads_list_element(left_val.getType())
                         && !(xsink && *xsink)) {
                     evaluateOwnedListElement(res, xsink);
                 }
@@ -19865,8 +22080,11 @@ load_local_done:
                 // Handing it over keeps a dereference with no real reference from happening once the value is
                 // linked into the graph, which would make a scan that its constructor deferred.
                 QoreValue val = getIRValue(values, path_inst->operands[0]);
-                // the value's reference belongs to val_holder below if it is consumed
-                bool consume = consumeLValueOperand(path_inst->operands[0], val);
+                // the value's reference belongs to val_holder below if it is consumed; a weak store does not consume
+                // its operand: a temporary lives until the end of the statement, so that the weak reference
+                // designates it until then (qore#7122)
+                bool consume = path_inst->mode != AssignmentMode::Weak
+                    && consumeLValueOperand(path_inst->operands[0], val);
                 ValueHolder val_holder(consume ? val : val.refSelf(), xsink);
                 QoreValue assign_val = val;
                 ValueHolder eval_holder(xsink);
@@ -19877,7 +22095,7 @@ load_local_done:
                 // other store assigns its target, as the AST interpreter reads it
                 if (path_inst->mode != AssignmentMode::Weak && path_inst->mode != AssignmentMode::Element
                         && (val_type == NT_WEAKREF || val_type == NT_WEAKREF_HASH || val_type == NT_WEAKREF_LIST)) {
-                    eval_holder = getWeakReferenceTarget(val).refSelf();
+                    eval_holder = takeWeakReferenceTarget(val);
                     assign_val = *eval_holder;
                     assign_eval = true;
                 }
@@ -19889,16 +22107,27 @@ load_local_done:
                 if (!assignment_failed) {
                     invalidateLValuePathLocalCaches(path_inst);
                     LValueHelper lvh(xsink, true);
+                    // a store whose check records reference elements is made again out of line after they have been
+                    // bound with no lvalue lock held, in this helper, and the path is resolved again with the keys
+                    // evaluated already (qore#7391)
+                    lvh.enableBindRetry();
                     if (lvh.navigatePath(path_copy.data(), path_copy.size(), false)) {
                         assignment_failed = true;
                     } else if (lvh.assign(consume
                                 ? (assign_eval ? eval_holder.release() : val_holder.release())
                                 : assign_val.refSelf(),
-                            "<lvalue>", true, path_inst->mode)) {
+                            "<lvalue>", true, path_inst->mode)
+                            && (!lvh.isBindPending()
+                                || qore_ir_lv_path_assign_bind_retry(lvh, path_copy, path_inst->mode))) {
                         // LValueHelper::assign() owns the value on failure as well
                         assignment_failed = true;
                     } else if (path_inst->result.isValid()) {
                         res = lvh.getReferencedValue();
+                        // the value of a weak or opaque assignment is the value assigned, converted to the lvalue's
+                        // type, read while the helper keeps a container that the conversion made (qore#7122, qore#7237)
+                        if (path_inst->mode == AssignmentMode::Weak || path_inst->mode == AssignmentMode::Opaque) {
+                            evaluateOwnedWeakReferenceResult(res, xsink);
+                        }
                     }
                 }
                 // lvh is now destructed — object lock released
@@ -19968,11 +22197,14 @@ load_local_done:
                 bool navigation_failed = false;
                 {
                     invalidateLValuePathLocalCaches(path_inst);
-                    LValueHelper lvh(xsink);
-                    navigation_failed = lvh.navigatePath(path_copy.data(), path_copy.size(), false);
-                    if (!navigation_failed) {
-                        res = qore_rt_apply_lvalue_compound(lvh, path_inst->compound_op, rhs_holder, xsink);
-                    }
+                    // a store whose check records reference elements is made again after they have been bound with
+                    // no lvalue lock held, and the path is resolved again with the keys evaluated already; the
+                    // helper is out of line, and not in the frame of execute() (qore#7391)
+                    res = qore_rt_lvalue_compound_with_bind_retry(path_inst->compound_op, rhs_holder, xsink,
+                        [](LValueHelper& lvh, void* arg) -> int {
+                            IRLVPath& path = *static_cast<IRLVPath*>(arg);
+                            return lvh.navigatePath(path.data(), path.size(), false);
+                        }, &path_copy, navigation_failed);
                 }
                 // lvh is now destructed — object lock released
                 if (navigation_failed || (xsink && *xsink)) {
@@ -20067,7 +22299,29 @@ load_local_done:
                         }
                     }
                     if (path_inst->result.isValid()) {
-                        setValueSlot(values, path_inst->result.id, QoreValue(), xsink);
+                        // the operand of the weak assignment: a list or a hash is held weakly (qore#7405)
+                        QoreValue src;
+                        if (sid < locals_slot_cache.size()) {
+                            // raw slot: the stored value is the source, read as the step reads it: a weak
+                            // reference to a list or a hash is kept as it is, and a reference is resolved
+                            src = qore_weak_assignment_source_borrowed(locals_slot_cache.storage(sid), xsink);
+                        }
+                        setValueSlot(values, path_inst->result.id, src, xsink);
+                        if (src.needsRef()) {
+                            cleanup.push_back(path_inst->result.id);
+                        }
+                        if (xsink && *xsink) {
+                            if (inst->exception_target) {
+                                cleanupToTempScope(exceptionBranchTempScope(inst), true, false, true);
+                                prev_block = block;
+                                block = inst->exception_target;
+                                ip = 0;
+                                break;
+                            }
+                            unwindForException();
+                            cleanupLocalCaches();
+                            return exitAfterUnwind();
+                        }
                     }
                     ++ip;
                     break;
@@ -20091,7 +22345,9 @@ load_local_done:
                             "cannot delete a system constant object (class '%s')", o->getClassName());
                         return;
                     }
-                    o->doDelete(xsink);
+                    // refused for a shared object (qore#6843), then for one that the code's sandbox does not
+                    // own (qore#6842), in qore_operator_delete_object()
+                    qore_operator_delete_object(o, xsink);
                 };
                 // direct_list: the removed value is the synthetic list of elements a list index or range
                 // slice took out of the container rather than a value stored in it, so "delete" applies
@@ -20151,22 +22407,32 @@ load_local_done:
                                 // Now remove/delete the final key/element from the container
                                 const LVPathStep& last_step = path_copy.back();
                                 // the type alone: getValue() would box a large int or a special float that the
-                                // parent stores natively in a new node (qore#6094)
+                                // parent stores natively in a new node (qore#6094); a list or a hash that the parent
+                                // holds through a weak reference (NT_WEAKREF_LIST, NT_WEAKREF_HASH) is changed itself
+                                // (qore#7306): the container helpers and qore_lvalue_remove_index() take the type of
+                                // the lvalue
                                 qore_type_t ct = lvh.getType();
                                 bool last_is_hash = (last_step.kind == LVPathStepKind::HashKeyConst
                                         || last_step.kind == LVPathStepKind::HashKey);
                                 bool last_is_hash_list = last_is_hash && last_step.slice_values.size() == 1
                                         && last_step.slice_values[0].getType() == NT_LIST;
                                 if ((last_step.kind == LVPathStepKind::HashKeySlice || last_is_hash_list)
-                                        && (ct == NT_HASH || ct == NT_OBJECT || ct == NT_WEAKREF)) {
+                                        && (ct == NT_HASH || ct == NT_OBJECT || ct == NT_WEAKREF
+                                            || ct == NT_WEAKREF_HASH)) {
                                     res = executeLVHashKeySliceRemove(lvh, ct, last_step,
                                             path_inst->unary_op, xsink);
                                 } else if ((last_step.kind == LVPathStepKind::HashKeyConst
-                                        || last_step.kind == LVPathStepKind::HashKey) && ct == NT_HASH) {
-                                    lvh.ensureUnique();
-                                    QoreHashNode* h = lvh.getValue().get<QoreHashNode>();
-                                    res = h->takeKeyValue(last_step.name.c_str());
-                                    lvh.removedValue(res);
+                                        || last_step.kind == LVPathStepKind::HashKey)
+                                        && (ct == NT_HASH || ct == NT_WEAKREF_HASH)) {
+                                    QoreHashNode* h = lvh.getRemovalHash(ct);
+                                    if (h) {
+                                        // the hash of a weak reference is shared with its owners
+                                        // NOTHING if the key does not exist, also with HASH-ERROR for a freed
+                                        // hash
+                                        res = qore_hash_private::get(*h)->takeRemovedKey(
+                                            last_step.name.c_str(), xsink);
+                                        lvh.removedValue(res);
+                                    }
                                     pending_delete_finish = true;
                                 } else if ((last_step.kind == LVPathStepKind::HashKeyConst
                                         || last_step.kind == LVPathStepKind::HashKey)
@@ -20184,7 +22450,8 @@ load_local_done:
                                         || (last_step.kind == LVPathStepKind::ListIndex
                                             && last_step.slice_values.size() == 1
                                             && last_step.slice_values[0].getType() == NT_LIST))
-                                        && (ct == NT_LIST || ct == NT_STRING || ct == NT_BINARY)) {
+                                        && (ct == NT_LIST || ct == NT_STRING || ct == NT_BINARY
+                                            || ct == NT_WEAKREF_LIST)) {
                                     // a list of indexes, given in the code or by the value of the index expression
                                     res = executeLVListIndexSliceRemove(lvh, ct, last_step,
                                             path_inst->slice_ranges, path_inst->unary_op, xsink);
@@ -20199,7 +22466,8 @@ load_local_done:
                                         path_inst->unary_op == LVUnaryOp::Delete);
                                     pending_delete_finish = true;
                                 } else if (last_step.kind == LVPathStepKind::HashKeySlice
-                                        && (ct == NT_HASH || ct == NT_OBJECT || ct == NT_WEAKREF)) {
+                                        && (ct == NT_HASH || ct == NT_OBJECT || ct == NT_WEAKREF
+                                            || ct == NT_WEAKREF_HASH)) {
                                     res = executeLVHashKeySliceRemove(lvh, ct, last_step,
                                             path_inst->unary_op, xsink);
                                 } else if (last_step.kind == LVPathStepKind::ListRangeSlice) {
@@ -20332,7 +22600,9 @@ load_local_done:
                                     xsink->raiseException("SYSTEM-OBJECT-ERROR",
                                         "cannot delete a system constant object (class '%s')", o->getClassName());
                                 } else {
-                                    o->doDelete(xsink);
+                                    // refused for a shared object (qore#6843), then for one that the code's sandbox
+                                    // does not own (qore#6842), in qore_operator_delete_object()
+                                    qore_operator_delete_object(o, xsink);
                                 }
                             }
                             // a borrowed reference (self) is not released: the caller's reference keeps the object
@@ -20357,9 +22627,23 @@ load_local_done:
                             || path_inst->unary_op == LVUnaryOp::Trim
                             || path_inst->unary_op == LVUnaryOp::Chomp
                             || path_inst->unary_op == LVUnaryOp::EnsureUnique);
+                        if (path_inst->unary_op == LVUnaryOp::EnsureUnique
+                                && qore_try_read_unique_weak_path(path_copy.data(), path_copy.size(), res, xsink)) {
+                            return *xsink ? -1 : 0;
+                        }
                         LValueHelper lvh(xsink);
+                        // the source of a weak assignment is read as an rvalue reads it (qore#7242)
+                        if (path_inst->unary_op == LVUnaryOp::EnsureUnique) {
+                            lvh.setWeakSourceResolution();
+                        }
                         if (lvh.navigatePath(path_copy.data(), path_copy.size(), no_vivify)) {
                             if (no_vivify && !*xsink) {
+                                // the source of a weak assignment whose path reached a step that an lvalue cannot
+                                // take is read as the operators read it (qore#7351)
+                                if (path_inst->unary_op == LVUnaryOp::EnsureUnique) [[unlikely]] {
+                                    lvh.finishWeakSourceRead(res);
+                                    return *xsink ? -1 : 0;
+                                }
                                 // navigatePath failed without error — lvalue doesn't exist, no-op
                                 return 0;
                             }
@@ -20384,15 +22668,28 @@ load_local_done:
                                 qore_type_t t = lvh.getType();
                                 if (t == NT_HASH || t == NT_LIST) {
                                     lvh.ensureUnique();
+                                    // the weak reference designates it: it is pinned, and the helper writes the
+                                    // change of its state up the path (qore#7318)
+                                    qore_weak_target_pin(lvh.getValue());
                                 }
                                 // the value of the variable as it is read, taken under the lock of the variable: the
                                 // weak assignment assigns it, so that a variable that another thread assigns is not
-                                // read again (qore#5847)
+                                // read again (qore#5847); a list or a hash is held weakly while the target is
+                                // resolved, and a weak reference to one is kept as it is: the store locks it
+                                // (qore#7405); a weak reference to an object reads as its target
                                 res = lvh.getReferencedValue();
-                                evaluateOwnedWeakReferenceResult(res, xsink);
+                                if (res.getType() == NT_WEAKREF) {
+                                    evaluateOwnedWeakReferenceResult(res, xsink);
+                                } else {
+                                    res = qore_weak_assignment_source(res, xsink);
+                                }
                                 break;
                             }
                             case LVUnaryOp::Shift: {
+                                // a weak reference to a list: its list is changed (qore#7297)
+                                if (lvh.getType() == NT_WEAKREF_LIST && lvh.viewWeakContainer()) {
+                                    break;
+                                }
                                 if (lvh.getType() != NT_LIST) {
                                     // matches QoreShiftOperatorNode::evalImpl()
                                     if (lvh.getType() != NT_NOTHING && qore_compiled_code_strict_args()) {
@@ -20405,10 +22702,17 @@ load_local_done:
                                 QoreListNode* l = lvh.getValue().get<QoreListNode>();
                                 if (l && l->size() > 0) {
                                     res = l->shift();
+                                    lvh.changedScannedValue(res);
+                                    // a value taken out of a list reached through a weak reference (qore#7373)
+                                    lvh.removedValueThroughWeak(res);
                                 }
                                 break;
                             }
                             case LVUnaryOp::Pop: {
+                                // a weak reference to a list: its list is changed (qore#7297)
+                                if (lvh.getType() == NT_WEAKREF_LIST && lvh.viewWeakContainer()) {
+                                    break;
+                                }
                                 if (lvh.getType() != NT_LIST) {
                                     // matches QorePopOperatorNode::evalImpl()
                                     if (lvh.getType() != NT_NOTHING && qore_compiled_code_strict_args()) {
@@ -20421,10 +22725,17 @@ load_local_done:
                                 QoreListNode* l = lvh.getValue().get<QoreListNode>();
                                 if (l && l->size() > 0) {
                                     res = l->pop();
+                                    lvh.changedScannedValue(res);
+                                    // a value taken out of a list reached through a weak reference (qore#7373)
+                                    lvh.removedValueThroughWeak(res);
                                 }
                                 break;
                             }
                             case LVUnaryOp::Trim: {
+                                // a weak reference to a list or a hash: its container is changed (qore#7297)
+                                if (lvh.viewWeakContainer()) {
+                                    return -1;
+                                }
                                 qore_type_t vtype = lvh.getType();
                                 // a string enum lvalue, and a container whose type refuses a plain string in the
                                 // place of an enum element, refuse the plain strings that the operation leaves, as
@@ -20467,7 +22778,7 @@ load_local_done:
                                         HashIterator hi(h);
                                         while (hi.next()) {
                                             if (hi.get().getType() == NT_STRING) {
-                                                QoreValue& v = (*qhi_priv::get(hi)->i)->val;
+                                                QoreValue& v = qhi_priv::get(hi)->i->val;
                                                 ensure_unique(v, xsink);
                                                 if (v.get<QoreStringNode>()->trim(xsink)) {
                                                     return -1;
@@ -20480,6 +22791,10 @@ load_local_done:
                                 break;
                             }
                             case LVUnaryOp::Chomp: {
+                                // a weak reference to a list or a hash: its container is changed (qore#7297)
+                                if (lvh.viewWeakContainer()) {
+                                    return -1;
+                                }
                                 qore_type_t vtype = lvh.getType();
                                 // see LVUnaryOp::Trim (QoreChompOperatorNode::evalImpl(), qore#6195)
                                 if (vtype == NT_STRING) {
@@ -20522,7 +22837,7 @@ load_local_done:
                                         HashIterator hi(h);
                                         while (hi.next()) {
                                             if (hi.get().getType() == NT_STRING) {
-                                                QoreValue& v = (*qhi_priv::get(hi)->i)->val;
+                                                QoreValue& v = qhi_priv::get(hi)->i->val;
                                                 ensure_unique(v, xsink);
                                                 if (*xsink) {
                                                     return -1;
@@ -20643,51 +22958,24 @@ load_local_done:
                 // Release the lvalue lock before cleaning up values or transferring
                 // control to a catch block.  Cleanup can dereference objects that
                 // need the same lock.
-                {
+                if (path_inst->binary_mut_op == LVBinaryMutOp::Push
+                        || path_inst->binary_mut_op == LVBinaryMutOp::Unshift) {
+                    invalidateLValuePathLocalCaches(path_inst);
+                    // the list takes the reference held for the value; a value that needs a reference element bound
+                    // is added after it has been bound with no lvalue lock held (qore#7391)
+                    res = qore_rt_lv_path_push_unshift(path_copy, path_inst->binary_mut_op == LVBinaryMutOp::Push,
+                        rhs_holder, true, xsink, navigation_failed);
+                } else {
                     invalidateLValuePathLocalCaches(path_inst);
                     LValueHelper lvh(xsink);
                     navigation_failed = lvh.navigatePath(path_copy.data(), path_copy.size(), false);
                     if (!navigation_failed) {
                         switch (path_inst->binary_mut_op) {
                             case LVBinaryMutOp::Push:
-                            case LVBinaryMutOp::Unshift: {
-                                // Auto-vivify NOTHING to empty list
-                                if (lvh.getType() == NT_NOTHING) {
-                                    const QoreTypeInfo* vti = lvh.getTypeInfo();
-                                    if (QoreTypeInfo::parseAcceptsReturns(vti, NT_LIST)) {
-                                        const QoreTypeInfo* lti = vti == autoTypeInfo
-                                            ? autoTypeInfo
-                                            : QoreTypeInfo::getReturnComplexListOrNothing(vti);
-                                        if (lvh.assign(new QoreListNode(lti))) {
-                                            assert(*xsink);
-                                            break;
-                                        }
-                                    }
-                                }
-                                if (lvh.getType() != NT_LIST) {
-                                    if (path_inst->binary_mut_op == LVBinaryMutOp::Unshift
-                                            || qore_compiled_code_strict_args()) {
-                                        // the message of the AST interpreter's operator
-                                        bool push = path_inst->binary_mut_op == LVBinaryMutOp::Push;
-                                        xsink->raiseException(push ? "PUSH-ERROR" : "UNSHIFT-ERROR",
-                                            "the lvalue argument to %s is type \"%s\"; expecting \"list\"",
-                                            push ? "push" : "unshift", lvh.getTypeName());
-                                    }
-                                    break;
-                                }
-                                lvh.ensureUnique();
-                                QoreListNode* l = lvh.getValue().get<QoreListNode>();
-                                // the list takes the reference held for the value
-                                if (path_inst->binary_mut_op == LVBinaryMutOp::Push) {
-                                    qore_list_private::pushCanonical(*l, rhs_holder.release(), xsink);
-                                } else {
-                                    qore_list_private::insertCanonical(*l, rhs_holder.release(), xsink);
-                                }
-                                if (!*xsink) {
-                                    res = l->refSelf();
-                                }
+                            case LVBinaryMutOp::Unshift:
+                                // made above
+                                assert(false);
                                 break;
-                            }
                             case LVBinaryMutOp::RegexSubst: {
                                 // If not a string, do nothing (matches AST behavior)
                                 if (!lvh.checkType(NT_STRING)) {
@@ -21134,7 +23422,7 @@ load_local_done:
                         // The call's arguments are released before its exception check: a destructor that raises
                         // must discard the result before the next instruction can take it as a return value (#6093).
                         {
-                            ReferenceHolder<QoreListNode> arg_list(
+                            QoreCallArgsHolder arg_list(
                                 buildArgList(values, direct_inst->operands, 0, xsink), xsink);
                             if (xsink && *xsink) {
                                 return returnAfterUnhandledException();
@@ -21174,9 +23462,11 @@ load_local_done:
                     }
 
                     // Build NaN-boxed args array from operands
-                    constexpr int SMALL_BUF = 8;
-                    uint64_t nb_buf[SMALL_BUF];
-                    uint64_t* nanboxed_args = nargs <= SMALL_BUF ? nb_buf : new uint64_t[nargs];
+                    // many arguments are in the thread's scratch storage, given back on every path (qore#5728)
+                    uint64_t nanboxed_args_buf[QORE_IR_CALL_ARG_STACK_MAX];
+                    IRCallScratchBuffer nanboxed_args_scratch;
+                    uint64_t* nanboxed_args = nargs <= QORE_IR_CALL_ARG_STACK_MAX
+                        ? nanboxed_args_buf : nanboxed_args_scratch.take(static_cast<size_t>(nargs));
                     for (int i = 0; i < nargs; ++i) {
                         nanboxed_args[i] = toBits(getIRValue(values, direct_inst->operands[i]));
                     }
@@ -21197,7 +23487,6 @@ load_local_done:
                             used_inline_ir, inline_may_invalidate_external_caches, xsink);
                     }
 
-                    if (nargs > SMALL_BUF) { delete[] nanboxed_args; }
                     if (xsink && *xsink) {
                         res.discard(xsink);
                         return returnAfterUnhandledException();
@@ -21233,7 +23522,7 @@ load_local_done:
                             static_inst->operands, 0, xsink);
                         if (xsink && *xsink) {
                             if (arg_list) {
-                                arg_list->deref(xsink);
+                                thread_release_call_args(arg_list, xsink);
                             }
                             return returnAfterUnhandledException();
                         }
@@ -21242,7 +23531,7 @@ load_local_done:
                             borrowed_temp_remaining, xsink);
                         if (xsink && *xsink) {
                             if (arg_list) {
-                                arg_list->deref(xsink);
+                                thread_release_call_args(arg_list, xsink);
                             }
                             return returnAfterUnhandledException();
                         }
@@ -21269,9 +23558,11 @@ load_local_done:
                         ++ip;
                         break;
                     }
-                    constexpr int SMALL_BUF = 8;
-                    uint64_t nb_buf[SMALL_BUF];
-                    uint64_t* nanboxed_args = nargs <= SMALL_BUF ? nb_buf : new uint64_t[nargs];
+                    // many arguments are in the thread's scratch storage, given back on every path (qore#5728)
+                    uint64_t nanboxed_args_buf[QORE_IR_CALL_ARG_STACK_MAX];
+                    IRCallScratchBuffer nanboxed_args_scratch;
+                    uint64_t* nanboxed_args = nargs <= QORE_IR_CALL_ARG_STACK_MAX
+                        ? nanboxed_args_buf : nanboxed_args_scratch.take(static_cast<size_t>(nargs));
                     for (int i = 0; i < nargs; ++i) {
                         nanboxed_args[i] = toBits(getIRValue(values, static_inst->operands[i]));
                     }
@@ -21286,7 +23577,10 @@ load_local_done:
                     QoreValue res;
                     bool inline_may_invalidate_external_caches = true;
                     bool used_inline_ir;
-                    if (inst->interpreter_gives_call_args && hasConsumedCallArgs(inst)) {
+                    // a call that gives its temporary arguments is the uncommon one: the common call stays on the
+                    // straight path of the instruction (qore#7272: without the hint, GCC placed it out of line, with a
+                    // jump back, after an unrelated change)
+                    if (inst->interpreter_gives_call_args && hasConsumedCallArgs(inst)) [[unlikely]] {
                         // the references of the temporary arguments are given to the call, which releases them in the
                         // callee's frame, as the AST interpreter moves its argument list into the parameters
                         used_inline_ir = irCallStaticDirectGiven(IRConsumedCallArgs{values, cleanup, consumed_call_args,
@@ -21298,7 +23592,6 @@ load_local_done:
                         irCallStaticDirect(no_given, static_inst, pgm, rl_cache, receiver_type_info, explicit_inst,
                             nanboxed_args, nargs, res, used_inline_ir, inline_may_invalidate_external_caches, xsink);
                     }
-                    if (nargs > SMALL_BUF) { delete[] nanboxed_args; }
                     if (xsink && *xsink) {
                         res.discard(xsink);
                         return returnAfterUnhandledException();
@@ -21323,7 +23616,6 @@ load_local_done:
             }
             // fallthrough
             case QoreIROpcode::Call:
-            case QoreIROpcode::CallMethod:
             case QoreIROpcode::CallStatic: {
                 // the check of the call's target that the call makes itself (QoreIRInstruction::fused_call_check):
                 // an exception is routed as the check's own, which then is the instruction for the bookkeeping of the
@@ -21341,6 +23633,7 @@ load_local_done:
                     cleanupLocalCaches();
                     return false;
                 }
+            generic_call_checked:
                 // the call stack frame of the called code is located at the call
                 QoreIRCallSiteScope call_site(qore_call_site_slot(rl_cache.loc_ptr), inst->loc);
                 // CallDirect/CallStaticDirect use their own instruction classes (with extra
@@ -21373,7 +23666,7 @@ load_local_done:
                         assert(sq->hasStringIndexChar() && sq->hasNegativeOffsets());
                         res = QoreSquareBracketsOperatorNode::doSquareBrackets(
                             lhs_val, rhs_val, true, true, true, xsink);
-                        if (lhs_val.getType() == NT_LIST && !(xsink && *xsink)) {
+                        if (qore_ir_index_reads_list_element(lhs_val.getType()) && !(xsink && *xsink)) {
                             evaluateOwnedListElement(res, xsink);
                         }
                         used_operands = true;
@@ -21411,7 +23704,7 @@ load_local_done:
                     QoreListNode* arg_list = buildArgList(values, inst->operands, arg_start, xsink);
                     if (xsink && *xsink) {
                         if (arg_list) {
-                            arg_list->deref(xsink);
+                            thread_release_call_args(arg_list, xsink);
                         }
                         return returnAfterUnhandledException();
                     }
@@ -21419,7 +23712,7 @@ load_local_done:
                         value_use_counts, &weak_load_temp_slots, borrowed_temp_remaining, xsink);
                     if (xsink && *xsink) {
                         if (arg_list) {
-                            arg_list->deref(xsink);
+                            thread_release_call_args(arg_list, xsink);
                         }
                         return returnAfterUnhandledException();
                     }
@@ -21431,12 +23724,10 @@ load_local_done:
                                 RuntimeNamedFunctionCallNode clone(*call, arg_list);
                                 res = evalTmpCallAndRef(&clone, xsink);
                             } else {
-                                FunctionCallNode clone(*call, arg_list);
-                                res = evalTmpCallAndRef(&clone, xsink);
+                                res = evalTmpFunctionCall(*call, arg_list, xsink);
                             }
                             used_operands = true;
-                        } else if (auto* crc = dynamic_cast<const CallReferenceCallNode*>(
-                                call_expr.getInternalNode()); crc && crc->getRuntimeArgNames()) {
+                        } else if (auto* crc = qore_ir_named_call_reference_call(call_expr.getInternalNode())) {
                             // a named call through a call reference or closure: the callable is the first operand
                             res = crc->evalRuntimeNamedWithArgs(arg_list, xsink);
                             used_operands = true;
@@ -21480,14 +23771,13 @@ load_local_done:
                                 RuntimeNamedFunctionCallNode clone(*call, arg_list);
                                 res = evalTmpCallAndRef(&clone, xsink);
                             } else {
-                                FunctionCallNode clone(*call, arg_list);
-                                res = evalTmpCallAndRef(&clone, xsink);
+                                res = evalTmpFunctionCall(*call, arg_list, xsink);
                             }
                             used_operands = true;
                         }
                     }
                     if (!used_operands && arg_list) {
-                        arg_list->deref(xsink);
+                        thread_release_call_args(arg_list, xsink);
                     }
                 }
                 if (!used_operands) {
@@ -21541,6 +23831,62 @@ load_local_done:
                 ++ip;
                 break;
             }
+            case QoreIROpcode::CallMethod: {
+                // an unqualified call of a method of self (m()) on an object of the class of the call or of the method
+                // takes the fast method call path (issue #7267): with the references of the temporary arguments that it
+                // consumes given to it, as a CallMethodDirect call gives them; any other call, and one that cannot take
+                // it, is made by the generic call code, after the check of the call's target that the call makes
+                // itself; a case of its own, so that the other calls of the generic call code test nothing more
+                if (inst->fused_call_check && !call_target_check_ok(inst->fused_call_check.get(), inst)) {
+                    inst = inst->fused_call_check.get();
+                    if (inst->exception_target) {
+                        cleanupToTempScope(inst->temp_scope_id, true, false, true);
+                        prev_block = block;
+                        block = inst->exception_target;
+                        ip = 0;
+                        break;
+                    }
+                    unwindForException();
+                    cleanupLocalCaches();
+                    return false;
+                }
+                const SelfFunctionCallNode* self_call = qore_get_self_function_call_node(
+                    static_cast<QoreIRExprInstruction*>(inst)->expr.getInternalNode());
+                QoreObject* self = self_call ? qore_rt_self_call_fast_object(self_call) : nullptr;
+                if (!self) {
+                    goto generic_call_checked;
+                }
+                QoreValue res;
+                {
+                    // the call stack frame of the called code is located at the call
+                    QoreIRCallSiteScope call_site(qore_call_site_slot(rl_cache.loc_ptr), inst->loc);
+                    IRSelfCallArgs self_args(values, inst->operands);
+                    if (inst->interpreter_gives_call_args && hasConsumedCallArgs(inst)) {
+                        res = irCallSelfMethodGiven(IRConsumedCallArgs{values, cleanup, consumed_call_args,
+                            weak_load_temp_slots, borrowed_temp_remaining}, inst, self_call, self, self_args.get(),
+                            self_args.size(), xsink);
+                    } else {
+                        uint64_t result;
+                        if (!qore_rt_try_self_call_fast_object(self, self_call, self_args.get(), nullptr,
+                                self_args.size(), xsink, result)) {
+                            goto generic_call_checked;
+                        }
+                        res = fromBits(result);
+                    }
+                }
+                if (xsink && *xsink) {
+                    res.discard(xsink);
+                    return returnAfterUnhandledException();
+                }
+                // Function call runs in its own frame and cannot modify caller's locals
+                invalidateExternalCaches();
+                setValueSlot(values, inst->result.id, res, xsink);
+                if (res.needsRef()) {
+                    cleanup.push_back(inst->result.id);
+                }
+                ++ip;
+                break;
+            }
             case QoreIROpcode::CallMethodDirect: {
                 // the check of the call's target that the call makes itself (QoreIRInstruction::fused_call_check):
                 // an exception is routed as the check's own, which then is the instruction for the bookkeeping of the
@@ -21566,9 +23912,11 @@ load_local_done:
                 // Fast path: bypass QoreListNode when variant is resolved
                 if (direct_inst->variant) {
                     int nargs = static_cast<int>(direct_inst->operands.size());
-                    constexpr int SMALL_BUF = 8;
-                    uint64_t nb_buf[SMALL_BUF];
-                    uint64_t* nanboxed_args = nargs <= SMALL_BUF ? nb_buf : new uint64_t[nargs];
+                    // many arguments are in the thread's scratch storage, given back on every path (qore#5728)
+                    uint64_t nanboxed_args_buf[QORE_IR_CALL_ARG_STACK_MAX];
+                    IRCallScratchBuffer nanboxed_args_scratch;
+                    uint64_t* nanboxed_args = nargs <= QORE_IR_CALL_ARG_STACK_MAX
+                        ? nanboxed_args_buf : nanboxed_args_scratch.take(static_cast<size_t>(nargs));
                     for (int i = 0; i < nargs; ++i) {
                         nanboxed_args[i] = toBits(getIRValue(values, direct_inst->operands[i]));
                     }
@@ -21587,7 +23935,6 @@ load_local_done:
                         irCallMethodDirect(no_given, direct_inst, self, pgm, nanboxed_args, nargs, res, used_inline_ir,
                             inline_may_invalidate_external_caches, xsink);
                     }
-                    if (nargs > SMALL_BUF) { delete[] nanboxed_args; }
                     if (xsink && *xsink) {
                         res.discard(xsink);
                         return returnAfterUnhandledException();
@@ -21696,9 +24043,11 @@ load_local_done:
                 // Fast path: bypass QoreListNode when variant is resolved
                 if (invoke_inst->variant) {
                     int nargs = static_cast<int>(invoke_inst->operands.size());
-                    constexpr int SMALL_BUF = 8;
-                    uint64_t nb_buf[SMALL_BUF];
-                    uint64_t* nanboxed_args = nargs <= SMALL_BUF ? nb_buf : new uint64_t[nargs];
+                    // many arguments are in the thread's scratch storage, given back on every path (qore#5728)
+                    uint64_t nanboxed_args_buf[QORE_IR_CALL_ARG_STACK_MAX];
+                    IRCallScratchBuffer nanboxed_args_scratch;
+                    uint64_t* nanboxed_args = nargs <= QORE_IR_CALL_ARG_STACK_MAX
+                        ? nanboxed_args_buf : nanboxed_args_scratch.take(static_cast<size_t>(nargs));
                     for (int i = 0; i < nargs; ++i) {
                         nanboxed_args[i] = toBits(getIRValue(values, invoke_inst->operands[i]));
                     }
@@ -21717,7 +24066,6 @@ load_local_done:
                         irInvokeMethodDirect(no_given, invoke_inst, self, pgm, nanboxed_args, nargs, res,
                             used_inline_ir, inline_may_invalidate_external_caches, xsink);
                     }
-                    if (nargs > SMALL_BUF) { delete[] nanboxed_args; }
                     if (invoke_inst->has_ref_args) {
                         cleanupLocalCaches();
                     } else {
@@ -21865,9 +24213,11 @@ load_local_done:
 
                 // Build NaN-boxed args array from operands[1..n-1]
                 int nargs = static_cast<int>(direct_inst->operands.size()) - 1;
-                constexpr int SMALL_BUF = 8;
-                uint64_t nb_buf[SMALL_BUF];
-                uint64_t* nanboxed_args = nargs <= SMALL_BUF ? nb_buf : new uint64_t[nargs];
+                // many arguments are in the thread's scratch storage, given back on every path (qore#5728)
+                uint64_t nanboxed_args_buf[QORE_IR_CALL_ARG_STACK_MAX];
+                IRCallScratchBuffer nanboxed_args_scratch;
+                uint64_t* nanboxed_args = nargs <= QORE_IR_CALL_ARG_STACK_MAX
+                    ? nanboxed_args_buf : nanboxed_args_scratch.take(static_cast<size_t>(nargs));
                 for (int i = 0; i < nargs; ++i) {
                     nanboxed_args[i] = toBits(getIRValue(values, direct_inst->operands[i + 1]));
                 }
@@ -21885,7 +24235,6 @@ load_local_done:
                     irDotEvalMethodDirect(no_given, direct_inst, base, pgm, explicit_inst, nanboxed_args, nargs, res,
                         called_external, xsink);
                 }
-                if (nargs > SMALL_BUF) { delete[] nanboxed_args; }
 
                 if (xsink && *xsink) {
                     res.discard(xsink);
@@ -21938,9 +24287,11 @@ load_local_done:
 
                 // Build NaN-boxed args array from operands[1..n-1]
                 int nargs = static_cast<int>(de_invoke_inst->operands.size()) - 1;
-                constexpr int SMALL_BUF = 8;
-                uint64_t nb_buf[SMALL_BUF];
-                uint64_t* nanboxed_args = nargs <= SMALL_BUF ? nb_buf : new uint64_t[nargs];
+                // many arguments are in the thread's scratch storage, given back on every path (qore#5728)
+                uint64_t nanboxed_args_buf[QORE_IR_CALL_ARG_STACK_MAX];
+                IRCallScratchBuffer nanboxed_args_scratch;
+                uint64_t* nanboxed_args = nargs <= QORE_IR_CALL_ARG_STACK_MAX
+                    ? nanboxed_args_buf : nanboxed_args_scratch.take(static_cast<size_t>(nargs));
                 for (int i = 0; i < nargs; ++i) {
                     nanboxed_args[i] = toBits(getIRValue(values, de_invoke_inst->operands[i + 1]));
                 }
@@ -21958,7 +24309,6 @@ load_local_done:
                     irInvokeDotEvalMethodDirect(no_given, de_invoke_inst, base, pgm, explicit_inst, nanboxed_args,
                         nargs, res, called_external, xsink);
                 }
-                if (nargs > SMALL_BUF) { delete[] nanboxed_args; }
 
                 // Method call runs in its own frame and cannot modify caller's locals
                 // Only invalidate if we actually called external code
@@ -22751,6 +25101,24 @@ weak_receiver_raised:
         } // end of current_block scope
 
     }
+    } catch (const std::bad_alloc&) {
+        if (!xsink) {
+            throw;
+        }
+        // the IR frame is unwound by its own code, which releases its values and runs its handlers: the exception is
+        // raised exactly where the native code would leave frames without their cleanup (qore#7466)
+        qore_raise_allocation_failure(xsink, "compiled code");
+        if (frame.unwinding_function) {
+            // the frame was already being unwound when the memory could not be allocated: its values are released,
+            // and the handlers that had not run yet are skipped, as running them again could run some twice
+            qore_ir_release_failed_unwind_values(frame, func, xsink, cleanup_log);
+            cleanupLocalCaches(false);
+            return false;
+        }
+        unwindForException();
+        cleanupLocalCaches(false);
+        return exitAfterUnwind();
+    }
 
     if (xsink) {
         xsink->raiseException("IR-EXEC-ERROR", "executor reached invalid state");
@@ -22842,8 +25210,8 @@ QoreValue QoreIRInterpreter::evalUnary(QoreIROpcode op, const QoreValue& value, 
                 return QoreValue(static_cast<int64>(value.get<const QoreBufferNode>()->size()));
             }
             if (t == NT_OBJECT) {
-                return QoreValue(static_cast<int64>(
-                    const_cast<QoreObject*>(value.get<const QoreObject>())->size(xsink)));
+                // the members that the calling code can see (#7048)
+                return QoreValue(qore_object_private::get(*value.get<const QoreObject>())->getRuntimeMemberCount());
             }
             return QoreValue(0ll);
         }
@@ -24217,7 +26585,7 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                 if (*xsink) {
                     return QoreValue();
                 }
-                ValueHolder rv(o->evalMember(key.c_str(), xsink), xsink);
+                ValueHolder rv(qore_object_private::get(*o)->evalMember(key.c_str(), key.size(), xsink), xsink);
                 if (xsink && *xsink) {
                     return QoreValue();
                 }
@@ -24225,36 +26593,19 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                 evaluateOwnedWeakReferenceResult(out, xsink);
                 return out;
             }
+            // a member of a reference element is a member of the referenced value (qore#6662)
+            if (bt == NT_REFERENCE) {
+                return qore_ir_eval_binary_through_reference(op, left, right, xsink);
+            }
             return QoreValue();
         }
         case QoreIROpcode::ListIndexDynamic: {
-            // Dynamic list/container index: container[index]
-            qore_type_t bt = left.getType();
-            if (bt == NT_LIST || bt == NT_STRING || bt == NT_BINARY || bt == NT_BUFFER
-                    || right.getType() == NT_LIST) {
-                QoreValue out = QoreSquareBracketsOperatorNode::doSquareBrackets(left, right, true, true,
-                    qore_compiled_code_negative_offsets(), xsink);
-                if (bt == NT_LIST && !(xsink && *xsink)) {
-                    evaluateOwnedListElement(out, xsink);
-                }
-                return out;
+            QoreValue out = QoreSquareBracketsOperatorNode::doSquareBrackets(left, right, true, true,
+                qore_compiled_code_negative_offsets(), xsink);
+            if (qore_ir_index_reads_list_element(left.getType()) && !(xsink && *xsink)) {
+                evaluateOwnedListElement(out, xsink);
             }
-            if (bt == NT_HASH) {
-                // hash[key] is equivalent to hash{key}
-                const QoreHashNode* h = left.get<const QoreHashNode>();
-                QoreHashKeyHelper kstr(right, xsink);
-                if (*xsink) {
-                    return QoreValue();
-                }
-                QoreValue result = h->getKeyValue(kstr.c_str(), xsink);
-                if (xsink && *xsink) {
-                    return QoreValue();
-                }
-                QoreValue out = result.refSelf();
-                evaluateOwnedWeakReferenceResult(out, xsink);
-                return out;
-            }
-            return QoreValue();
+            return out;
         }
         default:
             break;
@@ -24332,12 +26683,49 @@ QoreValue QoreIRInterpreter::evalLValueLoad(const QoreValue& lvalue, ExceptionSi
     return helper.getReferencedValue();
 }
 
+//! Makes the retries of QoreIRInterpreter::evalLValueStore() after its first round recorded references (qore#7391)
+/** Out of line and cold: \a first, the helper of the first round, is released with its locks, the references are bound
+    with no lvalue lock held, and \a lvalue is resolved again in it for each round, with \a keys if the keys of its path
+    were evaluated first; the store assigns the value that the last round converted
+
+    @return the value of the assignment with a reference if the store was made, otherwise no value
+*/
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD QoreValue qore_ir_eval_lvalue_store_bind_retry(LValueHelper& first,
+        const QoreValue& lvalue, AssignmentMode mode, const QoreStorePathKeys* keys) {
+    QoreValue rv;
+    auto op = [&rv, mode](LValueHelper& helper, QoreValue value) -> int {
+        if (helper.assign(value, "<lvalue>", true, mode)) {
+            return -1;
+        }
+        rv = helper.getReferencedValue();
+        return 0;
+    };
+    qore_ast_store_bind_retry(first, lvalue, keys, op);
+    return rv;
+}
+
 QoreValue QoreIRInterpreter::evalLValueStore(const QoreValue& lvalue, const QoreValue& value, ExceptionSink* xsink,
         AssignmentMode mode) {
-    LValueHelper helper(lvalue, xsink);
+    // the keys of a path with key expressions that a retry of the store cannot evaluate again are evaluated first,
+    // where the helper evaluates them, and released after it (qore#7391)
+    std::optional<QoreStorePathKeys> path_keys;
+    if (qore_lvalue_store_keys_first(lvalue)) [[unlikely]] {
+        path_keys.emplace(xsink);
+        if (path_keys->eval(lvalue)) {
+            return QoreValue();
+        }
+    }
+    const QoreStorePathKeys* keys = path_keys ? &*path_keys : nullptr;
+    LValueHelper helper(keys ? qore_store_no_lvalue : lvalue, xsink);
+    if (keys && helper.resolveWithKeys(lvalue, *keys)) {
+        return QoreValue();
+    }
     if (!helper) {
         return QoreValue();
     }
+    // a store whose check records reference elements is made again out of line after they have been bound with no
+    // lvalue lock held (qore#7391)
+    helper.enableBindRetry();
     QoreValue assign_value = value;
     ValueHolder eval_holder(xsink);
     // only a weak and an element store keep a weak reference as it is; an opaque store must reference the target
@@ -24352,6 +26740,9 @@ QoreValue QoreIRInterpreter::evalLValueStore(const QoreValue& lvalue, const Qore
     // caller's values map; without the extra ref, both the variable and the
     // values map would think they own the same single reference
     if (helper.assign(assign_value.refSelf(), "<lvalue>", true, mode)) {
+        if (helper.isBindPending()) [[unlikely]] {
+            return qore_ir_eval_lvalue_store_bind_retry(helper, lvalue, mode, keys);
+        }
         return QoreValue();
     }
     return helper.getReferencedValue();
@@ -24488,8 +26879,14 @@ private:
     LValueHelper& lvalue;
 };
 
+//! Merges into the object \a o after the lvalue that holds it has released its lock
+/** For an object with members held in external storage, whose setters run without any lock, and for a merge whose
+    target or source object is the object whose member is the lvalue (`t.o = t; t.o += h`, `t.o += t`): the lvalue
+    holds that object's lock for writing, which the merge takes itself, and the merge can replace the lvalue's own
+    member (qore#7107).  The merge is then that of the object held by the lvalue, as with a local variable.
+*/
 template <bool Lexical>
-static __attribute__((noinline)) QoreValue mergeExternalObjectMembers(LValueHelper& v, QoreObject* o,
+static __attribute__((noinline)) QoreValue mergeObjectMembersUnlocked(LValueHelper& v, QoreObject* o,
         const QoreValue& right, ExceptionSink* xsink, LexicalSemanticPolicy policy) {
     // Preserve an opaque target tag as well as its ownership when returning the compound result.
     ValueHolder target(v.getReferencedValue(), xsink);
@@ -24535,6 +26932,86 @@ static QoreValue qore_union_int_arith(int64 i, const QoreValue& right, bool minu
     return minus ? l->doMinus(**r) : l->doPlus(**r);
 }
 
+//! += on an lvalue that holds a weak reference to an object: a hash or an object operand is merged into the object, as
+//! through the object itself, and the lvalue keeps the weak reference (qore#7403)
+/** Any other operand leaves the object unchanged, as through a strong reference.  The lvalue's storage is not changed
+    and is not read again (LValueHelper::leaveUnchangedLValue()); the merge repairs the recursive sets of the object
+    itself (qore_object_private::mergeImpl()).
+
+    @return the object, as a read of the weak reference gives it, or NOTHING if the object's release has started or if
+    an exception was raised
+*/
+template <bool Lexical>
+static __attribute__((noinline, cold)) QoreValue plusEqualsWeakObject(LValueHelper& v, const QoreValue& right,
+        ExceptionSink* xsink, LexicalSemanticPolicy policy) {
+    QoreObject* o = v.getValue().get<const WeakReferenceNode>()->get();
+    const qore_type_t rtype = right.getType();
+    const bool merge = rtype == NT_HASH || rtype == NT_OBJECT;
+    // the weak reference keeps the object allocated, but not referenced: a reference is taken only while its count is
+    // not zero, as a reference taken once the last one was released would make an object whose release has started
+    // reachable again (see QoreValue::resolveIndirectRef()); a deleted object that is still referenced is merged into
+    // as through a strong reference, which raises OBJECT-ALREADY-DELETED (qore#7055)
+    if (!o->optRef()) {
+        if (merge) {
+            makeAccessDeletedObjectException(xsink, o->getClassName());
+        }
+        return QoreValue();
+    }
+    // the reference taken, which keeps the object while it is changed: the lvalue holds only a weak reference to it,
+    // and it is released before a setter of a member held in external storage runs
+    ReferenceHolder<QoreObject> holder(o, xsink);
+    v.leaveUnchangedLValue();
+    if (merge) {
+        // as for an object that the lvalue holds (doPlusEqualsOnLValueImpl()): the merge is made after the lvalue has
+        // released its lock when it holds that of the object merged into or merged from (qore#7107), and before the
+        // setters of members held in external storage run
+        const QoreVarRWLock* vl_lock = qore_auto_vlock_ops(&v.getAutoVLock()).getRWL();
+        if (qore_class_private::get(*o->getClass())->has_member_accessors
+                || (vl_lock && (vl_lock == &qore_object_private::get(*o)->rml
+                    || (rtype == NT_OBJECT && vl_lock == &qore_object_private::get(*right.get<QoreObject>())->rml)))) {
+            // the lvalue releases its locks and temporaries here; the object is kept by the reference taken above,
+            // which becomes the value of the operator, and is released with no lock held
+            v.finishForCallback();
+            if (*xsink) {
+                return QoreValue();
+            }
+            {
+                LValueHelper object_scan(*o, xsink, LValueHelper::ObjectScan{});
+                LValueMergeDerefHelper sdh(object_scan, xsink);
+                if constexpr (Lexical) {
+                    qore_object_private::get(*o)->plusEquals(right.getInternalNode(), object_scan.vl, sdh, xsink,
+                        policy);
+                } else {
+                    qore_object_private::get(*o)->plusEquals(right.getInternalNode(), object_scan.vl, sdh, xsink);
+                }
+            }
+            if (*xsink) {
+                return QoreValue();
+            }
+            return QoreValue(holder.release());
+        }
+        {
+            LValueMergeDerefHelper sdh(v, xsink);
+            if constexpr (Lexical) {
+                qore_object_private::get(*o)->plusEquals(right.getInternalNode(), v.getAutoVLock(), sdh, xsink,
+                    policy);
+            } else {
+                qore_object_private::get(*o)->plusEquals(right.getInternalNode(), v.getAutoVLock(), sdh, xsink);
+            }
+        }
+        if (*xsink) {
+            // released by the lvalue after its locks
+            v.saveTemp(QoreValue(holder.release()));
+            return QoreValue();
+        }
+    }
+    // the value of the operator: the object, as a read of the weak reference gives it; while the lvalue keeps its
+    // locks, it also keeps one more reference, which it releases after them, so that the object's destructor does not
+    // run under them if the caller releases the value first and it is the last reference
+    v.saveTemp(QoreValue(o).refSelf());
+    return QoreValue(holder.release());
+}
+
 // Inner function: perform += on an already-navigated LValueHelper.
 // Used by both evalPlusEquals (AST path) and LValuePathCompound (path-based).
 // documented in QoreIRInterpreter.h
@@ -24551,6 +27028,38 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
     };
     const QoreValue right = *right_holder;
     qore_type_t vtype = v.getType();
+    // an lvalue that holds a weak reference to a list or a hash: the container that it designates is changed, as an
+    // element or key assignment through the lvalue changes it, and the lvalue keeps the weak reference (qore#7297);
+    // the container is held by the helper while it is changed, and one that was freed raises LIST-ERROR or
+    // HASH-ERROR
+    QoreListNode* weak_list = nullptr;
+    QoreHashNode* weak_hash = nullptr;
+    if (vtype == NT_WEAKREF_LIST) [[unlikely]] {
+        weak_list = v.getListForChange();
+        if (!weak_list) {
+            return QoreValue();
+        }
+        vtype = NT_LIST;
+    } else if (vtype == NT_WEAKREF_HASH) [[unlikely]] {
+        weak_hash = v.getHashForChange();
+        if (!weak_hash) {
+            return QoreValue();
+        }
+        vtype = NT_HASH;
+    } else if (vtype == NT_WEAKREF) [[unlikely]] {
+        // a weak reference to an object: a hash or an object is merged into the object, which the lvalue keeps the
+        // weak reference to (qore#7403)
+        return plusEqualsWeakObject<Lexical>(v, *right_holder, xsink, policy);
+    }
+    // the hash that the operation changes: the lvalue's own, made unique, or the one that its weak reference
+    // designates
+    auto target_hash = [&]() -> QoreHashNode* {
+        if (weak_hash) {
+            return weak_hash;
+        }
+        v.ensureUnique();
+        return v.getValue().get<QoreHashNode>();
+    };
     // a char is added exactly as its one-character string is, whatever the type of the lvalue: the branches whose
     // operation differs for a char replace it with the string (qore_plus_equals_replace_char()); the string, char,
     // binary and hash branches convert or ignore a char as they do its string, so the common string case is unchanged
@@ -24638,15 +27147,29 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
     }
 
     if (vtype == NT_LIST) {
-        v.ensureUnique();
-        QoreListNode* l = v.getValue().get<QoreListNode>();
+        QoreListNode* l;
+        if (weak_list) {
+            l = weak_list;
+        } else {
+            v.ensureUnique();
+            l = v.getValue().get<QoreListNode>();
+        }
         // a list operand is a node; only a node value can be a list (QoreValue::getType())
         const AbstractQoreNode* right_node = right.isPointer() ? right.get<const AbstractQoreNode>() : nullptr;
         if (right_node && right_node->getType() == NT_LIST) {
+            const QoreListNode* rl = right.get<const QoreListNode>();
+            // the list that a weak reference designates, added to itself, is merged from a copy, as the merge reads
+            // the operand while it grows the list (an lvalue's own list is made unique first, so it is never the
+            // operand; qore#7297)
+            ReferenceHolder<QoreListNode> self_copy(xsink);
+            if (rl == l) [[unlikely]] {
+                self_copy = rl->copy();
+                rl = *self_copy;
+            }
             if constexpr (Lexical) {
-                qore_list_private::get(*l)->merge(right.get<const QoreListNode>(), xsink, policy);
+                qore_list_private::get(*l)->merge(rl, xsink, policy);
             } else {
-                qore_list_private::mergeCanonical(*l, right.get<const QoreListNode>(), xsink);
+                qore_list_private::mergeCanonical(*l, rl, xsink);
             }
         } else {
             // a char is appended as its one-character string is
@@ -24664,36 +27187,69 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
                     rc = lp->checkVal(right_holder, xsink);
                 }
                 if (!rc) {
-                    lp->pushIntern(right_holder.release());
+                    lp->pushHeld(right_holder, xsink);
                 }
             }
         }
     } else if (vtype == NT_HASH) {
         LValueMergeDerefHelper sdh(v, xsink);
         if (right.getType() == NT_HASH) {
-            v.ensureUnique();
-            auto* hp = qore_hash_private::get(*v.getValue().get<QoreHashNode>());
+            auto* hp = qore_hash_private::get(*target_hash());
             if constexpr (Lexical) {
                 hp->merge(*qore_hash_private::get(*right.get<const QoreHashNode>()), sdh, xsink, policy);
             } else {
                 hp->merge(*qore_hash_private::get(*right.get<const QoreHashNode>()), sdh, xsink);
             }
         } else if (right.getType() == NT_OBJECT) {
-            v.ensureUnique();
             auto* op = qore_object_private::get(*right.get<QoreObject>());
-            if constexpr (Lexical) {
-                op->mergeDataToHash(v.getValue().get<QoreHashNode>(), sdh, xsink, policy);
+            if (qore_auto_vlock_ops(&v.getAutoVLock()).getRWL() == &op->rml) {
+                // the object is the one whose member is the lvalue, whose lock this thread holds for writing: its
+                // members are copied without locking it again, before the lvalue's hash is made unique, as the hash
+                // can be one of them (qore#7107)
+                ReferenceHolder<QoreHashNode> members(new QoreHashNode(autoTypeInfo), xsink);
+                if constexpr (Lexical) {
+                    op->mergeDataToHashHeld(*members, sdh, xsink, policy);
+                } else {
+                    op->mergeDataToHashHeld(*members, sdh, xsink);
+                }
+                if (*xsink) {
+                    return QoreValue();
+                }
+                auto* hp = qore_hash_private::get(*target_hash());
+                if constexpr (Lexical) {
+                    hp->merge(*qore_hash_private::get(**members), sdh, xsink, policy);
+                } else {
+                    hp->merge(*qore_hash_private::get(**members), sdh, xsink);
+                }
             } else {
-                op->mergeDataToHash(v.getValue().get<QoreHashNode>(), sdh, xsink);
+                QoreHashNode* h = target_hash();
+                if constexpr (Lexical) {
+                    op->mergeDataToHash(h, sdh, xsink, policy);
+                } else {
+                    op->mergeDataToHash(h, sdh, xsink);
+                }
             }
         }
     } else if (vtype == NT_OBJECT) {
         // a char is added as its one-character string is
         const QoreValue operand = right.isChar() ? qore_plus_equals_replace_char(right_holder) : right;
         QoreObject* o = v.getValue().get<QoreObject>();
-        if (qore_class_private::get(*o->getClass())->has_member_accessors
-                && (right.getType() == NT_HASH || right.getType() == NT_OBJECT)) {
-            return mergeExternalObjectMembers<Lexical>(v, o, right, xsink, policy);
+        // the lock that the lvalue holds: that of the object whose member is the lvalue (qore#7107); the operand's
+        // type is needed only with accessor members or such a lock, so a merge into an object in a local variable
+        // costs nothing more
+        const QoreVarRWLock* vl_lock = qore_auto_vlock_ops(&v.getAutoVLock()).getRWL();
+        bool accessors = qore_class_private::get(*o->getClass())->has_member_accessors;
+        if (accessors || vl_lock) {
+            qore_type_t rtype = right.getType();
+            // a merge that can bind a reference element binds it before it takes the object's lock, and with no
+            // lvalue lock held either (qore#7391)
+            if ((rtype == NT_HASH || rtype == NT_OBJECT)
+                    && (accessors || vl_lock == &qore_object_private::get(*o)->rml
+                        || (rtype == NT_OBJECT
+                            && vl_lock == &qore_object_private::get(*right.get<QoreObject>())->rml)
+                        || qore_object_private::get(*o)->mergeMayBindReference(right))) {
+                return mergeObjectMembersUnlocked<Lexical>(v, o, right, xsink, policy);
+            }
         }
         LValueMergeDerefHelper sdh(v, xsink);
         if constexpr (Lexical) {
@@ -24710,7 +27266,8 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
                 return QoreValue();
             }
             QoreStringNode* vs = v.getValue().get<QoreStringNode>();
-            vs->concat(*str, xsink);
+            // memory that cannot be allocated raises the exception (qore#7466)
+            qore_string_private::get(*vs)->concatRaising(*str, xsink);
         }
     } else if (vtype == NT_NUMBER) {
         // a char is added as its one-character string is (LValueHelper::plusEqualsNumber())
@@ -24776,6 +27333,13 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
     if (*xsink) {
         return QoreValue();
     }
+    // the value of the operation is the container changed, not the weak reference that the lvalue holds; a value
+    // added that needs a scan for recursive references starts the scan of the lvalue's object, as an element
+    // assignment through the weak reference does (qore#7297)
+    if (weak_list || weak_hash) [[unlikely]] {
+        v.changedScannedValue(right);
+        return weak_list ? weak_list->refSelf() : weak_hash->refSelf();
+    }
     return v.getReferencedValue();
 }
 
@@ -24788,13 +27352,79 @@ QoreValue doPlusEqualsOnLValue(LValueHelper& v, ValueHolder& right_holder, Excep
     return doPlusEqualsOnLValueImpl<true>(v, right_holder, xsink, policy);
 }
 
-static QoreValue evalPlusEquals(const QoreValue& lvalue, const QoreValue& right, ExceptionSink* xsink) {
-    ValueHolder right_holder(right.refSelf(), xsink);
-    LValueHelper v(lvalue, xsink);
-    if (!v) {
-        return QoreValue();
+//! Makes a store of the generic IR fallback with the operation \a op on the AST lvalue \a lvalue (qore#7391)
+/** As qore_ast_store(), with the keys of a path that a retry of the store cannot evaluate again evaluated first; the
+    path is classified for each store, as the instruction has no node of its own to cache it in
+*/
+template <typename Op>
+static QORE_INTERN_ALWAYS_INLINE int qore_ir_ast_store(const QoreValue& lvalue, ExceptionSink* xsink, Op& op) {
+    if (qore_lvalue_store_keys_first(lvalue)) [[unlikely]] {
+        // released after the helper
+        QoreStorePathKeys keys(xsink);
+        if (keys.eval(lvalue)) {
+            return -1;
+        }
+        return qore_ast_store<true>(lvalue, xsink, false, &keys, op);
     }
-    return doPlusEqualsOnLValue(v, right_holder, xsink);
+    return qore_ast_store<false>(lvalue, xsink, false, nullptr, op);
+}
+
+//! adds the operand \a right_holder to the lvalue that \a v holds for evalPlusEquals(); \a converted is the value that
+//! the last round of a retry converted: the operand that an assignment of the first round took (qore#7391)
+/** @return 0 if the operation was made (\a result holds the value of the expression then), -1 if not
+*/
+static QORE_INTERN_ALWAYS_INLINE int qore_ir_plus_equals_on(LValueHelper& v, QoreValue converted,
+        ValueHolder& right_holder, QoreValue& result, ExceptionSink* xsink) {
+    // a retry adds the value that an assignment of the first round took; the holder holds no value then, as the
+    // assignment took it
+    if (!converted.isNothing()) [[unlikely]] {
+        v.saveTemp(right_holder.release());
+        right_holder = converted;
+    }
+    // the values that += adds to a container are checked with a probe before it is changed, and the store is
+    // made again if the probe, or the assignment of the operation to an lvalue with no value, records references
+    std::optional<QoreReferenceBindProbe> probe;
+    bool may_bind = false;
+    if (qore_plus_equals_may_bind(v, *right_holder)) [[unlikely]] {
+        v.enableBindRetry();
+        may_bind = true;
+        if (qore_container_store_probe(v, *right_holder, true, nullptr, probe)) {
+            return -1;
+        }
+    }
+    ValueHolder rv(doPlusEqualsOnLValue(v, right_holder, xsink), xsink);
+    if (may_bind) [[unlikely]] {
+        probe.reset();
+        // an assignment of the operation (to an lvalue with no value) can leave the store to be made again
+        if (v.isBindPending()) {
+            return -1;
+        }
+    }
+    if (*xsink) {
+        return -1;
+    }
+    // the value with its reference as the operation gave it: ValueHolder::release() would convert an opaque reference
+    // (the target of an opaque store) to an ordinary pointer, which the value of the operator is not
+    result.swap(*rv);
+    return 0;
+}
+
+static QORE_INTERN_NOINLINE QoreValue evalPlusEquals(const QoreValue& lvalue, const QoreValue& right,
+        ExceptionSink* xsink) {
+    ValueHolder right_holder(right.refSelf(), xsink);
+    QoreValue result;
+    // the operation on the lvalue that the helper holds, inline in the first round (qore_ir_plus_equals_on()); made
+    // again in a retry of the store (qore#7391)
+    struct Op {
+        ValueHolder& right_holder;
+        QoreValue& result;
+        ExceptionSink* xsink;
+        QORE_INTERN_ALWAYS_INLINE int operator()(LValueHelper& h, QoreValue converted) {
+            return qore_ir_plus_equals_on(h, converted, right_holder, result, xsink);
+        }
+    } op{right_holder, result, xsink};
+    qore_ir_ast_store(lvalue, xsink, op);
+    return result;
 }
 
 // The target is either still held by its lvalue lock or explicitly pinned by the native-callback path.
@@ -24805,11 +27435,11 @@ static QORE_INTERN_ALWAYS_INLINE void removeObjectMembers(LValueHelper& v, QoreO
         if (*xsink) {
             return;
         }
-        QoreValue removed = qore_object_private::takeMember(*o, xsink, str.c_str());
-        // The lvalue still contains the same object, even when its last scannable member is removed.
-        // Record the object's changed graph without applying a delta to the lvalue's parent container.
-        bool scan_removed = needs_scan(removed);
-        v.objectRemoved(*qore_object_private::get(*o), scan_removed);
+        // taken as the remove operator takes a member: the object's changed graph is recorded with the lvalue
+        // (objectRemoved()), whose scan runs after it has released its locks, as the scan of the removed value can
+        // take the lock of an object on the lvalue's path, which the lvalue holds (qore#7401); the object's own lock,
+        // a member write gate and an accessor are handled as for remove (qore#7107)
+        QoreValue removed = qore_object_private::takeMember(*o, v, str.c_str());
         v.saveTemp(removed);
     };
 
@@ -24851,8 +27481,70 @@ static __attribute__((noinline)) QoreValue removeExternalObjectMembers(LValueHel
     return result;
 }
 
+//! -= on an lvalue that holds a weak reference to an object: the members are removed from the object, as through the
+//! object itself, and the lvalue keeps the weak reference (qore#7368)
+/** @return the object, as a read of the weak reference gives it, or NOTHING if an exception was raised
+*/
+static __attribute__((noinline, cold)) QoreValue minusEqualsWeakObject(LValueHelper& v, const QoreValue& right,
+        ExceptionSink* xsink) {
+    QoreObject* o = v.getValue().get<const WeakReferenceNode>()->get();
+    // members are removed for a key or a list of keys; any other operand changes nothing
+    const bool remove_keys = !right.isNothing() && right.getType() != NT_HASH && right.getType() != NT_OBJECT;
+    // the weak reference keeps the object allocated, but not referenced: a reference is taken only while its count is
+    // not zero, as a reference taken once the last one was released would make an object whose release has started
+    // reachable again (see QoreValue::resolveIndirectRef())
+    if (!o->optRef()) {
+        if (remove_keys) {
+            makeAccessDeletedObjectException(xsink, o->getClassName());
+        }
+        return QoreValue();
+    }
+    // the reference taken, which keeps the object while its members are removed: the lvalue holds only a weak
+    // reference to it, and it is released before a member gate or an accessor runs; a deleted object is handled as
+    // for an object that the lvalue holds (takeMember() raises OBJECT-ALREADY-DELETED for a key)
+    ReferenceHolder<QoreObject> holder(o, xsink);
+    if (remove_keys) {
+        v.startContainerRemoval();
+        const qore_class_private* cls = qore_class_private::get(*o->getClass());
+        // as for an object that the lvalue holds (doMinusEqualsOnLValue()): the members are removed after the lvalue
+        // has released the object's lock when it holds it (qore#7107), and before a member gate or an accessor runs
+        if (cls->has_member_accessors || cls->member_write_gate
+                || qore_auto_vlock_ops(&v.getAutoVLock()).getRWL() == &qore_object_private::get(*o)->rml) {
+            // the lvalue releases its locks and temporaries here; the object is kept by the reference taken above,
+            // which becomes the value of the operator, and is released with no lock held
+            v.finishForCallback();
+            if (*xsink) {
+                return QoreValue();
+            }
+            {
+                LValueHelper object_scan(*o, xsink, LValueHelper::ObjectScan{});
+                removeObjectMembers(object_scan, o, right, xsink);
+            }
+            if (*xsink) {
+                return QoreValue();
+            }
+            return QoreValue(holder.release());
+        }
+        removeObjectMembers(v, o, right, xsink);
+        if (*xsink) {
+            // released by the lvalue after its locks
+            v.saveTemp(QoreValue(holder.release()));
+            return QoreValue();
+        }
+    }
+    // the value of the operator: the object, as a read of the weak reference gives it; the lvalue keeps a reference
+    // of its own, which it releases after its locks, so that the object's destructor does not run under them if the
+    // caller releases the value first and it is the last reference
+    v.saveTemp(QoreValue(o).refSelf());
+    return QoreValue(holder.release());
+}
+
 QoreValue doMinusEqualsOnLValue(LValueHelper& v, const QoreValue& right, ExceptionSink* xsink) {
     if (right.isNothing()) {
+        // the value of the operator is the object of a weak reference, as a read of it gives it (qore#7368)
+        if (v.getType() == NT_WEAKREF) [[unlikely]] {
+            return minusEqualsWeakObject(v, right, xsink);
+        }
         return v.getReferencedValue();
     }
 
@@ -24890,6 +27582,44 @@ QoreValue doMinusEqualsOnLValue(LValueHelper& v, const QoreValue& right, Excepti
                 return v.getReferencedValue();
             }
         }
+    }
+
+    // a weak reference to a hash: the keys are removed from the hash that it designates, and the lvalue keeps the weak
+    // reference (qore#7297); a hash or an object operand removes nothing, as from the lvalue's own hash
+    if (vtype == NT_WEAKREF_HASH) [[unlikely]] {
+        QoreHashNode* vh = v.getHashForChange();
+        if (!vh) {
+            return QoreValue();
+        }
+        if (right.getType() != NT_HASH && right.getType() != NT_OBJECT) {
+            auto remove_key = [&](const QoreValue& key) {
+                QoreHashKeyHelper str(key, xsink);
+                if (*xsink) {
+                    return;
+                }
+                QoreValue removed = vh->takeKeyValue(str.c_str());
+                // a value removed that needs a scan starts the scan of the lvalue's object
+                v.changedScannedValue(removed);
+                // kept until the lvalue's scan has finished, as for the lvalue's own hash below
+                v.saveTemp(removed);
+            };
+            const QoreListNode* nrl = right.getType() == NT_LIST ? right.get<const QoreListNode>() : nullptr;
+            if (nrl && nrl->size()) {
+                ConstListIterator li(nrl);
+                while (li.next()) {
+                    remove_key(li.getValue());
+                    if (*xsink) {
+                        return QoreValue();
+                    }
+                }
+            } else {
+                remove_key(right);
+            }
+        }
+        if (*xsink) {
+            return QoreValue();
+        }
+        return vh->refSelf();
     }
 
     if (vtype == NT_FLOAT) {
@@ -24936,7 +27666,7 @@ QoreValue doMinusEqualsOnLValue(LValueHelper& v, const QoreValue& right, Excepti
                 }
                 QoreValue removed = vh->takeKeyValue(str.c_str());
                 if (needs_scan(removed)) {
-                    if (!qore_hash_private::getScanCount(*vh)) {
+                    if (!qore_hash_private::needsScan(*vh)) {
                         v.setDelta(-1);
                     }
                 }
@@ -24967,11 +27697,18 @@ QoreValue doMinusEqualsOnLValue(LValueHelper& v, const QoreValue& right, Excepti
             QoreObject* o = v.getValue().get<QoreObject>();
 
             const qore_class_private* cls = qore_class_private::get(*o->getClass());
-            if (cls->has_member_accessors || cls->member_write_gate) {
+            // the lvalue holds the object's lock when it is a member of the object itself (`t.o = t; t.o -= "a"`):
+            // the members are then removed after the lvalue has released it (qore#7107)
+            if (cls->has_member_accessors || cls->member_write_gate
+                    || qore_auto_vlock_ops(&v.getAutoVLock()).getRWL() == &qore_object_private::get(*o)->rml) {
                 return removeExternalObjectMembers(v, o, right, xsink);
             }
             removeObjectMembers(v, o, right, xsink);
         }
+    } else if (vtype == NT_WEAKREF) [[unlikely]] {
+        // the members of the object of a weak reference that the lvalue holds, which keeps the weak reference
+        // (qore#7368)
+        return minusEqualsWeakObject(v, right, xsink);
     } else {
         if (right.getType() == NT_DATE) {
             // if the lvalue is a timeout, convert date/time value as timeout
@@ -25081,10 +27818,34 @@ static QoreValue evalDivideEquals(const QoreValue& lvalue, const QoreValue& righ
     return v.getReferencedValue();
 }
 
-static QoreValue evalUnshift(const QoreValue& lvalue, const QoreValue& right, ExceptionSink* xsink) {
-    LValueHelper val(lvalue, xsink);
-    if (!val) {
-        return QoreValue();
+//! inserts \a right at the start of the list of the lvalue that \a val holds for evalUnshift(); \a converted is the
+//! value that the last round of a retry converted, which the operation does not use (qore#7391)
+/** @return 0 if the operation was made (\a result holds the value of the expression then), -1 if not
+*/
+static QORE_INTERN_ALWAYS_INLINE int qore_ir_unshift_on(LValueHelper& val, QoreValue converted, const QoreValue& right,
+        QoreValue& result, ExceptionSink* xsink) {
+    if (!converted.isNothing()) [[unlikely]] {
+        val.saveTemp(converted);
+    }
+
+    // a weak reference to a list: its list is changed (qore#7297); the helper designates that list before the probe
+    // of qore#7391 looks at it
+    if (val.getType() == NT_WEAKREF_LIST && val.viewWeakContainer()) {
+        return -1;
+    }
+    // an element type that can bind a reference: the value is checked with a probe before anything is changed,
+    // also before an lvalue with no value is assigned the list that the operation makes for it
+    std::optional<QoreReferenceBindProbe> probe;
+    {
+        qore_type_t vt = val.getType();
+        if ((vt == NT_LIST && qore_list_private::get(*val.getValue().get<const QoreListNode>())
+                    ->elementMayBindReference())
+                || (vt == NT_NOTHING && qore_list_push_nothing_may_bind(val))) [[unlikely]] {
+            val.enableBindRetry();
+            if (qore_container_store_probe(val, right, false, nullptr, probe)) {
+                return -1;
+            }
+        }
     }
 
     // assign to a blank list if the lvalue has no value yet but is typed as a list or a softlist
@@ -25096,7 +27857,7 @@ static QoreValue evalUnshift(const QoreValue& lvalue, const QoreValue& right, Ex
                 : QoreTypeInfo::getReturnComplexListOrNothing(vti);
             if (val.assign(new QoreListNode(lti))) {
                 assert(*xsink);
-                return QoreValue();
+                return -1;
             }
         }
     }
@@ -25105,17 +27866,39 @@ static QoreValue evalUnshift(const QoreValue& lvalue, const QoreValue& right, Ex
     if (val.getType() != NT_LIST) {
         xsink->raiseException("UNSHIFT-ERROR", "the lvalue argument to unshift is type \"%s\"; "
             "expecting \"list\"", val.getTypeName());
-        return QoreValue();
+        return -1;
     }
 
     val.ensureUnique();
     QoreListNode* l = val.getValue().get<QoreListNode>();
+    val.changedScannedValue(right);
     qore_list_private::insertCanonical(*l, right.refSelf(), xsink);
+    if (probe) [[unlikely]] {
+        probe.reset();
+    }
 
     if (*xsink) {
-        return QoreValue();
+        return -1;
     }
-    return l->refSelf();
+    result = l->refSelf();
+    return 0;
+}
+
+static QoreValue evalUnshift(const QoreValue& lvalue, const QoreValue& right, ExceptionSink* xsink) {
+    QoreValue result;
+    // the operation on the lvalue that the helper holds, inline in the first round (qore_ir_unshift_on()); made again
+    // in a retry of the store, which takes the operand again: a probe that records references makes the store again
+    // before the operation takes it (qore#7391)
+    struct Op {
+        const QoreValue& right;
+        QoreValue& result;
+        ExceptionSink* xsink;
+        QORE_INTERN_ALWAYS_INLINE int operator()(LValueHelper& h, QoreValue converted) {
+            return qore_ir_unshift_on(h, converted, right, result, xsink);
+        }
+    } op{right, result, xsink};
+    qore_ir_ast_store(lvalue, xsink, op);
+    return result;
 }
 
 QoreValue QoreIRInterpreter::evalLValueBinary(QoreIROpcode op, const QoreValue& lvalue, const QoreValue& right,
@@ -25225,6 +28008,8 @@ namespace {
 struct QoreIRInlineSiteRegistry {
     std::mutex lck;
     std::unordered_map<std::atomic<int8_t>*, const void*> sites;
+    //! a leaf lock that a child of fork() gets free (qore#7554)
+    QoreForkStdMutex fork_handler{lck, QFLR_LEAF, "ir_inline_sites"};
 };
 
 QoreIRInlineSiteRegistry& qore_ir_inline_sites() {
@@ -25232,6 +28017,10 @@ QoreIRInlineSiteRegistry& qore_ir_inline_sites() {
     static QoreIRInlineSiteRegistry* reg = new QoreIRInlineSiteRegistry;
     return *reg;
 }
+
+// created during static initialization, so that its fork handler is not registered while another registered lock is
+// held (see design/fork-handlers.md)
+[[maybe_unused]] static QoreIRInlineSiteRegistry& qore_ir_inline_sites_init = qore_ir_inline_sites();
 
 bool qore_ir_dpgm_attached(const void* dpgm_addr) {
     return static_cast<const std::atomic<qore_debug_program_private*>*>(dpgm_addr)->load(
@@ -25346,9 +28135,13 @@ void QoreIRFunction::initGuardProfiles() {
     }
 }
 
+std::mutex& TypeProfile::extendedMutex() const {
+    return qore_cache_stripe_lock(this);
+}
+
 void TypeProfile::recordNewTypeInfo(const TypeProfileTypeKey& key) {
     auto add = [this, &key] () {
-        std::lock_guard<std::mutex> lock(extended_mutex);
+        std::lock_guard<std::mutex> lock(extendedMutex());
         if (!extended_type_counts) {
             extended_type_counts = std::make_unique<std::unordered_map<TypeProfileTypeKey, uint32_t,
                 TypeProfileTypeKeyHash>>();

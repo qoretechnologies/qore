@@ -304,6 +304,8 @@ printf(\"stopped\\n\");
             # the default sort is by name, ascending, so the first file is handled first
             "poll_interval": 1,
         });
+        assertTrue(FilePollerDataProvider::ProviderInfo.supports_refusal_redelivery);
+        assertTrue(fp.getInfo().supports_refusal_redelivery);
         fp.setLogger(logger);
         fp.registerObserver(observer);
         on_exit fp.stopEvents();
@@ -404,14 +406,14 @@ class MyObserver inherits Observer {
     }
 
     wait() {
-        date start = now_us();
+        int start = clock_get_monotonic_us();
 
         m.lock();
         on_exit m.unlock();
 
         while (h.size() != 3) {
             cond.wait(m, 1s);
-            if ((now_us() - start) > 5s) {
+            if ((microseconds(clock_get_monotonic_us() - start)) > 5s) {
                 throw "ERROR", "no files in timeout";
             }
         }

@@ -36,9 +36,10 @@ public class AssemblyAiSyncApiManifest {
             <RestSchemaActionInfo>{
                 "action": "transcribe-short-audio",
                 "method": "POST",
+                "mutates_state": False,
                 "path": "/transcribe",
                 "operation_id": "transcribeSync",
-                "display_name": "Transcribe Short Audio",
+                "display_name": "Transcribe short audio",
                 "short_desc": "Transcribe a short WAV or PCM recording in one request",
                 "desc": "Submit 80 milliseconds to 120 seconds of audio and receive a completed transcript. For raw PCM, provide sample rate and channels in `config`.",
                 "groups": ("Transcription",),
@@ -54,9 +55,10 @@ public class AssemblyAiSyncApiManifest {
             <RestSchemaActionInfo>{
                 "action": "transcribe-live-upload",
                 "method": "POST",
+                "mutates_state": False,
                 "path": "/v1/transcribe/live",
                 "operation_id": "transcribeLiveSync",
-                "display_name": "Transcribe Audio Upload",
+                "display_name": "Transcribe audio upload",
                 "short_desc": "Send a short recording to the live-upload transcription endpoint",
                 "desc": "Transcribe 80 milliseconds to 120 seconds of audio. This action sends a finite recording and returns one completed transcript. Use the native client for audio produced during the upload. Configuration is sent before audio.",
                 "groups": ("Transcription",),

@@ -185,18 +185,243 @@ So the drain counts with deterministic objects instead:
   so its requests are answered on this path.
 - Idle connections: the socket's drain flag has two levels (Socket::drainHttpConnection(bool idle)):
   - 1, set on every connection written while draining and on one with a request in progress: a keep-alive
-    operation closes the connection after its response unless a request has arrived; the first request of a new
-    connection (a fast-route listener's fused operation, or after a TLS handshake that ended during the drain) is
-    served;
-  - 2, set by startDrain() on connections that wait for a request when the drain starts: in addition, an operation
-    that waits for a request ends at once if none has arrived (a read-header operation that has received no byte
-    ends, and the controller closes the connection).
-  Trade-off: a connection written during the drain (accepted just before the listening socket closed, or whose TLS
-  handshake ended during the drain) that never sends a request holds the drain until its read times out or the drain
-  timeout ends it; the price of serving its first request.
+    operation closes the connection after its response unless a request has arrived;
+  - 2, set by startDrain() on connections that wait for a request when the drain starts, and on an HTTP/1.x
+    connection registered after the drain took its snapshot (accepted just before the listening socket closed, or
+    whose TLS handshake ended during the drain; drainNewH1Connection(), qore#7438): in addition, an operation that
+    waits for a request ends at once if none has arrived (a read-header operation that has received no byte ends,
+    and the controller closes the connection); a request whose bytes have arrived is read and served.
+  A new connection is drained whether it was in the snapshot or not: one that never sends a request does not hold the
+  drain until its read times out.
 - The end of a dispatch is called on each exit of the dispatch functions (an on_exit block cost every request
   ~146k instructions in the AOT module, qore#5927).
 - HttpServer refuses, with 503 and `Connection: close`, a protocol upgrade, a CONNECT (tunnel or extended CONNECT)
   or an event stream that a handler starts while the server stops.
 - Measured cost (design/benchmarks/5587, release): +0.8% per keep-alive request, +0.7% per new connection; accepted
   by David.
+- Measured cost of the per-listener drain (qore#7692; design/benchmarks/5587 server, callgrind Ir per request, release
+  build, equal-length trees, N=1001, min over environment paddings 1/37/211/997/2003; accepted by David, 2026-11-26):
+
+  | Benchmark | Base | qore#7692 | Delta |
+  |---|---|---|---|
+  | keep-alive | 5,047,400 | 5,050,237 | +2.8k (+0.06%) |
+  | new connection | 6,449,720 | 6,474,192 | +24.5k (+0.38%) |
+  | keep-alive, inline handler | 1,801,403 | 1,813,596 | +12.2k (+0.68%) |
+
+  The remainder is the choice of the listener's dispatch Counter on each request (the read of
+  `HttpListenerInterface::dispatch_counter` from the request's parameter, which takes the object's lock, and the
+  reference-cycle scan of the Counter's reference that a request holds), the tests of `draining` and
+  `have_removed_listeners` and their frame slots in `handleHeaderComplete()`, `handleBodyComplete()` and
+  `handleRequestResult()`, and, for a new connection, the registration guards and drain checks in
+  `handleAcceptComplete()`; the inline path is short, so the same fixed cost weighs more there. Removing it needs a
+  restructured hot path (no per-listener count of the dispatches, or a Counter that costs nothing per request).
+- qore#7509 (B', a request holds its server until its response has been handed to the I/O; HttpServer.qm,
+  HttpServerAsyncIo): callgrind, Release build, instructions per request, (Ir(300) - Ir(100)) / 200 of one process
+  that starts an HttpServer with a plain 200 handler and sends 100 or 300 sequential GET requests over one keep-alive
+  HTTPClient connection; base: HttpServer.qm, HttpServerAsyncIo.qm and HttpAsyncSocketIoController.qc of
+  1ffd8e79fc (before B') in the same build:
+  - server side only (collected in HttpServerNativeAsyncTarget::onHttpRequest() / tryInlineRequest() and
+    HttpAsyncSocketIoController::handleRequestResult(), --toggle-collect): base 4,877,667, head 4,926,247
+    (+48.6K, +1.0%); two head runs differ by 1.5K;
+  - whole process (client included): base 6,891,580 / 6,897,170, head +48.8K (+0.7%);
+  - the controller and the new HttpRequestResultInfo::request_hold field alone cost 1K to 7K; the rest is in the
+    HttpServer.qm request path, spread over many small runtime calls (local variable handling, member lookups by
+    name), not attributed; accepted by David, the per-request cost is followed up in qoretechnologies/qore#7765.
+- Measured cost of the HTTP/1.1 dispatch runner (qore#7769; same method, 2026-11-27): about +2.3k Ir per request
+  (+0.04%), from `runDispatchBody()` (+211 exclusive over `runHandlerBody()`) and its frame (type resolution, cleanup);
+  the submission is unchanged. That is below the spread between two trees of the same build (an A/A pair: 2-4k), and
+  with the trees swapped the keep-alive minimum was 1.9k lower with qore#7769. Single minima differ by up to 25k with
+  the layout (malloc and reference-cycle scan), and the same build by about 14k between sessions: a comparison is
+  valid in one session only, with a swap or an A/A pair as its control. Follow-ups: qore#7791 (`remove` of a local is
+  not lowered natively by AOT, which made a transfer of the work item cost about +15k Ir per request) and qore#7792
+  (the submitter's references release a pool task's body on the submitting thread when the worker ends first).
+
+## Per-listener drain (qore#7692)
+
+The stop of one listener (`HttpServer::stopListenerID()`, `HttpListener::stop()`) drains the connections of that
+listener, and of its paired QUIC listener, with the same mechanism as the server's drain, while the other listeners
+keep serving.
+
+### Controller state
+
+- Each registered listener has an `HttpListenerDrainState` (`lds`) in `listener_states` (keyed like `listeners`):
+  `listener_obj` (the `listener` member of its connections' entries), `dispatch_count` (the HTTP/1.1 requests of the
+  listener in handlers), `drain_conns` (the connections that the listener's drain waits for), `draining`, `closed`,
+  `deadline_us`, `exempt` and, for an HTTP/3 listener, `h3_token`.
+- Neither the listeners' registrations nor the connections' entries carry anything for it: an entry is copied on every
+  request, and each member costs every copy. A connection's state is found on the paths of a drain only, by its
+  `listener` member (`stateOfListenerUnlocked()`), or for a WebSocket connection, whose member is the listener's view
+  for its handlers, by `conn_states{uh}` (`stateOfEntryUnlocked()`).
+- `draining` means "some drain runs" (`server_draining || listener_drains > 0`). Every write of an entry still tests
+  only this flag (`draining ? withDrainToken(uh, ci) : ci`); `withDrainToken()` first returns the entry unchanged
+  unless the server or the entry's listener drains. The places that decide the HTTP/1.1 close
+  (`handleHeaderComplete()`, `handleBodyComplete()`, `handleRequestResult()` through `closesAfterResult()`,
+  `addIdleConnection()`, the registrations that drain a new connection) test `draining` first and look the listener up
+  only then.
+- A drain token (`HttpDrainToken`) holds a list of Counters: that of the server's drain, that of the listener's drain,
+  or both. A drain that starts while a connection has a token from the other drain adds its Counter to the token,
+  which every copy of the entry shares.
+- An HTTP/1.1 dispatch is counted by its listener's Counter, which the listener gives
+  (the member `HttpListenerInterface::dispatch_counter`, read without a method call; `HttpListener` has its own, its
+  handlers' view has none): `(cinfo.listener ? cinfo.listener.dispatch_counter : NOTHING) ?? dispatch_count`, read
+  from the parameter rather than from the locals that the request's closure captures, whose access costs more. The
+  server's
+  `waitDrain()` waits for its own Counter and for the `dispatch_count` of every listener, then for `drain_conns`.
+  HTTP/2 and HTTP/3 requests are not counted: their connection or session is open while a stream is, which the
+  connection drain covers.
+
+### Stop sequence
+
+`HttpServer::stopListenerID()`, `stopListener()` and `stopListenerIDNoWait()` check and reserve the listener under
+`lm` (`stop_reserved`: listener ID -> Counter, which the `protect_last_listener` check excludes) and run the stop
+without it, as the stop waits for requests whose handlers can call the server; `removeHandlerFromListenerID()`
+reserves and stops a listener left without handlers after releasing `lm`. A second blocking call for a reserved
+listener waits for the reservation's Counter, which `listenerStopped()` decrements (in an `on_exit` block, also when
+it raises an exception), unless it runs in a request of the listener or of its QUIC partner
+(`HttpListener::isRequestOfListener()`: the server's request helper, or the controller's
+`isCallerRequestOf()`, which checks `running_dispatch` and `running_stream_conn` and so covers inline requests,
+request preparation and the code that runs after a handler returned), or the calling thread held `lm` already (code
+that the server's `stop()` runs for a listener under `lm`). Every stop of a listener is reserved in
+`stopListenerAccepting()`, however it started, so a later blocking stop waits for it. The server refuses upgrades on a
+draining listener while `listeners_draining` is set (`draining_lids`, filled in `stopListenerAccepting()` and emptied in
+`listenerStopped()`), so a reply pays one member read when no listener stops.
+
+`HttpListener::stop()` calls the async I/O controller directly (it is given the controller, weakly, and the server's
+`drain_timeout` when it is registered: `setDrainController()`; the TCP listener is given its paired QUIC listener:
+`setQuicDrainPartner()`); its only calls to the server are `stopListenerAccepting()`, `removeAsyncListener()` and
+`listenerStopped()`, through `serverCall()`. Each step is wrapped: an error is logged and the next step runs.
+
+1. `stopAccepting()` (qore#7690): the accept operations are canceled and the listening socket closed; an HTTP/3
+   listener sends its sessions a GOAWAY notice, and gets its `h3_token` before its operation can end.
+2. `startListenerDrain(listener, drain_timeout)` for the listener and its QUIC partner (with `drain_timeout > 0`):
+   `lds.draining` is set and the deadline taken; `takeDrainSnapshotUnlocked(lds, lds.drain_conns)` gives each
+   connection of the listener a token and the same per-state marks as the server's drain (idle connections closed,
+   keep-alive operations woken, HTTP/2 GOAWAY); the persistent handler sessions of the connections are told to end.
+   The listener is marked as draining (`HttpListener::isDraining()`), so that the server refuses an upgrade, a CONNECT
+   or an event stream started on it.
+3. The dedicated connections of the listener are closed with their closing handshake, and its streaming handlers are
+   told to stop.
+4. `waitListenerDrain()` for both listeners: `lds.dispatch_count`, then `lds.drain_conns`, until the deadline. A wait
+   in an HTTP/1.1 request of the listener ends that request's own count first (`endOwnDispatch()`, as in qore#6508);
+   a wait in an HTTP/2 or HTTP/3 request (its pool task sets the thread-local `running_stream_conn`) exempts the
+   request's connection (`HttpDrainToken::exempt()`; for HTTP/3 the listener's `h3_token` is released), which is
+   then closed with the others, so its own response is not sent. A listener that is no longer registered (the
+   controller stopped) counts as drained.
+5. `closeListenerConnections()`: for a TCP listener, `flushCallbacksByOwner(lhash)` first waits for the accept
+   completions in progress (and discards those not started), so no accept registers a connection after the close.
+   On a callback-dispatcher worker (a stop in an inline request) `flushCallbacksByOwner()` returns at once, as a
+   worker never blocks there; the guard is then `acceptRefusedUnlocked()`: `handleAcceptComplete()` refuses (closes
+   in its own thread) a connection of a listener whose `lds.closed` is set, which can happen after the stop returned.
+   Then `lds.closed` is set, the listener's drain ends (`lds.draining` cleared, `listener_drains` decremented) and the
+   listener is recorded in `removed_listeners`, so that a request that returns later closes its connection
+   (`handleRequestResult()`) and a connection submitted later is canceled (`submitConnectionOpIntern()`, qore#5991); a
+   request whose header completes later is not dispatched or re-registered for its body. The entries of the
+   listener are removed, HTTP/2 operations get a GOAWAY and are aborted, the HTTP/3 operation is aborted (its
+   sessions get a CONNECTION_CLOSE), the operations are canceled and the sockets closed in this thread.
+6. `waitListenerDispatches()`: the HTTP/1.1 requests whose handlers still run end; then `closeListenerConnections()`
+   again closes the connections that their results registered.
+7. The QUIC partner is stopped (`drain_partner.stop()`), outside the server's `lm`: its own stop finds its drain
+   started (`startListenerDrain()` keeps the deadline), closes its sessions and waits for its requests; the server's
+   notification (`listenerStopped()`, under `lm`) later finds it stopped.
+8. `cThreads.wait()`, then the qore#7690 tail: the listener is removed from the controller, its socket closed, its
+   dedicated connections stopped, and the server notified.
+
+An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, with no cost on the success path
+(qore#7769):
+- every H1 error path ends the dispatch last, after the target's `onError()` or `cancelPreparedHttpRequest()` and
+  the close of the connection (`endFailedDispatch()`, `endAbortedDispatch()`, `endUnsubmittedDispatch()`), with the
+  dispatch set as the one that the thread runs meanwhile (`running_dispatch`), so that a drain that such a callback
+  waits for ends it; their steps do not depend on each other. `endRunningDispatch()` keeps the dispatch set until its
+  count has ended, so that when the controller is deleted during it (qore#7784) the static caller that finds the
+  dispatch still set ends the count.
+- the dispatch is submitted with a runner of its own (`submitDispatchToHandlerPool()`, `dispatchTaskRunner()`,
+  `runDispatchPoolTask()`, `runDispatchBody()`), whose success path has the shape of `runHandlerBody()`: the same
+  handoff and work item, and a `try` around `saveDispatchContext()` only. When it raises an exception, the body is
+  called with the thread-local `aborting_dispatch` set: the body reads it first and ends its dispatch
+  (`endAbortedDispatch()`: the target's preparation is canceled and the connection closed, then the count ends, so
+  that a stop of the listener returns only after the close; the request is not handled); the
+  exception is then raised as before. Nothing is carried in the work item (a member or a key in it was measured at
+  +18.5k and +5.5k Ir per pool request).
+- a task that is still queued when the controller stops is run: the controller stops its pool with `stopWait()`,
+  whose manager gives every queued task to a worker and, when no worker can be started (a thread limit), waits and
+  retries instead of cancelling (`ThreadPool::worker()` leaves its loop on a failed start only with `stopflag`, which
+  `stopWait()` does not set). After `stopWait()` no task of the pool is left; the controller neither ends nor checks
+  the counts that are left (see below).
+- a pool cancels its queued tasks only when it is stopped with `ThreadPool::stop()` (from outside: the controller
+  never calls it) or deleted with tasks queued (the destructor, or `stopFromOwnWorker()` in a task of its own): it
+  marks itself stopped and cancels the queued tasks in its own manager thread. The handler pool has a task cancel
+  callback, so `stop()`, `stopWait()` and the destructor return when it has done so and released the callback,
+  except in a task of the pool (`stopFromOwnWorker()`, whose cancellations `thread_counter` counts instead) and in
+  the pool's own thread; the cancellations can run after the controller was deleted. The handler pool's callback
+  ends the dispatch of a canceled task (qore#7784): `Priv::HttpHandlerPool` sets `ThreadPool::setTaskCancelCallback()`
+  once, in its constructor, to the static `HttpHandlerPool::cancelTask()` (which refers to neither the pool nor the
+  controller), which the pool calls exactly once for each task that it cancels, with the task's callable and its
+  cancel data. `submitDispatchToHandlerPool()` submits the task of a dispatch with its handoff as its cancel data
+  (`ThreadPool::submit()`'s third argument, which the pool keeps in C++ with the task): the callback calls
+  `HttpHandlerHandoff::abortDispatch()`, which takes the work item and calls the body with `aborting_dispatch` set,
+  in that thread only, so a body that a task runs never takes it for an abort: the body ends the dispatch as for a
+  failed `saveDispatchContext()` (the request is not handled and its connection is closed). The callback calls no
+  task: another task (an HTTP/2 or HTTP/3 request, or a task that a subclass of the controller submitted) is
+  released with nothing done. The runner of a dispatch whose run raises an exception calls `abortDispatch()` too,
+  before the exception is raised again: when the run took the work item, it ended the dispatch and the abort finds
+  nothing; when it did not, its runner could not call the controller, which was deleted. The abort takes no lock of
+  the controller, so a stop of the listener that waits for the count never blocks it. A task costs nothing more for
+  this than the cancel data given to `ThreadPool::submit()` and the dispatch runner's `try` (+3.2k Ir per call,
+  debug build, ir mode): no destructor (a work item class whose destructor ended the dispatch of a task that never
+  took it was measured at +13-40k Ir per pooled request, release AOT build), no per-task cancel callback (+25k Ir per
+  request, debug build, ir mode), and no parameter of the runners (an optional parameter that marked them, and that
+  the callback called them with, cost +9-12k Ir per call, debug build, ir mode).
+- the pool calls its cancel callback with the context of the task's submission, as for a task's own cancel callback
+  (`ThreadTask::cancel()`: sandbox scope, run-time parse options, caller Program; qore#6208, qore#6852, qore#7494),
+  so the abort of a canceled dispatch runs under the thread-level policy and isolation of the submission (the
+  sandbox context that the async I/O operation captured from its submitter), as the run of the task and
+  `endUnsubmittedDispatch()` do. The abort runs only the controller's code, the controller's logger and the
+  request's target's `cancelPreparedHttpRequest()`, each in its own Program, and no code of the request's handlers.
+  The abort of a task whose runner cannot call a deleted controller runs in the worker, in the task's context.
+- a count that ends this way can end in another thread than the controller's stop (a `ThreadPool::stop()` from
+  outside, or a pool that a task of its own deletes), so the controller's `stop()` no longer ends the counts that
+  are left (`endStaleDispatches()` was removed: it would race the pending cancellations), nor checks them: a count
+  left after `stopWait()` need not belong to that pool (a pool that outlived an earlier stop runs its tasks on the
+  listeners' Counters, which the listeners keep across a restart) or need not have ended yet (the cancellations of a
+  pool that another thread stops or deletes).
+- when the controller is stopped in a task of its own pool and `background stop_pool()` cannot start its thread (a
+  thread limit), the pool is not stopped. Its queued tasks refer to it (the task's runner captures the pool), so it is
+  not destroyed when `start()` replaces it or the controller is deleted: it runs its tasks when a worker can be
+  started, and cancels them only if it is deleted. A task that runs while, or after, the controller is deleted cannot
+  call the controller's methods: the dispatch closure's error path and its abort path end the dispatch through static
+  methods (`endFailedDispatchOf()`, `endAbortedDispatchOf()`), which call the controller's end of the dispatch in a
+  `try` and, if the dispatch is still the one that the thread runs (`running_dispatch`), end it with the static
+  `endOrphanedDispatch()` (the request's preparation is canceled, the connection closed, then the count ends); the
+  closure has the same shape as before. Its success exit (`if (draining) ... else dispatch_counter.dec()`, which
+  reads the controller) runs in a `try` whose handler ends the count with `endOrphanedDispatch()`, for a controller
+  deleted after the request's result was handled (`endDispatch()` ends the count last, so it has not ended when it
+  raises).  A test deletes
+  the controller at that point with `dbgSetDispatchResultHook()` (debug builds of the library only), which the
+  dispatch of a request on its header calls after the result was handled.
+- the HTTP/2, HTTP/3, SSE and WebSocket bodies of a task whose target's `saveDispatchContext()` raises an exception
+  are skipped as before; their connections are counted by the drain, which waits for them until the drain timeout
+  (not a hang). They are outside the scope of qore#7769.
+
+The HTTP/2 and HTTP/3 tasks set `running_stream_conn` and clear it in their existing cleanup.
+
+`removeListener()` also ends the drain of the listener (`listener_drains` is decremented and `draining` recomputed) and
+releases its `h3_token`; `stop()` of the controller releases every `h3_token` and resets the flags. An HTTP/3
+listener's `h3_token` is released by `endH3Drain()` when its operation ends, which runs while some drain runs or an
+HTTP/3 listener stopped accepting (`h3_stop_tokens`).
+
+### Test hooks
+
+`HttpListener::dbgSetStopPhaseHook()` (debug builds of the library) reports `drain-started`, `drain-ended` or
+`drain-timeout`, `closing-connections`, `connections-closed` and `stopped`;
+`HttpAsyncSocketIoController::dbgSetAcceptHook()` holds an accept completion before its registration;
+`HttpAsyncSocketIoController::dbgSetDispatchResultHook()` runs in the handler-pool task of an HTTP/1.1 request
+dispatched on its header after its result was handled, before its dispatch ends (qore#7784);
+`HttpAsyncSocketIoController::dbgSetRunningDispatchEndHook()` runs in `endRunningDispatch()` before the count of a
+dispatch ends on one of its error paths (qore#7784);
+`HttpAsyncSocketIoController::getListenerConnectionCount()` counts the entries of a listener.
+`examples/test/qlib/HttpServer/HttpServerListenerStopDrain.qtest` holds a request's result after its handler returned (a
+wrapped async target) to show the response is delivered whole over HTTP/1.1, HTTP/2 and HTTP/3.
+`examples/test/qlib/HttpServer/HttpServerHandlerPoolOutlivesController.qtest` stops the controller in a task of its own
+pool while no thread can be created (`set_default_thread_stack_size(1 << 50)`), with a request queued in the held pool
+(`qore_test_thread_pool_hold_dispatch()`), and deletes the pool in its own task, in a task of another pool and in
+another thread, restarts the controller, or deletes it (qore#7784).

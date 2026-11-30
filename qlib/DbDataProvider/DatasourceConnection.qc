@@ -34,6 +34,11 @@ public namespace DbDataProvider {
     @since %DbDataProvider 2.3
 */
 public class DatasourceConnection inherits ConnectionProvider::AbstractConnectionWithInfo {
+    #! The connection's clients open a database (qore#7052); the class also checks its creator itself
+    private final int getConnectionDomainsImpl() {
+        return DOM_DATABASE;
+    }
+
     public {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("DbDataProvider",
@@ -71,6 +76,23 @@ public class DatasourceConnection inherits ConnectionProvider::AbstractConnectio
     private {
         #! The parsed datasource URL hash (without the "db://" prefix)
         hash<auto> ds_urlh;
+    }
+
+    private:internal {
+        #! The snapshot of the code that created (or deserialized) the connection, whose choice its target is
+        #! (qore#7910)
+        /** The connection's datasources are created from it (see
+            @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot"), so that code that only uses the
+            connection (that it was lent) is not recorded as the code that chose the datasource's connection
+        */
+        transient *DatasourceCreatorSnapshot creator_snapshot;
+
+        #! The datasource URL hash that creator_snapshot was taken with (qore#7910)
+        /** The snapshot is used only while ds_urlh is the same: a subclass that changes ds_urlh after the base
+            class took the snapshot takes it again with takeCreatorSnapshot(); until then, each datasource is created
+            from ds_urlh as the code that uses the connection, which never judges it less restricted
+        */
+        transient *hash<auto> creator_snapshot_urlh;
     }
 
     #! Creates the connection object from a URL
@@ -116,6 +138,10 @@ public class DatasourceConnection inherits ConnectionProvider::AbstractConnectio
         @return a DbDataProvider object
     */
     DataProvider::AbstractDataProvider getDataProvider(*hash<auto> constructor_options) {
+        # the data provider is created from the connection's members and its constructor options: for restricted code
+        # that was lent the connection, from its creator's members, and with options that cannot change the target
+        # (qore#7327)
+        getLentDataProviderSource(constructor_options);
         return new DbDataProvider(cast<Datasource>(get()));
     }
 
@@ -139,14 +165,35 @@ public class DatasourceConnection inherits ConnectionProvider::AbstractConnectio
     }
 
     #! Returns connection info
-    /** Overridden to strip the @c pass key from @c url_hash (datasource URLs use @c pass instead of @c password)
+    /** Overridden so that without the \c with_passwords option, @c url_hash has no credentials, as the safe URL: the
+        password is removed, the user name is masked as @c "****", and the value of each driver option is masked as
+        @c "****" unless all of the conditions of @ref datasource_mask_options hold: the driver is loaded, registers
+        the option with option flags without declaring it sensitive, the option name names no credential, and the
+        value is a plain string, number or boolean that a datasource string can show (qore#7017, qore#7070); the
+        database name is shown under the rule of @ref datasource_mask_options, which masks the database name of a
+        loaded driver that declares @ref Qore::SQL::DBI_CAP_SENSITIVE_DBNAME "DBI_CAP_SENSITIVE_DBNAME" (qore#7275)
     */
     hash<ConnectionInfo> getInfo(*hash<auto> opts) {
         hash<ConnectionInfo> h = AbstractConnectionWithInfo::getInfo(opts);
         if (!opts.with_passwords) {
-            delete h.url_hash.pass;
+            h.url_hash = mask_datasource_hash(urlh, {"show_db": True, "show_options": True}) + {"protocol": "db"};
         }
         return h;
+    }
+
+    #! Returns the options of the connection without the values that can hold credentials
+    /** The options of the connection scheme (the pool sizes) are shown; the value of every other option, a driver
+        option that the URL or the options give, is masked as @c "****" unless all of the conditions of
+        @ref datasource_mask_options hold: the driver is loaded, registers the option with option flags without
+        declaring it sensitive, the option name names no credential, and the value is a plain string, number or
+        boolean that a datasource string can show (see
+        @ref Qore::SQL::mask_datasource_options() "mask_datasource_options()"), as an option of a driver can hold a
+        credential (qore#7017, qore#7070)
+    */
+    private *hash<auto> getSafeOptions(*hash<auto> opts) {
+        opts = AbstractConnectionWithInfo::getSafeOptions(opts);
+        *hash<auto> driver_opts = opts - keys ConnectionScheme.options;
+        return driver_opts ? opts + mask_datasource_options(ds_urlh.type ?? urlh.type ?? "", driver_opts) : opts;
     }
 
     #! Returns the ConnectionSchemeInfo hash
@@ -160,7 +207,14 @@ public class DatasourceConnection inherits ConnectionProvider::AbstractConnectio
         @return a Datasource object
     */
     private Datasource getImpl(bool connect = True, *hash<auto> rtopts) {
-        Datasource ds(ds_urlh);
+        # created from the snapshot of the connection's creator: the code that uses the connection does not choose
+        # the datasource's connection (qore#7910)
+        Datasource ds = (creator_snapshot && ds_urlh === creator_snapshot_urlh)
+            ? creator_snapshot.newDatasource()
+            : new Datasource(ds_urlh);
+        # the datasource is identified by the name of the connection, which serialized data keeps instead of its
+        # credentials (qore#7016)
+        ds.setConnectionName(name);
         if (connect) {
             ds.open();
         }
@@ -169,7 +223,9 @@ public class DatasourceConnection inherits ConnectionProvider::AbstractConnectio
 
     #! Performs the internal ping
     private pingImpl() {
-        Datasource ds = getImpl();
+        # for restricted code that was lent the connection, the client is created from a private copy with its
+        # creator's target (qore#7327)
+        Datasource ds = cast<DatasourceConnection>(getLentTargetSource()).getImpl();
         ds.getServerVersion();
     }
 
@@ -187,16 +243,49 @@ public class DatasourceConnection inherits ConnectionProvider::AbstractConnectio
             throw "DATASOURCE-PARSE-ERROR", "empty datasource string after 'db://' prefix";
         }
         hash<auto> urlh = parse_datasource(datasource: ds_str);
+        # a datasource needs a driver; the error is the one that the safe URL raised when it was made with
+        # make_datasource_string() (the safe URL is now masked and has no error of its own; qore#7017)
+        if (!urlh.type.val()) {
+            throw "MAKE-DATASOURCE-STRING-ERROR", "the datasource in the 'db://' URL has no driver";
+        }
         urlh.protocol = "db";
         return urlh;
     }
 
-    #! Creates a "safe" URL string with password information removed
-    /** @param urlh a parsed URL hash (as returned from parseUrl())
-        @return a safe URL string with the @c "db://" prefix and no password
+    #! Creates a "safe" URL string with no credentials
+    /** The URL is shown in user interfaces and logs: it shows the driver, the database, the character encoding, the
+        host and the port, and the names of the options; the user name and the password are masked as @c "****", and
+        the value of each option is masked as @c "****" unless all of the conditions of @ref datasource_mask_options
+        hold: the driver is loaded, registers the option with option flags without declaring it sensitive, the option
+        name names no credential, and the value is a plain string, number or boolean that a datasource string can
+        show, as an option of a driver can hold a credential (see
+        @ref Qore::SQL::mask_datasource(hash<auto>, *hash<auto>) "mask_datasource()"; qore#7017, qore#7070)
+
+        @param urlh a parsed URL hash (as returned from parseUrl())
+
+        @return a safe URL string with the @c "db://" prefix and no credentials
+
+        @note the \c safe_url member is made when the connection is created: if the driver is not loaded then, the
+        value of each driver option stays masked in it, also after the driver has been loaded, and its database name is
+        shown or masked by the character rule of @ref datasource_mask_options alone, as the driver's
+        @ref Qore::SQL::DBI_CAP_SENSITIVE_DBNAME "DBI_CAP_SENSITIVE_DBNAME" is not known then; the safe URL that the
+        connection shows (getSafeUrl(), the \c url of getInfo(), getInfoAsData(), getExtendedInfo() and ping()) is made
+        when it is shown, so that it follows the drivers loaded then (see getShownUrl(); qore#7275)
     */
     private string getSafeUrl(hash<auto> urlh) {
-        return "db://" + make_datasource_string(urlh - "pass");
+        return "db://" + mask_datasource(urlh, {"show_db": True, "show_options": True});
+    }
+
+    #! Returns the safe URL that the connection shows, made when it is shown
+    /** The safe URL depends on the drivers that are loaded when it is made (the values of the driver options that a
+        loaded driver declares not sensitive, and the database name of a loaded driver that declares
+        @ref Qore::SQL::DBI_CAP_SENSITIVE_DBNAME "DBI_CAP_SENSITIVE_DBNAME"), so it is made each time that it is shown,
+        and the \c url of getInfo() agrees with its \c url_hash (qore#7275)
+
+        @since DbDataProvider 2.5
+    */
+    private string getShownUrl() {
+        return getSafeUrl(urlh);
     }
 
     #! Validates connection options
@@ -228,6 +317,26 @@ public class DatasourceConnection inherits ConnectionProvider::AbstractConnectio
     private:internal deserializeMembers(hash<auto> members) {
         checkCreator();
         self += members;
+        # the deserializing code creates the connection (qore#7910)
+        takeCreatorSnapshot();
+    }
+
+    #! Takes the snapshot of the code that creates the connection, which its datasources are created from (qore#7910)
+    /** Called when the connection is created (or deserialized); a subclass that changes the datasource URL hash in its
+        own setup calls it again at its end, as the code that creates the connection.  No driver is loaded: a
+        datasource of the connection is created when it is needed.  A connection without a datasource URL hash has no
+        snapshot: its datasources are created as the code that uses it
+
+        @since DbDataProvider 2.5
+    */
+    final private takeCreatorSnapshot() {
+        if (ds_urlh.typeCode() == NT_HASH) {
+            creator_snapshot = new DatasourceCreatorSnapshot(ds_urlh);
+            creator_snapshot_urlh = ds_urlh;
+        } else {
+            remove creator_snapshot;
+            remove creator_snapshot_urlh;
+        }
     }
 
     #! Common setup logic called from both constructors
@@ -286,6 +395,10 @@ public class DatasourceConnection inherits ConnectionProvider::AbstractConnectio
         if (extra_opts) {
             ds_urlh = ds_urlh + {"options": (ds_urlh.options ?? {}) + extra_opts};
         }
+        # the options are normalized after the base class took its snapshot of them (qore#7327)
+        takeLentTargetSnapshot();
+        # the code that creates the connection chooses its target (qore#7910)
+        takeCreatorSnapshot();
     }
 }
 }

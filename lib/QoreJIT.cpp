@@ -47,6 +47,10 @@
 #include <llvm/ExecutionEngine/Orc/ObjectLinkingLayer.h>
 #include <llvm/ExecutionEngine/Orc/TargetProcess/JITLoaderGDB.h>
 #include <llvm/Passes/PassBuilder.h>
+#ifdef DEBUG
+// qore_jit_dbg_pipeline_uninitialized_level()
+#include <llvm/IR/IRBuilder.h>
+#endif
 #include <llvm/Target/TargetMachine.h>
 #include <llvm/MC/TargetRegistry.h>
 #include <llvm/TargetParser/Host.h>
@@ -825,6 +829,26 @@ std::vector<BatchCalleeParamKind> qore_ir_get_fast_entry_param_kinds(
     return kinds;
 }
 
+void qore_ir_clear_runtime_reference_param_nothing_checks(const AbstractQoreFunctionVariant* variant,
+        BatchCalleeInfo& info) {
+    const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
+    const UserSignature* sig = uvb ? uvb->getUserSignature() : nullptr;
+    if (!sig) {
+        return;
+    }
+    for (unsigned i = 0; i < sig->numParams() && i < info.param_rejects_nothing.size(); ++i) {
+        if (qore_ir_fast_entry_param_is_runtime_reference(sig->lv[i])) {
+            info.param_rejects_nothing[i] = 0;
+        }
+    }
+}
+
+bool qore_ir_fast_entry_param_is_runtime_reference(const LocalVar* local) {
+    // a closure-bound parameter lives on the closure variable stack, which the binding does not set up; nor does it
+    // instantiate a top-level local
+    return local && !local->closureUse() && !local->isTopLevel() && QoreTypeInfo::isReference(local->getTypeInfo());
+}
+
 bool qore_ir_fast_entry_param_is_private(
         const QoreIRFunction& ir_func, const LocalVar* local) {
     if (!local || local->closureUse()
@@ -843,7 +867,7 @@ bool qore_ir_fast_entry_param_is_private(
     if (ir_func.ir_only_locals.count(key)) {
         return true;
     }
-    if (q_env_is_set("QORE_DISABLE_UNUSED_FAST_ENTRY_PARAMS")) {
+    if (QORE_ENV_IS_SET("QORE_DISABLE_UNUSED_FAST_ENTRY_PARAMS")) {
         return false;
     }
 
@@ -931,7 +955,7 @@ std::vector<uint8_t> qore_ir_get_fast_entry_param_rejects_nothing(
 BatchCalleeReturnKind qore_ir_get_fast_entry_return_kind(
         const AbstractQoreFunctionVariant* variant, bool never_returns_nothing,
         const QoreIRFunction* ir_func) {
-    if (!variant || !never_returns_nothing || q_env_is_set("QORE_DISABLE_NATIVE_FAST_RETURNS")) {
+    if (!variant || !never_returns_nothing || QORE_ENV_IS_SET("QORE_DISABLE_NATIVE_FAST_RETURNS")) {
         return BatchCalleeReturnKind::Boxed;
     }
     const AbstractFunctionSignature* sig
@@ -1087,13 +1111,68 @@ static void optimizeModule(llvm::Module& module, int opt_level, const std::atomi
     auto MPM = PB.buildPerModuleDefaultPipeline(llvm_opt);
     MPM.run(module, MAM);
     size_t pruned_calls = QoreIRToLLVM::pruneNoopDecrefs(module);
-    if (pruned_calls && q_env_is_set("QORE_IR_OPT_STATS")) {
+    if (pruned_calls && QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
         fprintf(stderr, "IR-OPT-LLVM: pruned-noop-decrefs=%zu\n",
             pruned_calls);
     }
 
     delete tm;
 }
+
+#ifdef DEBUG
+// builds and runs the optimization pipeline of a module of one function with the calls of optimizeModule(), with an
+// optimization level whose bytes were never written, so that valgrind reports an uninitialised value that Qore's code
+// passes to LLVM (see examples/test/qore/misc/valgrind-suppressions.qtest: the suppressions of
+// examples/test/valgrind.supp must not hide it)
+int qore_jit_dbg_pipeline_uninitialized_level() {
+    // the native target, once for the process, as the JIT sets it up (the process may not have compiled code yet)
+    qore_llvm_initialize_targets();
+    llvm::LLVMContext ctx;
+    llvm::Module module("dbg", ctx);
+    llvm::Function* f = llvm::Function::Create(llvm::FunctionType::get(llvm::Type::getInt64Ty(ctx),
+        {llvm::Type::getInt64Ty(ctx)}, false), llvm::Function::ExternalLinkage, "f", module);
+    llvm::IRBuilder<> b(llvm::BasicBlock::Create(ctx, "entry", f));
+    b.CreateRet(b.CreateAdd(f->getArg(0), b.getInt64(1)));
+    std::string triple_str = llvm::sys::getDefaultTargetTriple();
+    llvm::Triple triple(triple_str);
+    std::string target_error;
+#if LLVM_VERSION_MAJOR >= 21
+    auto* target = llvm::TargetRegistry::lookupTarget(triple, target_error);
+#else
+    auto* target = llvm::TargetRegistry::lookupTarget(triple_str, target_error);
+#endif
+    if (!target) {
+        return -1;
+    }
+#if LLVM_VERSION_MAJOR >= 21
+    std::unique_ptr<llvm::TargetMachine> tm(target->createTargetMachine(triple, "generic", "",
+        llvm::TargetOptions{}, llvm::Reloc::PIC_));
+#else
+    std::unique_ptr<llvm::TargetMachine> tm(target->createTargetMachine(triple_str, "generic", "",
+        llvm::TargetOptions{}, llvm::Reloc::PIC_));
+#endif
+    if (!tm) {
+        return -1;
+    }
+    llvm::LoopAnalysisManager LAM;
+    llvm::FunctionAnalysisManager FAM;
+    llvm::CGSCCAnalysisManager CGAM;
+    llvm::ModuleAnalysisManager MAM;
+    llvm::PassBuilder PB(tm.get(), llvm::PipelineTuningOptions(), std::nullopt, nullptr);
+    PB.registerModuleAnalyses(MAM);
+    PB.registerCGSCCAnalyses(CGAM);
+    PB.registerFunctionAnalyses(FAM);
+    PB.registerLoopAnalyses(LAM);
+    PB.crossRegisterProxies(LAM, FAM, CGAM, MAM);
+    // the level is copied from memory that was never written, as a bug of Qore's code could pass one
+    std::unique_ptr<unsigned char[]> raw(new unsigned char[sizeof(llvm::OptimizationLevel)]);
+    llvm::OptimizationLevel level = llvm::OptimizationLevel::O2;
+    memcpy(static_cast<void*>(&level), raw.get(), sizeof(level));
+    auto MPM = PB.buildPerModuleDefaultPipeline(level);
+    MPM.run(module, MAM);
+    return 0;
+}
+#endif
 
 //! stops the background compile thread at process exit
 /** ~QoreJIT() used to do this; the singleton is immortal now, so the stop is registered from the
@@ -1504,7 +1583,7 @@ bool QoreJIT::compileFunction(const QoreIRFunction& func, std::string& error,
     bool rc = compileFunctionInternal(func, error, deopt_counter);
     // synchronous compilations (top-level code with JIT execution) are traced like background ones, so that the
     // trace shows all native code
-    if (q_env_is_set("QORE_JIT_TIMING")) {
+    if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
         if (rc) {
             fprintf(stderr, "[JIT] compiled '%s' synchronously\n", func_name.c_str());
         } else {
@@ -1589,10 +1668,33 @@ static bool jit_check_handler_budget(const std::string& func_name, size_t handle
     error = "function '" + func_name + "' is too expensive for native compilation (about " + std::to_string(handler_cost)
         + " instructions to run its on_block_exit handlers; limit " + std::to_string(budget)
         + "); it remains on the IR tier";
-    if (q_env_is_set("QORE_JIT_TIMING")) {
+    if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
         fprintf(stderr, "[JIT] skipped native compilation of '%s' (handler budget exceeded; about %zu instructions; "
             "limit %zu)\n", func_name.c_str(), handler_cost, budget);
     }
+    return false;
+}
+
+//! Returns false when the lowered \a module is larger than QoreJIT::getMaxJITLLVMInstructions() (qore#7174)
+/** Checked before the module is optimized, which with the code generation takes nearly all the time of a
+    compilation; the function stays on the IR tier.
+*/
+static bool jit_check_llvm_budget(const std::string& func_name, const llvm::Module& module, std::string& error) {
+    const size_t budget = static_cast<size_t>(QoreJIT::getMaxJITLLVMInstructions());
+    if (!budget) {
+        return true;
+    }
+    const size_t count = module.getInstructionCount();
+    if (count <= budget) {
+        return true;
+    }
+    error = "function '" + func_name + "' is too large for native compilation (" + std::to_string(count)
+        + " LLVM instructions; limit " + std::to_string(budget) + "); it remains on the IR tier";
+    if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
+        fprintf(stderr, "[JIT] skipped native compilation of '%s' (LLVM budget exceeded; %zu LLVM instructions; "
+            "limit %zu)\n", func_name.c_str(), count, budget);
+    }
+    printd(2, "QoreJIT: %s\n", error.c_str());
     return false;
 }
 
@@ -1605,7 +1707,7 @@ static bool jit_check_size_budget(const std::string& func_name, size_t instructi
     error = "function '" + func_name + "' is too large for native compilation ("
         + std::to_string(instruction_count) + " IR instructions; limit " + std::to_string(budget)
         + "); it remains on the IR tier";
-    if (q_env_is_set("QORE_JIT_TIMING")) {
+    if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
         fprintf(stderr, "[JIT] skipped native compilation of '%s' (compilation budget exceeded; "
             "%zu IR instructions; limit %zu)\n", func_name.c_str(), instruction_count, budget);
     }
@@ -1639,7 +1741,7 @@ int QoreJIT::adoptDefinedFunction(const std::string& name, const void* owner, st
         compiled_functions[name] = fn_ptr;
         addCodeOwnerLocked(name, owner);
     }
-    if (q_env_is_set("QORE_JIT_TIMING")) {
+    if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
         fprintf(stderr, "[BG-JIT] reused '%s' compiled in an earlier batch\n", name.c_str());
     }
     return 1;
@@ -2001,6 +2103,11 @@ bool QoreJIT::compileFunctionInternal(const QoreIRFunction& func, std::string& e
     // a Program.
     bgEndLowering();
 
+    // a function whose lowered code is too large to optimize and compile in a reasonable time stays on the IR tier
+    if (!jit_check_llvm_budget(func_name, *module, error)) {
+        return false;
+    }
+
     // Run LLVM optimization passes
     optimizeModule(*module, opt_level, bg_compile_ctx ? &bg_in_progress_detached : nullptr);
     // the float to int conversions of an x86-64 host (issue #6181); the JIT emits code for the process's target
@@ -2009,7 +2116,7 @@ bool QoreJIT::compileFunctionInternal(const QoreIRFunction& func, std::string& e
     QoreIRToLLVM::sinkFrameSlotAddresses(*module);
 
     // Dump LLVM IR if requested (after optimization)
-    if (q_env_is_set("QORE_DUMP_LLVM_IR")) {
+    if (QORE_ENV_IS_SET("QORE_DUMP_LLVM_IR")) {
         llvm::raw_fd_ostream llvm_dump(2, false);
         llvm_dump << "=== LLVM IR for " << func_name << " ===\n";
         module->print(llvm_dump, nullptr);
@@ -2137,6 +2244,10 @@ static std::string qore_jit_fast_entry_abi_key(const BatchCalleeInfo& info) {
     }
     rv += '|';
     rv += static_cast<char>('a' + static_cast<int>(info.return_kind));
+    // a reference parameter fast entry takes no reference of its own to the arguments of its reference parameters
+    if (info.ref_fast_entry) {
+        rv += "|r";
+    }
     return rv;
 }
 
@@ -2260,12 +2371,17 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& root_func, std:
             info.param_kinds = qore_ir_get_fast_entry_param_kinds(*callee.ir_func, sig);
             info.param_rejects_nothing = qore_ir_get_fast_entry_param_rejects_nothing(sig);
         }
-        if (info.approach_b_eligible) {
+        // a callee eligible for neither has no fast entry
+        info.ref_fast_entry = !info.approach_b_eligible && callee.ref_fast_entry;
+        if (info.ref_fast_entry) {
+            qore_ir_clear_runtime_reference_param_nothing_checks(callee.variant, info);
+        }
+        if (info.approach_b_eligible || info.ref_fast_entry) {
             info.fast_name = callee.ir_func->name + "_fast";
         }
         batch_callee_map[callee.variant] = std::move(info);
     }
-    if (!q_env_is_set("QORE_DISABLE_JIT_INTERPROCEDURAL_SUMMARIES")) {
+    if (!QORE_ENV_IS_SET("QORE_DISABLE_JIT_INTERPROCEDURAL_SUMMARIES")) {
         if (!qore_ir_resolve_batch_function_summaries(
                 effect_functions, batch_callee_map)) {
             error = "cancelled during JIT batch function summary analysis";
@@ -2293,11 +2409,11 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& root_func, std:
     }
     // a direct call of a callee whose body does not observe the object and class context it runs in does not switch
     // to the callee's context
-    if (!q_env_is_set("QORE_DISABLE_JIT_CONTEXT_FREE_CALLS")) {
+    if (!QORE_ENV_IS_SET("QORE_DISABLE_JIT_CONTEXT_FREE_CALLS")) {
         qore_ir_resolve_context_free_fast_entries(effect_functions, batch_callee_map);
     }
     if (rewrite_root
-            && !q_env_is_set("QORE_DISABLE_JIT_AGGREGATE_RETURN_PROJECTION")) {
+            && !QORE_ENV_IS_SET("QORE_DISABLE_JIT_AGGREGATE_RETURN_PROJECTION")) {
         size_t projections = qore_ir_fuse_batch_aggregate_return_projections(
             *rewrite_root, batch_callee_map);
         // the projected values can show that a local that a store was taken to give a reference is given none
@@ -2306,7 +2422,7 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& root_func, std:
         }
         size_t late_specializations = 0;
         if (projections
-                && !q_env_is_set("QORE_DISABLE_JIT_LATE_SPECIALIZATION")) {
+                && !QORE_ENV_IS_SET("QORE_DISABLE_JIT_LATE_SPECIALIZATION")) {
             constexpr size_t max_rounds = 4;
             for (size_t round = 0; round < max_rounds; ++round) {
                 size_t changes = 0;
@@ -2324,7 +2440,7 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& root_func, std:
                 }
             }
         }
-        if (q_env_is_set("QORE_JIT_TIMING")) {
+        if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
             fprintf(stderr,
                 "[BG-JIT] fused %zu aggregate-return projection group(s)"
                 " and applied %zu late specialization(s) in '%s'\n",
@@ -2353,9 +2469,11 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& root_func, std:
                 // the fast entry's signature comes from the analysis of the batch that defined it; when this
                 // batch derives a different ABI for the same function, its callers must use the standard entry,
                 // since the symbol cannot be defined a second time
-                if (info_i != batch_callee_map.end() && info_i->second.approach_b_eligible
+                if (info_i != batch_callee_map.end()
+                        && (info_i->second.approach_b_eligible || info_i->second.ref_fast_entry)
                         && fast_abi->second != qore_jit_fast_entry_abi_key(info_i->second)) {
                     info_i->second.approach_b_eligible = false;
+                    info_i->second.ref_fast_entry = false;
                 } else {
                     already_defined_fast.insert(std::move(fast_name));
                 }
@@ -2393,7 +2511,7 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& root_func, std:
     for (const auto& callee : callees) {
         auto info_it = batch_callee_map.find(callee.variant);
         if (info_it == batch_callee_map.end()
-                || !info_it->second.approach_b_eligible) {
+                || (!info_it->second.approach_b_eligible && !info_it->second.ref_fast_entry)) {
             continue;
         }
         const std::vector<BatchCalleeParamKind>* param_kinds =
@@ -2453,6 +2571,58 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& root_func, std:
                 llvm::DEBUG_METADATA_VERSION);
     }
 
+    auto lower_fast_entry = [&](const BatchCallee& callee, const BatchCalleeInfo& callee_info,
+            llvm::Function* fast_fn) -> bool {
+        const std::string& fast_name = callee_info.fast_name;
+        // Build param mapping: LocalVar* → LLVM function arg value
+        const UserVariantBase* uvb = callee.variant->getUserVariantBase();
+        const UserSignature* sig = uvb->getUserSignature();
+        std::unordered_map<const void*, llvm::Value*> param_map;
+        std::unordered_map<const void*, BatchCalleeParamKind> param_kind_map;
+        for (unsigned i = 0; i < callee.num_params; ++i) {
+            if (i && !(i % 100) && qore_check_cancel(nullptr, "JIT fast entry parameter mapping")) {
+                error = "cancelled during JIT fast entry parameter mapping";
+                return false;
+            }
+            // the argument of a parameter that the caller of a reference parameter fast entry binds on the runtime
+            // stack is ignored: the body reads and writes the parameter there (issue #7271)
+            if (callee_info.ref_fast_entry && qore_ir_fast_entry_param_is_runtime_reference(sig->lv[i])) {
+                fast_fn->getArg(i)->setName(std::string("ref_arg") + std::to_string(i));
+                continue;
+            }
+            const void* key = reinterpret_cast<const void*>(sig->lv[i]);
+            param_map[key] = fast_fn->getArg(i);
+            param_kind_map[key] = i < callee_info.param_kinds.size()
+                ? callee_info.param_kinds[i] : BatchCalleeParamKind::Boxed;
+            fast_fn->getArg(i)->setName(std::string("arg") + std::to_string(i));
+        }
+        for (size_t i = 0; i < callee_info.capture_locals.size(); ++i) {
+            if (i && !(i % 100)
+                    && qore_check_cancel(nullptr,
+                        "JIT batch closure capture mapping")) {
+                error = "cancelled during JIT batch closure capture mapping";
+                return false;
+            }
+            const void* key = reinterpret_cast<const void*>(
+                callee_info.capture_locals[i]);
+            unsigned arg_index = callee.num_params + static_cast<unsigned>(i);
+            param_map[key] = fast_fn->getArg(arg_index);
+            param_kind_map[key] = callee_info.capture_kinds[i];
+            fast_fn->getArg(arg_index)->setName(
+                std::string("capture") + std::to_string(i));
+        }
+
+        QoreIRToLLVM fast_lowering(*ctx);
+        if (callee.deopt_counter) {
+            fast_lowering.setDeoptCounter(callee.deopt_counter);
+        }
+        fast_lowering.setBatchCallees(&batch_callee_map);
+        fast_lowering.setSharedDebugInfo(&di_builder, di_cu);
+        fast_lowering.setFastEntryMode(fast_name, &param_map, &param_kind_map,
+            nullptr, callee_info.return_kind, sig->getReturnTypeInfo(), sig->getParseLocation());
+        return fast_lowering.lowerFunction(*callee.ir_func, *module, error);
+    };
+
     // Lower bodies for callees that aren't already compiled
     for (const auto& callee : callees) {
         if (!already_compiled.count(callee.ir_func->name)) {
@@ -2465,10 +2635,13 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& root_func, std:
             lowering.setBatchCallees(&batch_callee_map);
             lowering.setSharedDebugInfo(&di_builder, di_cu);
             if (!lowering.lowerFunction(*callee.ir_func, *module, error)) {
+                if (qore_check_cancel(nullptr, "JIT batch lowering fallback")) {
+                    return false;
+                }
                 // If a callee fails to lower, fall back to compiling root alone
                 printd(2, "QoreJIT::compileFunctionBatch() callee '%s' lowering failed: %s\n",
                     callee.ir_func->name.c_str(), error.c_str());
-                if (q_env_is_set("QORE_JIT_TIMING")) {
+                if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
                     fprintf(stderr, "[BG-JIT] batch member '%s' failed to lower (%s); compiling '%s' alone\n",
                         callee.ir_func->name.c_str(), error.c_str(), root_func_name.c_str());
                 }
@@ -2485,56 +2658,22 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& root_func, std:
         // is already compiled) unless an earlier batch module already defined it
         auto fast_info = batch_callee_map.find(callee.variant);
         if (fast_info != batch_callee_map.end()
-                && fast_info->second.approach_b_eligible
+                && (fast_info->second.approach_b_eligible || fast_info->second.ref_fast_entry)
                 && !already_defined_fast.count(callee.ir_func->name + "_fast")) {
             std::string fast_name = callee.ir_func->name + "_fast";
             llvm::Function* fast_fn = module->getFunction(fast_name);
             assert(fast_fn && "fast entry function must be forward-declared");
 
-            // Build param mapping: LocalVar* → LLVM function arg value
-            const UserVariantBase* uvb = callee.variant->getUserVariantBase();
-            const UserSignature* sig = uvb->getUserSignature();
-            std::unordered_map<const void*, llvm::Value*> param_map;
-            std::unordered_map<const void*, BatchCalleeParamKind> param_kind_map;
-            const auto& callee_info = batch_callee_map.at(callee.variant);
-            for (unsigned i = 0; i < callee.num_params; ++i) {
-                const void* key = reinterpret_cast<const void*>(sig->lv[i]);
-                param_map[key] = fast_fn->getArg(i);
-                param_kind_map[key] = i < callee_info.param_kinds.size()
-                    ? callee_info.param_kinds[i] : BatchCalleeParamKind::Boxed;
-                fast_fn->getArg(i)->setName(std::string("arg") + std::to_string(i));
-            }
-            for (size_t i = 0; i < callee_info.capture_locals.size(); ++i) {
-                if (i && !(i % 100)
-                        && qore_check_cancel(nullptr,
-                            "JIT batch closure capture mapping")) {
-                    error = "cancelled during JIT batch closure capture mapping";
+            if (!lower_fast_entry(callee, fast_info->second, fast_fn)) {
+                if (qore_check_cancel(nullptr, "JIT batch lowering fallback")) {
                     return false;
                 }
-                const void* key = reinterpret_cast<const void*>(
-                    callee_info.capture_locals[i]);
-                unsigned arg_index = callee.num_params + static_cast<unsigned>(i);
-                param_map[key] = fast_fn->getArg(arg_index);
-                param_kind_map[key] = callee_info.capture_kinds[i];
-                fast_fn->getArg(arg_index)->setName(
-                    std::string("capture") + std::to_string(i));
-            }
-
-            QoreIRToLLVM fast_lowering(*ctx);
-            if (callee.deopt_counter) {
-                fast_lowering.setDeoptCounter(callee.deopt_counter);
-            }
-            fast_lowering.setBatchCallees(&batch_callee_map);
-            fast_lowering.setSharedDebugInfo(&di_builder, di_cu);
-            fast_lowering.setFastEntryMode(fast_name, &param_map, &param_kind_map,
-                nullptr, callee_info.return_kind, sig->getReturnTypeInfo());
-            if (!fast_lowering.lowerFunction(*callee.ir_func, *module, error)) {
                 // the fast entry was declared before the batch was lowered, and the code of the other members (and
                 // the callee's own standard entry) may call it already: the module is not compiled with an entry
                 // that has no body, and the root is compiled alone instead, as when a callee fails (qore#6313)
                 printd(2, "QoreJIT::compileFunctionBatch() fast entry '%s' lowering failed: %s\n",
                     fast_name.c_str(), error.c_str());
-                if (q_env_is_set("QORE_JIT_TIMING")) {
+                if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
                     fprintf(stderr, "[BG-JIT] batch member '%s' failed to lower (%s); compiling '%s' alone\n",
                         fast_name.c_str(), error.c_str(), root_func_name.c_str());
                 }
@@ -2563,8 +2702,61 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& root_func, std:
         }
     }
 
+    // A caller may request an owning entry after an earlier batch compiled the borrowing entry. Lower
+    // only the missing bodies needed for those specializations. Calls of the borrowing entry still bind
+    // to the earlier module. Lowering a body can request more entries for its own callees.
+    std::vector<llvm::Function*> borrowed_templates;
+    if (!already_defined_fast.empty()) {
+        std::unordered_map<std::string, const BatchCallee*> earlier;
+        size_t scanned = 0;
+        for (const auto& callee : callees) {
+            if (!(++scanned % 100) && qore_check_cancel(nullptr, "JIT owning entry collection")) {
+                error = "cancelled during JIT owning entry collection";
+                return false;
+            }
+            const auto& info = batch_callee_map.at(callee.variant);
+            if (info.approach_b_eligible && already_defined_fast.count(info.fast_name)) {
+                earlier.emplace(info.fast_name, &callee);
+            }
+        }
+        for (llvm::Function& fn : *module) {
+            if (!(++scanned % 100) && qore_check_cancel(nullptr, "JIT owning entry specialization")) {
+                error = "cancelled during JIT owning entry specialization";
+                return false;
+            }
+            auto pos = fn.getName().rfind(QORE_OWNED_FAST_ENTRY_INFIX);
+            if (!fn.isDeclaration() || pos == llvm::StringRef::npos) {
+                continue;
+            }
+            auto it = earlier.find(fn.getName().take_front(pos).str());
+            if (it == earlier.end()) {
+                continue;
+            }
+            const BatchCallee& callee = *it->second;
+            const auto& info = batch_callee_map.at(callee.variant);
+            llvm::Function* fast_fn = module->getFunction(info.fast_name);
+            if (!lower_fast_entry(callee, info, fast_fn)) {
+                return false;
+            }
+            borrowed_templates.push_back(fast_fn);
+            earlier.erase(it);
+        }
+    }
+
     // Finalize shared debug info after all functions are lowered
     di_builder.finalize();
+    if (!QoreIRToLLVM::materializeOwnedFastEntries(*module, error)) {
+        return false;
+    }
+    for (size_t i = 0; i < borrowed_templates.size(); ++i) {
+        if (i && !(i % 10) && qore_check_cancel(nullptr, "JIT owning entry template cleanup")) {
+            error = "cancelled during JIT owning entry template cleanup";
+            return false;
+        }
+        llvm::Function* fast_fn = borrowed_templates[i];
+        fast_fn->deleteBody();
+        fast_fn->setSubprogram(nullptr);
+    }
 
     // the optimization level is read from the Program while the lowering phase lasts
     const int opt_level = getEffectiveJITOptLevel(root_func.pgm);
@@ -2575,6 +2767,11 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& root_func, std:
     // work owns, and the names were copied above.
     bgEndLowering();
 
+    // a batch whose lowered code is too large to optimize and compile in a reasonable time stays on the IR tier
+    if (!jit_check_llvm_budget(root_func_name, *module, error)) {
+        return false;
+    }
+
     // Run LLVM optimization passes
     optimizeModule(*module, opt_level, bg_compile_ctx ? &bg_in_progress_detached : nullptr);
     // the float to int conversions of an x86-64 host (issue #6181); the JIT emits code for the process's target
@@ -2583,7 +2780,7 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& root_func, std:
     QoreIRToLLVM::sinkFrameSlotAddresses(*module);
 
     // Dump LLVM IR if requested (after optimization)
-    if (q_env_is_set("QORE_DUMP_LLVM_IR")) {
+    if (QORE_ENV_IS_SET("QORE_DUMP_LLVM_IR")) {
         llvm::raw_fd_ostream llvm_dump(2, false);
         llvm_dump << "=== LLVM IR (batch) for " << root_func_name << " ===\n";
         module->print(llvm_dump, nullptr);
@@ -2729,7 +2926,13 @@ bool QoreJIT::executeWithFallback(const QoreIRFunction& func, QoreValue& return_
             // JIT-compiled code calls into normal Qore functions which manage
             // their own stack locations via CodeEvaluationHelper. Clearing
             // the stack breaks exception call stacks.
-            uint64_t result_bits = fn(xsink);
+            uint64_t result_bits;
+            try {
+                result_bits = fn(xsink);
+            } catch (const std::bad_alloc&) {
+                // native frames were left without their cleanup: the process ends (qore#7466)
+                qore_native_allocation_failure();
+            }
 
             // Reconstruct QoreValue from NaN-boxed bits
             QoreValue result;
@@ -2827,6 +3030,36 @@ uint64_t QoreJIT::getMaxJITIRInstructions() {
     return budget;
 }
 
+uint64_t QoreJIT::getMaxJITLLVMInstructions() {
+    // function-local so the value cannot be read before its initializer runs, and is computed once
+    static constinit QoreLazyValue<uint64_t> budget_setting([]() -> uint64_t {
+        constexpr uint64_t default_max = 150000;
+        QoreEnvironmentValue env_holder("QORE_JIT_MAX_LLVM_INSTRUCTIONS");
+        const char* env = env_holder.c_str();
+        if (!env || !*env) {
+            // no size limit was asked for with the IR budget: none for the lowered size either
+            return QoreJIT::getMaxJITIRInstructions() ? default_max : 0;
+        }
+        // only an unsigned decimal integer, as for QORE_JIT_MAX_IR_INSTRUCTIONS
+        const char* start = env;
+        while (*start == ' ' || *start == '\t' || *start == '\n' || *start == '\r' || *start == '\v'
+                || *start == '\f') {
+            ++start;
+        }
+        if (*start < '0' || *start > '9') {
+            return default_max;
+        }
+        char* end = nullptr;
+        unsigned long long value = strtoull(start, &end, 10);
+        if (!end || end == start || *end) {
+            return default_max;
+        }
+        // 0 means "no limit"
+        return static_cast<uint64_t>(value);
+    });
+    return budget_setting.get();
+}
+
 void QoreJIT::setIRThreshold(uint64_t t) {
     ir_threshold = t;
 }
@@ -2897,12 +3130,18 @@ void QoreJIT::finishBgCompileWork(BgCompileWork& work) {
     // the references of a detached item were taken (and released) by the waiter that detached it
     releaseBgCompileWorkRefs(work);
 
-    bg_active_work.fetch_sub(1, std::memory_order_acq_rel);
+    // a test stops the compile thread here (qore#7831)
+    dbgBgHold(BgCompileHoldPoint::Finish);
     {
         // Clear the in-progress claim under bg_queue_mutex so a per-Program waiter
         // blocked on bg_in_progress is released as soon as this compile finishes,
         // even when other Programs' work remains in the queue.
         std::lock_guard<std::mutex> lock(bg_queue_mutex);
+        // the active work is released with the claim, under the same lock: waitForBgCompileQueue() waits for no
+        // active work, and a waiter that saw none while the claim of a detached compile was still set returned while
+        // this thread held the compile lock with bg_in_progress_detached set, which made the debug counts that it
+        // allows (dbgGetDebuggerEntryCount(), dbgGetCodeUnitCount()) skip the work of the compile lock (qore#7831)
+        bg_active_work.fetch_sub(1, std::memory_order_acq_rel);
         bg_in_progress = nullptr;
         bg_in_progress_pgms.clear();
         bg_in_progress_phase = BgCompilePhase::Lowering;
@@ -3126,6 +3365,11 @@ bool QoreJIT::dbgHoldBgCompile(BgCompileHoldPoint point, const std::string& func
     return true;
 }
 
+void QoreJIT::dbgForceBgCompileEpochHold(const std::string& func) {
+    std::lock_guard<std::mutex> lock(bg_queue_mutex);
+    dbg_bg_force_epoch_hold = func;
+}
+
 bool QoreJIT::dbgWaitBgCompileHeld(BgCompileHoldPoint point, int64_t timeout_ms) {
     std::unique_lock<std::mutex> lock(bg_queue_mutex);
     return bg_queue_empty_cv.wait_for(lock, std::chrono::milliseconds(timeout_ms), [this, point]() {
@@ -3145,6 +3389,12 @@ void QoreJIT::dbgReleaseBgCompileHolds() {
 bool QoreJIT::dbgBgCompileHeld() {
     std::lock_guard<std::mutex> lock(bg_queue_mutex);
     return dbg_bg_held >= 0;
+}
+
+bool QoreJIT::dbgBgCompileIdle() {
+    std::lock_guard<std::mutex> lock(bg_queue_mutex);
+    // the predicate of waitForBgCompileQueue()
+    return bg_compile_queue.empty() && bg_active_work.load(std::memory_order_acquire) == 0;
 }
 
 int QoreJIT::dbgContinueBgCompile(int64_t timeout_ms) {
@@ -3181,6 +3431,12 @@ void QoreJIT::bgCompileThreadLoop() {
     // above any platform default rather than the exact request; the point is to fail here on a
     // regression instead of as a SIGSEGV in LLVM frames with no qore frame beneath them.
     assert(QorePThreadAttr::getCurrentThreadStackSize() >= QORE_LLVM_COMPILE_STACK_SIZE / 2);
+#endif
+#ifdef QORE_HAVE_THREAD_NAME
+    // a name of its own, so that the thread can be told apart from the threads that run Qore code (a test that
+    // measures the CPU time that a server uses leaves out the compiles of the JIT, which tiered execution runs at
+    // any time: see examples/test/TestCpuTime.qm)
+    q_set_thread_name("qore-jit-bg");
 #endif
     // Background worker thread loop — compiles functions while main thread executes IR
     while (bg_thread_running.load(std::memory_order_acquire)) {
@@ -3280,7 +3536,7 @@ void QoreJIT::bgCompileThreadLoop() {
         std::string error;
         bool success;
 
-        if (q_env_is_set("QORE_JIT_TIMING")) {
+        if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
             fprintf(stderr, "[BG-JIT] compiling '%s' on background thread\n", saved_func_name.c_str());
         }
 
@@ -3321,7 +3577,7 @@ void QoreJIT::bgCompileThreadLoop() {
 #ifdef DEBUG
             ++dbg_bg_compile_discarded;
 #endif
-            if (q_env_is_set("QORE_JIT_TIMING")) {
+            if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
                 fprintf(stderr, "[BG-JIT] discarded the compile of '%s': a Program that it refers to was deleted\n",
                     saved_func_name.c_str());
             }
@@ -3332,7 +3588,7 @@ void QoreJIT::bgCompileThreadLoop() {
         dbgBgHold(BgCompileHoldPoint::Install);
 
         if (!success) {
-            if (q_env_is_set("QORE_JIT_TIMING")) {
+            if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
                 fprintf(stderr, "[BG-JIT] failed to compile '%s': %s\n", saved_func_name.c_str(), error.c_str());
             }
             if (work.uvb) {
@@ -3347,7 +3603,7 @@ void QoreJIT::bgCompileThreadLoop() {
         // Defensive check: only process if uvb is still valid (if jit_compile_state != 1, compilation was cancelled/failed)
         const UserVariantBase* root_uvb = work.uvb;
         if (!root_uvb) {
-            if (q_env_is_set("QORE_JIT_TIMING")) {
+            if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
                 fprintf(stderr, "[BG-JIT] work item uvb is null, skipping\n");
             }
             finishBgCompileWork(work);
@@ -3358,7 +3614,7 @@ void QoreJIT::bgCompileThreadLoop() {
         int state = const_cast<UserVariantBase*>(root_uvb)->jit_compile_state.load(std::memory_order_acquire);
         if (state != 1) {
             // Compilation was cancelled, failed, or already completed
-            if (q_env_is_set("QORE_JIT_TIMING")) {
+            if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
                 fprintf(stderr, "[BG-JIT] compilation state is %d (not pending), skipping '%s'\n", state, saved_func_name.c_str());
             }
             finishBgCompileWork(work);
@@ -3368,7 +3624,7 @@ void QoreJIT::bgCompileThreadLoop() {
         // Lookup the compiled function
         JitFunctionPtr fn = lookupFunction(saved_func_name);
         if (!fn) {
-            if (q_env_is_set("QORE_JIT_TIMING")) {
+            if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
                 fprintf(stderr, "[BG-JIT] lookup failed for '%s'\n", saved_func_name.c_str());
             }
             // Mark as failed
@@ -3397,7 +3653,7 @@ void QoreJIT::bgCompileThreadLoop() {
         mutable_uvb->jit_compile_state.store(2, std::memory_order_relaxed);
         mutable_uvb->current_tier.store(UserVariantBase::TIER_JIT, std::memory_order_release);
 
-        if (q_env_is_set("QORE_JIT_TIMING")) {
+        if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
             fprintf(stderr, "[BG-JIT] compiled '%s' and promoted to JIT tier\n", saved_func_name.c_str());
         }
 
@@ -3414,7 +3670,7 @@ void QoreJIT::bgCompileThreadLoop() {
                     if (callee_uvb) {
                         UserVariantBase* mutable_callee = const_cast<UserVariantBase*>(callee_uvb);
                         mutable_callee->registerPrecompiledFunction(callee_fn);
-                        if (q_env_is_set("QORE_JIT_TIMING")) {
+                        if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
                             fprintf(stderr, "[BG-JIT] batch-promoted callee '%s' to JIT tier\n",
                                     saved_callee_names[i].c_str());
                         }
@@ -3541,6 +3797,14 @@ void QoreJIT::enqueueBgCompile(const AbstractQoreFunctionVariant* variant, const
         for (size_t i = 0, e = work.callees.size(); !specialized && i < e; ++i) {
             specialized = work.callees[i].ir_func && work.callees[i].ir_func->hasTypeSpecialization();
         }
+#ifdef DEBUG
+        // a test's hold, as the compile of a specialization makes
+        if (!dbg_bg_force_epoch_hold.empty() && work.ir_func
+                && !work.ir_func->name.compare(0, work.ir_func->name.find('@'), dbg_bg_force_epoch_hold)) {
+            dbg_bg_force_epoch_hold.clear();
+            specialized = true;
+        }
+#endif
         if (specialized) {
             work.type_epoch_hold.arm();
         }
@@ -3573,13 +3837,17 @@ void QoreJIT::enqueueBgCompile(const AbstractQoreFunctionVariant* variant, const
         releaseBgCompileWorkRefs(work);
         int remaining = bg_active_work.fetch_sub(1, std::memory_order_acq_rel) - 1;
         if (remaining == 0) {
+            // notified under bg_queue_mutex, as cancelQueuedBgCompileWork() does: a waiter of waitForBgCompileQueue()
+            // that read the active work before the decrement holds the lock until it waits, so the notification
+            // cannot come between its check and its wait (qore#7831)
+            std::lock_guard<std::mutex> lock(bg_queue_mutex);
             bg_queue_empty_cv.notify_all();
         }
         return;
     }
     bg_queue_cv.notify_one();
 
-    if (q_env_is_set("QORE_JIT_TIMING")) {
+    if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
         fprintf(stderr, "[BG-JIT] enqueued compilation of '%s'\n", ir_func->name.c_str());
     }
 
@@ -3706,7 +3974,7 @@ void QoreJIT::waitForBgCompileQueue(QoreProgram* pgm) {
         }
     }
     if (detached.jit) {
-        if (q_env_is_set("QORE_JIT_TIMING")) {
+        if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
             fprintf(stderr, "[BG-JIT] detached an in-progress compile from a Program being deleted\n");
         }
         // released here, while this Program exists, as the compile thread released them before it finished
@@ -3762,7 +4030,7 @@ void QoreJIT::stopBackgroundCompiler() {
         }
     }
     if (detached.jit) {
-        if (q_env_is_set("QORE_JIT_TIMING")) {
+        if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
             fprintf(stderr, "[BG-JIT] detached an in-progress compile at shutdown\n");
         }
         releaseDetachedRefs(detached);
@@ -3788,7 +4056,7 @@ void QoreJIT::stopBackgroundCompiler() {
         cancelQueuedBgCompileWork(work);
         ++cancelled_count;
     }
-    if (cancelled_count && q_env_is_set("QORE_JIT_TIMING")) {
+    if (cancelled_count && QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
         fprintf(stderr, "[BG-JIT] cancelled %zu pending compilation%s at shutdown\n",
             cancelled_count, cancelled_count == 1 ? "" : "s");
     }
@@ -3839,7 +4107,7 @@ void QoreJIT::dbgExitIfAbandonedCompileHeld() noexcept {
         return;
     }
     // the names of the hold points, as dbg_hold_bg_compile() takes them
-    static const char* const hold_point_names[] = {"lowering", "llvm", "commit", "install"};
+    static const char* const hold_point_names[] = {"lowering", "llvm", "commit", "install", "finish"};
     static_assert(sizeof(hold_point_names) / sizeof(hold_point_names[0])
         == static_cast<size_t>(BgCompileHoldPoint::Count), "a hold point has no name");
     const char* point = static_cast<size_t>(held_at) < sizeof(hold_point_names) / sizeof(hold_point_names[0])
@@ -3860,7 +4128,7 @@ void QoreJIT::shutdown() {
     // uses the LLJIT's ExecutionSession, which cannot be destroyed under it: it is waited for first
     bool waited = finishDetachedCompile();
     releaseEngine();
-    if (waited && q_env_is_set("QORE_JIT_TIMING")) {
+    if (waited && QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
         fprintf(stderr, "[BG-JIT] released the JIT in shutdown() after the abandoned compile ended\n");
     }
 }
@@ -3877,7 +4145,7 @@ bool QoreJIT::finishDetachedCompile() {
     dbgReleaseBgCompileHolds();
 #endif
     joinAbandonedCompileThread();
-    if (q_env_is_set("QORE_JIT_TIMING")) {
+    if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
         fprintf(stderr, "[BG-JIT] waited for the abandoned compile in qore_cleanup()\n");
     }
     return true;
@@ -3941,6 +4209,12 @@ void QoreJIT::forkChild(bool compile_lock_acquired) noexcept {
     // compilation.  The work it had taken from the queue is lost with it: the function stays in the tier it is in.
     bg_thread_running.store(false, std::memory_order_relaxed);
     bg_compile_thread.abandonAfterFork();
+    // the epoch hold of the work that the thread was compiling is released: the work is never finished in the child,
+    // so the hold would keep everything retired since its epoch from being freed there (qore#7549); the work is in the
+    // copy of the thread's stack, and the hold's registry was handled before (its fork handler has a higher rank)
+    if (bg_in_progress) {
+        bg_in_progress->type_epoch_hold.abandonAfterFork();
+    }
     bg_in_progress = nullptr;
     bg_in_progress_pgms.clear();
     bg_in_progress_phase = BgCompilePhase::Lowering;
@@ -3958,6 +4232,7 @@ void QoreJIT::forkChild(bool compile_lock_acquired) noexcept {
     dbg_bg_held = -1;
     dbg_bg_hold_release = false;
     dbg_bg_teardown_waits = 0;
+    dbg_bg_force_epoch_hold.clear();
 #endif
     // only the queued work is pending in the child
     bg_active_work.store(static_cast<int>(bg_compile_queue.size()), std::memory_order_relaxed);

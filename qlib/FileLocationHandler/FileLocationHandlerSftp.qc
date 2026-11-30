@@ -60,6 +60,12 @@ class FileLocationHandlerSftp inherits AbstractFileLocationHandler {
         };
     }
 
+    #! The network for the code that calls it (qore#6959)
+    private int getCallerDomainsImpl(string scheme, *hash<auto> opts) {
+        # the key files are local files that the handler reads for the caller (qore#6959)
+        return DOM_NETWORK | AbstractFileLocationHandler::getOptionCallerDomains(opts);
+    }
+
     #! Retrieves a text file from the given location
     /** @param scheme the scheme being used
         @param location the location string without the scheme

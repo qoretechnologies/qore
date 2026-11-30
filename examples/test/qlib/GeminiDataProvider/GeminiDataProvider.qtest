@@ -6,6 +6,7 @@
 %exec-class GeminiDataProviderTest
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires ../../LiveProviderTest.qm
 %requires GeminiDataProvider
 %requires GeminiRestClient
 %requires RestClientIo
@@ -217,6 +218,15 @@ class GeminiDataProviderTest inherits QUnit::Test {
             assertEq(expected, fake.last_request.generationConfig);
             simple.doRequest({"model": model, "content": "Classify this invoice"} + config);
             assertEq(expected, fake.last_request.generationConfig);
+        }
+        foreach string family in (("argon", "carbon", "hydrogen", "neon")) {
+            string model = "gemini-4-" + family;
+            string highest = ("hydrogen", "neon").contains(family) ? "XHIGH" : "HIGH";
+            generate.doRequest({"model": model, "prompt": "invoice",
+                "generationConfig": {"thinkingConfig": {"thinkingLevel": "XHIGH", "thinkingBudget": 1024}}});
+            assertEq({"thinkingLevel": highest}, fake.last_request.generationConfig.thinkingConfig, model);
+            simple.doRequest({"model": model, "content": "invoice", "thinkingConfig": {"thinkingLevel": "MINIMAL"}});
+            assertEq({"thinkingLevel": "LOW"}, fake.last_request.generationConfig.thinkingConfig, model);
         }
         AbstractDataProvider stream = dp.getChildProviderEx("stream-content");
         assertThrows("TYPE-VALUE-ERROR", \stream.doRequest(), ({
@@ -502,9 +512,10 @@ class GeminiDataProviderTest inherits QUnit::Test {
     }
 
     integrationTest() {
-        *string api_key = ENV.GEMINI_API_KEY;
+        *string api_key = LiveProvider::get("gemini", "GEMINI_API_KEY");
         if (!api_key) {
-            testSkip("GEMINI_API_KEY not set");
+            testSkip(LiveProvider::enabled("gemini") ? "GEMINI_API_KEY not set"
+                : LiveProvider::skipReason("gemini", "GEMINI_API_KEY"));
         }
 
         GeminiDataProvider::GeminiDataProvider live_dp({"apikey": api_key});

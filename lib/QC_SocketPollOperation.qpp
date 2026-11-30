@@ -59,14 +59,14 @@ static SocketConnectPollOperation* get_connect_poll_operation(ExceptionSink* xsi
 //! Socket poll operation object returned by Socket polling methods
 /** This class implements the polling logic for Sockets and the state machine behind it
 
-    private members:
-    - @ref Qore::Socket "Socket" sock: the Socket being polled
-    - @ref string_type "string" goal: the goal of the poll operation
+    The operation keeps the @ref Qore::Socket "Socket" being polled and the goal of the operation (returned by
+    getGoal()); no %Qore code can read or write them (since %Qore 3.0; before, they were private members, which a
+    subclass could read and write, qore#6839)
 
     @since %Qore 1.12
 */
 qclass SocketPollOperation [
-    private_members=string goal;
+    dom=NETWORK;
     arg=SocketPollOperationBase* op;
     vparent=SocketPollOperationBase<auto>
 ];
@@ -101,8 +101,8 @@ SocketPollOperation::constructor(Socket[QoreSocketObject] socket, string goal, *
     poller->setSelf(self);
     self->setPrivate(CID_SOCKETPOLLOPERATION, poller.release());
     if (!*xsink) {
-        self->setValue("sock", obj_socket->objectRefSelf(), xsink);
-        self->setValue("goal", goal->stringRefSelf(), xsink);
+        qore_poll_op_set_member(self, "sock", obj_socket->objectRefSelf(), xsink);
+        qore_poll_op_set_member(self, "goal", goal->stringRefSelf(), xsink);
     }
 }
 
@@ -110,6 +110,9 @@ SocketPollOperation::constructor(Socket[QoreSocketObject] socket, string goal, *
 /** Destroys the object
  */
 SocketPollOperation::destructor() {
+    // the socket and the goal that the operation keeps with it are released with the object, as its members were
+    // (qore#6839)
+    qore_poll_op_release_members(self, op, xsink);
     // the controller that continues a submitted operation holds references to it; it cancels the operation, whose
     // state is released with its last reference (#6505)
     qore_socket_poll_op_object_deleted(op);
@@ -151,8 +154,14 @@ SocketPollOperation::copy() {
     This method is only valid on QUIC client poll operations created by
     @ref Socket::startPollQuicConnect().
 
+    The migration is made only when the server holds a spare connection ID of the client to answer on the new path
+    (RFC 9000 section 5.1.1): the client knows it once it has received a packet on the path of its last migration,
+    and when the server has retired a connection ID of the client, it is replaced.  A migration made before then
+    raises an exception, and can be tried again later.
+
     @throw QUIC-MIGRATION-ERROR if the operation is not a QUIC client poll operation,
-    the session is not initialized, the socket is not open, or migration fails
+    the session is not initialized, the socket is not open, the server or the client holds no spare connection ID
+    of the other for a new path, or migration fails
 
     @since %Qore 3.0
 */

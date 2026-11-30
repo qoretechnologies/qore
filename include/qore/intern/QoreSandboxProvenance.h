@@ -10,6 +10,7 @@
 
 class AbstractQoreNode;
 class ResolvedCallReferenceNode;
+class QoreObject;
 class QoreSandboxContext;
 
 //! Immutable intersections; the constituent managers remain live, referenced policies.
@@ -18,24 +19,264 @@ public:
     //! Returns a referenced intersection, flattening and deduplicating its borrowed arguments.
     DLLLOCAL static QoreSandboxManager* combine(const std::vector<QoreSandboxManager*>& managers);
     DLLLOCAL static bool same(const QoreSandboxManager* a, const QoreSandboxManager* b);
+    //! Returns the members of a composition, or nullptr if the manager is null or not a composition
     DLLLOCAL static const std::vector<QoreSandboxManager*>* members(const QoreSandboxManager* manager);
+    //! Returns the members of a composition, or nullptr if the manager is not a composition
+    DLLLOCAL static const std::vector<QoreSandboxManager*>* members(const QoreSandboxManager& manager);
+
+    //! Gives a new manager the isolation domain of the sandbox that governs the code that creates it, if any
+    //! (qore#6536)
+    /** @return 0 for OK, -1 if the creating code's sandbox combines the sandboxes of different isolation domains
+        (or one with a domain and one without), which cannot create a sandbox (\c SANDBOX-ISOLATION-ERROR is raised)
+    */
+    DLLLOCAL static int inheritIsolationDomain(QoreSandboxManager* sm, ExceptionSink* xsink);
+
+    //! Gives the isolation domain of a manager, folding a composite (qore#6536, qore#7009)
+    /** A composite has the domain that its members with a domain have (a member without one adds nothing); if they
+        have different domains, or one of them is mixed (a copy of such a composite), it is mixed.
+
+        @param sm the manager
+        @param domain the domain; empty if none, MixedIsolationDomain if mixed
+
+        @return 1 if the manager has a domain, 0 if it has none, -1 if it is mixed
+    */
+    DLLLOCAL static int foldIsolationDomain(const QoreSandboxManager* sm, std::string& domain);
+
+    //! Returns true if the calling code's governing sandbox is mixed (see foldIsolationDomain()) (qore#7009)
+    /** Fails closed: true if the sandbox cannot be resolved for lack of memory while isolation domains are in use
+    */
+    DLLLOCAL static bool callerIsMixed();
+
+    //! The mixed isolation domain value: never a domain that can be set (see qore_isolation_domain_is_mixed())
+    DLLLOCAL static const std::string MixedIsolationDomain;
+
+    //! Returns the isolation domain of a manager that governs code, or nullptr if it has none (qore#6536)
+    /** The domain of a manager cannot change once it governs code, so it is read without a lock; a composite has no
+        domain of its own (see its members)
+    */
+    DLLLOCAL static const std::string* governingIsolationDomain(const QoreSandboxManager* sm);
+
+    //! Marks the manager as governing code: its isolation domain is fixed from then on (qore#6536)
+    DLLLOCAL static void setGoverns(QoreSandboxManager* sm);
+
+    //! Checks the file system access to a canonical path without resolving it again (qore#7518)
+    /** For a path that was resolved and then pinned (opened without following a link along it): the rules apply to
+        the path as given, which is not resolved again, so that the decision applies to the object pinned; a composite
+        manager checks it with each of its members
+
+        @param sm the manager
+        @param canon the canonical path, absolute and without a link
+        @param path the path as the caller gave it, for errors
+        @param mode the QSEC_* access
+        @param xsink for the exception of a denial
+
+        @return true if the access is allowed
+    */
+    DLLLOCAL static bool checkCanonicalFilesystemAccess(QoreSandboxManager& sm, const char* canon, const char* path,
+            int mode, ExceptionSink* xsink);
+
+private:
+    //! Checks the access of a file system policy to a canonical path (see checkCanonicalFilesystemAccess())
+    DLLLOCAL static bool checkCanonicalAccess(QoreFilesystemSecurityManager& fs, const char* canon, const char* path,
+            int mode, ExceptionSink* xsink);
 };
 
 class QoreProgram;
+class QoreObject;
 
 //! Captures provenance, returning nullptr when no sandbox governs execution and no origin is recorded.
-/** @param code_pgm the Program whose code an object created now runs (its class's), or nullptr: if it is a library
-    module's, the functional-domain restrictions of the creating code are recorded too (qore#6520)
+/** @param code_pgm the Program whose code an object created now runs (its class's), or nullptr for an object of a
+    builtin class: the functional-domain restrictions of the creating code are recorded too if the code runs where the
+    creating code is not on the stack (see qore_creation_origin_for()) (qore#6520, qore#6844)
+    @param spans true if a base class of the object's class has the code of another Program
+    @param capability if not nullptr, set to true if the object is lent (qore#7052)
+    @param lent_state if not nullptr, set to true if the object's state is lent state (qore#7983): its class's code is
+    a module's (or spans Programs), and the code that creates it is not restricted from a domain that a host grant
+    lends, so that it can hold what that code may use (see qore_object_private::lent_state)
 */
-DLLLOCAL QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm = nullptr);
-//! Records the functional-domain restrictions of the code that creates a call reference to library module code
-/** Called by the constructor of each run-time call reference class once the reference is complete (qore#6520); does
-    nothing if \a code_pgm, the Program whose code the reference runs, is not a library module's (or is nullptr) or
-    if the creating code has no restrictions
+DLLLOCAL QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm = nullptr,
+    bool spans = false, bool* capability = nullptr, bool* lent_state = nullptr);
+//! Returns true if the sandboxes that govern the current code governed the creation of an object (qore#6842)
+/** For sandboxed code: true if every sandbox manager that governs the current code (the members of a composition) is
+    one of those that governed the creation of the object, as recorded in its provenance \a creation (the
+    provenance that an object created now would record is compared, see qore_capture_sandbox_provenance()).  False if
+    no manager governs the current code (code that is sandboxed only by its Program's flag), if \a creation is
+    nullptr, or if \a owned is false (an object that no sandbox owns: one that trusted code created, also while it
+    served sandboxed code), and if the sandboxes cannot be resolved: it fails closed.  The caller decides that the
+    code is sandboxed.
+*/
+DLLLOCAL bool qore_sandbox_current_code_created(const QoreSandboxContext* creation, bool owned);
+//! Returns true if the owner rules apply to the code that \a sm governs: its enforcement level is tenant isolation
+/** The owner rules are the rules that keep the objects that a sandbox's code created apart from the code of other
+    sandboxes: the sandboxed write and read rules of non-public members and the owner checks of
+    SandboxManager::checkObjectOwnedByCaller().  qore_sandbox_current_code_created() decides with the governing managers
+    that the rules apply to only, and code that no such manager governs owns every object.  The one place that decides
+    which sandboxes the rules apply to (QoreSandboxManager::setEnforcementLevel())
+*/
+DLLLOCAL bool qore_sandbox_owner_rules_apply(const QoreSandboxManager& sm);
+//! Returns true if the calling code may change an object as its owner: trusted code, or sandboxed code whose
+//! sandbox created the object (qore#6842)
+/** The caller is sandboxed as decided by qore_caller_is_sandboxed(); see qore_sandbox_current_code_created()
+*/
+DLLLOCAL bool qore_caller_created_object(const QoreObject& obj);
+//! Returns the context of the current code that an object whose provenance is \a creation is transferred to, or
+//! nullptr (qore#6842)
+/** Only for code that a sandbox at the enforcement level of tenant isolation governs, every such sandbox of which
+    \a creation names (the object was created while that code was served); the context is referenced for the caller
+    and keeps the functional-domain restrictions of \a creation.  Fails closed (nullptr) if the sandboxes cannot be
+    compared
+*/
+DLLLOCAL QoreSandboxContext* qore_sandbox_transfer_owner_context(const QoreSandboxContext* creation);
+//! Returns the provenance of an object that trusted class code creates in a method of an object that a sandbox owns
+//! (qore#6842)
+/** The object is owned as the object whose method creates it, whose owner context is \a owner: the result names the
+    sandboxes of \a owner and also those of \a creation, the provenance captured for the creating code, that \a owner
+    does not name (such as a sandbox at the enforcement level of code safety), so that the restrictions of the creating
+    code keep governing the object; the sandboxes at the enforcement level of tenant isolation of \a creation are
+    those of \a owner already (the rule applies only then), so the owner of the object is the same.  Keeps the
+    functional-domain restrictions of \a creation (qore#6520).  Returns \a owner referenced if it names every sandbox
+    of \a creation and has the same restrictions, otherwise a new referenced context; nullptr if an allocation fails
+*/
+DLLLOCAL QoreSandboxContext* qore_sandbox_owned_creation_context(const QoreSandboxContext* owner,
+    const QoreSandboxContext* creation);
+//! Returns the owner of an object that a sandbox owns but whose owner context could not be made (qore#7921)
+/** When qore_sandbox_owned_creation_context() fails, the object is given this owner, which names no sandbox manager:
+    no sandboxed caller at the enforcement level of tenant isolation created it (qore_sandbox_current_code_created()),
+    so the owner rules refuse it to every such caller, and the reads of the whole object are refused to trusted code
+    that serves sandboxed code, as for an object that another sandbox owns; only code that no sandbox governs (or only
+    sandboxes at the enforcement level of code safety) reads it as a whole.  An object created by trusted class code in
+    a method of such an object takes this owner as well, and such an object cannot be transferred.
+
+    A static context that is never freed, made without allocating: it is referenced and dereferenced as any owner
+    context (its reference count never drops to zero), so the code that releases owners needs no special case
+*/
+DLLLOCAL QoreSandboxContext* qore_sandbox_unrecorded_owner();
+#ifdef DEBUG
+//! Makes the next \a count calls of qore_sandbox_owned_creation_context() fail as if no memory could be allocated
+//! (debug builds, for tests; qore#7921)
+DLLLOCAL void qore_dbg_fail_next_owned_creation_contexts(int count);
+#endif
+//! Returns the functional-domain restrictions that an object or call reference created now records (qore#6844)
+/** Its code runs for the code that creates it: the restrictions of that code are recorded if the code that it runs
+    is the code of a module (a library module or one loaded by its path, also when module code creates it), whose
+    Program does not decide for the code that calls it, of a base class of a module (\a spans), or builtin code
+    (\a code_pgm is nullptr, for a call reference); empty for the code of a Program that is not a module's (the
+    creating Program's own, or the host's that it imported), which runs with that Program on the stack, or if the
+    creating code has no restrictions
+
+    @param code_pgm the Program whose code the object or call reference runs, or nullptr for builtin code
+    @param spans true if a base class of the object's class has the code of another Program
+*/
+DLLLOCAL QoreParseOptions qore_creation_origin_for(const QoreProgram* code_pgm, bool spans = false);
+//! Records the functional-domain restrictions of the code that creates a call reference (qore_creation_origin_for())
+/** Called by the constructor of each run-time call reference class once the reference is complete (qore#6520,
+    qore#6844); does nothing if they are empty
 */
 DLLLOCAL void qore_capture_call_reference_origin(const ResolvedCallReferenceNode* ref, const QoreProgram* code_pgm);
+//! Records that the own Program of a closure is not the one that compiled its code, if it is not (qore#7202)
+/** The variant of the closure is then called through the call path, which holds the Program that compiled it before
+    anything of the variant is read and runs the closure in it (UserVariantBase::FAST_CALL_BLOCK_RUNS_FOREIGN,
+    UserClosureFunction::evalForeignClosure())
+
+    @param closure the closure, which is created
+    @param exec_pgm the closure's own Program: the Program of its object, or the Program current where it is created
+
+    @return true if the closure's own Program is not the one that compiled its code
+*/
+DLLLOCAL bool qore_closure_note_execution_program(const ResolvedCallReferenceNode* closure,
+    const QoreProgram* exec_pgm);
+//! Returns true if a sandbox governs the Program of the class of the object, now (qore#7305, qore#7576)
+/** The Program whose code declares the class (its source Program, also for a class imported into another Program)
+    or one of its base classes, or the Program that the object holds a dependency reference to: that of its class's
+    namespace, into which the class may have been imported (see qore_class_private::execConstructor()), not that of
+    the code that created it.  A Program counts if it is sandboxed (qore_program_is_sandboxed(): its own sandbox,
+    that of the code that created it or committed code in it, now or at any time before); a source Program that has
+    released the class counts as it was then (fails closed)
+*/
+DLLLOCAL bool qore_object_program_is_sandboxed(const QoreObject* obj);
+//! Returns true if a sandbox that does not trust its code governs the Program of the class of the object, now
+//! (qore#6843)
+/** The sandboxes are those of qore_object_program_is_sandboxed(); a sandbox does not trust its code if it refuses
+    uncontrolled APIs (QoreSandboxManager::trustsUncontrolledApis(); for a composition, if any member refuses them), as
+    for SandboxManager::isRestricted().  Fails closed: true if the sandboxes cannot be resolved, and for a Program
+    marked sandboxed (qore_program_is_sandboxed()) whose sandboxes are gone or that has none
+*/
+DLLLOCAL bool qore_object_program_is_restricted(const QoreObject* obj);
+//! Returns true if a sandbox that does not trust its code governs the given Program; fails closed (qore#7303)
+/** As qore_object_program_is_restricted(), for a Program; false for nullptr (builtin code)
+*/
+DLLLOCAL bool qore_program_is_restricted(const QoreProgram* pgm);
+//! As qore_program_is_restricted(), but returns -1 if the sandboxes cannot be resolved for lack of memory, so that
+//! each caller fails closed in its own direction (qore#7737)
+DLLLOCAL int qore_program_restricted_state(const QoreProgram* pgm);
+//! Returns 1 if a sandbox with tenant isolation governs the given Program itself, 0 if none does (it is not sandboxed,
+//! or every sandbox that governs it has the level QSEL_CODE_SAFETY), -1 if its sandboxes cannot be resolved for lack
+//! of memory (qore#7146)
+/** A Program marked sandboxed whose sandboxes are gone or that has none is isolated (fails closed)
+*/
+DLLLOCAL int qore_program_tenant_isolated_state(const QoreProgram* pgm);
+//! Returns true and the ID of the Program of the class of the object in \a id if a sandbox governs that Program
+/** As qore_object_program_is_sandboxed(), for the code that identifies the tenant whose code declares the class of an
+    object (SandboxManager::getSandboxedProgramId(); qore#7110): the Program that declares the class, or else the first
+    of its base classes that a sandboxed Program declares, or else the Program of the class's namespace
+*/
+DLLLOCAL bool qore_object_sandboxed_program_id(const QoreObject* obj, qore_program_id_t& id);
 //! Returns the Program whose code a closure runs: the Program that defines it (qore#6520)
 DLLLOCAL const QoreProgram* qore_closure_code_program(const ResolvedCallReferenceNode* closure);
+//! Returns the restrictions of a callable value or object as a mask of parse options (see the public
+//! qore_callable_origin_restrictions()), for code of the library that gates the callables it accepts (qore#7056)
+DLLLOCAL QoreParseOptions qore_callable_origin_restrictions_po(const QoreValue v);
+//! Calls host code with the host's parse options under the sandbox of another Program (SandboxManager::callGoverned())
+/** @param factory the host code to call: it must have no restrictions (qore_callable_origin_restrictions_po())
+    @param governed the Program whose sandbox governs the call and whose application the work belongs to (referenced
+    by the caller for the call)
+    @param args the arguments for \a factory
+    @param xsink for exceptions: SANDBOX-CALL-GOVERNED-ERROR if the call is refused, or those of \a factory
+*/
+DLLLOCAL QoreValue qore_sandbox_call_governed(const ResolvedCallReferenceNode* factory, QoreProgram* governed,
+    const QoreListNode* args, ExceptionSink* xsink);
+
+//! Returns true if the code that runs now is the host code of a SandboxManager::callGoverned() call whose sandbox owns
+//! the objects that the code creates (qore#8054)
+/** The code of the host that made the call, module code or builtin code (not the code of another Program that the
+    factory calls), in a callGoverned() call, or in a callGovernedComposed() call made by code that no sandbox governs;
+    not in a composition with a sandbox that governs the calling code (host code that serves sandboxed code, whose
+    objects no sandbox owns), also one whose policy a system-policy capability masks
+*/
+DLLLOCAL bool qore_governed_call_owns_creation();
+
+//! Implements SandboxManager::callGovernedComposed() (qore#7962)
+/** As qore_sandbox_call_governed(), except that the sandbox of the call is the composition of the sandbox that
+    governs the calling code (for each purpose: the managers that a policy check and the governance of the calling
+    code use, with the same barrier rules) and the sandbox of \a governed: never weaker than either.  The calling code
+    may be governed by a restricting sandbox; its functional domains must not be restricted.  Refused, before
+    \a factory is called, if the composition has members of different isolation domains
+
+    @param factory the host code to call
+    @param governed the Program whose sandbox is composed with the calling code's (referenced by the caller for the
+    call)
+    @param args the arguments for \a factory
+    @param xsink for exceptions: SANDBOX-CALL-GOVERNED-ERROR if the call is refused, or those of \a factory
+*/
+DLLLOCAL QoreValue qore_sandbox_call_governed_composed(const ResolvedCallReferenceNode* factory,
+    QoreProgram* governed, const QoreListNode* args, ExceptionSink* xsink);
+
+//! Returns the restrictions of the code that authored a callable value or object as parse options (qore#7056)
+/** As qore_callable_origin_restrictions_po(), without the restrictions that module or builtin code recorded when it
+    created the value for the code that called it: the restrictions of a closure, function or method of a Program that
+    is not a module's, of a call reference or object that the code of such a Program created (also of a builtin class
+    or of a class that the host imported), and of the code of a child Program that it created; a closure is judged by
+    the Program that defines it and an object by the code of its class (an object of a module or builtin class runs
+    only that code, whichever code creates it); a closure, call reference or object that module code creates for a
+    restricted caller is the module's capability, which the sandbox of the caller governs (its thread limit and
+    policy), and gives 0.  The schedulers that refuse code that may not
+    control threads use this (qore_check_thread_callable()).
+*/
+DLLLOCAL QoreParseOptions qore_callable_authored_restrictions_po(const QoreValue v);
+
+//! Returns the restricting options of a Program that is not a module's: those of the code that it authors (qore#7087)
+DLLLOCAL QoreParseOptions qore_program_authored_restrictions_po(const QoreProgram* pgm);
+
 //! Returns the functional-domain restrictions of the code that creates an object or call reference now (qore#6520)
 DLLLOCAL QoreParseOptions qore_creation_origin_restrictions();
 //! Captures a runtime call reference without changing the public subclass layout.
@@ -69,6 +310,7 @@ public:
 private:
     const QoreSandboxProvenanceHelper* old_boundary;
     unsigned old_depth;
+    const QoreSandboxContext* old_context;
     QoreSandboxPolicyBarrierHelper barrier;
 };
 

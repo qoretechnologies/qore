@@ -204,8 +204,8 @@
           "message": "multipart/form-dataを使用してファイルをアップロード"
         },
         "app.VmVydGV4QUk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.desc": {
-          "source": "Upload a file using `multipart/form-data`. The body must be a @ref DataProvider::FileDataType \"FileDataType\" structure (filename + content + mime_type). The framework builds the multipart envelope and sets the boundary header.",
-          "message": "`multipart/form-data`を使用してファイルをアップロードします。ボディは@ref DataProvider::FileDataType \"FileDataType\"構造（filename + content + mime_type）である必要があります。フレームワークがmultipartエンベロープを構築し、boundaryヘッダーを設定します。"
+          "source": "Upload a file using `multipart/form-data`. The body must be a `FileDataType` structure (filename + content + mime_type). The framework builds the multipart envelope and sets the boundary header.",
+          "message": "`multipart/form-data`を使用してファイルをアップロードします。ボディは`FileDataType`構造（filename + content + mime_type）である必要があります。フレームワークがmultipartエンベロープを構築し、boundaryヘッダーを設定します。"
         },
         "app.VmVydGV4QUk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnhtbA.display_name": {
           "source": "XML",
@@ -340,7 +340,7 @@
           "message": "`True`の場合、レスポンスハッシュにはリクエストメソッド/URL/ヘッダー（機密値は伏字処理済み）、リクエストとレスポンスのサイズ、およびラウンドトリップ時間を含む`debug`サブハッシュが含まれます。遅い呼び出しや失敗した呼び出しを調査する際に便利です。レスポンスを軽量に保つため、デフォルトではオフになっています。"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.display_name": {
-          "source": "Generate Content",
+          "source": "Generate content",
           "message": "コンテンツの生成"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.short_desc": {
@@ -396,8 +396,8 @@
           "message": "生成パラメータ設定"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.desc": {
-          "source": "Generation parameters: `temperature`, `topP`, `topK`, `maxOutputTokens`, `responseMimeType`, `responseSchema`, `thinkingConfig.thinkingLevel` (Gemini 3.x) or `thinkingConfig.thinkingBudget` (Gemini 2.5). Gemini 3.x omits sampling parameters and numeric thinking budgets. Use an explicit thinking level to control reasoning depth and cost.",
-          "message": "生成パラメータ：`temperature`, `topP`, `topK`, `maxOutputTokens`, `responseMimeType`, `responseSchema`, `thinkingConfig.thinkingLevel` (Gemini 3.x), `thinkingConfig.thinkingBudget` (Gemini 2.5)。Gemini 3.x ではサンプリングパラメータと数値の思考予算が省略されます。推論の深さとコストを制御するには、思考レベルを明示的に設定してください。"
+          "source": "Generation parameters: `temperature`, `topP`, `topK`, `maxOutputTokens`, `responseMimeType`, `responseSchema`, `thinkingConfig.thinkingLevel` (Gemini 3.x and 4.x) or `thinkingConfig.thinkingBudget` (Gemini 2.5). Gemini 3.x and 4.x omit sampling parameters and numeric thinking budgets. Use an explicit thinking level to control reasoning depth and cost.",
+          "message": "生成パラメータ：`temperature`, `topP`, `topK`, `maxOutputTokens`, `responseMimeType`, `responseSchema`, `thinkingConfig.thinkingLevel` (Gemini 3.x と 4.x), `thinkingConfig.thinkingBudget` (Gemini 2.5)。Gemini 3.x と 4.x ではサンプリングパラメータと数値の思考予算が省略されます。推論の深さとコストを制御するには、思考レベルを明示的に設定してください。"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.dG9vbHM.display_name": {
           "source": "Tools",
@@ -448,7 +448,7 @@
           "message": "以前に作成された cached-content リソース（例: `projects/{project}/locations/{region}/cachedContents/{id}`）への参照。反復的なシステムプロンプトのコストを大幅に削減します"
         },
         "app.VmVydGV4QUk.action.ZW1iZWQ.display_name": {
-          "source": "Embed Text",
+          "source": "Embed text",
           "message": "テキストを埋め込み"
         },
         "app.VmVydGV4QUk.action.ZW1iZWQ.short_desc": {

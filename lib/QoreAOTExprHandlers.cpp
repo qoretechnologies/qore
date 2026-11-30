@@ -122,6 +122,7 @@
 #include "qore/intern/QoreUnshiftOperatorNode.h"
 #include "qore/intern/QoreUnaryMinusOperatorNode.h"
 #include "qore/intern/QoreUnaryPlusOperatorNode.h"
+#include "qore/intern/QoreReadReferenceOperatorNode.h"
 #include "qore/intern/QoreBinaryNotOperatorNode.h"
 #include "qore/intern/QoreLogicalComparisonOperatorNode.h"
 #include "qore/intern/QoreListAssignmentOperatorNode.h"
@@ -1728,20 +1729,15 @@ static QoreValue read_expr_global_varref(AOTExprReadCtx& ctx) {
 
     `toStringRoundTrip()` is the right digit form rather than `toString()`: it is the shortest significand
     that reconstructs the source binary value when parsed at `getPrec()` bits, and it preserves signed zero.
-    It can fail, so the old form is kept as a fallback -- carrying the precision is what fixes the defect, and
-    that happens either way.
 */
 static bool write_expr_const_number(AOTExprWriteCtx& ctx) {
     const AbstractQoreNode* node = ctx.expr.getInternalNode();
     if (auto* num = dynamic_cast<const QoreNumberNode*>(node)) {
-        ctx.writer.writeU8(static_cast<uint8_t>(AOTExprKind::CONST_NUMBER));
         QoreString str;
-        ExceptionSink xsink;
-        if (num->toStringRoundTrip(str, false, &xsink) || xsink) {
-            xsink.clear();
-            str.clear();
-            num->toString(str);
+        if (!qore_aot_format_number(*num, str)) {
+            return false;
         }
+        ctx.writer.writeU8(static_cast<uint8_t>(AOTExprKind::CONST_NUMBER));
         ctx.writer.writeStringRef(str.c_str());
         ctx.writer.writeU32(static_cast<uint32_t>(num->getPrec()));
         return true;
@@ -1863,14 +1859,23 @@ static QoreValue read_expr_closure_create(AOTExprReadCtx& ctx) {
     if (has_native_body_key) {
         ctx.reader.readStringRef(ctx.ptr);  // native body key; fallback IR does not register it here
     }
-    // the location of the closure (see v26), which its signature gets: two lines, the offset and two string refs,
-    // followed by the return type, which the size check above counted before the location was added
+    // the location of the closure's block (see v26), which its debug block gets: two lines, the offset and two string
+    // refs, followed by the location of its signature (see v54, qore#7787), which its signature gets, and the return
+    // type, which the size check above counted before the locations were added
     const QoreProgramLocation* closure_loc = nullptr;
+    const QoreProgramLocation* closure_sig_loc = nullptr;
+    const size_t loc_size = 2 * qore_aot_line_size(ctx.reader) + 8 + 8;
     if (ctx.reader.getHeader().version >= QORE_AOT_SOURCE_LOCATIONS_VERSION) {
-        if (!have(2 * qore_aot_line_size(ctx.reader) + 8 + 8 + 4)) {
+        if (!have(loc_size + 4)) {
             return fail("location");
         }
         closure_loc = qore_aot_read_source_location(ctx.reader, ctx.ptr, ctx.pgm);
+    }
+    if (ctx.reader.getHeader().version >= QORE_AOT_CLOSURE_SIGNATURE_LOCATION_VERSION) {
+        if (!have(loc_size + 4)) {
+            return fail("signature location");
+        }
+        closure_sig_loc = qore_aot_read_source_location(ctx.reader, ctx.ptr, ctx.pgm);
     }
 
     bool is_lambda = false, is_in_method = false, needs_type_context = false, defaults_need_object = false;
@@ -1915,7 +1920,7 @@ static QoreValue read_expr_closure_create(AOTExprReadCtx& ctx) {
             QoreAOTValueLocalsHelper value_locals(ctx.locals, ctx.num_locals, ctx.globals, ctx.num_globals,
                 ctx.local_owner_pgm);
             std::string val_error;
-            defaults[p] = ctx.reader.readValue(ctx.ptr, ctx.end, val_error);
+            defaults[p] = ctx.reader.readValue(ctx.ptr, ctx.end, val_error, ctx.pgm);
             if (!val_error.empty() && default_error.empty()) {
                 // a closure without the default would run with another value
                 default_error = "closure parameter '" + param_names[p] + "' default: " + val_error;
@@ -2036,9 +2041,12 @@ static QoreValue read_expr_closure_create(AOTExprReadCtx& ctx) {
     closure_sig->setupFromAOTMetadata(
         ctx.pgm, ret_type,
         std::move(param_names), std::move(param_types), std::move(defaults),
-        closure_sig_has_varargs, closure_class, closure_loc ? closure_loc->getFile() : nullptr,
-        closure_loc ? closure_loc->start_line : 0, closure_loc ? closure_loc->end_line : 0,
+        closure_sig_has_varargs, closure_class,
+        closure_sig_loc ? closure_sig_loc->getFile() : (closure_loc ? closure_loc->getFile() : nullptr),
+        closure_sig_loc ? closure_sig_loc->start_line : (closure_loc ? closure_loc->start_line : 0),
+        closure_sig_loc ? closure_sig_loc->end_line : (closure_loc ? closure_loc->end_line : 0),
         std::vector<uint8_t>(), ctx.local_owner_pgm);
+    closure_variant->setAOTBlockLocation(closure_loc);
     if (closure_needs_extra_args) {
         closure_variant->setFlag(QCF_USES_EXTRA_ARGS);
     }
@@ -2461,15 +2469,33 @@ static QoreValue read_aot_function_call_ref(AOTExprReadCtx& ctx) {
 
 // see QoreAOT.h
 const QoreMethod* qore_aot_find_loading_method(const QoreClass* qc, const char* name, bool is_static) {
-    const qore_class_private* qcp = qore_class_private::get(*qc);
-    const QoreMethod* m = is_static ? qcp->parseFindLocalStaticMethod(name) : qcp->parseFindLocalMethod(name);
-    if (m) {
-        return m;
-    }
-    if (const BCList* scl = qore_class_private::getBaseClassList(*qc)) {
-        for (const auto& i : *scl) {
-            if (i->sclass && (m = qore_aot_find_loading_method(i->sclass, name, is_static))) {
-                return m;
+    // the hierarchy is walked depth first, each class before its base classes and the base classes in their order,
+    // with a stack of its own instead of a recursion, as the depth of a hierarchy is not limited by the stack of the
+    // thread that loads it (qore#7553); a class reached through more than one path is searched once, as a second
+    // search could find nothing that the first one did not
+    typedef std::pair<BCList::const_iterator, BCList::const_iterator> base_range_t;
+    std::vector<base_range_t> bases;
+    std::unordered_set<const QoreClass*> visited;
+    while (qc) {
+        const qore_class_private* qcp = qore_class_private::get(*qc);
+        if (const QoreMethod* m = is_static ? qcp->parseFindLocalStaticMethod(name)
+                : qcp->parseFindLocalMethod(name)) {
+            return m;
+        }
+        if (const BCList* scl = qore_class_private::getBaseClassList(*qc)) {
+            bases.emplace_back(scl->begin(), scl->end());
+        }
+        // the next class is the first base class not searched yet of the most recently searched class that has one
+        qc = nullptr;
+        while (!qc && !bases.empty()) {
+            base_range_t& range = bases.back();
+            if (range.first == range.second) {
+                bases.pop_back();
+                continue;
+            }
+            const BCNode* bcn = *range.first++;
+            if (bcn && bcn->sclass && visited.insert(bcn->sclass).second) {
+                qc = bcn->sclass;
             }
         }
     }
@@ -3228,6 +3254,7 @@ static bool write_expr_const_string(AOTExprWriteCtx& ctx) {
     }
 
     const AbstractQoreNode* node = ctx.expr.getInternalNode();
+    // note: safe; the node of ctx.expr, whose inline short string is written above
     if (auto* str = dynamic_cast<const QoreStringNode*>(node)) {
         ctx.writer.writeU8(static_cast<uint8_t>(AOTExprKind::CONST_STRING));
         ctx.writer.writeStringRef(str->c_str(), str->size());
@@ -4091,7 +4118,7 @@ static QoreValue read_expr_const_value(AOTExprReadCtx& ctx) {
     QoreValue rv;
     {
         QoreProgramContextHelper value_pch(ctx.pgm);
-        rv = ctx.reader.readValue(ctx.ptr, ctx.end, value_error);
+        rv = ctx.reader.readValue(ctx.ptr, ctx.end, value_error, ctx.pgm);
     }
     if (!value_error.empty()) {
         ctx.error = value_error;
@@ -5252,6 +5279,35 @@ static bool write_expr_backquote(AOTExprWriteCtx& ctx) {
 static QoreValue read_expr_backquote(AOTExprReadCtx& ctx) {
     const char* cmd = ctx.reader.readStringRef(ctx.ptr);
     return QoreValue(new BackquoteNode(&loc_builtin, strdup(cmd ? cmd : "")));
+}
+
+// ============================================================================
+// READ_REFERENCE (134)
+// ============================================================================
+
+//! Writes a read through a reference element (qore#6662)
+static bool write_expr_read_reference(AOTExprWriteCtx& ctx) {
+    const AbstractQoreNode* node = ctx.expr.getInternalNode();
+    auto* op = dynamic_cast<const QoreReadReferenceOperatorNode*>(node);
+    if (!op) {
+        return false;
+    }
+    ctx.writer.writeU8(static_cast<uint8_t>(AOTExprKind::READ_REFERENCE));
+    return classifyAndWriteExpr(ctx.writer, op->getExp(), ctx.parent_locals,
+        ctx.parent_globals, ctx.const_reverse_map);
+}
+
+//! Reads a read through a reference element (qore#6662)
+static QoreValue read_expr_read_reference(AOTExprReadCtx& ctx) {
+    std::string operand_err;
+    QoreValue operand = readOneExpr(ctx.reader, ctx.ptr, ctx.end, operand_err, ctx.pgm,
+        ctx.locals, ctx.num_locals, ctx.globals, ctx.num_globals, ctx.local_owner_pgm);
+    if (!operand_err.empty()) {
+        operand.discard(nullptr);
+        ctx.error = operand_err;
+        return QoreValue();
+    }
+    return QoreValue(new QoreReadReferenceOperatorNode(&loc_builtin, operand));
 }
 
 // ============================================================================

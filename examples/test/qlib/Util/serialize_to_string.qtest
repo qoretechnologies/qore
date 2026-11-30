@@ -1,6 +1,8 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
@@ -27,8 +29,121 @@ public class SerializeToStringTest inherits QUnit::Test {
 
     constructor() : Test("SerializeToStringTest", "1.0") {
         addTestCase("main", \mainTest());
+        addTestCase("list round trips (issue 7901)", \listRoundTrips());
+        addTestCase("special strings and keys round-trip (issue 6954)", \specialStrings());
+        addTestCase("generated strings with special characters round-trip (issue 6954)", \generatedStrings());
 
         set_return_value(main());
+    }
+
+    listRoundTrips() {
+        foreach auto test in (
+            ((), "()"),
+            ((1,), "(1,)"),
+            (("word",), "(word,)"),
+            ((1, 2), "(1,2)"),
+            (((),), "((),)"),
+            (({},), "({},)"),
+            (({"a": 1},), "({a=1},)"),
+            (((1, 2),), "((1,2),)"),
+            ((((1,),),), "(((1,),),)"),
+            ({"a": (1,)}, "{a=(1,)}")
+        ) {
+            string serialized = serialize_to_string(test[0]);
+            assertEq(test[1], serialized);
+            assertEq(test[0], parse_to_qore_value(serialized), serialized);
+        }
+    }
+
+    #! checks that each form of a string (the value itself, a list element and a hash value and key, also nested) is
+    #! read back as it is
+    private checkForms(string str) {
+        list<auto!> forms = ();
+        push forms, str;
+        push forms, (str,);
+        push forms, ("x", str);
+        push forms, {"k": str};
+        push forms, {str: 1};
+        push forms, {"a": {str: (str, 1)}};
+        foreach auto v in (forms) {
+            string serialized = serialize_to_string(v);
+            assertEq(v, parse_to_qore_value(serialized), sprintf("%y: %y", v, serialized));
+        }
+    }
+
+    #! the strings that parse_to_qore_value() reads specially are quoted, so that they are read back as they are:
+    #! never evaluated (%EVAL=), never read from a file or URL (placeholders), never re-parsed (brackets, separators)
+    #! and never converted (numbers, booleans, dates)
+    specialStrings() {
+        # a location that cannot be read: a placeholder that was read would raise an exception
+        string loc = "file:///nonexistent-qore-6954/x";
+        list<string> strs = (
+            "(%EVAL=1+2)", "{%EVAL=1+2}", "[%EVAL=1+2]", "%EVAL=1+2", "%STR=x", "%EVAL", "%STR",
+            "a,b", "a=b", "(x)", "{x}", "[x]", "x)", "y}", "z]",
+            "$<" + loc + ">", "$json<" + loc + ">", "$yaml<" + loc + ">", "$bin<" + loc + ">",
+            "$base64<" + loc + ">", "$base64url<" + loc + ">", "$hexdata<00>", "$base64data<AA==>",
+            "$base64urldata<AA>", "x$<" + loc + ">",
+            "a\"b", "a'b", " x", "x ", "\tx", "x\n", "",
+            "123", "-1", "1.5", "1.", "true", "False", "2026-01-01",
+        );
+        foreach string str in (strs) {
+            checkForms(str);
+        }
+        # a key with brackets
+        foreach string key in ("(%EVAL=1+2)", "{k}", "[k]", "k(") {
+            hash<auto> h = {key: "v"};
+            string serialized = serialize_to_string(h);
+            assertEq(h, parse_to_qore_value(serialized), serialized);
+        }
+        # a string or a key with both quote characters cannot be written so
+        assertThrows("SERIALIZATION-ERROR", \serialize_to_string(), "a\"b'c");
+        assertThrows("SERIALIZATION-ERROR", \serialize_to_string(), (("a\"b'c",),));
+        assertThrows("SERIALIZATION-ERROR", \serialize_to_string(), ({"a\"b'c": 1},));
+        # an empty string is written quoted; a quoted empty string at the start of the text is an empty string
+        assertEq("\"\"", serialize_to_string(""));
+        assertEq("", parse_to_qore_value("\"\""));
+        assertEq(("",), parse_to_qore_value("(\"\",)"));
+        assertEq({"": ""}, parse_to_qore_value("{\"\"=\"\"}"));
+        # a string with a double quote is written in single quotes
+        assertEq("'a\"b'", serialize_to_string("a\"b"));
+        # plain strings and keys are written as they are
+        assertEq("abc", serialize_to_string("abc"));
+        assertEq("{a=b,c=(1,x y)}", serialize_to_string({"a": "b", "c": (1, "x y")}));
+        assertEq("{%EVALx=1}", serialize_to_string({"%EVALx": 1}));
+    }
+
+    #! a property check: strings that mix the characters that parse_to_qore_value() reads specially round-trip
+    generatedStrings() {
+        list<string> symbols = ("a", " ", ",", "=", "(", ")", "{", "}", "[", "]", "\"", "'", "$", "<", ">", "%EVAL=",
+            "%STR=", "1", ".", "\t", "-", "true");
+        # every string of up to two symbols, and pseudo-random longer ones (a fixed linear congruential sequence)
+        list<string> strs = symbols;
+        foreach string a in (symbols) {
+            foreach string b in (symbols) {
+                push strs, a + b;
+            }
+        }
+        int seed = 6954;
+        for (int i = 0; i < 400; ++i) {
+            string str;
+            seed = (seed * 1103515245 + 12345) % 2147483648;
+            int len = 3 + seed % 6;
+            for (int j = 0; j < len; ++j) {
+                seed = (seed * 1103515245 + 12345) % 2147483648;
+                str += symbols[seed % symbols.size()];
+            }
+            push strs, str;
+        }
+        int checked;
+        foreach string str in (strs) {
+            if (str.find("\"") != -1 && str.find("'") != -1) {
+                assertThrows("SERIALIZATION-ERROR", \serialize_to_string(), str);
+                continue;
+            }
+            checkForms(str);
+            ++checked;
+        }
+        assertGt(500, checked);
     }
 
     mainTest() {

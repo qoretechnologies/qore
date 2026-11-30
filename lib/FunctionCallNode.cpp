@@ -43,6 +43,7 @@
 #include "qore/intern/CallReferenceNode.h"
 #include "qore/intern/QorePseudoMethods.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
+#include "qore/intern/QoreMiscMembersOps.h"
 
 #include <string>
 #include <vector>
@@ -425,6 +426,32 @@ static QORE_INTERN_NOINLINE void raise_method_call_deleted_object(ExceptionSink*
     }
 }
 
+//! returns the method to call for an object of a copy of the class resolved at parse time, or nullptr
+/** The object's class is neither \a qc nor the class of \a method, but it can be a copy of one of them in another
+    Program, such as a class that a Program imports or inherits from another one, which is the same class: the method
+    and variant resolved at parse time, which the parser checked against the code's parse options, are used, as the
+    IR, JIT and AOT method dispatch (dispatch_method_on_object()) use them, with the method of the object's class of
+    the name if there is one (qore#7578).  A subclass is not the same class: its method is resolved by name, as before.
+
+    Outlined from AbstractMethodCallNode::execImpl(): only a call on an object of another class than the one resolved
+    gets here (issue #5852).
+*/
+static QORE_INTERN_NOINLINE const QoreMethod* get_same_class_copy_method(const QoreObject* o, const QoreClass* qc,
+        const QoreMethod* method) {
+    const QoreClass* oc = o->getClass();
+    assert(oc != qc && oc != method->getClass());
+    // the call on a deleted object raises the exception of the dispatch by name, as before
+    if (!o->isValid()) {
+        return nullptr;
+    }
+    qore_classid_t id = oc->getID();
+    if (id != qc->getID() && id != method->getClass()->getID()) {
+        return nullptr;
+    }
+    const QoreMethod* own = oc->findLocalMethod(method->getName());
+    return own ? own : method;
+}
+
 // Only a reusable background call needs to own an argument-list copy.  Outlining its lifetime keeps the holder
 // and its exception-cleanup state out of every ordinary recursive call, including calls with a lexical policy.
 template <bool Lexical>
@@ -462,8 +489,11 @@ QORE_INTERN_ALWAYS_INLINE QoreValue AbstractMethodCallNode::execImpl(LexicalSema
         implemented below on average
     */
     // a static method called through an object is bound to the receiver's declared class, whatever the class of the
-    // object, as Class::method() is (qore#5990)
-    if (qc && method && (o->getClass() == qc || o->getClass() == method->getClass() || method->isStatic())) {
+    // object, as Class::method() is (qore#5990); an object of a copy of the class in another Program is of the same
+    // class (qore#7578)
+    const QoreMethod* call_method = method;
+    if (qc && method && (o->getClass() == qc || o->getClass() == method->getClass() || method->isStatic()
+            || (call_method = get_same_class_copy_method(o, qc, method)))) {
         //printd(5, "AbstractMethodCallNode::exec() using parse info for %s::%s() qc: %s (o: %s) v: %p\n",
         //    method->getClassName(), method->getName(), qc->getName(), o->getClass()->getName(), variant);
         assert(method);
@@ -481,28 +511,28 @@ QORE_INTERN_ALWAYS_INLINE QoreValue AbstractMethodCallNode::execImpl(LexicalSema
             // a named call resolved at run time by parameter name has no variant; a call with a variant pays nothing
             // for it
             if (!variant && runtime_arg_names) {
-                return execNamed(policy, o, method, c_str, ctx, rc, xsink);
+                return execNamed(policy, o, call_method, c_str, ctx, rc, xsink);
             }
             if (reusable_tmp_args && args) {
-                return execReusableTmpArgs<Lexical>(policy, *method, rc, o, ctx, variant, xsink);
+                return execReusableTmpArgs<Lexical>(policy, *call_method, rc, o, ctx, variant, xsink);
             }
-            return qore_method_private::evalTmpArgsWithPolicy<Lexical>(policy, *method, xsink, rc, o, args, ctx, variant,
-                nullptr, explicit_inst);
+            return qore_method_private::evalTmpArgsWithPolicy<Lexical>(policy, *call_method, xsink, rc, o, args, ctx,
+                variant, nullptr, explicit_inst);
         }
         if (variant) {
-            return qore_method_private::evalNormalVariantWithPolicy<Lexical>(policy, *method, xsink, rc, o,
+            return qore_method_private::evalNormalVariantWithPolicy<Lexical>(policy, *call_method, xsink, rc, o,
                 reinterpret_cast<const QoreExternalMethodVariant*>(variant), args, explicit_inst);
         }
         if (runtime_arg_names) {
-            return execNamed(policy, o, method, c_str, ctx, rc, xsink);
+            return execNamed(policy, o, call_method, c_str, ctx, rc, xsink);
         }
         // a static method called through an object (not through self in a method: s()) checks the object after the
         // arguments, as the call of a variant resolved at parse time does above (issue #6056)
-        if (qore_method_private::get(*method)->static_flag && getType() != NT_SELF_CALL) {
-            return qore_method_private::evalStaticOnObject<Lexical>(policy, *method, xsink, rc, o, args, ctx,
+        if (qore_method_private::get(*call_method)->static_flag && getType() != NT_SELF_CALL) {
+            return qore_method_private::evalStaticOnObject<Lexical>(policy, *call_method, xsink, rc, o, args, ctx,
                 nullptr, explicit_inst);
         }
-        return qore_method_private::evalWithPolicy<Lexical>(policy, *method, xsink, rc, o, args, ctx, nullptr,
+        return qore_method_private::evalWithPolicy<Lexical>(policy, *call_method, xsink, rc, o, args, ctx, nullptr,
             nullptr, explicit_inst);
     }
     return execByNameImpl<Lexical>(policy, o, c_str, ctx, rc, xsink);
@@ -866,22 +896,28 @@ int FunctionCallBase::parseCommitVirtualNamedCall() {
 int FunctionCallBase::parseArgsVariant(const QoreProgramLocation* loc, QoreParseContext& parse_context,
         QoreFunction* func, qore_ns_private* ns, bool infer_class_receiver_from_args,
         const char* receiver_inference_call_desc) {
+    QoreParseCallArgs call_args;
+    int err = parseInitCallArgs(parse_context, call_args);
+    if (parseFindCallVariant(loc, parse_context, func, ns, call_args, infer_class_receiver_from_args,
+            receiver_inference_call_desc) && !err) {
+        err = -1;
+    }
+    return err;
+}
+
+int FunctionCallBase::parseInitCallArgs(QoreParseContext& parse_context, QoreParseCallArgs& call_args) {
     int err = 0;
-    QoreParseAnalysis arg_analysis;
 
     // number of arguments in call
     unsigned num_args = parse_args ? parse_args->size() : 0;
-    bool named_args = parse_args && parse_args->hasNamedArgs();
-    name_vec_t arg_names;
-    if (named_args) {
+    call_args.named_args = parse_args && parse_args->hasNamedArgs();
+    if (call_args.named_args) {
         const QoreParseListNode::arg_name_vec_t& names = parse_args->getArgNamesVector();
-        arg_names.assign(names.begin(), names.end());
+        call_args.arg_names.assign(names.begin(), names.end());
     }
 
     // argument type list
-    type_vec_t argTypeInfo;
-    // for each argument, true if it always has a value of its type
-    arg_value_vec_t args_with_value;
+    type_vec_t& argTypeInfo = call_args.arg_type_info;
 
     // initialize arguments and setup argument type list (argTypeInfo)
     if (num_args) {
@@ -893,18 +929,30 @@ int FunctionCallBase::parseArgsVariant(const QoreProgramLocation* loc, QoreParse
         {
             QoreParseContextAnalysisHelper ah(parse_context);
             err = parse_args->initArgs(parse_context, argTypeInfo, args);
-            arg_analysis = parse_context.analysis;
+            call_args.arg_analysis = parse_context.analysis;
         }
         parsed_arg_type_info = argTypeInfo;
         parse_args = nullptr;
         if (args) {
-            args_with_value.reserve(args->size());
+            call_args.args_with_value.reserve(args->size());
             for (size_t i = 0, e = args->size(); i < e; ++i) {
-                args_with_value.push_back(parse_arg_always_has_value(args->retrieveEntry(i)));
+                call_args.args_with_value.push_back(parse_arg_always_has_value(args->retrieveEntry(i)));
             }
         }
-
     }
+    parse_context.typeInfo = nullptr;
+    return err;
+}
+
+int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreParseContext& parse_context,
+        QoreFunction* func, qore_ns_private* ns, QoreParseCallArgs& call_args, bool infer_class_receiver_from_args,
+        const char* receiver_inference_call_desc, bool dispatch_on_receiver) {
+    int err = 0;
+    const QoreParseAnalysis& arg_analysis = call_args.arg_analysis;
+    const bool named_args = call_args.named_args;
+    name_vec_t& arg_names = call_args.arg_names;
+    const type_vec_t& argTypeInfo = call_args.arg_type_info;
+    const arg_value_vec_t& args_with_value = call_args.args_with_value;
     parse_context.typeInfo = nullptr;
 
     if (resolveExplicitTypeArgs(loc) && !err) {
@@ -966,7 +1014,9 @@ int FunctionCallBase::parseArgsVariant(const QoreProgramLocation* loc, QoreParse
             }
         }
 
-        // find variant
+        // find variant: the private variants that a class that sandboxed code declared may select in the variant
+        // search of this call only, which the call set before its arguments were parsed (qore#6843)
+        QoreSandboxSuperCallHelper super_call(qore_class_private::getSandboxSuperCallPending(this));
         QoreNamedArgBinding named_binding;
         type_param_instantiation.clear();
         // the return type of a call whose variant is resolved at run time only because another variant could match
@@ -989,7 +1039,8 @@ int FunctionCallBase::parseArgsVariant(const QoreProgramLocation* loc, QoreParse
             // select must be accepted by (#5838); the checks of the variant below are made, and the call is made
             // resolved at run time after them (see virtual_named_names)
             if (!named_binding.runtime_names && virtual_named_dispatch && allow_runtime_arg_names
-                    && named_call_may_call_override(func, variant ? variant : named_binding.variant)) {
+                    && (dispatch_on_receiver
+                        || named_call_may_call_override(func, variant ? variant : named_binding.variant))) {
                 named_bound_variant = variant ? variant : named_binding.variant;
                 virtual_named_names = std::move(arg_names);
             } else if (named_binding.runtime_names) {
@@ -1045,7 +1096,8 @@ int FunctionCallBase::parseArgsVariant(const QoreProgramLocation* loc, QoreParse
                     parseCommitVirtualNamedCall();
                     return err;
                 } else if (mv->isPrivate() && !qore_class_private::parseCheckPrivateClassAccess(*qc)) {
-                    parse_error(*loc, "illegal call to private method variant %s::%s(%s)", qc->getName(),
+                    parse_error(*loc, "illegal call to private method variant %s::%s(%s)",
+                        qore_class_private::get(*qc)->memberDiagnosticName(),
                         func->getName(), variant->getSignature()->getSignatureText());
                     if (!err) {
                         err = -1;
@@ -1106,8 +1158,14 @@ int FunctionCallBase::parseArgsVariant(const QoreProgramLocation* loc, QoreParse
             receiver_type_info, &type_param_instantiation);
         // a named call of a method that a class can override is resolved at run time, after the checks of its variant
         // and with its type (qore#5990)
-        if (parseCommitVirtualNamedCall()) {
+        if (parseCommitVirtualNamedCall() || dispatch_on_receiver) {
             variant = nullptr;
+        }
+
+        if (dispatch_on_receiver) {
+            // The other method family can have a different result type or generic arguments.
+            type_param_instantiation.clear();
+            parse_context.typeInfo = nullptr;
         }
 
         //printd(5, "FunctionCallBase::parseArgsVariant() this: %p func: %s variant: %p pflag: %d pe: %d\n", this,
@@ -1202,6 +1260,12 @@ QORE_INTERN_ALWAYS_INLINE QoreValue SelfFunctionCallNode::evalCommon(LexicalSema
     // the location of this call is the location of the call stack frame of the called code
     QoreRcCallSiteHelper call_site(rc, loc);
 
+    // an override's call of the version of its base class can select the variant that it overrides also if it is
+    // private for a class that sandboxed code declared (qore#6843); out of line, as only such a call needs it
+    if (sandbox_super_variant) {
+        return evalSandboxSuperCall<Lexical>(policy, self, rc, xsink);
+    }
+
     // the explicit type arguments of the call (qore#5818)
     const QoreTypeParamInstantiation* explicit_inst = getExplicitTypeParamInstantiation();
 
@@ -1217,6 +1281,27 @@ QORE_INTERN_ALWAYS_INLINE QoreValue SelfFunctionCallNode::evalCommon(LexicalSema
             nullptr, nullptr, explicit_inst);
     }
     return qore_method_private::evalWithPolicy<Lexical>(policy, *method, xsink, rc, self, args, nullptr, nullptr, nullptr, explicit_inst);
+}
+
+template <bool Lexical>
+QoreValue SelfFunctionCallNode::evalSandboxSuperCall(LexicalSemanticPolicy policy, QoreObject* self, RuntimeConfig& rc,
+        ExceptionSink* xsink) const {
+    // only the call of this variant on the object of the override, once (see QoreSandboxSuperCall)
+    QoreSandboxSuperCall sc;
+    sc.variant = sandbox_super_variant;
+    sc.self = self;
+    QoreSandboxSuperCallHelper super_call(sc);
+    const QoreTypeParamInstantiation* explicit_inst = getExplicitTypeParamInstantiation();
+    if (runtime_arg_names) {
+        return execNamed(policy, self, method, method->getName(), nullptr, rc, xsink);
+    }
+    if (tmp_args) {
+        ReferenceHolder<QoreListNode> args_copy(xsink);
+        return qore_method_private::evalTmpArgsWithPolicy<Lexical>(policy, *method, xsink, rc, self,
+            getEvalTmpArgs(args_copy), nullptr, nullptr, nullptr, explicit_inst);
+    }
+    return qore_method_private::evalWithPolicy<Lexical>(policy, *method, xsink, rc, self, args, nullptr, nullptr,
+        nullptr, explicit_inst);
 }
 
 QoreValue SelfFunctionCallNode::evalImpl(RuntimeConfig& rc, bool& needs_deref, ExceptionSink* xsink) const {
@@ -1255,8 +1340,10 @@ QoreValue SelfFunctionCallNode::evalUnresolvedQualified(LexicalSemanticPolicy po
     // the call is non-virtual: it calls the method of the class that it names (qc; see the deferred self calls in
     // QoreAOTRuntime.cpp), or of a class that the named class inherits
     const char* name = ns.getIdentifier();
+    // by identity: a class with the same name and signature as a class of the object's hierarchy is another class
+    // (qore#7036); a private:internal parent class of the class context is one for the context's code (qore#6859)
     bool priv;
-    if (!qc || !self->getClass()->getClass(*qc, priv)) {
+    if (!qc || !qore_class_private::getBoundMethodClass(*self->getClass(), *qc, priv, ctx)) {
         xsink->raiseException("METHOD-DOES-NOT-EXIST", "cannot call %s() on an object of class '%s', which does "
             "not inherit the class of the call", ns.ostr, self->getClassName());
         return QoreValue();
@@ -1310,6 +1397,40 @@ bool SelfFunctionCallNode::backgroundCallIsStatic(const QoreObject* obj) const {
     return !c->findMethod(name, access) && c->findStaticMethod(name, access);
 }
 
+QoreDeferredMethodBindContext::QoreDeferredMethodBindContext(const QoreParseContext& parse_context)
+        : cls(parse_get_class_priv()), ns(parse_get_ns()), pgm(parse_context.pgm), oflag(parse_context.oflag),
+        expected_type_info(parse_context.expected_type_info), pflag(parse_context.pflag),
+        pwo(qore_program_private::getParseWarnOptions(parse_context.pgm)) {
+}
+
+QoreDeferredMethodBindScope::QoreDeferredMethodBindScope(const QoreDeferredMethodBindContext& ctx)
+        : parse_context(ctx.pgm) {
+    parse_context.oflag = ctx.oflag;
+    parse_context.pflag = ctx.pflag;
+    parse_context.expected_type_info = ctx.expected_type_info;
+    thread_set_class_and_ns(ctx.cls, ctx.ns, old_cls, old_ns);
+    // the warnings and parse options of the statement of the call (issue #6207); the class and namespace context are
+    // restored if the helper cannot be made, as the destructor does not run then
+    try {
+        pwh.reset(new ParseWarnHelper(ctx.pwo));
+    } catch (...) {
+        thread_set_class_and_ns(old_cls, old_ns);
+        throw;
+    }
+}
+
+QoreDeferredMethodBindScope::~QoreDeferredMethodBindScope() {
+    pwh.reset();
+    thread_set_class_and_ns(old_cls, old_ns);
+}
+
+//! returns the class in which a call in the code of the class \a class_ctx finds its method: the class of the code
+//! for an unqualified call, the class \a qc that it names otherwise
+static const qore_class_private* self_call_lookup_class(const qore_class_private* class_ctx, const QoreClass* qc,
+        bool single_name) {
+    return single_name ? class_ctx : (qc ? qore_class_private::get(*qc) : nullptr);
+}
+
 int SelfFunctionCallNode::parseInitCall(QoreValue& val, QoreParseContext& parse_context) {
     assert(!parse_context.typeInfo);
     // issue #5769: the receiver of an implicit call to a method of a generic base class
@@ -1324,8 +1445,58 @@ int SelfFunctionCallNode::parseInitCall(QoreValue& val, QoreParseContext& parse_
     if (ns.size() == 1 && !is_copy && method && !method->isStatic()) {
         virtual_named_dispatch = true;
     }
+    // a method of a parent class found for a class whose abstract methods, once resolved, can give it a method of the
+    // name: the call is bound once they are resolved, so that it calls the method that it calls at run time
+    // (qore#7411); its type is not known before
+    if (method && !is_copy && !method->isStatic()) {
+        const qore_class_private* lookup_cls = self_call_lookup_class(class_ctx, qc, ns.size() == 1);
+        if (lookup_cls && !qore_class_private::get(*method->getClass())->sameClass(*lookup_cls)
+                && !qore_class_private::parseCalledAsOwnMethod(*method, class_ctx)
+                && lookup_cls->parseAbstractMethodPending(ns.getIdentifier())) {
+            QoreParseCallArgs call_args;
+            int err = parseInitCallArgs(parse_context, call_args);
+            // the type of the call until it is bound: that of the variants that its arguments can select, if they
+            // have one
+            parse_context.typeInfo = call_args.named_args ? nullptr
+                : lookup_cls->parseAbstractMethodPendingReturnType(ns.getIdentifier(), call_args.arg_type_info,
+                    class_ctx);
+            QoreDeferredMethodBindContext ctx(parse_context);
+            qore_root_ns_private::get(*getRootNS())->parseDeferMethodBind(this,
+                [this, ctx, call_args = std::move(call_args)]() mutable -> int {
+                    QoreDeferredMethodBindScope scope(ctx);
+                    return parseDeferredMethodBind(scope.parse_context, call_args);
+                });
+            return err;
+        }
+    }
     // issue #3637: qc might be non-null while method is null in case of calls to implicit copy() methods, for example
     int err = parseArgs(parse_context, method ? qore_method_private::get(*method)->getFunction() : nullptr, nullptr);
+    return parseInitCallResolved(parse_context, err);
+}
+
+int SelfFunctionCallNode::parseDeferredMethodBind(QoreParseContext& parse_context, QoreParseCallArgs& call_args) {
+    const qore_class_private* lookup_cls = self_call_lookup_class(class_ctx, qc, ns.size() == 1);
+    assert(lookup_cls);
+    // the method that the call calls now that the abstract methods are resolved, found as when the call was parsed
+    const QoreMethod* m;
+    if (ns.size() == 1) {
+        m = qore_class_private::parseFindSelfMethod(const_cast<QoreClass*>(lookup_cls->cls), ns.ostr);
+    } else {
+        const qore_class_private* access_ctx = class_ctx
+            && qore_class_private::parseCheckPrivateClassAccess(*qc, class_ctx) ? class_ctx : nullptr;
+        m = const_cast<qore_class_private*>(lookup_cls)->parseFindAnyMethodStaticFirst(ns.getIdentifier(),
+            access_ctx);
+    }
+    // the call keeps the method found when it was parsed if the lookup finds no other normal method
+    if (m && !m->isStatic()) {
+        method = m;
+    }
+    int err = parseArgsFindVariant(parse_context, qore_method_private::get(*method)->getFunction(), nullptr,
+        call_args);
+    return parseInitCallResolved(parse_context, err);
+}
+
+int SelfFunctionCallNode::parseInitCallResolved(QoreParseContext& parse_context, int err) {
     if (parse_context.pflag & PF_CONST_METHOD) {
         if (is_copy) {
             parseException(*loc, "READONLY-RECEIVER-ERROR", "cannot call non-const copy() on read-only receiver");
@@ -1427,7 +1598,19 @@ int SelfFunctionCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
         }
     }
 
-    // by here, if there are no errors, the class has been initialized
+    // a class that sandboxed code declared cannot call the private methods of a class that trusted code declared,
+    // except the version of a base class of a method that it overrides (qore#6843)
+    if (method && qore_class_private::parseCheckSandboxMethodAccess(loc, method, class_ctx, true)) {
+        return -1;
+    }
+
+    // by here, if there are no errors, the class has been initialized; an override's call of the version of a base
+    // class can select the variant that it overrides also if it is private, in the variant search of this call only
+    // (qore#6843)
+    sandbox_super_variant = method ? qore_class_private::parseGetSandboxSuperVariant(method, class_ctx) : nullptr;
+    QoreSandboxSuperCall sc;
+    sc.variant = sandbox_super_variant;
+    QoreSandboxSuperCallParseHelper super_call(static_cast<FunctionCallBase*>(this), sc);
     if (parseInitCall(val, parse_context) && !err) {
         err = -1;
     }
@@ -1654,6 +1837,25 @@ QoreValue FunctionCallNode::evalImpl(RuntimeConfig& rc, bool& needs_deref, Excep
     return evalImplInternal<false>(rc, needs_deref, xsink);
 }
 
+// documented in FunctionCallNode.h
+QoreValue FunctionCallNode::evalWithTmpArgs(QoreListNode* call_args, RuntimeConfig& rc, ExceptionSink* xsink) const {
+    // the evaluation of a copy of the node: AbstractQoreNode::eval() of the copy, which checks no stack (a copy's
+    // eval_checks_stack is false), and evalImplInternal<false>() with a temporary argument list that is evaluated once
+    assert(!runtime_arg_names);
+    QoreRcCallSiteHelper call_site(rc, loc);
+    QoreFunction* func = fe->getFunction();
+    QoreProgram* call_pgm = pgm ? pgm : ::getProgram();
+    if (!call_pgm) {
+        call_pgm = rc.getProgram();
+    }
+    const unsigned call_flags = pgm ? QCEF_DEFER_DOMAIN_PO : 0;
+    QoreValue rv = func->evalFunctionTmpArgs(variant, call_args, call_pgm, rc, xsink,
+        getExplicitTypeParamInstantiation(), call_flags);
+    bool needs_deref = true;
+    rv = qore_abstract_node_ops::resolveEvalResult(rv, needs_deref, xsink);
+    return needs_deref ? rv : rv.refSelf();
+}
+
 QoreValue FunctionCallNode::evalLexical(RuntimeConfig& rc, bool& needs_deref, ExceptionSink* xsink) const {
     return evalImplInternal<true>(rc, needs_deref, xsink);
 }
@@ -1748,6 +1950,12 @@ int FunctionCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_cont
                 sfcn = qore_make_function_call<SelfFunctionCallNode>(getSemanticPolicy(), loc, takeName(), nullptr, qc, true);
             } else {
                 const QoreMethod* m = qore_class_private::parseFindSelfMethod(const_cast<QoreClass*>(qc), c_str);
+                // a class that sandboxed code declared cannot call the private methods of a class that trusted code
+                // declared (qore#6843)
+                if (m && qore_class_private::parseCheckSandboxMethodAccess(loc, m, qore_class_private::get(*qc),
+                        true)) {
+                    return -1;
+                }
                 if (m) {
                     if (!m->isStatic()) {
                         sfcn = qore_make_function_call<SelfFunctionCallNode>(getSemanticPolicy(), loc, takeName(), takeParseArgs(), m, qc,
@@ -2076,17 +2284,25 @@ int ScopedObjectCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
         || (variant && CONMV_const(variant)->isPrivate()))
             && !qore_class_private::parseCheckPrivateClassAccess(*oc)) {
         if (variant) {
-            parse_error(*loc, "illegal external access to private constructor %s::constructor(%s)", oc->getName(),
+            parse_error(*loc, "illegal external access to private constructor %s::constructor(%s)",
+                qore_class_private::get(*oc)->memberDiagnosticName(),
                 variant->getSignature()->getSignatureText());
             if (!err) {
                 err = -1;
             }
         } else {
-            parse_error(*loc, "illegal external access to private constructor of class %s", oc->getName());
+            parse_error(*loc, "illegal external access to private constructor of class %s",
+                qore_class_private::get(*oc)->memberDiagnosticName());
             if (!err) {
                 err = -1;
             }
         }
+    } else if (variant && CONMV_const(variant)->isPrivate()
+            && qore_class_private::parseCheckSandboxPrivateAccess(loc, qore_class_private::get(*oc),
+                parse_get_class_priv(), "constructor", "constructor") && !err) {
+        // a class that sandboxed code declared cannot create an object with a private constructor of a class that
+        // trusted code declared (qore#6843)
+        err = -1;
     }
 
     //printd(5, "ScopedObjectCallNode::parseInitImpl() this: %p class: %s (%p) constructor: %p function: %p "
@@ -2206,16 +2422,10 @@ __attribute__((noinline, cold)) QoreValue MethodCallNode::execPseudoNamed(Lexica
     QoreRcCallSiteHelper call_site(rc, loc);
     // the pseudo-method that a call with positional arguments would call (see pseudo_classes_eval()), with its
     // variants bound to the arguments by name
-    const qore_class_private* pseudo_cls = qore_class_private::get(*qore_pseudo_get_class(n.getType()));
-    const QoreMethod* w = pseudo_cls->runtimeFindPseudoMethod(n, c_str, xsink);
-    if (!w) {
-        assert(*xsink);
-        return QoreValue();
-    }
     ReferenceHolder<QoreListNode> args_copy(xsink);
     const QoreListNode* call_args = tmp_args ? getEvalTmpArgs(args_copy) : args;
-    return NMETHF(qore_method_private::get(*w)->func)->evalPseudoMethodNamed(xsink, rc, n, call_args, tmp_args,
-        runtime_get_class(), *runtime_arg_names, policy);
+    return pseudo_classes_eval_named(n, c_str, call_args, tmp_args, runtime_get_class(), *runtime_arg_names, policy, rc,
+        xsink);
 }
 
 QoreValue MethodCallNode::exec(QoreObject* o, ExceptionSink* xsink) const {
@@ -2227,23 +2437,34 @@ QoreValue MethodCallNode::exec(LexicalSemanticPolicy policy, QoreObject* o, Exce
 }
 
 template <bool Lexical>
-QORE_INTERN_ALWAYS_INLINE QoreValue MethodCallNode::execPseudoImpl(LexicalSemanticPolicy policy, const QoreValue n, ExceptionSink* xsink) const {
+QORE_INTERN_ALWAYS_INLINE QoreValue MethodCallNode::execPseudoImpl(LexicalSemanticPolicy policy, const QoreValue n,
+        qore_type_t t, ExceptionSink* xsink) const {
    //printd(5, "MethodCallNode::execPseudo() %s::%s() variant: %p\n", qc->getName(), method->getName(), variant);
    // if n is nothing make sure and use the "<nothing>" class with a dynamic method lookup
    RuntimeConfig& rc = rc_get_current_ref();
    QoreRcCallSiteHelper call_site(rc, loc);
-   if (n.isNothing() && qc != QC_PSEUDONOTHING)
+   // the type is the caller's (QoreDotEvalOperatorNode::evalWithBase())
+   if (t == NT_NOTHING && qc != QC_PSEUDONOTHING)
       return qore_class_private::get(*QC_PSEUDONOTHING)->evalPseudoMethodWithPolicy<Lexical>(policy, n, method->getName(), args, rc, xsink);
    else
       return qore_class_private::get(*qc)->evalPseudoMethodWithPolicy<Lexical>(policy, method, variant, n, args, rc, xsink);
 }
 
-QoreValue MethodCallNode::execPseudo(const QoreValue n, ExceptionSink* xsink) const {
-    return execPseudoImpl<false>({}, n, xsink);
+bool MethodCallNode::pseudoAcceptsTypeSlow(qore_type_t t) const {
+    if (!qore_pseudo_class_accepts_type(qc, t)) {
+        return false;
+    }
+    pseudo_accepted_type.store(t, std::memory_order_relaxed);
+    return true;
 }
 
-QoreValue MethodCallNode::execPseudo(LexicalSemanticPolicy policy, const QoreValue n, ExceptionSink* xsink) const {
-    return execPseudoImpl<true>(policy, n, xsink);
+QoreValue MethodCallNode::execPseudo(const QoreValue n, qore_type_t t, ExceptionSink* xsink) const {
+    return execPseudoImpl<false>({}, n, t, xsink);
+}
+
+QoreValue MethodCallNode::execPseudo(LexicalSemanticPolicy policy, const QoreValue n, qore_type_t t,
+        ExceptionSink* xsink) const {
+    return execPseudoImpl<true>(policy, n, t, xsink);
 }
 
 AbstractQoreNode* StaticMethodCallNode::makeReferenceNodeAndDeref() {
@@ -2592,6 +2813,12 @@ int StaticMethodCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
     }
 
     assert(method->isStatic());
+
+    // a class that sandboxed code declared cannot call the private static methods of a class that trusted code
+    // declared (qore#6843)
+    if (qore_class_private::parseCheckSandboxMethodAccess(loc, method, parse_get_class_priv(), false)) {
+        return -1;
+    }
 
     // the receiver of a call that names no type arguments of the method's generic class (qore#6186)
     bool current_receiver = false;

@@ -9,6 +9,7 @@
 */
 
 #include "qore/Qore.h"
+#include "qore/intern/qore_keyed_hash.h"
 
 #include "QC_DataFrame.h"
 #include "QC_DataFrameExpr.h"
@@ -48,6 +49,7 @@ DLLLOCAL TypedHashDecl* init_hashdecl_ColumnStats(QoreNamespace& ns);
 DLLLOCAL TypedHashDecl* init_hashdecl_CsvOptions(QoreNamespace& ns);
 DLLLOCAL TypedHashDecl* init_hashdecl_ParquetReadOptions(QoreNamespace& ns);
 DLLLOCAL TypedHashDecl* init_hashdecl_ParquetWriteOptions(QoreNamespace& ns);
+DLLLOCAL TypedHashDecl* init_hashdecl_ArrowMemoryPoolInfo(QoreNamespace& ns);
 
 // Global hashdecl pointers (referenced via extern in QPP files)
 const TypedHashDecl* hashdeclDataFrameShape;
@@ -55,8 +57,15 @@ const TypedHashDecl* hashdeclColumnStats;
 const TypedHashDecl* hashdeclCsvOptions;
 const TypedHashDecl* hashdeclParquetReadOptions;
 const TypedHashDecl* hashdeclParquetWriteOptions;
+const TypedHashDecl* hashdeclArrowMemoryPoolInfo;
 
 static void dataframe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
+    // the hash tables of the module that are keyed by values use the keyed hash of the process; its key is created
+    // here, where a failure is reported, so that constructing such a table later cannot fail (qore#7750)
+    if (qore_intern_hash_process_key_check(&xsink)) {
+        return;
+    }
+
     // Phase 1: Pre-init classes
     preinitDataFrameClass();
     preinitColumnRefClass();
@@ -69,6 +78,7 @@ static void dataframe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsi
     hashdeclCsvOptions = init_hashdecl_CsvOptions(DFNS);
     hashdeclParquetReadOptions = init_hashdecl_ParquetReadOptions(DFNS);
     hashdeclParquetWriteOptions = init_hashdecl_ParquetWriteOptions(DFNS);
+    hashdeclArrowMemoryPoolInfo = init_hashdecl_ArrowMemoryPoolInfo(DFNS);
 
     // Phase 3: Add classes with methods
     DFNS.addSystemClass(initDataFrameClass(DFNS));

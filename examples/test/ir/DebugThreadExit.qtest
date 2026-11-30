@@ -23,7 +23,8 @@ class DebugThreadExitTest inherits QUnit::Test {
 
     constructor() : Test("Debugger thread exit", "1.0", \ARGV) {
         foreach string name in (("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH")) {
-            if (ENV{name}) {
+            if (ENV{name}) { # live-provider-optin: LD_LIBRARY_PATH and DYLD_LIBRARY_PATH for the child command
+                # live-provider-optin: LD_LIBRARY_PATH and DYLD_LIBRARY_PATH for the child command
                 prefix += name + "=" + quote(ENV{name}) + " ";
             }
         }
@@ -59,7 +60,7 @@ class DebugThreadExitTest inherits QUnit::Test {
     private aotMode(bool strip) {
         TmpDir tmp("qore-debug-thread-exit-");
         string exe = tmp.path + "/worker";
-        ExecModeHarness::run_any(prefix + quote(qcc) + " -O2" + (strip ? " --strip-source" : "")
+        ExecModeHarness::run_any(prefix + quote(qcc) + " -O2 -g" + (strip ? " --strip-source" : "")
             + " -o " + quote(exe) + " " + quote(worker));
         foreach bool debugging in ((True, False)) {
             assertEq(expected(debugging), ExecModeHarness::run_any(prefix + quote(exe)

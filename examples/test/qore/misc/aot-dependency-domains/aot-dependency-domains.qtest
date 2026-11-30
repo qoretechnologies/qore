@@ -162,8 +162,10 @@ class AotDependencyDomainsTest inherits QUnit::Test {
             what + ": a module that restricts a domain in a conditional on a parse option passes no relief on");
         assertRegex("^restricted: ", load(module_dir, "DdCgO", "DdCgO"),
             what + ": a module that restricts its domain in a conditional on a parse option relieves nothing");
-        assertRegex("^restricted: ", load(module_dir, "DdHd", "DdHd"),
-            what + ": a module that restricts its domain in a conditional on a define of the loading code");
+        # no define of the loading code reaches the module's Program (qore#5810): the conditional is not taken, from
+        # source and compiled alike; the loading code re-restricts a module through its parse options (DdCfO, DdCgO)
+        assertEq(Ran, load(module_dir, "DdHd", "DdHd"),
+            what + ": a conditional on a define of the loading code is not taken in the module");
         # qore -b: no signal handling, so HAVE_SIGNAL_HANDLING is not defined
         assertRegex("^restricted: ", load(module_dir, "DdSig", "DdSig", "requires", "-b"),
             what + ": a module that restricts its domain in a conditional on an option of the process");

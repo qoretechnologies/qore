@@ -32,6 +32,10 @@
 #include <qore/Qore.h>
 #include "qore/intern/QoreTimeZoneManager.h"
 #include "qore/intern/qore_date_private.h"
+#include "qore/intern/qore_qf_private.h"
+#include "qore/intern/qore_program_private.h"
+#include "qore/intern/QoreSandboxMemory.h"
+#include "qore/intern/QoreSandboxProvenance.h"
 
 #include <algorithm>
 #include <cctype>
@@ -45,6 +49,27 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
+#ifndef _Q_WINDOWS
+#include <fcntl.h>
+#include <climits>
+#include <deque>
+#include <vector>
+#include <sys/param.h>
+#include <openssl/evp.h>
+#ifndef _Q_WINDOWS
+#include <dirent.h>
+#include <strings.h>
+#endif
+#ifdef __APPLE__
+#include <sys/attr.h>
+#endif
+#else
+#include <direct.h>
+#endif
+
+#ifndef _Q_WINDOWS
+static int read_zone_fd(int fd, std::string& data, struct stat& sbuf);
+#endif
 
 #ifdef HAVE_GLOB_H
 #include <glob.h>
@@ -530,30 +555,26 @@ int QorePosixTzRule::getUTCOffset(int64 epoch_offset, bool& is_dst, const char*&
     return dst ? dst_utoff : std_utoff;
 }
 
-QoreZoneInfo::QoreZoneInfo(QoreString& root, std::string& n_name, ExceptionSink* xsink)
-        : AbstractQoreZoneInfo(n_name), valid(false) {
-    printd(5, "QoreZoneInfo::QoreZoneInfo() this: %p root: %s name: %s\n", this, root.c_str(), name.c_str());
-
-    // Skip if name is empty — cannot open the zoneinfo root directory as a file
-    if (name.empty()) {
-        return;
-    }
-
-    std::string fn = root.c_str();
-    if (!fn.empty()) {
-        fn += "/";
-    }
-    fn += name;
-
-    QoreFile f;
-    if (f.open2(xsink, fn.c_str())) {
-        fn = localtime_path_prefix + fn;
-        ExceptionSink xsink2;
-        if (f.open2(&xsink2, fn.c_str())) {
-            xsink2.clear();
-            return;
+AbstractQoreZoneInfo::AbstractQoreZoneInfo(const std::string& n_name, int n_utcoff) : name(n_name), utcoff(n_utcoff),
+        has_dst(false) {
+    // issue #3736: a zoneinfo file in the directory of the local time file is shown by its region name
+    if (!localtime_path_prefix.empty() && !name.compare(0, localtime_path_prefix.size(), localtime_path_prefix)) {
+        const char* rest = name.c_str() + localtime_path_prefix.size();
+        if (QoreTimeZoneManager::isRegionName(rest, strlen(rest))) {
+            name = rest;
         }
-        xsink->clear();
+    }
+}
+
+QoreZoneInfo::QoreZoneInfo(std::string& n_name, const char* path, ExceptionSink* xsink)
+        : AbstractQoreZoneInfo(n_name), valid(false) {
+    assert(path && *path);
+    printd(5, "QoreZoneInfo::QoreZoneInfo() this: %p name: %s path: %s\n", this, name.c_str(), path);
+
+    // the file is opened at exactly the given path
+    QoreFile f;
+    if (f.open2(xsink, path)) {
+        return;
     }
 
     // read the whole file, which is small; one byte more than the maximum shows a file that is too large
@@ -563,13 +584,37 @@ QoreZoneInfo::QoreZoneInfo(QoreString& root, std::string& n_name, ExceptionSink*
     }
     // no data is returned for an empty file
     size_t len = data ? data->size() : 0;
+    init(len ? static_cast<const unsigned char*>(data->getPtr()) : nullptr, len, path, xsink);
+}
+
+size_t QoreZoneInfo::memorySize() const {
+    size_t size = sizeof(*this) + name.capacity() + QoreDSTTransitions.capacity() * sizeof(QoreDSTTransition)
+        + tti.capacity() * sizeof(QoreTransitionInfo) + leapinfo.capacity() * sizeof(QoreLeapInfo);
+    for (const QoreTransitionInfo& i : tti) {
+        size += i.abbr.capacity();
+    }
+    if (footer) {
+        size += sizeof(QorePosixTzRule) + 64;
+    }
+    return size;
+}
+
+QoreZoneInfo::QoreZoneInfo(std::string& n_name, const unsigned char* data, size_t len, const char* fn,
+        ExceptionSink* xsink) : AbstractQoreZoneInfo(n_name), valid(false) {
+    assert(fn);
+    init(data, len, fn, xsink);
+}
+
+void QoreZoneInfo::init(const unsigned char* data, size_t len, const char* fn, ExceptionSink* xsink) {
+    assert(!valid);
+    assert(data || !len);
     if (len > MaxFileSize) {
         xsink->raiseException("TZINFO-ERROR", "%s: the file is larger than the maximum TZif file size of %llu "
-            "bytes", fn.c_str(), static_cast<unsigned long long>(MaxFileSize));
+            "bytes", fn, static_cast<unsigned long long>(MaxFileSize));
         return;
     }
 
-    if (parse(len ? static_cast<const unsigned char*>(data->getPtr()) : nullptr, len, fn.c_str(), xsink)) {
+    if (parse(data, len, fn, xsink)) {
         return;
     }
 
@@ -694,6 +739,14 @@ int QoreZoneInfo::parseDataBlock(const unsigned char* data, size_t offset, unsig
     assert(typecnt && charcnt);
     printd(5, "QoreZoneInfo::parseDataBlock() time size: %u isutcnt: %u isstdcnt: %u leapcnt: %u timecnt: %u "
         "typecnt: %u charcnt: %u\n", time_size, isutcnt, isstdcnt, leapcnt, timecnt, typecnt, charcnt);
+
+    // real zoneinfo files have a few hundred transitions; a file with very many is refused, as each one takes more
+    // memory parsed than in the file
+    if (timecnt > MaxTransitions) {
+        xsink->raiseException("TZINFO-ERROR", "%s: the TZif file has %u transitions; the maximum is %u", fn, timecnt,
+            MaxTransitions);
+        return -1;
+    }
 
     // the caller has checked that the whole data block is in the buffer (RFC 9636 section 3.2)
     const unsigned char* p = data + offset;
@@ -832,90 +885,98 @@ int QoreZoneInfo::setStandardInfo(ExceptionSink* xsink) {
     return 0;
 }
 
-int QoreTimeZoneManager::process(const char* fn) {
-   ExceptionSink xsink;
+#ifdef _Q_WINDOWS
+//! the registry key of the Windows time zones
+#define WTZ_KEY "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Time Zones"
 
-   return processIntern(fn, &xsink);
+//! sets \a stored to the stored name of the time zone key that \a name opens (qore#7783)
+/** The registry does not distinguish the case of key names: \a name itself if it is a key, otherwise the key whose
+    name differs from it only in case.  Returns false if there is none (also for a zoneinfo region name, which has a
+    \c / and is no key) or the keys cannot be read
+*/
+static bool win_stored_tz_key_name(const char* name, std::string& stored) {
+    HKEY hk;
+    if (RegOpenKeyEx(HKEY_LOCAL_MACHINE, WTZ_KEY, 0, KEY_ENUMERATE_SUB_KEYS, &hk) != ERROR_SUCCESS) {
+        return false;
+    }
+    ON_BLOCK_EXIT(RegCloseKey, hk);
+    // key names are at most 255 characters
+    char buf[256];
+    bool found = false;
+    for (DWORD i = 0; ; ++i) {
+        DWORD len = sizeof buf;
+        LONG rc = RegEnumKeyEx(hk, i, buf, &len, nullptr, nullptr, nullptr, nullptr);
+        if (rc == ERROR_NO_MORE_ITEMS) {
+            break;
+        }
+        if (rc != ERROR_SUCCESS) {
+            continue;
+        }
+        if (!strcmp(buf, name)) {
+            stored = name;
+            return true;
+        }
+        if (!found && !_stricmp(buf, name)) {
+            stored.assign(buf, len);
+            found = true;
+        }
+    }
+    return found;
 }
 
 const AbstractQoreZoneInfo* QoreTimeZoneManager::processFile(const char* fn, bool use_path, ExceptionSink* xsink) {
-#ifdef _Q_WINDOWS
     tzmap_t::iterator i = tzmap.find(fn);
     if (i != tzmap.end()) {
         return i->second;
     }
 
+    // a name with a backslash is no time zone key name (it would open another key, or the key with a separator at its
+    // end, as a name of its own)
+    if (strchr(fn, '\\')) {
+        raiseUnknownRegion(fn, xsink);
+        return nullptr;
+    }
+
+    // a spelling of a time zone key (a name that differs from the key's stored name in case, which the registry does
+    // not distinguish) gets a zone of its own, named as given, only while fewer than MaxSpellingZones spellings have
+    // zones; after that, the zone of the key's stored name, so that the zones that names add are bounded by the keys
+    // and that limit (qore#7783, as for the spellings of zoneinfo regions, qore#7592)
+    bool spelling = false;
+    {
+        std::string stored;
+        if (win_stored_tz_key_name(fn, stored) && stored != fn) {
+            if (win_spelling_zones >= MaxSpellingZones) {
+                return processFile(stored.c_str(), use_path, xsink);
+            }
+            spelling = true;
+        }
+    }
+
 
     AbstractQoreZoneInfo* rv;
 
-    if (q_absolute_path_windows(fn)) {
-        //printd(5, "QoreTimeZoneManager::processFile() %s: loading absolute path\n", fn);
-        std::string name = fn;
-        std::unique_ptr<QoreZoneInfo> tzi(new QoreZoneInfo(*NullString, name, xsink));
-        if (!*(tzi.get())) {
-            //printd(1, "skipping %s/%s\n", root.c_str(), name.c_str());
-            return nullptr;
-        }
-        rv = tzi.release();
-    } else {
+    // zoneinfo files given as paths are loaded by findLoadRegionFromPath()
+    assert(!use_path);
+    (void)use_path;
+    {
         //printd(5, "QoreTimeZoneManager::processFile() %s: loading from registry\n", fn);
         std::unique_ptr<QoreWindowsZoneInfo> tzi(new QoreWindowsZoneInfo(fn, xsink));
         if (!*(tzi.get())) {
             return nullptr;
         }
 
-        //printd(5, "QoreTimeZoneManager::processFile() %s -> %p\n", name.c_str(), tzi.get());
-        rv = tzi.release();
+        // the map entry is made first, so that the zone is owned if it cannot be made
+        AbstractQoreZoneInfo*& slot = tzmap[fn];
+        rv = slot = tzi.release();
     }
-    tzmap[fn] = rv;
     ++tzsize;
+    if (spelling) {
+        ++win_spelling_zones;
+    }
 
     return rv;
-#else
-    std::string name;
-    {
-        QoreString filename(fn);
-        if (filename.equalPartialPath(root, nullptr)) {
-            name = fn + root.strlen() + 1;
-        } else {
-            name = fn;
-        }
-    }
-    tzmap_t::iterator i = tzmap.find(name);
-    if (i != tzmap.end()) {
-        return i->second;
-    }
-
-    std::unique_ptr<QoreZoneInfo> tzi(new QoreZoneInfo(use_path ? *NullString : root, name, xsink));
-    if (!*(tzi.get())) {
-        //printd(1, "skipping %s/%s\n", root.c_str(), name.c_str());
-        return nullptr;
-    }
-
-    //printd(5, "QoreTimeZoneManager::processFile() %s -> %p\n", name.c_str(), tzi.get());
-    QoreZoneInfo* rv = tzi.release();
-    tzmap[name] = rv;
-    ++tzsize;
-
-    return rv;
+}
 #endif
-}
-
-int QoreTimeZoneManager::processIntern(const char* fn, ExceptionSink* xsink) {
-    // see if it's a directory or a file
-    struct stat sbuf;
-
-    if (stat(fn, &sbuf)) {
-        printd(1, "error: could not stat() %s: %s\n", fn, strerror(errno));
-        return -1;
-    }
-
-    if ((sbuf.st_mode & S_IFMT) == S_IFDIR) {
-        return processDir(fn, xsink);
-    }
-
-    return processFile(fn, false, xsink) ? 0 : -1;
-}
 
 int QoreZoneInfo::getUTCOffsetImpl(int64 epoch_offset, bool &is_dst, const char*& zone_name) const {
     assert(!tti.empty());
@@ -1098,26 +1159,6 @@ const QoreOffsetZoneInfo* QoreTimeZoneManager::findCreateOffsetZone(int seconds_
     return ozi;
 }
 
-int QoreTimeZoneManager::processDir(const char* d, ExceptionSink* xsink) {
-    std::string dir = d;
-    dir += "/*";
-
-    // glob buffer
-    glob_t globbuf;
-    // free glob buffer on exit
-    ON_BLOCK_EXIT(globfree, &globbuf);
-
-    if (glob(dir.c_str(), 0, 0, &globbuf)) {
-        return -1;
-    }
-
-    for (unsigned i = 0; i < globbuf.gl_pathc; ++i) {
-        processIntern(globbuf.gl_pathv[i], xsink);
-    }
-
-    return 0;
-}
-
 int QoreTimeZoneManager::setLocalTZ(std::string fname, AbstractQoreZoneInfo* tzi) {
     localtz = tzi;
     tzmap[fname] = localtz;
@@ -1138,26 +1179,78 @@ int QoreTimeZoneManager::setLocalTZ(QoreString fname) {
     }
 
     ExceptionSink xsink;
-    QoreString dummy;
-
     std::string fnamestr = fname.c_str();
 
-    if (fname[0] != '/') {
-        dummy = root;
-    } else if (fname.equalPartialPath(root, nullptr)) {
-        fnamestr = fname.c_str() + root.strlen() + 1;
-        if (fnamestr.empty()) {
-            return -1;
+    // a relative name is a region; so is an absolute path in the zoneinfo directory followed by a region name
+    const char* region = nullptr;
+    if (fnamestr[0] != '/') {
+        region = fnamestr.c_str();
+    } else if (fname.equalPartialPath(root, nullptr) && fnamestr.size() > root.size() + 1
+            && fnamestr[root.size()] == '/') {
+        const char* rest = fnamestr.c_str() + root.size() + 1;
+        if (isRegionName(rest, strlen(rest))) {
+            region = rest;
         }
-        dummy = root;
     }
 
-    std::unique_ptr<QoreZoneInfo> tzi(new QoreZoneInfo(dummy, fnamestr, &xsink));
+#ifndef _Q_WINDOWS
+    if (region) {
+        // a region is read by the region loader, never relative to the current directory
+        const AbstractQoreZoneInfo* tzi = loadRegion(region, &xsink, false);
+        if (!tzi) {
+            xsink.clear();
+            printd(0, "ERROR: cannot read the local time zone region %s\n", region);
+            return -1;
+        }
+        localtz = const_cast<AbstractQoreZoneInfo*>(tzi);
+        localtzname = region;
+        return 0;
+    }
+#else
+    if (region) {
+        // a zoneinfo region or Windows time zone name from the registry
+        QoreAutoRWWriteLocker al(rwl);
+        const AbstractQoreZoneInfo* tzi = processFile(region, false, &xsink);
+        if (!tzi) {
+            xsink.clear();
+            printd(0, "ERROR: cannot read the local time zone region %s\n", region);
+            return -1;
+        }
+        localtz = const_cast<AbstractQoreZoneInfo*>(tzi);
+        localtzname = region;
+        return 0;
+    }
+#endif
+
+    // any other name is an absolute path, opened exactly as given
+    if (fnamestr[0] != '/') {
+        return -1;
+    }
+#ifndef _Q_WINDOWS
+    // a FIFO or a device does not block the open
+    int fd;
+    do {
+        fd = open(fnamestr.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    } while (fd < 0 && errno == EINTR);
+    if (fd < 0) {
+        printd(0, "ERROR: cannot open localtime file %s: %s\n", fnamestr.c_str(), strerror(errno));
+        return -1;
+    }
+    ON_BLOCK_EXIT(close, fd);
+    std::string data;
+    struct stat sbuf;
+    if (read_zone_fd(fd, data, sbuf)) {
+        printd(0, "ERROR: cannot read localtime file %s\n", fnamestr.c_str());
+        return -1;
+    }
+    std::unique_ptr<QoreZoneInfo> tzi(new QoreZoneInfo(fnamestr, reinterpret_cast<const unsigned char*>(data.data()),
+        data.size(), fnamestr.c_str(), &xsink));
+#else
+    std::unique_ptr<QoreZoneInfo> tzi(new QoreZoneInfo(fnamestr, fnamestr.c_str(), &xsink));
+#endif
     if (!*(tzi.get())) {
-        //xsink.handleExceptions();
         xsink.clear();
-        printd(0, "ERROR: cannot read localtime file %s%s%s\n", dummy.c_str(), dummy.strlen() ? "/" : "",
-            fname.c_str());
+        printd(0, "ERROR: cannot read localtime file %s\n", fnamestr.c_str());
         return -1;
     }
 
@@ -1822,7 +1915,7 @@ typedef struct _REG_TZI_FORMAT {
     SYSTEMTIME DaylightDate;
 } REG_TZI_FORMAT;
 
-#define WTZ_INFO "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Time Zones\\"
+#define WTZ_INFO WTZ_KEY "\\"
 
 QoreWindowsZoneInfo::QoreWindowsZoneInfo(const char* n_name, ExceptionSink* xsink) : valid(false), rule(false),
         daylight_first(false), dst_off(0) {
@@ -2101,47 +2194,137 @@ void QoreTimeZoneManager::setFromLocalTimeFile() {
     }
 }
 
-int QoreTimeZoneManager::readAll(ExceptionSink* xsink) {
-    if (processDir(root.c_str(), xsink)) {
-        xsink->clear();
-        printd(1, "no time zone information available; glob(%s) failed: %s", root.c_str(), strerror(errno));
-        return -1;
+bool QoreTimeZoneManager::isRegionName(const char* region, size_t len) {
+    assert(region);
+    // real region names are short; a long one is refused before anything is done with it
+    if (len > MaxRegionNameLength) {
+        return false;
     }
+    // an empty name and a leading '/' (an empty first component) are refused by the component check below
+    size_t component = 0;
+    for (size_t i = 0; i < len; ++i) {
+        unsigned char c = static_cast<unsigned char>(region[i]);
+        if (c == '/') {
+            // an empty component: a leading, trailing or repeated '/'
+            if (!component) {
+                return false;
+            }
+            component = 0;
+            continue;
+        }
+        // ASCII letters, digits, '_', '+' and '-' only: no '.', backslash, NUL or any other character
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '+'
+                || c == '-')) {
+            return false;
+        }
+        ++component;
+    }
+    return component > 0;
+}
 
-    printd(1, "QoreTimeZoneManager::QoreTimeZoneManager() %d regions cached\n", tzsize);
+void QoreTimeZoneManager::raiseUnknownRegion(const QoreString& region, ExceptionSink* xsink) {
+    // the region is shown with each NUL character as "\x00", as cut at the first one it would be another name
+    const char* str = region.c_str();
+    std::string shown;
+    for (size_t i = 0, e = region.size(); i < e; ++i) {
+        if (str[i]) {
+            shown += str[i];
+        } else {
+            shown += "\\x00";
+        }
+    }
+    raiseUnknownRegion(shown.c_str(), xsink);
+}
 
-    return 0;
+const AbstractQoreZoneInfo* QoreTimeZoneManager::findDataRegion(const QoreString& region, ExceptionSink* xsink) {
+    // cut at a NUL character, the name would be another name
+    if (strlen(region.c_str()) != region.size()) {
+        raiseUnknownRegion(region, xsink);
+        return nullptr;
+    }
+    // the local zone by its name, or a region by its canonical name; never a path
+    return findLoadDataRegion(region.c_str(), xsink);
+}
+
+void QoreTimeZoneManager::raiseUnknownRegion(const char* region, ExceptionSink* xsink) {
+    assert(region);
+    xsink->raiseException("TZINFO-ERROR", "unknown time zone region \"%s\"", region);
+}
+
+bool QoreTimeZoneManager::isPathName(const char* name) {
+    assert(name);
+    return *name == '.' || q_absolute_path(name);
+}
+
+//! true if the parse options restrict a functional domain
+static bool qore_tz_po_restricted(const QoreParseOptions& po) {
+    return po.hasAny(QoreParseOptions(QDOM_ALL & ~(QDOM_INJECTION | QDOM_DEBUGGER | QDOM_IN_MODULE)));
+}
+
+void QoreTimeZoneManager::raiseRestrictedPath(const char* name, ExceptionSink* xsink) {
+    xsink->raiseException("ILLEGAL-FILESYSTEM-ACCESS", "cannot load a time zone from path '%s': restricted code can "
+        "load time zone regions only", name);
+}
+
+bool QoreTimeZoneManager::callerRestricted() {
+    // code that a sandbox governs
+    {
+        QoreSandboxManagerHelper policy(QoreSandboxManagerHelper::Policy);
+        if (policy) {
+            return true;
+        }
+    }
+    // the code that calls the library, found past the code of modules (a module's code acts for its caller), with the
+    // restrictions of objects and callbacks that restricted code created; the host Program is not restricted
+    if (!qore_caller_restricts_domain(QDOM_ALL)) {
+        return false;
+    }
+    QoreProgram* caller = qore_get_calling_program();
+    return !caller || !qore_program_private::get(*caller)->tz_host;
+}
+
+bool QoreTimeZoneManager::programRestricted(QoreProgram* pgm) {
+    assert(pgm);
+    qore_program_private* priv = qore_program_private::get(*pgm);
+    if (priv->hasSandboxManager()) {
+        return true;
+    }
+    return !priv->tz_host && qore_tz_po_restricted(qore_program_private::readParseOptions(*pgm));
 }
 
 int QoreTimeZoneManager::checkRegion(const QoreString& region, bool is_path, ExceptionSink* xsink) {
-    if (q_check_no_nul(region.c_str(), region.size(), "time zone region or path", "time zone regions and paths",
-            "TZINFO-ERROR", xsink)) {
-        return -1;
+    // a name that is a path is loaded as a path (findLoadRegion() passes it to findLoadRegionFromPath()); restricted
+    // code that cannot load paths at all (no sandbox, or one without a time zone path budget; qore#7566) gets the
+    // error of a path that it cannot load first, whatever the path
+    if (is_path || isPathName(region.c_str())) {
+        if (callerRestrictedForPaths() && !callerSandboxGrantsPaths()) {
+            raiseRestrictedPath(region.c_str(), xsink);
+            return -1;
+        }
+        return q_check_no_nul(region.c_str(), region.size(), "time zone region or path",
+            "time zone regions and paths", "TZINFO-ERROR", xsink);
     }
-    if (is_path || region.empty()) {
+    if (region.empty()) {
         return 0;
     }
-    // a region names a file under the zoneinfo directory, so it cannot have a component that leaves the directory;
-    // no region has a ".." or empty path component or a backslash
+    // a region names a file in the zoneinfo directory; findLoadRegion() accepts only a canonical region name, but a
+    // region with a NUL character must be refused here, as findLoadRegion() would see it cut at the NUL character
     const char* str = region.c_str();
-    if (strchr(str, '\\')) {
-        xsink->raiseException("TZINFO-ERROR", "time zone region \"%s\" contains a backslash; a time zone region "
-            "cannot contain a backslash", str);
+    if (strlen(str) != region.size()) {
+        raiseUnknownRegion(region, xsink);
         return -1;
     }
-    // a leading '/' is accepted for an absolute path under the zoneinfo directory
-    const char* p = (*str == '/') ? str + 1 : str;
+    // no region has a backslash or a ".." or empty path component
+    if (strchr(str, '\\')) {
+        raiseUnknownRegion(str, xsink);
+        return -1;
+    }
+    const char* p = str;
     while (true) {
         const char* end = strchr(p, '/');
         size_t len = end ? static_cast<size_t>(end - p) : strlen(p);
-        if (!len) {
-            xsink->raiseException("TZINFO-ERROR", "time zone region \"%s\" contains an empty path component; a "
-                "time zone region cannot contain an empty path component", str);
-            return -1;
-        }
-        if (len == 2 && p[0] == '.' && p[1] == '.') {
-            xsink->raiseException("TZINFO-ERROR", "time zone region \"%s\" contains a \"..\" path component; a "
-                "time zone region cannot name a file outside of the zoneinfo directory", str);
+        if (!len || (len == 2 && p[0] == '.' && p[1] == '.')) {
+            raiseUnknownRegion(str, xsink);
             return -1;
         }
         if (!end) {
@@ -2152,16 +2335,1355 @@ int QoreTimeZoneManager::checkRegion(const QoreString& region, bool is_path, Exc
     return 0;
 }
 
-const AbstractQoreZoneInfo* QoreTimeZoneManager::findLoadRegion(const char* name, ExceptionSink* xsink) {
-    QoreAutoRWWriteLocker al(rwl);
-    // find or load region
-    return processFile(name, false, xsink);
+#ifndef _Q_WINDOWS
+namespace {
+//! closes the descriptors of the directories of a path walk
+class DirFdStack {
+public:
+    DirFdStack() = default;
+    ~DirFdStack() {
+        while (!fds.empty()) {
+            pop();
+        }
+    }
+    DirFdStack(const DirFdStack&) = delete;
+    DirFdStack& operator=(const DirFdStack&) = delete;
+
+    //! takes ownership of the descriptor; it is closed if it cannot be stored
+    void push(int fd) {
+        assert(fd >= 0);
+        try {
+            fds.push_back(fd);
+        } catch (...) {
+            ::close(fd);
+            throw;
+        }
+    }
+    void pop() {
+        assert(!fds.empty());
+        ::close(fds.back());
+        fds.pop_back();
+    }
+    //! closes all but the first descriptor (the zoneinfo directory)
+    void popToRoot() {
+        while (fds.size() > 1) {
+            pop();
+        }
+    }
+    int top() const {
+        assert(!fds.empty());
+        return fds.back();
+    }
+    size_t size() const {
+        return fds.size();
+    }
+
+private:
+    std::vector<int> fds;
+};
+
+//! returns true if the path starts with the directory, followed by a '/'; sets the rest of the path
+static bool strip_dir_prefix(const std::string& path, const std::string& dir, std::string& rest) {
+    if (dir.empty() || path.size() <= dir.size() || path.compare(0, dir.size(), dir) || path[dir.size()] != '/') {
+        return false;
+    }
+    rest = path.substr(dir.size() + 1);
+    return true;
 }
 
-const AbstractQoreZoneInfo* QoreTimeZoneManager::findLoadRegionFromPath(const char* name, ExceptionSink* xsink) {
+//! takes the next component of the path still to be walked; "." and empty components are skipped
+/** @return false if no component is left
+*/
+static bool next_component(std::string& todo, size_t& pos, std::string& comp) {
+    while (pos < todo.size()) {
+        size_t end = todo.find('/', pos);
+        if (end == std::string::npos) {
+            end = todo.size();
+        }
+        size_t start = pos;
+        pos = end + 1;
+        if (end > start && !(end - start == 1 && todo[start] == '.')) {
+            comp.assign(todo, start, end - start);
+            return true;
+        }
+    }
+    return false;
+}
+
+//! returns true if a component is left in the path still to be walked
+static bool has_component(const std::string& todo, size_t pos) {
+    size_t p = pos;
+    std::string comp;
+    return next_component(const_cast<std::string&>(todo), p, comp);
+}
+}
+
+//! the maximum number of symbolic links followed in the zoneinfo directory for one region
+static constexpr unsigned QORE_TZ_MAX_SYMLINKS = 40;
+
+#ifndef __APPLE__
+//! returns true if the directory does not distinguish the case of \a comp (qore#7783)
+/** The directory reaches the same entry with the case of the letters of \a comp swapped: a directory with case
+    folding (ext4, f2fs and tmpfs casefold), a file system that does not distinguish case (vfat, exFAT, NTFS, SMB
+    shares); a name without letters has no other spelling.  On a file system that distinguishes case, both names
+    reach the same entry only if they are links to the same file, which find_stored_entry_name() then resolves to
+    \a comp
+*/
+static bool dir_folds_case(int dirfd, const std::string& comp) {
+    std::string swapped(comp);
+    bool letters = false;
+    for (char& c : swapped) {
+        if (c >= 'a' && c <= 'z') {
+            c = static_cast<char>(c - 'a' + 'A');
+            letters = true;
+        } else if (c >= 'A' && c <= 'Z') {
+            c = static_cast<char>(c - 'A' + 'a');
+            letters = true;
+        }
+    }
+    if (!letters) {
+        return false;
+    }
+    struct stat a, b;
+    if (fstatat(dirfd, comp.c_str(), &a, AT_SYMLINK_NOFOLLOW)
+            || fstatat(dirfd, swapped.c_str(), &b, AT_SYMLINK_NOFOLLOW)) {
+        return false;
+    }
+    return a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+}
+
+//! sets \a name to the stored name of the entry of \a comp in a directory that does not distinguish case
+/** The entries of the directory are read: \a comp itself if it is an entry, otherwise the entry whose name differs
+    from it only in the case of ASCII letters (region names are ASCII; see QoreTimeZoneManager::isRegionName()),
+    otherwise the entry that reaches the same file as \a comp (another name of the file: the long name of a vfat
+    short name such as \c LOS_AN~1).  Returns false if there is none (the name is then taken as given) or the
+    directory cannot be read
+*/
+static bool find_stored_entry_name(int dirfd, const std::string& comp, std::string& name) {
+    int fd;
+    do {
+        fd = openat(dirfd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    } while (fd < 0 && errno == EINTR);
+    if (fd < 0) {
+        return false;
+    }
+    // fdopendir() owns the descriptor when it succeeds
+    struct DirCloser {
+        void operator()(DIR* d) const {
+            closedir(d);
+        }
+    };
+    std::unique_ptr<DIR, DirCloser> dir(fdopendir(fd));
+    if (!dir) {
+        ::close(fd);
+        return false;
+    }
+    std::string match;
+    bool found = false;
+    while (struct dirent* de = readdir(dir.get())) {
+        if (!strcmp(de->d_name, comp.c_str())) {
+            name = comp;
+            return true;
+        }
+        if (!found && !strcasecmp(de->d_name, comp.c_str())) {
+            match = de->d_name;
+            found = true;
+        }
+    }
+    if (!found) {
+        // another name of the file that comp reaches
+        struct stat cs;
+        if (!fstatat(dirfd, comp.c_str(), &cs, AT_SYMLINK_NOFOLLOW)) {
+            rewinddir(dir.get());
+            while (struct dirent* de = readdir(dir.get())) {
+                if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) {
+                    continue;
+                }
+                struct stat es;
+                if (!fstatat(dirfd, de->d_name, &es, AT_SYMLINK_NOFOLLOW) && es.st_dev == cs.st_dev
+                        && es.st_ino == cs.st_ino) {
+                    match = de->d_name;
+                    found = true;
+                    break;
+                }
+            }
+        }
+    }
+    if (found) {
+        name.swap(match);
+    }
+    return found;
+}
+#endif
+
+//! sets the name of a directory entry as it is stored (qore#7592, qore#7783)
+/** On macOS, whose file systems do not distinguish the case of names by default, the name is the stored name, which
+    can differ from \a comp in case.  On other systems it is the stored name in a directory that does not
+    distinguish case (dir_folds_case(): case folding, vfat, SMB, ...), read from the directory.  Otherwise, and if
+    the stored name cannot be read (a missing entry, which the walk then does not open, or a file system without the
+    attribute), it is \a comp
+*/
+static void get_entry_name(int dirfd, const std::string& comp, std::string& name) {
+#ifdef __APPLE__
+    struct attrlist al;
+    memset(&al, 0, sizeof al);
+    al.bitmapcount = ATTR_BIT_MAP_COUNT;
+    al.commonattr = ATTR_CMN_NAME;
+    // the length of the returned attributes, the reference to the name, and the name (at most NAME_MAX bytes and a
+    // NUL character in UTF-8 on the file systems of macOS)
+    struct NameBuf {
+        uint32_t len;
+        attrreference_t ref;
+        char buf[NAME_MAX * 3 + 1];
+    } __attribute__((aligned(4), packed));
+    NameBuf nb;
+    if (!getattrlistat(dirfd, comp.c_str(), &al, &nb, sizeof nb, FSOPT_NOFOLLOW)) {
+        // the name must be within the returned data and end with a NUL character; the offset is relative to the
+        // reference
+        size_t avail = std::min(static_cast<size_t>(nb.len), sizeof nb);
+        size_t ref_pos = offsetof(NameBuf, ref);
+        int32_t off = nb.ref.attr_dataoffset;
+        size_t len = nb.ref.attr_length;
+        if (off >= static_cast<int32_t>(sizeof nb.ref) && len && ref_pos + static_cast<size_t>(off) + len <= avail) {
+            const char* start = reinterpret_cast<const char*>(&nb) + ref_pos + off;
+            if (!start[len - 1]) {
+                name.assign(start, len - 1);
+                return;
+            }
+        }
+    }
+#else
+    if (dir_folds_case(dirfd, comp) && find_stored_entry_name(dirfd, comp, name)) {
+        return;
+    }
+#endif
+    name = comp;
+}
+
+//! opens the zoneinfo file of a canonical region name if it is reached inside of the zoneinfo directory
+/** This is the runtime's own read of its time zone database, so the file-system policy of the calling code does not
+    apply.  The file is reached from a descriptor of the resolved zoneinfo directory one component at a time with
+    openat() and O_NOFOLLOW, so that no component, also one replaced while the walk runs, leads outside of the
+    directory: a symbolic link is read with readlinkat() and followed only inside of the directory (a relative target
+    cannot go above it, an absolute one must be in it).  The path still to be walked is one string of at most PATH_MAX
+    bytes, whose components are taken one at a time.  The zoneinfo directory must not be writable by code that is not
+    trusted, as a hard link or a file put in it would be read.
+
+    @param root the zoneinfo directory
+    @param region a canonical region name (QoreTimeZoneManager::isRegionName())
+    @param rel the path of the file reached relative to the zoneinfo directory
+    @param entry if not nullptr, the name of the entry in the zoneinfo directory that the region reaches (qore#7592):
+    the path of the last component of the region relative to the zoneinfo directory, with the links to directories
+    on the way resolved and, on macOS, the names of its components as they are stored; a symbolic link that is the
+    last component is not resolved.  The region is the name of its entry if and only if it reaches the entry through
+    directories, with the case of their names
+
+    @return the descriptor of the file, which the caller closes and checks, or -1 if it cannot be opened: missing,
+    outside of the directory, too many symbolic links, a path too long or an I/O error, which the caller does not
+    distinguish
+*/
+static int open_region_file(const std::string& root, const char* region, std::string& rel, std::string* entry) {
+    assert(QoreTimeZoneManager::isRegionName(region, strlen(region)));
+#ifdef HAVE_REALPATH
+    // the directory is resolved for each load, as the operating system can replace the zoneinfo directory that a
+    // symbolic link names (macOS)
+    std::unique_ptr<char, decltype(&free)> real_root(realpath(root.c_str(), nullptr), &free);
+    if (!real_root) {
+        return -1;
+    }
+    std::string real_root_str = real_root.get();
+    const std::string& root_str = root;
+
+    DirFdStack dirs;
+    // the components of the directories reached, relative to the zoneinfo directory
+    std::vector<size_t> rel_len;
+    rel.clear();
+    {
+        int fd;
+        do {
+            fd = open(real_root_str.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        } while (fd < 0 && errno == EINTR);
+        if (fd < 0) {
+            return -1;
+        }
+        dirs.push(fd);
+    }
+
+    std::string todo = region;
+    size_t pos = 0;
+    std::string comp;
+    unsigned links = 0;
+    // for the name of the entry: the stored names of the directories reached and their lengths (as rel and rel_len),
+    // and the length of the end of the path still to be walked that is the region as given (the components of link
+    // targets come before it); entry_rel is no longer kept after the last component of the region was reached
+    bool want_entry = entry != nullptr;
+    std::string entry_rel;
+    std::vector<size_t> entry_rel_len;
+    size_t region_tail = todo.size();
+    std::string entry_name;
+    while (next_component(todo, pos, comp)) {
+        if (comp == "..") {
+            // the walk cannot go above the zoneinfo directory
+            if (dirs.size() == 1) {
+                return -1;
+            }
+            dirs.pop();
+            rel.resize(rel_len.back());
+            rel_len.pop_back();
+            if (want_entry) {
+                entry_rel.resize(entry_rel_len.back());
+                entry_rel_len.pop_back();
+            }
+            continue;
+        }
+        bool last = !has_component(todo, pos);
+        // the component is the last of the region as given if it is the last one and in the region's part of the path
+        bool region_last = false;
+#ifndef __APPLE__
+        // the stored name of the component, also for the path walked (rel), which is the canonical name of the file
+        // that restricted code gets: in a directory that does not distinguish case, its case variants then reach the
+        // zone of the stored name, as on macOS (F_GETPATH in loadRegion()), so that they add no zone (qore#7783)
+        get_entry_name(dirs.top(), comp, entry_name);
+#else
+        if (want_entry) {
+            get_entry_name(dirs.top(), comp, entry_name);
+        }
+#endif
+        if (want_entry) {
+            size_t start = pos - 1 - comp.size();
+            region_last = last && start >= todo.size() - region_tail;
+        }
+        // a FIFO does not block the open of the last component
+        int flags = O_RDONLY | O_CLOEXEC | O_NOFOLLOW | (last ? O_NONBLOCK : O_DIRECTORY);
+        int fd;
+        do {
+            fd = openat(dirs.top(), comp.c_str(), flags);
+        } while (fd < 0 && errno == EINTR);
+        if (fd >= 0) {
+            // the descriptor is owned by dirs or returned before anything that can fail (std::bad_alloc) is done
+            // with it: the new relative path is made first
+            std::string new_rel;
+            try {
+                new_rel = rel;
+                if (!new_rel.empty()) {
+                    new_rel += '/';
+                }
+#ifndef __APPLE__
+                new_rel += entry_name;
+#else
+                new_rel += comp;
+#endif
+                if (!last) {
+                    rel_len.push_back(rel.size());
+                }
+                if (want_entry) {
+                    if (region_last) {
+                        *entry = entry_rel.empty() ? entry_name : entry_rel + "/" + entry_name;
+                    } else if (!last) {
+                        entry_rel_len.push_back(entry_rel.size());
+                        if (!entry_rel.empty()) {
+                            entry_rel += '/';
+                        }
+                        entry_rel += entry_name;
+                    }
+                }
+            } catch (...) {
+                ::close(fd);
+                throw;
+            }
+            rel.swap(new_rel);
+            if (last) {
+                // the region's part of the path is at its end until its last component is reached
+                assert(!want_entry || region_last);
+                return fd;
+            }
+            // closes the descriptor if it cannot be stored
+            dirs.push(fd);
+            continue;
+        }
+        // the component cannot be opened without following it: it is followed only if it is a symbolic link now
+        char buf[PATH_MAX];
+        ssize_t len = readlinkat(dirs.top(), comp.c_str(), buf, sizeof buf);
+        if (len <= 0 || static_cast<size_t>(len) >= sizeof buf) {
+            return -1;
+        }
+        if (++links > QORE_TZ_MAX_SYMLINKS) {
+            return -1;
+        }
+        // a symbolic link that is the last component of the region is its entry
+        if (region_last) {
+            *entry = entry_rel.empty() ? entry_name : entry_rel + "/" + entry_name;
+            want_entry = false;
+        }
+        std::string target(buf, static_cast<size_t>(len));
+        if (target[0] == '/') {
+            // an absolute target must be in the zoneinfo directory; it is walked from the directory
+            std::string rest;
+            if (!strip_dir_prefix(target, real_root_str, rest) && !strip_dir_prefix(target, root_str, rest)) {
+                return -1;
+            }
+            dirs.popToRoot();
+            rel.clear();
+            rel_len.clear();
+            entry_rel.clear();
+            entry_rel_len.clear();
+            target = std::move(rest);
+        }
+        // the target replaces the component; the path still to be walked stays at most PATH_MAX bytes long
+        std::string rest = todo.substr(std::min(pos, todo.size()));
+        if (target.size() + 1 + rest.size() >= PATH_MAX) {
+            return -1;
+        }
+        todo = rest.empty() ? target : target + "/" + rest;
+        pos = 0;
+        // the region's part of the path is still at the end of it
+        region_tail = std::min(region_tail, rest.size());
+    }
+    // the walk ended in a directory (a symbolic link to "." or to a directory above)
+    return -1;
+#else
+    return -1;
+#endif
+}
+
+//! reads an open zoneinfo file, which must be a regular file
+/** @param fd the descriptor of the file; not closed here
+    @param data the data of the file, at most QoreZoneInfo::MaxFileSize + 1 bytes
+    @param sbuf the status of the file
+
+    @return 0 if the file was read, -1 if it is not a regular file (errno is 0) or cannot be read (errno is set)
+*/
+static int read_zone_fd(int fd, std::string& data, struct stat& sbuf) {
+    assert(data.empty());
+    if (fstat(fd, &sbuf)) {
+        return -1;
+    }
+    if (!S_ISREG(sbuf.st_mode)) {
+        errno = 0;
+        return -1;
+    }
+    // one byte more than the maximum shows a file that is too large
+    char buf[8192];
+    while (data.size() <= QoreZoneInfo::MaxFileSize) {
+        size_t want = std::min(sizeof buf, QoreZoneInfo::MaxFileSize + 1 - data.size());
+        ssize_t rc = read(fd, buf, want);
+        if (rc < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return -1;
+        }
+        if (!rc) {
+            break;
+        }
+        data.append(buf, static_cast<size_t>(rc));
+    }
+    return 0;
+}
+
+//! computes the SHA-256 digest of zoneinfo data; returns 0 for OK
+static int zone_digest(const std::string& data, QoreTimeZoneManager::ZoneDigest& digest) {
+    unsigned digest_len = 0;
+    return (EVP_Digest(data.data(), data.size(), digest.data(), &digest_len, EVP_sha256(), nullptr)
+        && digest_len == digest.size()) ? 0 : -1;
+}
+
+QoreAliasZoneInfo::QoreAliasZoneInfo(const std::string& n_name, const AbstractQoreZoneInfo* n_target)
+        : AbstractQoreZoneInfo(n_name), target(n_target) {
+    assert(target);
+    utcoff = AbstractQoreZoneInfo::getUTCOffset(target);
+    has_dst = AbstractQoreZoneInfo::hasDST(target);
+}
+
+int QoreAliasZoneInfo::getUTCOffsetImpl(int64 epoch_offset, bool& is_dst, const char*& zone_name) const {
+    return AbstractQoreZoneInfo::getUTCOffset(target, epoch_offset, is_dst, zone_name);
+}
+
+//! the governing restrictions of the code that loads a zone, resolved before the lock is taken
+const AbstractQoreZoneInfo* QoreTimeZoneManager::getZone(const std::string& name, const std::string& data,
+        const struct stat& sbuf, const std::string& primary_name, bool region, alias_map_t& aliases,
+        const char* label, ExceptionSink* xsink, const SandboxTzCharge* charge, bool* over_limit) {
+    // the data identifies the zone together with the file it was read from
+    ZoneIdentity id;
+    id.dev = sbuf.st_dev;
+    id.ino = sbuf.st_ino;
+    if (zone_digest(data, id.digest)) {
+        if (region) {
+            raiseUnknownRegion(name.c_str(), xsink);
+        } else {
+            xsink->raiseException("TZINFO-ERROR", "cannot load time zone file '%s': cannot compute its digest", label);
+        }
+        return nullptr;
+    }
+
+    // a new zone is created from the data, without the lock, if no zone of the same file and data exists
+    bool known;
+    {
+        QoreAutoRWReadLocker al(rwl);
+        alias_map_t::iterator i = aliases.find(name);
+        if (i != aliases.end() && i->second.id == id) {
+            return i->second.zone;
+        }
+        // a spelling gets a new entry only below the limit; the data is not parsed otherwise
+        if (over_limit && i == aliases.end() && spelling_zones >= max_spelling_zones) {
+            *over_limit = true;
+            return nullptr;
+        }
+        known = identity_map.find(id) != identity_map.end();
+    }
+    std::unique_ptr<QoreZoneInfo> tzi;
+    if (!known) {
+        std::string zname = primary_name;
+        tzi.reset(new QoreZoneInfo(zname, reinterpret_cast<const unsigned char*>(data.data()), data.size(), label,
+            xsink));
+        if (!*tzi) {
+            assert(*xsink);
+            if (region) {
+                // a file in the zoneinfo directory that is not a zoneinfo file is no region
+                xsink->clear();
+                raiseUnknownRegion(name.c_str(), xsink);
+            }
+            return nullptr;
+        }
+    }
+
+    TzChargeResult cres = TZC_OK;
+    const AbstractQoreZoneInfo* rv = nullptr;
+    {
     QoreAutoRWWriteLocker al(rwl);
-    // find or load region
-    return processFile(name, true, xsink);
+    alias_map_t::iterator i = aliases.find(name);
+    if (i != aliases.end() && i->second.id == id) {
+        return i->second.zone;
+    }
+    // other threads can have given zones to other spellings in the meantime
+    if (over_limit && i == aliases.end() && spelling_zones >= max_spelling_zones) {
+        *over_limit = true;
+        return nullptr;
+    }
+    identity_map_t::iterator pi = identity_map.find(id);
+    // another thread can have created the zone of this file and data in the meantime
+    std::unique_ptr<QoreAliasZoneInfo> alias(new QoreAliasZoneInfo(name, pi != identity_map.end() ? pi->second
+        : tzi.get()));
+    // code that a sandbox governs pays for every name entry that it creates, also one that replaces the zone of a
+    // name, with the parsed size of its zone whether or not the zone is shared (qore#7566): zones are never freed
+    int64_t charge_bytes = 0;
+    if (charge) {
+        charge_bytes = static_cast<int64_t>((pi != identity_map.end() ? pi->second : tzi.get())->memorySize()
+            + sizeof(QoreAliasZoneInfo) + name.capacity());
+        cres = checkSandboxZone(*charge, charge_bytes);
+        if (cres != TZC_OK) {
+            // the exception is raised without the lock
+            goto charge_failed;
+        }
+    }
+    // every allocation is made before the maps refer to a new zone: a failure (std::bad_alloc) leaves no entry
+    // without a zone, which a lookup would return as UTC
+    if (i != aliases.end() && retired_zones.size() == retired_zones.capacity()) {
+        // the vector grows geometrically
+        retired_zones.reserve(std::max(static_cast<size_t>(16), retired_zones.size() * 2));
+    }
+    if (pi == identity_map.end()) {
+        // the zone stays owned by tzi if the insertion fails
+        identity_map.emplace(id, tzi.get());
+        tzi.release();
+        ++tzsize;
+    }
+    rv = alias.get();
+    if (i != aliases.end()) {
+        // the name reaches another file or other data now: the old zone stays valid for the dates that refer to it;
+        // nothing here can fail
+        retired_zones.push_back(i->second.zone);
+        i->second.zone = alias.release();
+        i->second.id = id;
+    } else {
+        // the entry is inserted last, with its zone; the zone stays owned by alias if the insertion fails
+        aliases.emplace(name, AliasZone{alias.get(), id});
+        alias.release();
+        if (over_limit) {
+            ++spelling_zones;
+        }
+    }
+    // the charge is committed with the entry: nothing below can fail
+    if (charge) {
+        commitSandboxZone(*charge, charge_bytes);
+    }
+    return rv;
+    }
+charge_failed:
+    raiseChargeError(cres, label, xsink);
+    return nullptr;
+}
+
+void QoreTimeZoneManager::raiseSandboxPathError(const char* name, bool directive, const char* reason,
+        ExceptionSink* xsink) {
+    if (directive) {
+        // the error of a directive does not name the path
+        xsink->raiseException("ILLEGAL-FILESYSTEM-ACCESS", "the %%set-time-zone directive cannot name a zoneinfo file "
+            "path in a restricted Program: %s", reason);
+    } else {
+        xsink->raiseException("ILLEGAL-FILESYSTEM-ACCESS", "cannot load a time zone from path '%s': restricted code "
+            "can load time zone regions only; %s", name, reason);
+    }
+}
+
+bool QoreTimeZoneManager::callerRestrictedForPaths() {
+    // also code that a sandbox governs although no file-system policy applies to it (a system-policy call that
+    // sandboxed code makes) and library code that untrusted code loaded while it is initialized; the host Program
+    // stays unrestricted even if its parse options restrict functional domains (see callerRestricted())
+    if (callerRestricted() || qore_caller_in_untrusted_module_init()) {
+        return true;
+    }
+    ReferenceHolder<QoreSandboxManager> all(qore_caller_sandbox_ref(), nullptr);
+    return static_cast<bool>(all);
+}
+
+bool QoreTimeZoneManager::callerSandboxGrantsPaths() {
+#ifdef _Q_WINDOWS
+    return false;
+#else
+    ReferenceHolder<QoreSandboxManager> all(qore_caller_sandbox_ref(), nullptr);
+    if (!all) {
+        return false;
+    }
+    const std::vector<QoreSandboxManager*>* members = QoreSandboxComposition::members(*all);
+    if (!members) {
+        QoreSandboxMemoryAccount* account = all->getMemoryAccount();
+        return account->tz_max_zones.load() > 0 && account->tz_max_bytes.load() > 0;
+    }
+    for (QoreSandboxManager* sm : *members) {
+        QoreSandboxMemoryAccount* account = sm->getMemoryAccount();
+        if (account->tz_max_zones.load() <= 0 || account->tz_max_bytes.load() <= 0) {
+            return false;
+        }
+    }
+    return true;
+#endif
+}
+
+QoreTimeZoneManager::SandboxTzCharge::~SandboxTzCharge() {
+    for (QoreSandboxMemoryAccount* account : accounts) {
+        account->deref();
+    }
+    for (QoreSandboxManager* sm : policy_managers) {
+        sm->deref(nullptr);
+    }
+}
+
+QoreTimeZoneManager::TzChargeResult QoreTimeZoneManager::checkSandboxZone(const SandboxTzCharge& charge,
+        int64_t bytes) {
+    for (const QoreSandboxMemoryAccount* account : charge.accounts) {
+        if (account->tz_zones.load() + 1 > account->tz_max_zones.load()) {
+            return TZC_SANDBOX_ZONES;
+        }
+        if (account->tz_bytes.load() + bytes > account->tz_max_bytes.load()) {
+            return TZC_SANDBOX_BYTES;
+        }
+    }
+    if (!charge.domain.empty()) {
+        // the entry is created here, so that the commit cannot fail
+        std::pair<int64_t, int64_t>& use = domain_tz_use[charge.domain];
+        if (use.first + 1 > MaxDomainPathZones || use.second + bytes > MaxDomainPathBytes) {
+            return TZC_DOMAIN;
+        }
+    }
+    return TZC_OK;
+}
+
+void QoreTimeZoneManager::commitSandboxZone(const SandboxTzCharge& charge, int64_t bytes) noexcept {
+    for (QoreSandboxMemoryAccount* account : charge.accounts) {
+        account->tz_zones.fetch_add(1);
+        account->tz_bytes.fetch_add(bytes);
+    }
+    if (!charge.domain.empty()) {
+        std::pair<int64_t, int64_t>& use = domain_tz_use.find(charge.domain)->second;
+        ++use.first;
+        use.second += bytes;
+    }
+}
+
+void QoreTimeZoneManager::raiseChargeError(TzChargeResult res, const char* name, ExceptionSink* xsink) {
+    switch (res) {
+        case TZC_SANDBOX_ZONES:
+            xsink->raiseException("SANDBOX-TIMEZONE-LIMIT", "cannot load time zone file '%s': a sandbox that "
+                "governs the code has loaded the most time zones from paths that its budget allows (see "
+                "SandboxManager::setTimeZonePathLimits())", name);
+            break;
+        case TZC_SANDBOX_BYTES:
+            xsink->raiseException("SANDBOX-TIMEZONE-LIMIT", "cannot load time zone file '%s': the time zones that "
+                "a sandbox that governs the code loaded from paths would exceed the memory that its budget allows "
+                "(see SandboxManager::setTimeZonePathLimits())", name);
+            break;
+        case TZC_DOMAIN:
+            xsink->raiseException("SANDBOX-TIMEZONE-LIMIT", "cannot load time zone file '%s': the code of the "
+                "isolation domain has loaded the most time zones from paths that a domain can load", name);
+            break;
+        default:
+            assert(false);
+            break;
+    }
+}
+
+const AbstractQoreZoneInfo* QoreTimeZoneManager::loadRegion(const char* region, ExceptionSink* xsink,
+        bool restricted) {
+    // the name is checked before anything is accessed
+    if (!isRegionName(region, strlen(region))) {
+        raiseUnknownRegion(region, xsink);
+        return nullptr;
+    }
+    std::string zone_root;
+    {
+        // a cached zone needs no file access
+        QoreAutoRWReadLocker al(rwl);
+        alias_map_t::iterator i = region_aliases.find(region);
+        if (i != region_aliases.end()) {
+            return i->second.zone;
+        }
+        // a spelling that restricted code used before maps to the canonical name of its file, and one that other
+        // code used after the limit of spellings with zones of their own to the name of its entry (qore#7592)
+        spelling_map_t& spellings = restricted ? restricted_spellings : spelling_names;
+        spelling_map_t::iterator si = spellings.find(region);
+        if (si != spellings.end()) {
+            i = region_aliases.find(si->second);
+            if (i != region_aliases.end()) {
+                return i->second.zone;
+            }
+        }
+        // the zoneinfo directory, which a test hook can change in debug builds (dbgSetZoneinfoRoot())
+        zone_root = root.c_str();
+    }
+
+    // the file is read without the lock; for code that is not restricted, with the name of the entry reached
+    std::string rel;
+    std::string entry;
+    int fd = open_region_file(zone_root, region, rel, restricted ? nullptr : &entry);
+    if (fd < 0) {
+        raiseUnknownRegion(region, xsink);
+        return nullptr;
+    }
+    ON_BLOCK_EXIT(close, fd);
+#ifdef DEBUG
+    dbg_region_file_reads.fetch_add(1, std::memory_order_relaxed);
+#endif
+    std::string data;
+    struct stat sbuf;
+    if (read_zone_fd(fd, data, sbuf)) {
+        raiseUnknownRegion(region, xsink);
+        return nullptr;
+    }
+    // the canonical name of the file reached: its path in the zoneinfo directory with the links resolved, and on a
+    // file system that does not distinguish the case of names (macOS) its true name
+    std::string canonical = rel;
+#ifdef F_GETPATH
+    {
+        char buf[MAXPATHLEN];
+        std::unique_ptr<char, decltype(&free)> real_root(realpath(zone_root.c_str(), nullptr), &free);
+        std::string rest;
+        if (real_root && !fcntl(fd, F_GETPATH, buf) && strip_dir_prefix(buf, real_root.get(), rest)
+                && isRegionName(rest.c_str(), rest.size())) {
+            canonical = rest;
+        }
+    }
+#endif
+
+    // errors in the data of a zoneinfo file name the region, not the path of the file
+    QoreStringMaker label("time zone region \"%s\"", region);
+    // restricted code gets the zone of the file's canonical name, so the names that it can add are bounded by the
+    // files of the zoneinfo directory, whatever names it uses (spellings, links to "."); other code gets a zone with
+    // the name as given, but a spelling (a name that is not the name of its entry: a case variant, a name through a
+    // link to a directory) only while fewer than max_spelling_zones spellings have zones, so that the names that
+    // other code adds are bounded by the entries of the zoneinfo directory and that limit (qore#7592)
+    if (!restricted && entry != region) {
+        return loadSpelling(region, entry, data, sbuf, canonical, label.c_str(), xsink);
+    }
+    const AbstractQoreZoneInfo* rv = getZone(restricted ? canonical : std::string(region), data, sbuf, canonical,
+        true, region_aliases, label.c_str(), xsink);
+    if (rv && restricted && canonical != region) {
+        // the spelling is remembered, so that restricted code does not read the file for each use of it; the map is
+        // bounded (it is emptied when it is full), and it is only a cache, so a failure to remember is ignored
+        QoreAutoRWWriteLocker al(rwl);
+        try {
+            if (restricted_spellings.size() >= MaxRestrictedSpellings) {
+                restricted_spellings.clear();
+            }
+            restricted_spellings.emplace(region, canonical);
+        } catch (std::bad_alloc&) {
+        }
+    }
+    return rv;
+}
+
+const AbstractQoreZoneInfo* QoreTimeZoneManager::loadSpelling(const char* region, const std::string& entry,
+        const std::string& data, const struct stat& sbuf, const std::string& primary_name, const char* label,
+        ExceptionSink* xsink) {
+    // a zone of its own while the limit allows it
+    bool over_limit = false;
+    const AbstractQoreZoneInfo* rv = getZone(std::string(region), data, sbuf, primary_name, true, region_aliases,
+        label, xsink, nullptr, &over_limit);
+    if (!over_limit) {
+        return rv;
+    }
+    assert(!rv);
+    // otherwise the zone of the entry name, which is a region name like any other entry's name (a zoneinfo directory
+    // whose entries have other names has no region of that name)
+    if (!isRegionName(entry.c_str(), entry.size())) {
+        raiseUnknownRegion(region, xsink);
+        return nullptr;
+    }
+    // an error in the data names the region as given
+    ExceptionSink entry_xsink;
+    rv = getZone(entry, data, sbuf, primary_name, true, region_aliases, label, &entry_xsink);
+    if (entry_xsink) {
+        assert(!rv);
+        entry_xsink.clear();
+        raiseUnknownRegion(region, xsink);
+        return nullptr;
+    }
+    if (rv) {
+        // the spelling is remembered, so that it is not walked for each use; the map is bounded (it is emptied when it
+        // is full), and it is only a cache, so a failure to remember is ignored
+        QoreAutoRWWriteLocker al(rwl);
+        try {
+            if (spelling_names.size() >= max_spelling_names) {
+                spelling_names.clear();
+            }
+            spelling_names.emplace(region, entry);
+        } catch (std::bad_alloc&) {
+        }
+    }
+    return rv;
+}
+
+#ifdef DEBUG
+QoreTimeZoneManager::DbgRegionCacheStats QoreTimeZoneManager::dbgGetRegionCacheStats() {
+    QoreAutoRWReadLocker al(rwl);
+    return DbgRegionCacheStats{region_aliases.size(), spelling_zones, spelling_names.size(),
+        restricted_spellings.size(), dbg_region_file_reads.load(std::memory_order_relaxed)};
+}
+
+void QoreTimeZoneManager::dbgSetSpellingLimits(size_t zones, size_t names) {
+    QoreAutoRWWriteLocker al(rwl);
+    max_spelling_zones = zones ? zones : MaxSpellingZones;
+    max_spelling_names = names ? names : MaxSpellingNames;
+}
+
+int QoreTimeZoneManager::dbgSetZoneinfoRoot(const char* dir, ExceptionSink* xsink) {
+    // restricted code (also any code that a sandbox governs) cannot make the runtime read regions from another
+    // directory
+    if (callerRestrictedForPaths()) {
+        xsink->raiseException("ILLEGAL-FILESYSTEM-ACCESS", "restricted code cannot change the zoneinfo directory");
+        return -1;
+    }
+    try {
+        QoreString new_root(dir ? dir : ZONEINFO_LOCATION);
+        new_root.trim_trailing('/');
+        if (!q_absolute_path(new_root.c_str())) {
+            xsink->raiseException("DBG-ARGUMENT-ERROR", "the zoneinfo directory '%s' is not an absolute path",
+                new_root.c_str());
+            return -1;
+        }
+        QoreAutoRWWriteLocker al(rwl);
+        root = new_root;
+    } catch (std::bad_alloc&) {
+        xsink->outOfMemory();
+        return -1;
+    }
+    return 0;
+}
+#endif
+
+//! returns the canonical path of an open file, verified to name that file now
+/** @param fd the descriptor of the open file
+    @param sbuf the status of the open file
+    @param opened_path the absolute path the file was opened with
+    @param canon the canonical path of the file
+
+    @return 0 for OK, -1 if the canonical path cannot be determined or does not name the open file (it was replaced,
+    moved or removed)
+*/
+static int get_open_file_path(int fd, const struct stat& sbuf, const std::string& opened_path, std::string& canon) {
+    canon.clear();
+#if defined(F_GETPATH)
+    {
+        char buf[MAXPATHLEN];
+        if (!fcntl(fd, F_GETPATH, buf)) {
+            canon = buf;
+        }
+    }
+#elif defined(__linux__)
+    {
+        char link[64];
+        snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+        char buf[PATH_MAX];
+        ssize_t len = readlink(link, buf, sizeof buf);
+        if (len > 0 && static_cast<size_t>(len) < sizeof buf) {
+            canon.assign(buf, static_cast<size_t>(len));
+        }
+    }
+#endif
+    if (canon.empty() || canon[0] != '/') {
+        std::unique_ptr<char, decltype(&free)> real(realpath(opened_path.c_str(), nullptr), &free);
+        if (!real) {
+            return -1;
+        }
+        canon = real.get();
+    }
+    // the path must name the open file
+    struct stat cbuf;
+    if (stat(canon.c_str(), &cbuf) || cbuf.st_dev != sbuf.st_dev || cbuf.st_ino != sbuf.st_ino) {
+        return -1;
+    }
+    return 0;
+}
+
+int QoreTimeZoneManager::checkPathPolicy(const char* name, const std::string& path, ExceptionSink* xsink) {
+    if (path == name) {
+        return qore_qf_private::checkOpenAccess(path.c_str(), O_RDONLY, xsink);
+    }
+    // errors name the path as given, not the path that is checked
+    ExceptionSink xsink2;
+    if (qore_qf_private::checkOpenAccess(path.c_str(), O_RDONLY, &xsink2)) {
+        // the error code can be an inline short string, which has no QoreStringNode
+        QoreStringDataHelper err(xsink2.getExceptionErr());
+        QoreString code(err ? err.c_str() : "FILESYSTEM-ACCESS-DENIED");
+        xsink2.clear();
+        raisePathDenied(name, code.c_str(), xsink);
+        return -1;
+    }
+    return 0;
+}
+
+void QoreTimeZoneManager::raisePathDenied(const char* name, const char* code, ExceptionSink* xsink) {
+    xsink->raiseException(code, "access to time zone path '%s' is not permitted by the security policy", name);
+}
+
+const AbstractQoreZoneInfo* QoreTimeZoneManager::loadPath(const char* name, const std::string& path,
+        ExceptionSink* xsink, const SandboxTzCharge* charge) {
+    assert(!path.empty() && path[0] == '/');
+    // only code that is not restricted loads paths; the file is opened and read without the lock, and a FIFO or a
+    // device does not block the open
+    int fd;
+    do {
+        fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    } while (fd < 0 && errno == EINTR);
+    if (fd < 0) {
+        if (charge) {
+            // code that a sandbox governs learns nothing of a file that a link reaches outside of its policy: every
+            // failure before the opened file is checked gives the error of a path that the policy denies
+            // (qore#7566)
+            raisePathDenied(name, "FILESYSTEM-ACCESS-DENIED", xsink);
+        } else {
+            xsink->raiseErrnoException("FILE-OPEN2-ERROR", errno, "cannot open '%s'", name);
+        }
+        return nullptr;
+    }
+    ON_BLOCK_EXIT(close, fd);
+    // the file that was opened is identified by its canonical path, and the policy is checked for that path before
+    // anything else is reported about the file, as the file that the open reached can differ from the one that the
+    // path named when the policy was checked
+    struct stat sbuf;
+    std::string canon;
+    if (fstat(fd, &sbuf) || get_open_file_path(fd, sbuf, path, canon)) {
+        if (charge) {
+            raisePathDenied(name, "FILESYSTEM-ACCESS-DENIED", xsink);
+        } else {
+            xsink->raiseException("TZINFO-ERROR", "time zone file '%s' was replaced or removed while it was loaded",
+                name);
+        }
+        return nullptr;
+    }
+    if (charge && !charge->policy_managers.empty()) {
+        // the policies of the Program that is parsed decide, for the file that was opened (qore#7566)
+        for (QoreSandboxManager* sm : charge->policy_managers) {
+            ExceptionSink xsink2;
+            if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(*sm, canon.c_str(), name, QSEC_READ,
+                    &xsink2)) {
+                QoreStringDataHelper err(xsink2.getExceptionErr());
+                QoreString code(err ? err.c_str() : "FILESYSTEM-ACCESS-DENIED");
+                xsink2.clear();
+                raisePathDenied(name, code.c_str(), xsink);
+                return nullptr;
+            }
+        }
+    } else if (canon != path && checkPathPolicy(name, canon, xsink)) {
+        return nullptr;
+    }
+    std::string data;
+    struct stat rbuf;
+    if (read_zone_fd(fd, data, rbuf)) {
+        if (!errno) {
+            xsink->raiseException("TZINFO-ERROR", "time zone file '%s' is not a regular file", name);
+        } else {
+            xsink->raiseErrnoException("TZINFO-ERROR", errno, "cannot read time zone file '%s'", name);
+        }
+        return nullptr;
+    }
+    // the zone is named by the path as given; zones of the same file and data share their data
+    return getZone(name, data, rbuf, canon, false, path_aliases, name, xsink, charge);
+}
+
+int QoreTimeZoneManager::prepareSandboxCharge(const char* name, SandboxTzCharge& charge, ExceptionSink* xsink,
+        const std::vector<QoreSandboxManager*>* managers) {
+    // the name is checked before anything is allocated or resolved: an absolute path without ".", ".." or empty
+    // components, which names the zone as given and cannot reach different files from different directories
+    size_t len = strlen(name);
+    bool valid = *name == '/' && len > 1 && len <= PATH_MAX && name[len - 1] != '/';
+    for (const char* p = name; valid && *p; ++p) {
+        if (*p == '/') {
+            const char* c = p + 1;
+            if (*c == '/' || (*c == '.' && (!c[1] || c[1] == '/' || (c[1] == '.' && (!c[2] || c[2] == '/'))))) {
+                valid = false;
+            }
+        }
+    }
+    bool directive = managers != nullptr;
+    if (!valid) {
+        raiseSandboxPathError(name, directive, "where its sandboxes grant a budget, code that a sandbox governs can "
+            "load only an absolute path without \".\", \"..\" or empty components", xsink);
+        return -1;
+    }
+    // the sandbox that governs the calling code, with every sandbox that governs it (not only the one whose
+    // file-system policy applies, which a system-policy call can lift); code restricted only by its parse options
+    // or that is restricted with no sandbox to charge cannot load paths (fail closed)
+    ReferenceHolder<QoreSandboxManager> all(managers ? nullptr : qore_caller_sandbox_ref(), nullptr);
+    if (!managers && !all) {
+        raiseRestrictedPath(name, xsink);
+        return -1;
+    }
+    // the members of the sandboxes, flattened and without duplicates: never the account of a composite, which is
+    // new for each resolution (qore#7566)
+    std::vector<QoreSandboxManager*> flat;
+    auto add = [&flat] (QoreSandboxManager* sm) {
+        const std::vector<QoreSandboxManager*>* m = QoreSandboxComposition::members(sm);
+        if (m) {
+            for (QoreSandboxManager* i : *m) {
+                if (std::find(flat.begin(), flat.end(), i) == flat.end()) {
+                    flat.push_back(i);
+                }
+            }
+        } else if (std::find(flat.begin(), flat.end(), sm) == flat.end()) {
+            flat.push_back(sm);
+        }
+    };
+    if (managers) {
+        for (QoreSandboxManager* sm : *managers) {
+            add(sm);
+        }
+    } else {
+        add(*all);
+    }
+    if (flat.empty()) {
+        raiseRestrictedPath(name, xsink);
+        return -1;
+    }
+    const std::vector<QoreSandboxManager*>* members = &flat;
+    charge.accounts.reserve(members->size());
+    for (QoreSandboxManager* sm : *members) {
+        QoreSandboxMemoryAccount* account = sm->getMemoryAccount();
+        if (account->tz_max_zones.load() <= 0 || account->tz_max_bytes.load() <= 0) {
+            raiseSandboxPathError(name, directive, "a sandbox that governs the code grants no budget for time zones "
+                "loaded from paths (see SandboxManager::setTimeZonePathLimits())", xsink);
+            return -1;
+        }
+        account->ref();
+        charge.accounts.push_back(account);
+    }
+    // the code of one tenant is bounded also across the sandboxes that the host creates for it
+    if (managers) {
+        // the Program's sandboxes decide; members with different domains, or a mixed one, have no tenant
+        charge.domain.clear();
+        for (QoreSandboxManager* sm : *members) {
+            std::string d;
+            int rc = QoreSandboxComposition::foldIsolationDomain(sm, d);
+            if (rc < 0 || (rc > 0 && !charge.domain.empty() && charge.domain != d)) {
+                charge.domain = QoreSandboxComposition::MixedIsolationDomain;
+                break;
+            }
+            if (rc > 0) {
+                charge.domain = d;
+            }
+        }
+        // the file-system policy of each member decides
+        charge.policy_managers.reserve(members->size());
+        for (QoreSandboxManager* sm : *members) {
+            sm->ref();
+            charge.policy_managers.push_back(sm);
+        }
+    } else {
+        charge.domain = qore_caller_isolation_domain();
+        // while library code that untrusted code loaded is initialized, no file-system policy applies to the code
+        // that runs; the policies of the loader's sandboxes decide, as for every other sandboxed load (qore#7566)
+        if (qore_caller_in_untrusted_module_init()) {
+            charge.policy_managers.reserve(members->size());
+            for (QoreSandboxManager* sm : *members) {
+                sm->ref();
+                charge.policy_managers.push_back(sm);
+            }
+        }
+    }
+    if (qore_isolation_domain_is_mixed(charge.domain)) {
+        raiseSandboxPathError(name, directive, "the code is governed by the sandboxes of different isolation domains",
+            xsink);
+        return -1;
+    }
+    return 0;
+}
+#endif
+
+const AbstractQoreZoneInfo* QoreTimeZoneManager::findLocalZone(const char* name) const {
+    assert(name);
+    return (localtz && !strcmp(AbstractQoreZoneInfo::getRegionName(localtz), name)) ? localtz : nullptr;
+}
+
+const AbstractQoreZoneInfo* QoreTimeZoneManager::findLoadRegion(const char* name, ExceptionSink* xsink) {
+    assert(name);
+    // an empty region is UTC
+    if (!*name) {
+        return nullptr;
+    }
+    // the name of the local zone, which does not change after initialization, returns it without file access, also
+    // if it is a path
+    if (const AbstractQoreZoneInfo* local = findLocalZone(name)) {
+        return local;
+    }
+#ifdef _Q_WINDOWS
+    // a name from data is never loaded as a path, and no name is longer than the limit
+    size_t len = strlen(name);
+    if (len > MaxRegionNameLength || q_absolute_path_windows(name)) {
+        raiseUnknownRegion(name, xsink);
+        return nullptr;
+    }
+    // restricted code can use only the zoneinfo region names that the runtime knows exactly (not Windows time zone
+    // names or other spellings), so the names that it adds to the cache are bounded, and it gets the same error for
+    // any name that cannot be loaded
+    if (callerRestricted()) {
+        if (!isRegionName(name, len) || !win_lookup_tz(name)) {
+            raiseUnknownRegion(name, xsink);
+            return nullptr;
+        }
+        ExceptionSink xsink2;
+        QoreAutoRWWriteLocker al(rwl);
+        const AbstractQoreZoneInfo* rv = processFile(name, false, &xsink2);
+        if (xsink2) {
+            xsink2.clear();
+            raiseUnknownRegion(name, xsink);
+            return nullptr;
+        }
+        return rv;
+    }
+    QoreAutoRWWriteLocker al(rwl);
+    // a zoneinfo region or Windows time zone name from the registry
+    return processFile(name, false, xsink);
+#else
+    return loadRegion(name, xsink, callerRestricted());
+#endif
+}
+
+const AbstractQoreZoneInfo* QoreTimeZoneManager::findLoadDataRegion(const char* name, ExceptionSink* xsink) {
+    assert(name);
+#ifdef _Q_WINDOWS
+    return findLoadRegion(name, xsink);
+#else
+    if (!*name) {
+        return nullptr;
+    }
+    if (const AbstractQoreZoneInfo* local = findLocalZone(name)) {
+        return local;
+    }
+    // restricted code gets the zone of the canonical name of the file reached; other code keeps the name as given, so
+    // that its data round-trips
+    return loadRegion(name, xsink, callerRestricted());
+#endif
+}
+
+const AbstractQoreZoneInfo* QoreTimeZoneManager::findLoadRegionForProgram(const char* name, QoreProgram* pgm,
+        ExceptionSink* xsink) {
+    assert(name && pgm);
+#ifdef _Q_WINDOWS
+    return findLoadRegion(name, xsink);
+#else
+    if (!*name) {
+        return nullptr;
+    }
+    if (const AbstractQoreZoneInfo* local = findLocalZone(name)) {
+        return local;
+    }
+    return loadRegion(name, xsink, programRestricted(pgm));
+#endif
+}
+
+const AbstractQoreZoneInfo* QoreTimeZoneManager::findLoadedZone(const char* name) {
+    assert(name);
+    if (const AbstractQoreZoneInfo* local = findLocalZone(name)) {
+        return local;
+    }
+    QoreAutoRWReadLocker al(rwl);
+#ifdef _Q_WINDOWS
+    tzmap_t::iterator i = tzmap.find(name);
+    return i != tzmap.end() ? i->second : nullptr;
+#else
+    alias_map_t::iterator i = region_aliases.find(name);
+    if (i != region_aliases.end()) {
+        return i->second.zone;
+    }
+    i = path_aliases.find(name);
+    return i != path_aliases.end() ? i->second.zone : nullptr;
+#endif
+}
+
+const AbstractQoreZoneInfo* QoreTimeZoneManager::findLoadRegionOrPath(const char* name, ExceptionSink* xsink) {
+    assert(name);
+    // a path is loaded subject to the restrictions of the calling code, also the path of the local zone
+    if (*name && isPathName(name)) {
+        return findLoadRegionFromPath(name, xsink);
+    }
+    return findLoadRegion(name, xsink);
+}
+
+const AbstractQoreZoneInfo* QoreTimeZoneManager::findLoadRegionFromPath(const char* name, ExceptionSink* xsink,
+        QoreProgram* pgm) {
+    assert(name);
+    // restricted code (code that a sandbox governs or whose parse options restrict a functional domain, in a Program
+    // that is not the host Program, also when it calls the code of a module) loads regions only; for the
+    // %set-time-zone directive, the caller has checked that the Program is not restricted
+#ifndef _Q_WINDOWS
+    // code that a sandbox governs can load a path that its file-system policy allows, if every one of its sandboxes
+    // grants a budget, charged to each of them (qore#7566); other restricted code cannot (code restricted only by its
+    // parse options has no sandbox to charge); on Windows, restricted code cannot load paths
+    std::unique_ptr<SandboxTzCharge> charge;
+    // restricted also when no file-system policy applies (a system-policy call that sandboxed code makes) and while
+    // library code that untrusted code loaded is initialized: every sandbox that governs the code decides and pays
+    if (!pgm && callerRestrictedForPaths()) {
+        charge.reset(new SandboxTzCharge);
+        if (prepareSandboxCharge(name, *charge, xsink)) {
+            return nullptr;
+        }
+    }
+#else
+    if (!pgm && callerRestricted()) {
+        raiseRestrictedPath(name, xsink);
+        return nullptr;
+    }
+#endif
+    // the restrictions of the calling code apply before anything else, also to a zone that is cached already
+    if (runtime_check_parse_option(PO_NO_FILESYSTEM)) {
+        xsink->raiseException("ILLEGAL-FILESYSTEM-ACCESS", "cannot load a time zone from path '%s' when sandboxing "
+            "restriction PO_NO_FILESYSTEM is set", name);
+        return nullptr;
+    }
+    if (!*name) {
+        xsink->raiseException("TZINFO-ERROR", "no zoneinfo file path given");
+        return nullptr;
+    }
+#ifdef _Q_WINDOWS
+    // a relative path is made absolute with the current directory once
+    std::string path;
+    if (q_absolute_path_windows(name)) {
+        path = name;
+    } else {
+        char* cwd = _getcwd(nullptr, 0);
+        if (!cwd) {
+            xsink->raiseErrnoException("TZINFO-ERROR", errno, "cannot load the time zone from relative path '%s': "
+                "cannot determine the current directory", name);
+            return nullptr;
+        }
+        path = cwd;
+        free(cwd);
+        if (path.empty() || (path.back() != '\\' && path.back() != '/')) {
+            path += '\\';
+        }
+        path += name;
+    }
+    {
+        QoreAutoRWReadLocker al(rwl);
+        tzmap_t::iterator i = tzmap.find(path);
+        if (i != tzmap.end()) {
+            return i->second;
+        }
+    }
+    // the file is read without the lock
+    std::string zname = path;
+    std::unique_ptr<QoreZoneInfo> tzi(new QoreZoneInfo(zname, path.c_str(), xsink));
+    if (!*tzi) {
+        return nullptr;
+    }
+    QoreAutoRWWriteLocker al(rwl);
+    tzmap_t::iterator i = tzmap.find(path);
+    if (i != tzmap.end()) {
+        return i->second;
+    }
+    // only trusted code loads paths on Windows; the number of zones is bounded, as they are never freed
+    if (path_zone_count >= MaxPathZones) {
+        xsink->raiseException("TZINFO-ERROR", "cannot load time zone file '%s': the process has loaded the maximum "
+            "of %u time zone files", name, MaxPathZones);
+        return nullptr;
+    }
+    QoreZoneInfo* rv = tzi.get();
+    tzmap[path] = rv;
+    tzi.release();
+    ++tzsize;
+    ++path_zone_count;
+    return rv;
+#else
+    // a relative path is made absolute with the current directory once; the policy is checked for this path, and
+    // the file is opened at exactly this path
+    std::string path;
+    if (*name == '/') {
+        path = name;
+    } else {
+        std::unique_ptr<char, decltype(&free)> cwd(getcwd(nullptr, 0), &free);
+        if (!cwd) {
+            xsink->raiseErrnoException("TZINFO-ERROR", errno, "cannot load the time zone from relative path '%s': "
+                "cannot determine the current directory", name);
+            return nullptr;
+        }
+        path = cwd.get();
+        if (path.empty() || path.back() != '/') {
+            path += '/';
+        }
+        path += name;
+    }
+    if (charge && !charge->policy_managers.empty()) {
+        if (checkPolicyManagers(name, *charge, xsink)) {
+            return nullptr;
+        }
+    } else if (checkPathPolicy(name, path, xsink)) {
+        return nullptr;
+    }
+    return loadPath(name, path, xsink, charge.get());
+#endif
+}
+
+int QoreTimeZoneManager::checkPolicyManagers(const char* name, const SandboxTzCharge& charge, ExceptionSink* xsink) {
+    for (QoreSandboxManager* sm : charge.policy_managers) {
+        ExceptionSink xsink2;
+        if (!sm->checkFilesystemAccess(name, QSEC_READ, &xsink2)) {
+            QoreStringDataHelper err(xsink2.getExceptionErr());
+            QoreString code(err ? err.c_str() : "FILESYSTEM-ACCESS-DENIED");
+            xsink2.clear();
+            raisePathDenied(name, code.c_str(), xsink);
+            return -1;
+        }
+    }
+    return 0;
+}
+
+const AbstractQoreZoneInfo* QoreTimeZoneManager::findLoadSandboxDirectivePath(const char* name,
+        const std::vector<QoreSandboxManager*>& managers, ExceptionSink* xsink) {
+    assert(name && !managers.empty());
+#ifdef _Q_WINDOWS
+    raiseRestrictedPath(name, xsink);
+    return nullptr;
+#else
+    SandboxTzCharge charge;
+    if (prepareSandboxCharge(name, charge, xsink, &managers)) {
+        return nullptr;
+    }
+    // the name is checked against the policy of each sandbox before anything is accessed, also a zone that is cached
+    if (checkPolicyManagers(name, charge, xsink)) {
+        return nullptr;
+    }
+    return loadPath(name, std::string(name), xsink, &charge);
+#endif
 }
 
 const AbstractQoreZoneInfo* findCreateOffsetZone(int seconds_east) {
@@ -2176,7 +3698,7 @@ const AbstractQoreZoneInfo* find_create_timezone(const char* name, ExceptionSink
         return QTZM.findCreateOffsetZone(name, xsink);
     }
 
-    return QTZM.findLoadRegion(name, xsink);
+    return QTZM.findLoadDataRegion(name, xsink);
 }
 
 int tz_get_utc_offset(const AbstractQoreZoneInfo* tz, int64 epoch_offset, bool &is_dst, const char*& zone_name) {

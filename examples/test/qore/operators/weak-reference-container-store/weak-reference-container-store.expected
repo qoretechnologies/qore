@@ -1,0 +1,24 @@
+list index store: [1, 2, 3]
+list element +=: [11, 2, 3]
+list push: [11, 2, 3, 4]
+list unshift: [0, 11, 2, 3, 4]
+list +=: [0, 11, 2, 3, 4, 5]
+list splice: [11, 2, 3, 4, 5]
+list extract: [2, 3, 4, 5]
+list pop: [2, 3, 4]
+list shift: [3, 4]
+list dynamic index store: [3, 7]
+l: [3, 7]
+hash key store: {a: 1, b: 2}
+hash dynamic key store: {a: 1, b: 2, c: 3}
+hash key +=: {a: 11, b: 2, c: 3}
+hash +=: {a: 11, b: 2, c: 3, d: 4}
+hash remove: {a: 11, c: 3, d: 4}
+hash delete: {a: 11, d: 4}
+hash -=: {a: 11}
+h: {a: 11}
+auto list: [1, 2, 3]
+auto hash: {a: 1, b: 2}
+loop: [0, 1, 2, 3, 4]
+shared: a [1, 2] b [1]
+freed: LIST-ERROR

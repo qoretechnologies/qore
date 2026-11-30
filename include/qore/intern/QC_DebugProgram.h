@@ -79,11 +79,11 @@ private:
          // and the debugged code is cancelled where it would be without the debugger: a cancellation point in the
          // debugger's code (a loop, a lock or a wait, such as the wait of a stopped thread for its clients) does not
          // raise it, and a thread that is cancelled while it is stopped stays stopped until a client resumes it or
-         // the debugger releases it (qore#5794).  Sandboxed code never runs with the cancellation deferred, as with
-         // defer_thread_cancel()
+         // the debugger releases it (qore#5794).  Restricted code never runs with the cancellation deferred, as with
+         // defer_thread_cancel() (qore#7737)
          assert(qo->getProgram());
          std::optional<QoreCancelDeferralHelper> cdh;
-         if (!qore_program_is_sandboxed(qo->getProgram())) {
+         if (!qore_program_is_restricted(qo->getProgram())) {
             cdh.emplace();
          }
          // a debugger callback is not a call made by the debugged code that runs on the thread, which does not
@@ -116,17 +116,16 @@ private:
       // the thread is then requested as a cancellation of the thread scoped to the program, which the next
       // cancellation point of the thread raises, whatever the order of the debugger's commands (qore#5987)
       if (xsink && xsink2.isException()) {
-         QoreValue err = xsink2.getExceptionErr();
-         if (err.getType() == NT_STRING && !strcmp(err.get<const QoreStringNode>()->c_str(), "THREAD-CANCELLED")) {
+         // the error code and description can be inline short strings, which have no node (issue #7038)
+         if (QoreStringDataHelper(xsink2.getExceptionErr()) == "THREAD-CANCELLED") {
             if (!*xsink) {
                xsink->assimilate(xsink2);
             } else {
                // a pending request (as the one with which terminateProgram() cancels the threads, or one of the host
                // code, which is not scoped to the program) is kept as it is
                if (!qore_is_thread_cancel_requested()) {
-                  QoreValue desc = xsink2.getExceptionDesc();
-                  qore_request_current_thread_cancel(desc.getType() == NT_STRING
-                     ? desc.get<const QoreStringNode>()->c_str() : nullptr, pgm->getProgramId());
+                  QoreStringDataHelper desc(xsink2.getExceptionDesc());
+                  qore_request_current_thread_cancel(desc.c_str(), pgm->getProgramId());
                }
                // handled here: not reported as an unhandled exception of the thread
                xsink2.clear();
@@ -222,7 +221,8 @@ public:
       */
       QoreException* except = qore_exception_sink_ops(xsink).getException();
       {
-         QoreHashNode* h = except->makeExceptionObject();
+         // a debugger is the host's tool: it is given the locations in full (qore#7507)
+         QoreHashNode* h = except->makeExceptionObjectFor(false);
          // the ID of the exception, which is the same in each event of the exception, also after a rethrow (#5906)
          qore_hash_private::get(*h)->setKeyValueIntern("debug_id", except->getDebugId());
          params[1] = h;

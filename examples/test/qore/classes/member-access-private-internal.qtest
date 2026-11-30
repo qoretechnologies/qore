@@ -9,6 +9,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
 %requires FsUtil
 %exec-class MemberAccessPrivateInternalTest
 
@@ -19,7 +20,8 @@
     \c private:internal is accessible only in \c BI and \c A's line (\c A's own methods use it on objects of \c BI and
     of its subclasses, as \c CI, through any reference: issue #6800), not in a subclass of \c BI, another base class of
     the inheriting class (\c P for \c BIP) or another class, also not in
-    the member hash (\c keys), and a member that a class reaches through a public path as well is public there.  The
+    the member hash (\c keys), which A's own code sees for the objects of BI and of its subclasses as it sees the member
+    (issue #7180), and a member that a class reaches through a public path as well is public there.  The
     probe prints, for each class context and object, the results of a method call, a member read and write, a call of
     a method of \c A that reads the member and the keys of the object, and the result of parsing typed member
     accesses; a name in a class resolves to a member only if the class can access it (issue #6667): a member reached
@@ -64,6 +66,15 @@ class MemberAccessPrivateInternalTest inherits QUnit::Test {
         string exe = tmp.path + DirSep + "probe";
         string out = backquote(sprintf("%s QORE_LIBDIR=%s %s -o %s %s 2>&1", env, libqore_dir, qcc_bin, exe, probe));
         assertTrue(is_file(exe), "compiled the executable: " + out);
-        assertEq(expected, backquote(sprintf("%s %s 2>&1", env, exe)), "executable");
+        checkExecutable(sprintf("%s %s", env, exe), expected, "executable");
+    }
+
+    #! runs the qcc executable in its default environment and checks its output; a warning of the module loader on
+    #! stderr is not output
+    private checkExecutable(string cmd, string expected, string label) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, sprintf("%s: exit status (output: %y)", label, r.out));
+        assertEq(expected, r.stdout, label);
+        assertEq("", r.stderr, label + ": stderr");
     }
 }

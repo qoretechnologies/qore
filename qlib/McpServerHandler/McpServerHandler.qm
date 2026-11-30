@@ -131,7 +131,7 @@ module McpServerHandler {
     %requires HttpServer
 
     Logger logger("mcp-server", LoggerLevel::getLevelInfo());
-    McpServerHandler::McpServerHandler handler(logger);
+    McpServerHandler::McpServerHandler handler();
 
     # register a tool
     handler.registerTool("echo", "Echo a message", NOTHING, sub (hash<auto> args) {
@@ -212,6 +212,33 @@ module McpServerHandler {
     survive without a session, while requests on earlier protocol versions use the
     session-scoped store and require a session.
 
+    @subsection McpServer_intro_cancel Cancellation
+    A tool implementation (or a resource reader or prompt handler) learns that its request was cancelled in one
+    of two ways:
+    - by polling @ref McpServerHandler::McpServerHandler::isCallCancelled() "McpServerHandler::isCallCancelled()"
+      between steps
+    - by registering code that is called at once when the request is cancelled, with
+      @ref McpServerHandler::McpServerHandler::addCallCancelHandler() "McpServerHandler::addCallCancelHandler()";
+      this lets a cancel end a blocking call in progress, for example by cancelling its token
+
+    A cancel handler is called exactly once, from every path that cancels the request: a
+    \c notifications/cancelled notification, a \c tasks/cancel request for its task, and the cancel of the
+    session's requests when the session is deleted or expires
+    (@ref McpServerHandler::McpServerHandler::cancelSessionRequests() "cancelSessionRequests()").  A handler that
+    was not called is removed when its request ends, or with
+    @ref McpServerHandler::McpServerHandler::removeCallCancelHandler() "removeCallCancelHandler()".
+
+    @code{.py}
+hash<auto> sub myTool(*hash<auto> args) {
+    QoreLlmUtils::LlmCancellation token();
+    *int id = McpServerHandler::addCallCancelHandler(sub (string reason) { token.cancel(reason); });
+    on_exit if (id) {
+        McpServerHandler::removeCallCancelHandler(id);
+    }
+    return callModel(args, token);
+}
+    @endcode
+
     @subsection McpServer_intro_resources Resource Features
     The handler supports:
     - Resource subscriptions via \c resources/subscribe and \c resources/unsubscribe
@@ -226,9 +253,55 @@ module McpServerHandler {
     The server can request LLM completions from the client using \c requestSampling()
     and user input using \c requestElicitationForm() (requires client capability support).
 
+    @subsection mcpserverhandler_credentials The Credentials of a Request
+    The code that the handler calls with the request context gets it without the credentials of the request when it
+    is the code of a %Program that a sandbox that does not trust its code governs, also when trusted code registered it
+    with a handler of trusted code (see @ref httpserverutil_request_credentials): a resource reader
+    (@ref McpServerHandler::McpServerHandler::registerResource() "registerResource()"), a prompt handler
+    (@ref McpServerHandler::McpServerHandler::registerPrompt() "registerPrompt()") and the JSON-RPC methods of the
+    handler, and restricted code that asks for the context of the current call
+    (@ref McpServerHandler::McpServerHandler::getToolCallContext() "getToolCallContext()", for example a tool).  Such
+    code gets the keys of the request that the request filter gives
+    (@ref HttpServer::AbstractStreamRequest::ContextKeys "AbstractStreamRequest::ContextKeys": the user, the address
+    of the client, the URL and the header fields other than the credentials) and the handler's keys of the call: the
+    JSON-RPC keys (@ref JsonRpcHandler::JsonRpcHandler::JsonRpcHandlerContextKeys "JsonRpcHandlerContextKeys") and the
+    protocol state of the call (\c mcp_modern, \c mcp_version, \c mcp_method, \c mcp_client_capabilities,
+    \c mcp_client_info, \c mcp_log_level, \c mcp_principal and the session in \c mcp_session).  It does not get the
+    \c Authorization, \c Proxy-Authorization, \c Cookie and \c Set-Cookie fields, the raw \c Authorization value
+    (\c auth), the objects of the server (such as its logger and listener), the handler's state (\c socket,
+    \c uctx) or the \c Mcp-Session-Id field: the session is given by \c mcp_session and by the \c sid of the call
+    context.  Restricted code gets the call context without the handler, so it cannot call the handler's methods,
+    such as @ref McpServerHandler::McpServerHandler::requestInput() "requestInput()", through it.  The \c Authorization field is given only when the handler has no authenticator of the platform (or a
+    @ref HttpServer::PermissiveAuthenticator "PermissiveAuthenticator") and trusted code opts in to it with
+    @ref HttpServer::AbstractHttpRequestHandler::setRequestCredentialHeaders() "setRequestCredentialHeaders()".
+    The opt-in is the handler's, not that of one consumer: it gives the \c Authorization field to every code of a
+    restricted %Program that the handler calls with the request.
+
     @section McpServerHandler_relnotes McpServerHandler Release Notes
 
     @subsection McpServerHandler_1_1 McpServerHandler v1.1
+    - the resource readers, prompt handlers and methods of a restricted %Program that the handler calls, and restricted
+      code that calls @ref McpServerHandler::McpServerHandler::getToolCallContext() "getToolCallContext()", get the
+      request without its credentials and without the \c Mcp-Session-Id field, and restricted code gets the call
+      context without the handler (see @ref mcpserverhandler_credentials; issue #7303)
+    - the no-argument @ref McpServerHandler::McpServerHandler::constructor() "constructor" initializes the
+      JSON-RPC handler and registers its MCP methods (issue #7596)
+    - added @ref McpServerHandler::McpServerHandler::addCallCancelHandler() "McpServerHandler::addCallCancelHandler()"
+      and @ref McpServerHandler::McpServerHandler::removeCallCancelHandler() "removeCallCancelHandler()": code
+      called at once when the current request is cancelled, so a cancel can end a blocking call in progress
+      (see @ref McpServer_intro_cancel)
+    - fixed cancelling a request with \c notifications/cancelled: the request ID it names was compared with the ID
+      of the HTTP connection instead of the JSON-RPC ID of the request, so
+      @ref McpServerHandler::McpServerHandler::isCallCancelled() "isCallCancelled()" did not report the cancel
+    - fixed cancelling requests: the cancel of the requests of a session reaches resource reads and prompt requests
+      in progress too; a cancel of a request that is not in progress is ignored and the cancel of a request is
+      forgotten when it ends (cancels were kept for the life of the session, and a later request with the same ID
+      started cancelled); a request ID of \c 0 is handled like any other; and a client's cancel no longer fails a
+      request the server sent to the client that happens to have the same ID
+    - reads the fields of a request from the \c "headers" key of its header hash, or from the top level of a hash
+      built by user code (see @ref HttpUtil::http_get_field() "http_get_field()"), so it works with the HttpServer
+      option \c http_fields_at_top_level set to @ref False
+      (<a href="https://github.com/qoretechnologies/qore/issues/6851">issue 6851</a>)
     - fixed matching resource templates: the characters of a template other than its expressions match themselves
       (a template with \c "(" failed every \c resources/read and \c resources/subscribe request, and \c "." matched
       any character), and the pattern is compiled when the template is registered (issue #6603)

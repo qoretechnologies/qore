@@ -122,7 +122,10 @@ public class AbstractDataProviderBulkRecordInterface {
         - This call moves the internal record pointer forward, therefore multiple calls of this methods will
           return different results as long as data is available
         - A short read from getValueImpl() indicates that the final block is being delivered
-        - This method may return a \c HashOfLists block, \c BufferColumns block, or \c DataFrameBlock value
+        - This method may return a \c HashOfLists block, \c BufferColumns block, or \c DataFrameBlock value; a
+          block whose records all have no fields is a \c RowRecords list of empty hashes, which is counted as one
+          record for each hash in the record count, \c limit and \c max_records, and which does not end the stream
+          (see @ref dataprovider_bulk_empty_records)
 
         @since DataProvider 3.5
     */
@@ -170,35 +173,62 @@ public class AbstractDataProviderBulkRecordInterface {
           return different results as long as data is available
         - A short read from getValueImpl() indicates that the final block is being delivered
         - The first hash key must be assigned to a list and cannot be assigned to a constant value
+        - A block whose records all have no fields cannot be a hash of lists: this method returns the next block
+          after it instead (the records are counted in the record count); use getShapedValue() or
+          getRecordIterator() to get such records (see @ref dataprovider_bulk_empty_records)
     */
     *hash<auto> getValue() {
-        *auto rv = getShapedValue();
-        if (!exists rv) {
-            return;
+        while (True) {
+            *auto rv = getShapedValue();
+            if (!exists rv) {
+                return;
+            }
+            # a block of records with no fields has no hash-of-lists form; the records after it are read (qore#7980)
+            if (AbstractDataProcessor::hasOnlyEmptyRecords(rv)) {
+                continue;
+            }
+            return AbstractDataProviderBulkRecordInterface::toHashList(rv);
         }
+    }
 
-        DataProviderShape shape = AbstractDataProcessor::detectShape(rv);
+    #! Returns a block given by getShapedValue() as a hash of lists
+    /** @param block a block given by getShapedValue()
+
+        @return the block as a hash of lists; a \c RowRecords list of records is aligned: a field that a record does
+        not have is @ref nothing in its row; a list of records that all have no fields gives an empty hash, as a
+        hash of lists with no columns cannot give the number of its records (see
+        @ref dataprovider_bulk_empty_records)
+
+        @throw PROCESSOR-SHAPE-ERROR a value of a \c RowRecords list is not a hash
+
+        @since DataProvider 3.13
+    */
+    static hash<auto> toHashList(auto block) {
+        DataProviderShape shape = AbstractDataProcessor::detectShape(block);
         switch (shape) {
             case DataProviderShape::HashOfLists:
-                return rv;
+                return block;
             case DataProviderShape::BufferColumns:
-                if (AbstractDataProcessor::isColumnarResult(rv)) {
+                if (AbstractDataProcessor::isColumnarResult(block)) {
                     # NOTE: toMaterializedColumnHash() must be used here, not toColumnHash();
                     # it is the only accessor that reconstructs temporal columns as list<date>
                     # from the columnar schema.  toColumnHash() returns the raw buffers, which
                     # turns date and timestamp columns into int64 epoch microsecond values.
                     # This mirrors AbstractDataProcessor::convertShape() for the same conversion
-                    return AbstractDataProcessor::bufferColumnsToHashList(rv.toMaterializedColumnHash());
+                    return AbstractDataProcessor::bufferColumnsToHashList(block.toMaterializedColumnHash());
                 }
-                return AbstractDataProcessor::bufferColumnsToHashList(rv);
+                return AbstractDataProcessor::bufferColumnsToHashList(block);
             case DataProviderShape::DataFrameBlock:
-                return AbstractDataProcessor::bufferColumnsToHashList(rv.toColumnHash());
+                return AbstractDataProcessor::bufferColumnsToHashList(block.toColumnHash());
             case DataProviderShape::RowRecords:
-                if (rv.typeCode() == NT_LIST) {
-                    return AbstractDataProcessor::recordsToHashList(rv);
+                # records may have different fields; every column has one value for each record (qore#7933)
+                if (block.typeCode() == NT_LIST) {
+                    return AbstractDataProcessor::alignedRecordsToHashList(block);
                 }
-                return AbstractDataProcessor::recordsToHashList((rv,));
+                return AbstractDataProcessor::alignedRecordsToHashList((block,));
         }
+        throw "PROCESSOR-SHAPE-ERROR", sprintf("unsupported data provider shape %s",
+            AbstractDataProcessor::shapeName(shape));
     }
 
     #! Returns the native pipeline shape produced by getShapedValue()
@@ -259,6 +289,10 @@ public class AbstractDataProviderBulkRecordInterface {
 
     #! Returns a shaped record block in the iterator's native pipeline shape
     /** This base class method bridges to getValueImpl() for compatibility.
+
+        A reimplementation returns a block whose records all have no fields as a
+        @ref DataProviderShape::RowRecords "RowRecords" list of empty hashes, which keeps one value for each record;
+        a block with no records ends the stream (see @ref dataprovider_bulk_empty_records)
     */
     private *auto getShapedValueImpl() {
         return getValueImpl();

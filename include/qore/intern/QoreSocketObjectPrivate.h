@@ -37,6 +37,9 @@
 #include <utility>
 #include "qore/intern/QC_Socket.h"
 
+// an in-memory set of trusted CA certificates (include/qore/intern/QC_SSLTrustStore.h)
+class QoreSSLTrustStore;
+
 //! The library-internal operations of QoreSocketObject (qore#4380)
 /** These functions were non-inline DLLLOCAL members of the public QoreSocketObject class: they are not part of the
     module API (they were never exported), so they live here, in the implementation of the library.  Construct the
@@ -69,6 +72,9 @@ public:
             : so(const_cast<QoreSocketObject*>(n_so)), priv(const_cast<QoreSocketObject*>(n_so)->priv) {
     }
 
+    //! Returns the bytes of the socket's send buffer that the peer has not acknowledged, or 0 if unknown
+    DLLLOCAL int64 getUnacknowledgedSendBytes() const;
+
     //! Shuts down the sending side of the connection only (a half-close); see Socket::shutdownWrite()
     /** @return 0 for success, -1 for error (exception raised)
     */
@@ -97,8 +103,8 @@ public:
 
         @param xsink exception sink; set on SSL error
         @param buffered_is_data if true, bytes that the socket has already read from the descriptor count as data
-        (a server whose client sent its next request before the response to the previous one, pipelining); a client
-        does not set it, as for it such bytes are not a new message
+        (a server whose client sent its next request before the response to the previous one, pipelining, or an HTTP
+        client that has bytes after the end of a response, which keep the connection from being reused)
 
         @return > 0  application-layer data is available
         @return   0  no application data; any TLS post-handshake record was drained
@@ -107,6 +113,16 @@ public:
         @since %Qore 3.0
     */
     DLLLOCAL int checkIdleDataForAsyncPollLocked(ExceptionSink* xsink, bool buffered_is_data = false);
+
+    //! Returns the number of bytes that the socket has read from its descriptor and not yet returned to a reader
+    /** Such bytes are returned before any other by the next read, also after a TLS connection is started on the
+        socket, which never reads them: an HTTP client checks that none follow a proxy's response to \c CONNECT
+        before it starts the TLS connection to the target server through the tunnel (qore#7486).  Acquires the
+        socket lock.
+
+        @since %Qore 3.0
+    */
+    DLLLOCAL size_t getBufferedReadBytes() const;
 
     //! Error-reporting variant of @ref setNoDelay() for poll operation code.
     /** @ref setNoDelay() is already safe on async I/O execution paths -- libqore selects the
@@ -138,6 +154,21 @@ public:
 
     //! Sets the CA locations from the async I/O thread; see setSslCaLocations()
     DLLLOCAL void setSslCaLocationsForAsyncPoll(const char* ca_file, const char* ca_path, ExceptionSink* xsink);
+
+    //! Sets or clears the in-memory trust store that peer certificates are verified against (qoretechnologies/qore#7248)
+    /** On the async I/O thread it is set directly, otherwise with a TLS state poll operation, as
+        QoreSocketObject::setSslCaLocations() sets the CA locations
+    */
+    DLLLOCAL void setSslTrustStore(QoreSSLTrustStore* ts, ExceptionSink* xsink);
+
+    //! Sets the trust store of CA locations read under a sandbox policy, or clears it with nullptr (qore#7518)
+    /** On the async I/O thread it is set directly, otherwise with a TLS state poll operation
+    */
+    DLLLOCAL void setSslCaTrustStore(QoreSSLTrustStore* ts, const char* ca_file, const char* ca_path,
+            ExceptionSink* xsink);
+
+    //! Sets the in-memory trust store from the async I/O thread; see setSslTrustStore()
+    DLLLOCAL void setSslTrustStoreForAsyncPoll(QoreSSLTrustStore* ts, ExceptionSink* xsink);
 
     DLLLOCAL QoreStringNode* getAlpnProtocol(ExceptionSink* xsink) const;
 
@@ -249,11 +280,35 @@ public:
     //! Internal async-poll helper for HTTP/2 remote stream closed checks.
     DLLLOCAL bool isHttp2StreamRemoteClosedForAsyncPoll(int32_t stream_id) const;
 
+    //! How an HTTP/2 stream stands for the drain of its stream queue (see getHttp2StreamEndForAsyncPoll())
+    enum class Http2StreamEnd {
+        //! the stream is open
+        Open,
+        //! the peer ended the stream (END_STREAM), or the stream was closed (reset, GOAWAY, or its record released)
+        Ended,
+        //! the socket has no HTTP/2 session: its connection was closed (aborted or failed); how the stream would have
+        //! ended is not known
+        ConnectionClosed,
+    };
+
+    //! Async-poll helper: how an HTTP/2 stream stands, from one look at the socket's HTTP/2 session
+    /** The session is taken once, so a connection closed meanwhile on another thread (an abort) is reported either
+        as ConnectionClosed or with the state of the stream in the session taken; a stream is never reported as
+        ended because the session was gone when it was looked at (issue #7699).
+
+        Off the async I/O thread, the state of the stream is read as with isHttp2StreamRemoteClosedForAsyncPoll() and
+        isHttp2StreamClosedForAsyncPoll(), which do not tell a closed connection from an ended stream.
+    */
+    DLLLOCAL Http2StreamEnd getHttp2StreamEndForAsyncPoll(int32_t stream_id) const;
+
     //! Internal async-poll helper: True if the request body of an HTTP/2 server stream exceeded the maximum size
     DLLLOCAL bool isHttp2StreamBodyTooLargeForAsyncPoll(int32_t stream_id) const;
 
     //! Internal async-poll helper: True if the peer ended an HTTP/2 stream with END_STREAM
     DLLLOCAL bool isHttp2StreamEndStreamReceivedForAsyncPoll(int32_t stream_id) const;
+
+    //! True if this endpoint has not ended its side of an HTTP/2 stream (see Http2Session::isStreamLocalOpen())
+    DLLLOCAL bool isHttp2StreamLocalOpen(int32_t stream_id) const;
 
     //! Returns true if the HTTP/2 stream is known and was reset (issue #5859)
     DLLLOCAL bool isHttp2StreamResetForAsyncPoll(int32_t stream_id) const;
@@ -306,11 +361,17 @@ public:
     */
     DLLLOCAL void releaseHttp2StreamBodyConsumer(int32_t stream_id);
 
+    //! Tells the HTTP/2 session that the consumer of a CONNECT tunnel has been ended (qore#7770)
+    DLLLOCAL void releaseHttp2TunnelConsumer(int32_t stream_id);
+
     //! Releases the records that a QUIC session of the socket keeps for a stream that the caller is done with
     /** See QuicSession::releaseStream(); a no-op if the socket has no such session.  Not for an I/O thread that
         holds the lock of the socket.
     */
     DLLLOCAL void releaseQuicStream(int64_t session_id, int64_t stream_id);
+
+    //! True if the QUIC session still has the bidirectional stream open (see QuicSession::isBidiStreamOpen())
+    DLLLOCAL bool isQuicBidiStreamOpen(int64_t session_id, int64_t stream_id) const;
 
     //! Watches the response on an HTTP/2 server stream so that the result of its transmission is reported
     /** Must be called before the response is submitted; see Http2Session::watchResponseSend().  The result is
@@ -341,6 +402,12 @@ public:
     //! Returns true if a drain of the socket's HTTP/2 session was started and it has no open stream and nothing to write
     DLLLOCAL bool isHttp2DrainComplete() const;
 
+    //! Returns true if the HTTP/2 session wants to neither read nor write and has nothing left to send (qore#7770)
+    DLLLOCAL bool isHttp2SessionDone() const;
+
+    //! Returns the error code of the GOAWAY frame of a connection error that the HTTP/2 session sent, or -1
+    DLLLOCAL int64_t getHttp2GoawayErrorSent() const;
+
     //! Returns true if the server drains the socket's connection (see Socket::drainHttpConnection())
     DLLLOCAL bool isHttpDraining() const;
 
@@ -355,6 +422,9 @@ public:
         @return 0 on success, -1 if an exception was raised (for example when the QUIC session is gone)
     */
     DLLLOCAL int watchQuicResponseSend(int64_t session_id, int64_t stream_id, ExceptionSink* xsink);
+
+    //! Configures the receive limit of the WebSocket on this QUIC stream before CONNECT is accepted.
+    DLLLOCAL void setQuicWebSocketMessageLimit(int64_t session_id, int64_t stream_id, size_t size);
 
     //! Returns true if the given QUIC session of the socket is closed or no longer exists
     /** Takes the socket's lock and its QUIC session lock; it does not wait for the I/O thread.
@@ -567,6 +637,14 @@ public:
     //! Debug-only: the next SSL write fails with SSL_ERROR_SSL while errno holds EPIPE
     DLLLOCAL void dbgForceSslErrorSslAtNextWrite();
 
+    //! Debug-only: the next TLS write stages its ciphertext, as with a full socket buffer, and the drain of it fails as
+    //! when the peer reset the connection
+    DLLLOCAL void dbgForceStagedWriteFailure();
+
+    //! Debug-only: the TLS writes wait for the socket to be readable without writing until a TLS read returns data,
+    //! as while the read of a partly received TLS record must be retried first (qore#8065)
+    DLLLOCAL void dbgTlsWriteWaitsRead();
+
     //! Debug-only: returns the number of records that a session of the socket keeps for its streams, by kind
     /** Called via the @c dbg_socket_stream_records() debug builtin in @ref lib/ql_debug.cpp, so tests can show that
         a long-lived session does not keep records for the streams it has finished.
@@ -577,6 +655,30 @@ public:
         @since %Qore 3.0
     */
     DLLLOCAL QoreHashNode* dbgGetStreamRecordCounts(int64_t session_id, ExceptionSink* xsink);
+
+    //! Debug-only: holds or releases the writes of the socket's HTTP/2 session (qore#7653)
+    /** @param hold true to hold the writes
+        @param xsink raises \c DBG-ARGUMENT-ERROR if the socket has no HTTP/2 session
+    */
+    DLLLOCAL int dbgHoldH2Writes(bool hold, ExceptionSink* xsink);
+
+    //! Debug-only: writes data on the TLS connection of the socket in the calling thread, without the I/O thread
+    /** Called via the @c dbg_tls_answer_and_reset() debug builtin in @ref lib/ql_debug.cpp, so a test peer can answer
+        while the I/O thread of its socket is held by a debug hook (issue #7523).  The socket must have no I/O
+        operation in progress.
+
+        @param data the data to write
+        @param size the size of the data
+        @param timeout_ms the time the write may wait for the socket
+        @param fd set to the socket's descriptor
+        @param xsink raises \c DBG-ARGUMENT-ERROR if the socket has no TLS connection, \c DBG-TLS-WRITE-ERROR if the
+        write fails or does not complete in time
+
+        @return 0 if all the data was written, -1 if not (exception raised)
+
+        @since %Qore 3.0
+    */
+    DLLLOCAL int dbgTlsWriteNow(const char* data, size_t size, int timeout_ms, int& fd, ExceptionSink* xsink);
 #endif
 };
 

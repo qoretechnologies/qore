@@ -33,7 +33,7 @@ set_target_properties(cppapitest PROPERTIES
 
 qore_wrap_qpp_value(CPPAPIUSER_QPP_SOURCES ql_cppapiuser.qpp QC_ProgramContextProbe.qpp
     QC_SerializationIndexProbe.qpp QC_ExceptionResultProbe.qpp QC_PollableProbe.qpp QC_MemberWriteProbe.qpp
-    QC_MemberAccessorProbe.qpp)
+    QC_MemberAccessorProbe.qpp QC_SharedObjectProbe.qpp)
 add_custom_target(CPPAPIUSER_QPP_GENERATED_FILES DEPENDS qpp ${CPPAPIUSER_QPP_SOURCES})
 
 add_library(cppapiuser MODULE cppapiuser-module.cpp ${CPPAPIUSER_QPP_SOURCES})
@@ -145,6 +145,28 @@ if (CMAKE_HOST_APPLE)
     target_link_options(tlpdprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
 endif()
 
+# --- the module whose initialization creates an object construction expression (issue #7928) -------------------------
+# (module-init-parse-sink/parsesinkprobe-module.cpp)
+
+add_library(parsesinkprobe MODULE module-init-parse-sink/parsesinkprobe-module.cpp)
+add_dependencies(parsesinkprobe libqore)
+target_include_directories(parsesinkprobe PRIVATE
+    ${CMAKE_BINARY_DIR}
+    ${CMAKE_BINARY_DIR}/include
+    ${CMAKE_SOURCE_DIR}/include)
+target_compile_definitions(parsesinkprobe PRIVATE
+    BUILDING_DLL=1
+    HAVE_UNIX_CONFIG_H
+    PACKAGE_VERSION="${VERSION}"
+    $<$<BOOL:${HAVE_GCC_VISIBILITY}>:HAVE_GCC_VISIBILITY=1>)
+set_target_properties(parsesinkprobe PROPERTIES
+    PREFIX ""
+    SUFFIX "${_cppapi_test_module_suffix}"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/parsesinkprobe")
+if (CMAKE_HOST_APPLE)
+    target_link_options(parsesinkprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
+endif()
+
 # --- the module with a DBI driver that reports the setters of its options (qore#5741) --------------------------------
 # (datasource-option-setter/dsoptprobe-module.cpp)
 
@@ -187,6 +209,50 @@ set_target_properties(dbitargetprobe PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/dbitargetprobe")
 if (CMAKE_HOST_APPLE)
     target_link_options(dbitargetprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
+endif()
+
+# --- the module that creates builtin classes for the calling Program (qore#7677) --------------------------------------
+# (restricted-builtin-class/restrictedbuiltinprobe-module.cpp)
+
+add_library(restrictedbuiltinprobe MODULE restricted-builtin-class/restrictedbuiltinprobe-module.cpp)
+add_dependencies(restrictedbuiltinprobe libqore)
+target_include_directories(restrictedbuiltinprobe PRIVATE
+    ${CMAKE_BINARY_DIR}
+    ${CMAKE_BINARY_DIR}/include
+    ${CMAKE_SOURCE_DIR}/include)
+target_compile_definitions(restrictedbuiltinprobe PRIVATE
+    BUILDING_DLL=1
+    HAVE_UNIX_CONFIG_H
+    PACKAGE_VERSION="${VERSION}"
+    $<$<BOOL:${HAVE_GCC_VISIBILITY}>:HAVE_GCC_VISIBILITY=1>)
+set_target_properties(restrictedbuiltinprobe PROPERTIES
+    PREFIX ""
+    SUFFIX "${_cppapi_test_module_suffix}"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/restrictedbuiltinprobe")
+if (CMAKE_HOST_APPLE)
+    target_link_options(restrictedbuiltinprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
+endif()
+
+# --- the module that reports the Program of the code at a builtin call site (qore#7028) ------------------------------
+# (call-site-program/callsiteprobe-module.cpp)
+
+add_library(callsiteprobe MODULE call-site-program/callsiteprobe-module.cpp)
+add_dependencies(callsiteprobe libqore)
+target_include_directories(callsiteprobe PRIVATE
+    ${CMAKE_BINARY_DIR}
+    ${CMAKE_BINARY_DIR}/include
+    ${CMAKE_SOURCE_DIR}/include)
+target_compile_definitions(callsiteprobe PRIVATE
+    BUILDING_DLL=1
+    HAVE_UNIX_CONFIG_H
+    PACKAGE_VERSION="${VERSION}"
+    $<$<BOOL:${HAVE_GCC_VISIBILITY}>:HAVE_GCC_VISIBILITY=1>)
+set_target_properties(callsiteprobe PROPERTIES
+    PREFIX ""
+    SUFFIX "${_cppapi_test_module_suffix}"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/callsiteprobe")
+if (CMAKE_HOST_APPLE)
+    target_link_options(callsiteprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
 endif()
 
 foreach(_forkexit_module forkexita forkexitb)
@@ -242,6 +308,35 @@ endforeach()
 target_compile_definitions(pluginordera PRIVATE PLUGINORDER_NS="PluginOrderA" PLUGINORDER_OFFSET=1000)
 target_compile_definitions(pluginorderb PRIVATE PLUGINORDER_NS="PluginOrderB" PLUGINORDER_OFFSET=2000)
 
+# --- the modules that declare dependencies in their module description ----------------------------
+# (see module-deps/moddep-module.cpp and module-deps/module-deps-hash.qtest): one source built twice; moddepuser
+# declares moddepbase as a dependency (qore#7796)
+
+foreach(_moddep_module moddepbase moddepuser)
+    add_library(${_moddep_module} MODULE module-deps/moddep-module.cpp)
+    add_dependencies(${_moddep_module} libqore)
+    target_include_directories(${_moddep_module} PRIVATE
+        ${CMAKE_BINARY_DIR}
+        ${CMAKE_BINARY_DIR}/include
+        ${CMAKE_SOURCE_DIR}/include)
+    target_compile_definitions(${_moddep_module} PRIVATE
+        BUILDING_DLL=1
+        HAVE_UNIX_CONFIG_H
+        PACKAGE_VERSION="${VERSION}"
+        MODDEP_ID=${_moddep_module}
+        MODDEP_NAME="${_moddep_module}"
+        $<$<BOOL:${HAVE_GCC_VISIBILITY}>:HAVE_GCC_VISIBILITY=1>)
+    set_target_properties(${_moddep_module} PROPERTIES
+        PREFIX ""
+        SUFFIX "${_cppapi_test_module_suffix}"
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/${_moddep_module}")
+    if (CMAKE_HOST_APPLE)
+        target_link_options(${_moddep_module} PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
+    endif()
+endforeach()
+target_compile_definitions(moddepbase PRIVATE MODDEP_NS="ModDepBase")
+target_compile_definitions(moddepuser PRIVATE MODDEP_NS="ModDepUser" MODDEP_DEPENDENCY="moddepbase")
+
 # --- the modules that declare a module API version -----------------------------------------------
 # (see module-api/apiprobe-module.cpp and module-api/module-api-version.qtest): one source built twice, declaring
 # the module API of the headers (apicur) and its preceding minor (apiold); the latter has the file name
@@ -296,6 +391,28 @@ if (CMAKE_HOST_APPLE)
     target_link_options(tdpgmowner PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
 endif()
 
+# --- the module that creates builtin classes at run time while their parent classes get base classes ---------
+# (see builtin-ancestry/ancestryprobe-module.cpp and builtin-ancestry/builtin-ancestry.qtest; qore#7614)
+
+add_library(ancestryprobe MODULE builtin-ancestry/ancestryprobe-module.cpp)
+add_dependencies(ancestryprobe libqore)
+target_include_directories(ancestryprobe PRIVATE
+    ${CMAKE_BINARY_DIR}
+    ${CMAKE_BINARY_DIR}/include
+    ${CMAKE_SOURCE_DIR}/include)
+target_compile_definitions(ancestryprobe PRIVATE
+    BUILDING_DLL=1
+    HAVE_UNIX_CONFIG_H
+    PACKAGE_VERSION="${VERSION}"
+    $<$<BOOL:${HAVE_GCC_VISIBILITY}>:HAVE_GCC_VISIBILITY=1>)
+set_target_properties(ancestryprobe PROPERTIES
+    PREFIX ""
+    SUFFIX "${_cppapi_test_module_suffix}"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/ancestryprobe")
+if (CMAKE_HOST_APPLE)
+    target_link_options(ancestryprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
+endif()
+
 # --- the modules initialized with the legacy AOT module entry point -------------------------------
 # (see aot-v1-init/aotv1init-module.cpp and qore/misc/module-loader/module-load-failure-cleanup.qtest): one source
 # built twice, with an initialization that fails (aotv1fail) and one that succeeds (aotv1ok)
@@ -327,6 +444,8 @@ target_compile_definitions(aotv1ok PRIVATE AOTV1_FAIL=0)
 
 # remove the files of these modules built for another module API (see qore_remove_stale_module_api_files())
 foreach(_cppapi_test_module cppapitest cppapiuser cmdctxaware cmdctxlegacy uncontrolledprobe dsoptprobe dbitargetprobe
-        tlpdprobe forkexita forkexitb apicur apiold tdpgmowner aotv1fail aotv1ok pluginordera pluginorderb)
+        restrictedbuiltinprobe callsiteprobe
+        tlpdprobe forkexita forkexitb apicur apiold tdpgmowner aotv1fail aotv1ok pluginordera pluginorderb
+        ancestryprobe moddepbase moddepuser)
     qore_remove_stale_module_api_files(${_cppapi_test_module})
 endforeach()

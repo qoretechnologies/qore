@@ -105,9 +105,11 @@ static bool warnings_are_errors = false;
 // stop writing parse exceptions after 1st one
 static bool only_first_except = false;
 
-// when true, parse the program and emit structured parse diagnostics as JSON instead of executing it
-// (for external tooling and AI coding assistants); set by --diag-format=json or QORE_DIAG_FORMAT=json
-static bool diag_json = false;
+// Text and legacy report diagnostics during a normal invocation. JSON parses without executing.
+enum class DiagnosticFormat { Text, Legacy, Json };
+static constexpr DiagnosticFormat DefaultDiagnosticFormat = DiagnosticFormat::Text;
+static DiagnosticFormat diagnostic_format = DefaultDiagnosticFormat;
+static bool diagnostic_format_given = false;
 
 // when true, parse the program and render human-readable code frames for any parse diagnostics instead
 // of executing it; set by --code-frames or QORE_CODE_FRAMES
@@ -140,6 +142,8 @@ static const char* aot_output = nullptr;
 
 // AOT optimization level (0-3, default 2)
 static int aot_opt_level = 2;
+//! --compile-debugging: compile with debugging, as qcc -g (qore#7676)
+static bool aot_debugging = false;
 
 // AOT target triple for cross-compilation
 static const char* aot_target = nullptr;
@@ -215,7 +219,7 @@ static const char helpstr[] =
    "  -B, --show-build-options     show Qore build options and quit\n"
    "  -c, --charset=arg            sets default run-time encoding for strings and I/O (source is UTF-8)\n"
    "  -D, --define=arg             sets the value of a parse define\n"
-   "      --diag-format=json       parse only and emit structured parse diagnostics as JSON\n"
+   "      --diag-format=FORMAT     parse diagnostics: text (default), legacy, or json (parse only)\n"
    "      --code-frames            parse only and render parse diagnostics as code frames\n"
    "  -e, --exec=arg               execute program given on command-line\n"
    "      --exec-mode=arg          execution mode: ast, ir, jit, or tiered\n"
@@ -235,6 +239,15 @@ static const char helpstr[] =
    "                               MIT; GPL modules cannot be loaded\n"
    "  -m, --show-module-errors     shows error messages related to loading and\n"
    "                               initializing qore modules\n"
+   "      --module-cleanup-handover-grace=arg\n"
+   "                               the time in milliseconds that the module\n"
+   "                               cleanup waits after its deadline for work\n"
+   "                               handed over to other threads (default: the\n"
+   "                               deadline, at least 5000)\n"
+   "      --module-cleanup-timeout=arg\n"
+   "                               the deadline in milliseconds of the async I/O\n"
+   "                               work of the module cleanup at the end of the\n"
+   "                               process (default: 5000)\n"
    "      --module-dir             show qore binary module directory and exit\n"
    "      --user-module-dir        show qore user module directory and exit\n"
    "      --module-path            show qore module search path and exit\n"
@@ -274,6 +287,9 @@ static const char helpstr[] =
    "                               BUILD_STATIC_LIBQORE=ON in CMake)\n"
    "      --compile-module         compile a .qm user module to a native\n"
    "                               shared library (.so) binary module\n"
+   "      --compile-debugging      compile with debugging, as qcc -g: calls report\n"
+   "                               their entry and exit to any debugger, at a cost\n"
+   "                               in performance\n"
    "\n"
    " REPL OPTIONS:\n"
    "      --interactive            force interactive REPL mode\n"
@@ -533,13 +549,25 @@ static void do_allow_reparse(const char* arg) {
    parse_options |= PO_ALLOW_REPARSE;
 }
 
-static void set_diag_format(const char* arg) {
+static bool parse_diag_format(const char* arg) {
    if (arg && !strcmp(arg, "json")) {
-      diag_json = true;
+      diagnostic_format = DiagnosticFormat::Json;
+   } else if (arg && !strcmp(arg, "legacy")) {
+      diagnostic_format = DiagnosticFormat::Legacy;
+   } else if (arg && !strcmp(arg, "text")) {
+      diagnostic_format = DiagnosticFormat::Text;
    } else {
-      fprintf(stderr, "unknown diagnostic format '%s'; supported formats: json\n", arg ? arg : "");
+      return false;
+   }
+   return true;
+}
+
+static void set_diag_format(const char* arg) {
+   if (!parse_diag_format(arg)) {
+      fprintf(stderr, "unknown diagnostic format '%s'; supported formats: text, legacy, json\n", arg ? arg : "");
       exit(1);
    }
+   diagnostic_format_given = true;
 }
 
 static void do_code_frames(const char* arg) {
@@ -1158,6 +1186,30 @@ static void set_exec_mode(const char* arg) {
     printe("error: invalid --exec-mode value '%s' (use ast, ir, jit, or tiered)\n", arg);
     opt_errors++;
 }
+static void set_module_cleanup_timeout(const char* arg) {
+    // a non-negative decimal integer of milliseconds, nothing else
+    char* end = nullptr;
+    errno = 0;
+    long long v = arg && *arg >= '0' && *arg <= '9' ? strtoll(arg, &end, 10) : -1;
+    if (v < 0 || errno || !end || *end || qore_set_module_cleanup_timeout(v)) {
+        printe("error: invalid --module-cleanup-timeout value '%s' (expecting a non-negative integer number of "
+            "milliseconds)\n", arg ? arg : "");
+        opt_errors++;
+    }
+}
+
+static void set_module_cleanup_handover_grace(const char* arg) {
+    // a non-negative decimal integer of milliseconds, nothing else
+    char* end = nullptr;
+    errno = 0;
+    long long v = arg && *arg >= '0' && *arg <= '9' ? strtoll(arg, &end, 10) : -1;
+    if (v < 0 || errno || !end || *end || qore_set_module_cleanup_handover_grace(v)) {
+        printe("error: invalid --module-cleanup-handover-grace value '%s' (expecting a non-negative integer number of "
+            "milliseconds)\n", arg ? arg : "");
+        opt_errors++;
+    }
+}
+
 static void set_ir_dump(const char* arg) {
     ir_dump = true;
 }
@@ -1190,6 +1242,10 @@ static void set_jit_jit_threshold(const char* arg) {
 
 static void set_compile_mode(const char* arg) {
     compile_mode = true;
+}
+
+static void set_aot_debugging(const char* arg) {
+    aot_debugging = true;
 }
 
 static void set_aot_output(const char* arg) {
@@ -1361,6 +1417,8 @@ static struct opt_struct_s {
    { '\0', "no-io",                ARG_NONE, do_no_io },
    { '\0', "lgpl",                 ARG_NONE, set_lgpl },
    { '\0', "mit",                  ARG_NONE, set_mit },
+   { '\0', "module-cleanup-handover-grace", ARG_MAND, set_module_cleanup_handover_grace },
+   { '\0', "module-cleanup-timeout", ARG_MAND, set_module_cleanup_timeout },
    { '\0', "module-dir",           ARG_NONE, show_binary_module_dir },
    { '\0', "user-module-dir",      ARG_NONE, show_user_module_dir },
    { '\0', "module-path",          ARG_NONE, show_module_path },
@@ -1376,6 +1434,7 @@ static struct opt_struct_s {
    { '\0', "show-targets",         ARG_NONE, set_show_targets },
    { '\0', "static",               ARG_NONE, set_aot_static },
    { '\0', "compile-module",       ARG_NONE, set_compile_module },
+   { '\0', "compile-debugging",    ARG_NONE, set_aot_debugging },
    { '\0', "strip-source",         ARG_NONE, set_strip_source },
    { '\0', "include-source",       ARG_NONE, set_include_source },
    // debugging options
@@ -1582,15 +1641,17 @@ static char* parse_command_line(unsigned argc, char* argv[]) {
       }
    }
 
-// pvanek - argc check removed, just because the i value is checked
-// directly in qore_setup_argv(). ARGV and mainly QORE_ARGV should
-// be set in any case.
-   qore_setup_argv(i, argc, argv);
-
+   // the process ends for an invalid option before ARGV and QORE_ARGV are made, as exit() does not release them
+   // (qore#7000)
    if (opt_errors) {
       printe(suggest, pn);
       exit(1);
    }
+
+// pvanek - argc check removed, just because the i value is checked
+// directly in qore_setup_argv(). ARGV and mainly QORE_ARGV should
+// be set in any case.
+   qore_setup_argv(i, argc, argv);
    return fn;
 }
 
@@ -1649,6 +1710,11 @@ int qore_main_intern(int argc, char* argv[], int other_po) {
    }
 
    ExceptionSink wsink, xsink;
+   // the mode requested with --exec-mode applies to every Program of the process, also to one that has no parent and to
+   // a module loaded without a requesting Program
+   if (user_requested_exec_mode) {
+      qore_set_default_exec_mode(exec_mode);
+   }
    {
       QoreProgramHelper qpgm(parse_options, xsink);
       bool mod_errs = false;
@@ -1668,13 +1734,11 @@ int qore_main_intern(int argc, char* argv[], int other_po) {
       }
 
       // allow enabling diagnostic modes via the environment (for tooling that cannot pass flags)
-      if (!diag_json) {
+      if (!diagnostic_format_given) {
           QoreEnvironmentValue df_holder("QORE_DIAG_FORMAT");
-          const char* df = df_holder.c_str();
-          if (df && !strcmp(df, "json")) {
-              diag_json = true;
-          }
+          parse_diag_format(df_holder.c_str());
       }
+      const bool diag_json = diagnostic_format == DiagnosticFormat::Json;
       if (!code_frames && SystemEnvironment::isSet("QORE_CODE_FRAMES")) {
           code_frames = true;
       }
@@ -1687,7 +1751,11 @@ int qore_main_intern(int argc, char* argv[], int other_po) {
 
       if (xsink.isException()) {
          rc = 2;
-         xsink.handleExceptions();
+         if (diagnostic_format == DiagnosticFormat::Text && !code_frames) {
+            qore_report_parse_diagnostics(xsink, false);
+         } else {
+            xsink.handleExceptions();
+         }
          goto exit;
       }
 
@@ -1812,7 +1880,11 @@ int qore_main_intern(int argc, char* argv[], int other_po) {
 
       // display any warnings now
       if (wsink.isException()) {
-         wsink.handleWarnings();
+         if (diagnostic_format == DiagnosticFormat::Text) {
+            qore_report_parse_diagnostics(wsink, true);
+         } else {
+            wsink.handleWarnings();
+         }
          if (warnings_are_errors && !xsink.isException()) {
             printf("exiting due to the above warnings...\n");
             rc = 2; // set return code to 2 if there were parse warnings to be treated as errors
@@ -1929,6 +2001,13 @@ int qore_main_intern(int argc, char* argv[], int other_po) {
             aot_opt_level = atoi(opt_override);
          }
 
+         // the compilation has debugging exactly when --compile-debugging is given, as with qcc -g (qore#7676)
+         if (aot_debugging) {
+            SystemEnvironment::set("QORE_AOT_DEBUGGING", "1", 1);
+         } else {
+            SystemEnvironment::unset("QORE_AOT_DEBUGGING");
+         }
+
          std::string error;
          // the options given on the command line, with %modern if -M was given
          QoreParseOptions cmd_po = cmd_modern ? parse_options | QoreParseOptions(PO_MODERN) : parse_options;
@@ -1991,8 +2070,12 @@ int qore_main_intern(int argc, char* argv[], int other_po) {
          if (xsink.isException())
             rc = 3;
       }
-      else // set return code to 2 if there were parse errors
+      else {
          rc = 2;
+         if (diagnostic_format == DiagnosticFormat::Text) {
+            qore_report_parse_diagnostics(xsink, false);
+         }
+      }
 
       // run the default exception handler on any unhandled exceptions in the primary thread or during parsing
       xsink.handleExceptions();

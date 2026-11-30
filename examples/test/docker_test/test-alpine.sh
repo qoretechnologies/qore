@@ -71,6 +71,10 @@ if [ -z "${REDIS_URL}" ]; then
     setup_redis_on_host
 fi
 
+# Compile against the native module directory of this CI image.  It is read from the image's qore, so this must run
+# before the image's libqore is removed below.
+QORE_EXTERNAL_MODULE_DIRS=${QORE_EXTERNAL_MODULE_DIRS-$(qore --module-dir)}
+
 # The tests run with the libqore that this job installs: remove the one that the image installed in its install prefix
 # (make install of qore-test-base's prep-alpine-build.sh).  Only that library directory is touched; a search of the
 # whole file system also removed the libqore of build trees mounted into the container.
@@ -151,7 +155,8 @@ if [ -d "${QORE_SRC_DIR}/build" ] && [ -f "${QORE_SRC_DIR}/build/CMakeCache.txt"
             echo "Building Release mode..."
             mkdir -p build-release
             cd build-release
-            cmake .. -DCMAKE_BUILD_TYPE=release -DQORE_QCC_TEST_HOOKS=ON -DSINGLE_COMPILATION_UNIT=1 -DCMAKE_INSTALL_PREFIX=${INSTALL_PREFIX}
+            cmake .. -DCMAKE_BUILD_TYPE=release \
+                "-DQORE_EXTERNAL_MODULE_DIRS=${QORE_EXTERNAL_MODULE_DIRS}" -DQORE_QCC_TEST_HOOKS=ON -DSINGLE_COMPILATION_UNIT=1 -DCMAKE_INSTALL_PREFIX=${INSTALL_PREFIX}
             make -j${MAKE_JOBS}
             echo "Release build complete"
         ) &
@@ -186,7 +191,8 @@ else
             echo "Building Debug mode..."
             mkdir -p build
             cd build
-            cmake .. -DCMAKE_BUILD_TYPE=debug -DQORE_QCC_TEST_HOOKS=ON -DSINGLE_COMPILATION_UNIT=1 -DCMAKE_INSTALL_PREFIX=${INSTALL_PREFIX}
+            cmake .. -DCMAKE_BUILD_TYPE=debug \
+                "-DQORE_EXTERNAL_MODULE_DIRS=${QORE_EXTERNAL_MODULE_DIRS}" -DQORE_QCC_TEST_HOOKS=ON -DSINGLE_COMPILATION_UNIT=1 -DCMAKE_INSTALL_PREFIX=${INSTALL_PREFIX}
             make -j${MAKE_JOBS}
             make install
             echo "Debug build complete"
@@ -197,7 +203,8 @@ else
             echo "Building Release mode..."
             mkdir -p build-release
             cd build-release
-            cmake .. -DCMAKE_BUILD_TYPE=release -DQORE_QCC_TEST_HOOKS=ON -DSINGLE_COMPILATION_UNIT=1 -DCMAKE_INSTALL_PREFIX=${INSTALL_PREFIX}
+            cmake .. -DCMAKE_BUILD_TYPE=release \
+                "-DQORE_EXTERNAL_MODULE_DIRS=${QORE_EXTERNAL_MODULE_DIRS}" -DQORE_QCC_TEST_HOOKS=ON -DSINGLE_COMPILATION_UNIT=1 -DCMAKE_INSTALL_PREFIX=${INSTALL_PREFIX}
             make -j${MAKE_JOBS}
             echo "Release build complete"
         ) &
@@ -217,7 +224,8 @@ else
         echo && echo "-- building Qore Debug; perf tests excluded, skipping release build --"
         mkdir -p build
         cd build
-        cmake .. -DCMAKE_BUILD_TYPE=debug -DQORE_QCC_TEST_HOOKS=ON -DSINGLE_COMPILATION_UNIT=1 -DCMAKE_INSTALL_PREFIX=${INSTALL_PREFIX}
+        cmake .. -DCMAKE_BUILD_TYPE=debug \
+            "-DQORE_EXTERNAL_MODULE_DIRS=${QORE_EXTERNAL_MODULE_DIRS}" -DQORE_QCC_TEST_HOOKS=ON -DSINGLE_COMPILATION_UNIT=1 -DCMAKE_INSTALL_PREFIX=${INSTALL_PREFIX}
         make -j${MAKE_JOBS}
         make install
         cd ${QORE_SRC_DIR}
@@ -347,8 +355,14 @@ fi
 qore_ci_resource_report "before the tests"
 QORE_TEST_JOBS="${QORE_TEST_JOBS:-$(qore_ci_test_jobs)}"
 echo "QORE_TEST_JOBS=${QORE_TEST_JOBS}"
+# the job's suites run to their ends and the job ends with the summary of the failing ones (see ci-suites.sh)
+. "${QORE_SRC_DIR}/test/docker_test/ci-suites.sh"
 TEST_RC=0
-gosu qore:qore env \
+# the root helper through which run_tests.sh captures the native call stacks of the processes of a test that exceeds
+# its time limit (see ci-stack-capture.sh): the tests run as qore, whose debugger yama's ptrace_scope may not let attach
+. "${QORE_SRC_DIR}/test/docker_test/ci-stack-capture.sh"
+qore_ci_start_stack_capture qore
+qore_ci_suite "Qore tests (run_tests.sh)" gosu qore:qore env \
     QORE_DEBUG_BINARY="${QORE_DEBUG_BINARY}" \
     QORE_RELEASE_BINARY="${QORE_RELEASE_BINARY}" \
     QORE_BINARY="${QORE_BINARY}" \
@@ -361,7 +375,10 @@ gosu qore:qore env \
     QORE_TEST_JOBS="${QORE_TEST_JOBS}" \
     LIBQORE_BINARY="${LIBQORE_BINARY}" \
     LD_LIBRARY_PATH="${TEST_LD_LIBRARY_PATH}:${LD_LIBRARY_PATH}" \
-    ./run_tests.sh || TEST_RC=$?
+    QORE_TEST_STACK_CAPTURE_HELPER="${QORE_TEST_STACK_CAPTURE_HELPER}" \
+    ./run_tests.sh
+# no process of the job may outlive it (see ci-job-processes.sh)
+qore_ci_stop_stack_capture
 qore_ci_resource_report "after the tests"
 # the databases, schemas and users that killed test runs (of this job or of earlier ones) left on the shared test
 # database servers; a server that cannot be reached is reported, and the cleanup never fails the job
@@ -388,6 +405,7 @@ qore_ci_collect_cores "$CORE_DIR"
 # the notice of QORE_CI_NATIVE_MODULE_API_TRANSITION (the native modules whose tests were skipped, or that it is not
 # needed), at the end of the job's log
 qore_ci_native_module_notice
+qore_ci_suites_summary || TEST_RC=1
 if [ "${TEST_RC}" != "0" ]; then
     qore_ci_end_job_processes || true
     exit ${TEST_RC}

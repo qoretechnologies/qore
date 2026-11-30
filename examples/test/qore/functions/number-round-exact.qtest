@@ -9,6 +9,7 @@
 %requires FsUtil
 %requires QUnit
 %requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
 
 %exec-class NumberRoundExactTest
 
@@ -16,8 +17,9 @@
 /** They scaled the number by a floating-point power of 10, which is inexact above 10^22 and was limited to 10^308, so
     that round(1.2345678901234567890123456789n, 24) gave a long inexact value and a precision beyond 308 gave a wrong
     multiple (ceil(123.5n, -400) gave about 10^308); the multiple of the power of 10 is now found exactly, in integer
-    arithmetic, from the binary value of the number, and is correctly rounded to the number's precision, so that it
-    also compares equal to a literal of the same precision.  The probes (number-round-exact/probes.q) run in each
+    arithmetic, from the binary value of the number, and is correctly rounded: with digits after the decimal point
+    to the precision of the number parsed from its decimal string (qore#7014), so that it compares equal to the
+    literal of its value, and otherwise to the number's precision.  The probes (number-round-exact/probes.q) run in each
     execution mode in a child process, with tiered execution at the IR tier and promoted to native code, and as
     qcc-compiled executables (-O0, -O3).  The expected output is number-round-exact/expected.txt.
 */
@@ -70,10 +72,17 @@ class NumberRoundExactTest inherits QUnit::Test {
             string out = backquote(sprintf("QORE_LIBDIR=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, opt, exe,
                 file));
             assertTrue(is_file(exe), sprintf("qcc %s compiled the executable: %s", opt, out));
-            assertEq(expected, backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s 2>&1", libqore_dir,
-                libqore_dir, exe)), "qcc " + opt);
-            assertEq(expected, backquote(sprintf("QORE_JIT_SYNC_COMPILE=1 QORE_JIT_THRESHOLD=1 LD_LIBRARY_PATH=%s "
-                "DYLD_LIBRARY_PATH=%s %s 2>&1", libqore_dir, libqore_dir, exe)), "qcc " + opt + ", JIT");
+            # the executable runs with the default environment and with the JIT environment of its own: the
+            # environment of the harness only traces native compilation (the trace and the module loader's warnings
+            # are not output of the program)
+            foreach string jit in (("", "QORE_JIT_SYNC_COMPILE=1 QORE_JIT_THRESHOLD=1 ")) {
+                string lbl = "qcc " + opt + (jit ? ", JIT" : "");
+                hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(sprintf("%sLD_LIBRARY_PATH=%s "
+                    "DYLD_LIBRARY_PATH=%s %s", jit, libqore_dir, libqore_dir, exe), NOTHING, "QORE_JIT_TIMING=1");
+                assertEq(0, res.rc, sprintf("%s: exit status (output: %y)", lbl, res.out));
+                assertEq(expected, res.stdout, lbl);
+                assertEq("", res.stderr, lbl + ": stderr");
+            }
         }
     }
 }

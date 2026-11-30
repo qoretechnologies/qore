@@ -3,28 +3,35 @@ stages:
   - test
 
 default:
-  # A Kubernetes job pod can time out waiting for CPU capacity before tests start.
+  # A Kubernetes job pod can time out waiting for CPU capacity before tests start.  run_tests.sh ends a run with the
+  # exit code 75 (EX_TEMPFAIL) when its comparison of the tree with the build did not finish in time (a slow or stalled
+  # host, qore#7615): that is retried as well, as it says nothing about the tests.
   retry:
     max: 2
     when: runner_system_failure
+    exit_codes: [75]
+  # The service containers run beside each job.  They come from this project's mirror in the qore-test-base registry, by
+  # digest, not from Docker Hub: an anonymous pull from Docker Hub is rate limited, and a job whose service image could
+  # not be pulled failed in "prepare environment" before any test ran (pipeline 70167 job 248434: `unexpected media type
+  # text/html` on mongo:6.0; qore#7615).  The copies are made by the manual job mirror-service-images of
+  # infrastructure/qore-test-base (service-images.txt there lists the upstream tags: mariadb:11.4, pgvector/pgvector:pg18,
+  # memcached:latest, redis:latest, mongo:6.0), keep the multi-arch index, and have the digest of the upstream image: to
+  # move a service, run that job and put the digests that it prints here (design/ci-service-images.md).  The runner pulls
+  # with the DOCKER_AUTH_CONFIG of this project, as for the qore-test-base images.
   services:
-    - name: mariadb:11.4
+    - name: $CI_REGISTRY/infrastructure/qore-test-base/service-mirror/mariadb@sha256:a8992b5e5404d11e03c54a31d0c1bdea3fd116d283aa6d1a627551f29045309b
       alias: mysql
-    - name: pgvector/pgvector:pg18
+    - name: $CI_REGISTRY/infrastructure/qore-test-base/service-mirror/pgvector@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
       alias: pgsql
-    - name: memcached:latest
+    - name: $CI_REGISTRY/infrastructure/qore-test-base/service-mirror/memcached@sha256:6b0fd5e4e0d5cce66bb9262363324e35fa3873866aa6f6f8f31acb4a10934923
       alias: memcached
-    - name: redis:latest
+    - name: $CI_REGISTRY/infrastructure/qore-test-base/service-mirror/redis@sha256:ca1cb6df9313d0186b68f19b60fc2802e0c76e8542b2c05650b560e7bbb3cc8f
       alias: redis
-    - name: mongo:6.0
+    - name: $CI_REGISTRY/infrastructure/qore-test-base/service-mirror/mongo@sha256:8b6d8f5bbedb25cb73517b65cf99f13aeb75ad5b157a56c479287a840bbad3ac
       alias: mongodb
+  # no job but pipeline-passed and github-status posts the required GitHub status "${REPO_NAME}" (see github-status)
   before_script:
     - . test/docker_test/tree-tested-skip.sh
-    - |
-        curl "https://api.github.com/repos/qoretechnologies/${REPO_NAME}/statuses/${CI_COMMIT_SHA}" \
-        -X POST --oauth2-bearer ${GITHUB_ACCESS_TOKEN} -H "Content-Type: application/json" \
-        -d "{\"state\": \"pending\", \"context\": \"${REPO_NAME}\", \"description\": \"Gitlab CI\", \"target_url\": \"${CI_JOB_URL}\"}"
-    - set +e
 
 variables:
   REPO_NAME: qore
@@ -44,8 +51,14 @@ variables:
   MEMCACHED_URL: 'memcached://memcached:11211'
   REDIS_URL: 'redis://redis:6379'
   MONGODB_URL: 'mongodb://mongodb:27017'
+  # live calls of the provider tests (examples/test/LiveProviderTest.qm, qore#6964): only the public demo environment
+  # of Mews, whose tests use its published demo tokens; no other service is called, and no job has a provider key
+  QORE_TEST_LIVE_PROVIDERS: mews
   QORE_TEST_OPTS: '-penable-debug'
   QORE_EXCLUDE_PERF_TESTS: "1"
+  # a test that leaves files in its temporary directory fails, unless it is listed in
+  # examples/test/runner/tmp-leak-known.txt (run_tests.sh gives each test a TMPDIR of its own; qore#7817, qore#7823)
+  QORE_TEST_TMP_LEAKS: fail
   # A test job fails when a native module of its image has no build for the module API of the qore under test, as its
   # tests would be skipped (pipeline 64250).  Only a batch that changes the module API, whose images cannot have the
   # modules of the new API yet, sets QORE_CI_NATIVE_MODULE_API_TRANSITION: "1" here; its jobs then name the modules
@@ -56,6 +69,51 @@ variables:
   # the build downloads the third-party source archives of cmake/third-party-sources.cmake from this mirror (the
   # generic package registry of mirror/qore, read with the job token) before their upstream URLs
   QORE_THIRD_PARTY_MIRROR: "${CI_API_V4_URL}/projects/mirror%2Fqore/packages/generic"
+
+  # The qore-test-base images of the build and test jobs (design/ci-test-base-image-digests.md): the job
+  # resolve-qore-test-base-images resolves their tags to digests when the pipeline starts and writes these variables
+  # to its dotenv report, which takes precedence over the values here, so that every job of the pipeline runs on the
+  # same image even when a tag is published again while it runs.  The values here are in no registry: a job that does
+  # not get the report fails to pull its image instead of running on a tag or on the runner's default image.
+  QORE_TEST_BASE_REPOSITORY: "$CI_REGISTRY/infrastructure/qore-test-base/qore-test-base"
+  QORE_TEST_BASE_UBUNTU_AMD64_IMAGE: "invalid.invalid/unresolved/qore-test-base-ubuntu-amd64"
+  QORE_TEST_BASE_UBUNTU_ARM64_IMAGE: "invalid.invalid/unresolved/qore-test-base-ubuntu-arm64"
+  QORE_TEST_BASE_ALPINE_AMD64_IMAGE: "invalid.invalid/unresolved/qore-test-base-alpine-amd64"
+  QORE_TEST_BASE_ALPINE_ARM64_IMAGE: "invalid.invalid/unresolved/qore-test-base-alpine-arm64"
+
+# The qore-test-base images of the pipeline: each tag is resolved to the digest that it names now, and the build and
+# test jobs run on the digests (image: $QORE_TEST_BASE_<flavor>_<arch>_IMAGE; design/ci-test-base-image-digests.md).
+# A build job compiles the AOT modules against the binary modules of its image, so a test job on another image tests
+# them with other modules (the batch/8 pipeline, where the tags were published between the build and the test jobs).
+# The job fails, and with it the pipeline, when any tag cannot be resolved: no job falls back to a tag.  It runs on the
+# tag itself, as tree-already-tested does: neither uses the image's Qore modules.  ci-build-image-check.sh still fails
+# a test job whose image is not its build job's.
+resolve-qore-test-base-images:
+  stage: .pre
+  image: $CI_REGISTRY/infrastructure/qore-test-base/qore-test-base:develop
+  tags:
+    - k8s
+    - amd64
+  services: []
+  # the required GitHub status is pending from the start of the pipeline (see github-status)
+  before_script:
+    - sh test/docker_test/ci-github-status.sh pending
+  # one more run when the registry was briefly unavailable (the script exits 1 on any error); this replaces the
+  # default retry, so a runner system failure is retried as well
+  retry:
+    max: 1
+    when:
+      - runner_system_failure
+      - script_failure
+  script:
+    - python3 -I test/docker_test/resolve-image-digests.py qore-test-base-images.env
+      "QORE_TEST_BASE_UBUNTU_AMD64_IMAGE=${QORE_TEST_BASE_REPOSITORY}:develop"
+      "QORE_TEST_BASE_UBUNTU_ARM64_IMAGE=${QORE_TEST_BASE_REPOSITORY}:develop-arm64"
+      "QORE_TEST_BASE_ALPINE_AMD64_IMAGE=${QORE_TEST_BASE_REPOSITORY}:develop-alpine"
+      "QORE_TEST_BASE_ALPINE_ARM64_IMAGE=${QORE_TEST_BASE_REPOSITORY}:develop-alpine-arm64"
+  artifacts:
+    reports:
+      dotenv: qore-test-base-images.env
 
 # Every download of the build takes its source from cmake/third-party-sources.cmake, and the mirror has every archive
 # listed there with its pinned SHA-256
@@ -83,7 +141,7 @@ tree-already-tested:
 
 check-third-party-sources:
   stage: build
-  image: $CI_REGISTRY/infrastructure/qore-test-base/qore-test-base:develop
+  image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
     - k8s
     - amd64
@@ -98,7 +156,7 @@ check-third-party-sources:
 # standard sizes; the checkers' own tests run first
 check-module-release-notes:
   stage: build
-  image: $CI_REGISTRY/infrastructure/qore-test-base/qore-test-base:develop
+  image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
     - k8s
     - amd64
@@ -106,22 +164,22 @@ check-module-release-notes:
   before_script: []
   script:
     - . test/docker_test/tree-tested-skip.sh
-    - python3 examples/test/cmake/test_module_release_notes.py
-    - git ls-files -z 'qlib/*.qm' 'qlib/**/*.qm' 'modules/*/docs/*.dox.tmpl' | xargs -0 python3 -I doxygen/check-module-release-notes.py
-    - python3 examples/test/cmake/test_release_notes.py
-    - python3 -I doxygen/check-release-notes.py
-    - python3 examples/test/cmake/test_module_mainpage_layout.py
-    - git ls-files -z 'qlib/*.qm' 'qlib/**/*.qm' 'qlib/**/*.qc' 'modules/*/docs/*.dox.tmpl' | xargs -0 python3 -I doxygen/check-module-mainpage.py --sources
+    # every check runs, also when an earlier one fails, and the job ends with the summary of the failing ones
+    - test/docker_test/check-docs.sh
 
 # The interpreter-free core of the HTTP server fast routes (lib/HttpFastRoutes.cpp), built with its standalone test under
 # AddressSanitizer + UndefinedBehaviorSanitizer and under ThreadSanitizer (it needs no Qore build)
 check-fast-routes-core-sanitizers:
   stage: build
-  image: $CI_REGISTRY/infrastructure/qore-test-base/qore-test-base:develop
+  image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
     - k8s
     - amd64
   services: []
+  variables:
+    # no MySQL service in this job: the global QORE_DB_CONNSTR_MYSQL names a server that is not there, and a test
+    # fails when a datasource string it is given cannot be connected to (qore#6934)
+    QORE_DB_CONNSTR_MYSQL: ""
   before_script: []
   script:
     - . test/docker_test/tree-tested-skip.sh
@@ -134,7 +192,7 @@ check-fast-routes-core-sanitizers:
 # it runs in the build stage, on one platform, and stops at the first error
 check-build-separate-units:
   stage: build
-  image: $CI_REGISTRY/infrastructure/qore-test-base/qore-test-base:develop
+  image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
     - k8s
     - amd64
@@ -143,7 +201,15 @@ check-build-separate-units:
   script:
     - . test/docker_test/tree-tested-skip.sh
     - test/docker_test/build-separate-units.sh
+  # the compiler output, for check-build-warnings
+  artifacts:
+    when: always
+    paths:
+      - build-separate-units/build.log
+    expire_in: 1 day
 
+# The Linux qmod builds pass the pinned image's native module directory to CMake. On macOS the job uses its
+# package-manager prefixes. A job can override either with QORE_EXTERNAL_MODULE_DIRS (a semicolon-separated list).
 # The qmod build cache (design/qmod-build-cache.md): every job that builds Qore reuses the AOT modules that earlier
 # jobs compiled, from a directory of the host that its runner mounts into the job and names in QORE_QMOD_CACHE_DIR (the
 # runner sets it; without it, or when the directory is not mounted, the build runs without the cache).  A module is
@@ -193,11 +259,69 @@ check-build-separate-units:
         QORE_QMOD_CACHE_MACOS_RUNNER_TAG: macos
     - when: on_success
 
+# The compiler warnings in Qore's own sources (not in bundled third-party code or system headers) in the logs of the
+# jobs that build Qore (ci-build-log.sh: build/build.log of the build jobs, of test-macos and of build-perf, the only
+# release build with gcc, and build-separate-units/build.log of check-build-separate-units, whose separate compilation
+# units show warnings that the single compilation unit hides), reported by platform and build type, qore#7757: the job
+# downloads only that file of each job's artifacts, prints the warnings and keeps them as a report.  It exits with 3
+# when there are any, which is allowed, so the pipeline passes with a warning (the job is orange) and the warnings are
+# fixed in the next batch; any other failure of the check is a failure.  It also reports the memory that the compiles of
+# the build jobs used (build/compile-memory.txt, which build.sh writes with ci-compile-memory.py, qore#7780) and exits
+# with 3 when a build's peak is above 90% of its container's memory limit less 2 GiB, before a growth of the compiles
+# gets the build killed.  pipeline-passed does not need it, so it does not wait for it (it waits for test-macos, which
+# pipeline-passed also waits for).  The checker's tests: examples/test/runner/test_check_build_warnings.py and
+# examples/test/runner/test_ci_compile_memory.py
+check-build-warnings:
+  stage: test
+  needs:
+    - job: resolve-qore-test-base-images
+    - job: tree-already-tested
+      optional: true
+    - job: build-ubuntu-amd64
+      optional: true
+      artifacts: false
+    - job: build-ubuntu-arm64
+      optional: true
+      artifacts: false
+    - job: build-alpine-amd64
+      optional: true
+      artifacts: false
+    - job: build-alpine-arm64
+      optional: true
+      artifacts: false
+    - job: test-macos
+      optional: true
+      artifacts: false
+    - job: check-build-separate-units
+      optional: true
+      artifacts: false
+    - job: build-perf
+      optional: true
+      artifacts: false
+  image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
+  tags:
+    - k8s
+    - amd64
+  services: []
+  before_script: []
+  script:
+    - . test/docker_test/tree-tested-skip.sh
+    - python3 test/docker_test/check-build-warnings.py --fetch --report build-warnings.txt
+  allow_failure:
+    exit_codes: [3]
+  artifacts:
+    when: always
+    paths:
+      - build-warnings.txt
+      - build-warnings.json
+      - compile-memory.txt
+    expire_in: 7 days
+
 # Build stage - compile once per platform, save build/ as artifact
 build-ubuntu-amd64:
   extends: .qmod-cache
   stage: build
-  image: $CI_REGISTRY/infrastructure/qore-test-base/qore-test-base:develop
+  image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
     - $QORE_QMOD_CACHE_RUNNER_TAG
     - amd64
@@ -214,10 +338,17 @@ build-ubuntu-amd64:
 build-ubuntu-arm64:
   extends: .qmod-cache
   stage: build
-  image: $CI_REGISTRY/infrastructure/qore-test-base/qore-test-base:develop-arm64
+  image: $QORE_TEST_BASE_UBUNTU_ARM64_IMAGE
   tags:
     - $QORE_QMOD_CACHE_RUNNER_TAG
     - arm64
+  variables:
+    # the AOT2 libqore single compilation unit alone is a ~15 GiB process (measured: the whole make -j6 peaks at 16.5 GiB,
+    # the other compiles add ~1.4 GiB, so fewer jobs would not lower it): at the runner's default 16Gi limit the arm64
+    # build jobs were OOM-killed (pipeline 71092); amd64 is unchanged.  The runner allows a request up to 16Gi and a
+    # limit up to 24Gi (memory_*_overwrite_max_allowed).
+    KUBERNETES_MEMORY_REQUEST: "16Gi"
+    KUBERNETES_MEMORY_LIMIT: "24Gi"
   services: []
   before_script: []
   script:
@@ -231,7 +362,7 @@ build-ubuntu-arm64:
 build-alpine-amd64:
   extends: .qmod-cache
   stage: build
-  image: $CI_REGISTRY/infrastructure/qore-test-base/qore-test-base:develop-alpine
+  image: $QORE_TEST_BASE_ALPINE_AMD64_IMAGE
   tags:
     - $QORE_QMOD_CACHE_RUNNER_TAG
     - amd64
@@ -248,10 +379,17 @@ build-alpine-amd64:
 build-alpine-arm64:
   extends: .qmod-cache
   stage: build
-  image: $CI_REGISTRY/infrastructure/qore-test-base/qore-test-base:develop-alpine-arm64
+  image: $QORE_TEST_BASE_ALPINE_ARM64_IMAGE
   tags:
     - $QORE_QMOD_CACHE_RUNNER_TAG
     - arm64
+  variables:
+    # the AOT2 libqore single compilation unit alone is a ~15 GiB process (measured: the whole make -j6 peaks at 16.5 GiB,
+    # the other compiles add ~1.4 GiB, so fewer jobs would not lower it): at the runner's default 16Gi limit the arm64
+    # build jobs were OOM-killed (pipeline 71092); amd64 is unchanged.  The runner allows a request up to 16Gi and a
+    # limit up to 24Gi (memory_*_overwrite_max_allowed).
+    KUBERNETES_MEMORY_REQUEST: "16Gi"
+    KUBERNETES_MEMORY_LIMIT: "24Gi"
   services: []
   before_script: []
   script:
@@ -265,7 +403,7 @@ build-alpine-arm64:
 build-perf:
   extends: .qmod-cache
   stage: build
-  image: $CI_REGISTRY/infrastructure/qore-test-base/qore-test-base:develop
+  image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
     - $QORE_QMOD_CACHE_RUNNER_TAG
     - amd64
@@ -289,26 +427,15 @@ test-ubuntu-amd64:
   stage: test
   parallel: 2
   timeout: 105 minutes
-  needs: [build-ubuntu-amd64, {job: tree-already-tested, optional: true}]
-  image: $CI_REGISTRY/infrastructure/qore-test-base/qore-test-base:develop
+  needs: [resolve-qore-test-base-images, build-ubuntu-amd64, {job: tree-already-tested, optional: true}]
+  image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
     - k8s
     - amd64
   variables:
     TEST_TIMEOUT: "600"
   script:
-    - |
-        if test/docker_test/test-ubuntu.sh; then
-          curl "https://api.github.com/repos/qoretechnologies/${REPO_NAME}/statuses/${CI_COMMIT_SHA}" \
-            -X POST --oauth2-bearer ${GITHUB_ACCESS_TOKEN} -H "Content-Type: application/json" \
-            -d "{\"state\": \"success\", \"context\": \"${REPO_NAME}\", \"description\": \"Gitlab CI\", \"target_url\": \"${CI_JOB_URL}\"}"
-          exit 0
-        else
-          curl "https://api.github.com/repos/qoretechnologies/${REPO_NAME}/statuses/${CI_COMMIT_SHA}" \
-            -X POST --oauth2-bearer ${GITHUB_ACCESS_TOKEN} -H "Content-Type: application/json" \
-            -d "{\"state\": \"failure\", \"context\": \"${REPO_NAME}\", \"description\": \"Gitlab CI\", \"target_url\": \"${CI_JOB_URL}\"}"
-          exit 1
-        fi
+    - test/docker_test/test-ubuntu.sh
   artifacts:
     when: on_failure
     paths:
@@ -319,26 +446,15 @@ test-ubuntu-arm64:
   stage: test
   parallel: 2
   timeout: 105 minutes
-  needs: [build-ubuntu-arm64, {job: tree-already-tested, optional: true}]
-  image: $CI_REGISTRY/infrastructure/qore-test-base/qore-test-base:develop-arm64
+  needs: [resolve-qore-test-base-images, build-ubuntu-arm64, {job: tree-already-tested, optional: true}]
+  image: $QORE_TEST_BASE_UBUNTU_ARM64_IMAGE
   tags:
     - k8s
     - arm64
   variables:
     TEST_TIMEOUT: "600"
   script:
-    - |
-        if test/docker_test/test-ubuntu.sh; then
-          curl "https://api.github.com/repos/qoretechnologies/${REPO_NAME}/statuses/${CI_COMMIT_SHA}" \
-            -X POST --oauth2-bearer ${GITHUB_ACCESS_TOKEN} -H "Content-Type: application/json" \
-            -d "{\"state\": \"success\", \"context\": \"${REPO_NAME}\", \"description\": \"Gitlab CI\", \"target_url\": \"${CI_JOB_URL}\"}"
-          exit 0
-        else
-          curl "https://api.github.com/repos/qoretechnologies/${REPO_NAME}/statuses/${CI_COMMIT_SHA}" \
-            -X POST --oauth2-bearer ${GITHUB_ACCESS_TOKEN} -H "Content-Type: application/json" \
-            -d "{\"state\": \"failure\", \"context\": \"${REPO_NAME}\", \"description\": \"Gitlab CI\", \"target_url\": \"${CI_JOB_URL}\"}"
-          exit 1
-        fi
+    - test/docker_test/test-ubuntu.sh
   artifacts:
     when: on_failure
     paths:
@@ -351,26 +467,15 @@ test-alpine-amd64:
   stage: test
   parallel: 3
   timeout: 105 minutes
-  needs: [build-alpine-amd64, {job: tree-already-tested, optional: true}]
-  image: $CI_REGISTRY/infrastructure/qore-test-base/qore-test-base:develop-alpine
+  needs: [resolve-qore-test-base-images, build-alpine-amd64, {job: tree-already-tested, optional: true}]
+  image: $QORE_TEST_BASE_ALPINE_AMD64_IMAGE
   tags:
     - k8s
     - amd64
   variables:
     TEST_TIMEOUT: "600"
   script:
-    - |
-        if test/docker_test/test-alpine.sh; then
-          curl "https://api.github.com/repos/qoretechnologies/${REPO_NAME}/statuses/${CI_COMMIT_SHA}" \
-            -X POST --oauth2-bearer ${GITHUB_ACCESS_TOKEN} -H "Content-Type: application/json" \
-            -d "{\"state\": \"success\", \"context\": \"${REPO_NAME}\", \"description\": \"Gitlab CI\", \"target_url\": \"${CI_JOB_URL}\"}"
-          exit 0
-        else
-          curl "https://api.github.com/repos/qoretechnologies/${REPO_NAME}/statuses/${CI_COMMIT_SHA}" \
-            -X POST --oauth2-bearer ${GITHUB_ACCESS_TOKEN} -H "Content-Type: application/json" \
-            -d "{\"state\": \"failure\", \"context\": \"${REPO_NAME}\", \"description\": \"Gitlab CI\", \"target_url\": \"${CI_JOB_URL}\"}"
-          exit 1
-        fi
+    - test/docker_test/test-alpine.sh
   artifacts:
     when: on_failure
     paths:
@@ -381,26 +486,15 @@ test-alpine-arm64:
   stage: test
   parallel: 2
   timeout: 105 minutes
-  needs: [build-alpine-arm64, {job: tree-already-tested, optional: true}]
-  image: $CI_REGISTRY/infrastructure/qore-test-base/qore-test-base:develop-alpine-arm64
+  needs: [resolve-qore-test-base-images, build-alpine-arm64, {job: tree-already-tested, optional: true}]
+  image: $QORE_TEST_BASE_ALPINE_ARM64_IMAGE
   tags:
     - k8s
     - arm64
   variables:
     TEST_TIMEOUT: "600"
   script:
-    - |
-        if test/docker_test/test-alpine.sh; then
-          curl "https://api.github.com/repos/qoretechnologies/${REPO_NAME}/statuses/${CI_COMMIT_SHA}" \
-            -X POST --oauth2-bearer ${GITHUB_ACCESS_TOKEN} -H "Content-Type: application/json" \
-            -d "{\"state\": \"success\", \"context\": \"${REPO_NAME}\", \"description\": \"Gitlab CI\", \"target_url\": \"${CI_JOB_URL}\"}"
-          exit 0
-        else
-          curl "https://api.github.com/repos/qoretechnologies/${REPO_NAME}/statuses/${CI_COMMIT_SHA}" \
-            -X POST --oauth2-bearer ${GITHUB_ACCESS_TOKEN} -H "Content-Type: application/json" \
-            -d "{\"state\": \"failure\", \"context\": \"${REPO_NAME}\", \"description\": \"Gitlab CI\", \"target_url\": \"${CI_JOB_URL}\"}"
-          exit 1
-        fi
+    - test/docker_test/test-alpine.sh
   artifacts:
     when: on_failure
     paths:
@@ -411,8 +505,8 @@ test-alpine-arm64:
 test-ast-ubuntu-amd64:
   stage: test
   timeout: 105 minutes
-  needs: [build-ubuntu-amd64, {job: tree-already-tested, optional: true}]
-  image: $CI_REGISTRY/infrastructure/qore-test-base/qore-test-base:develop
+  needs: [resolve-qore-test-base-images, build-ubuntu-amd64, {job: tree-already-tested, optional: true}]
+  image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
     - k8s
     - amd64
@@ -456,8 +550,8 @@ test-ir-ubuntu-amd64:
   stage: test
   parallel: 2
   timeout: 105 minutes
-  needs: [build-ubuntu-amd64, {job: tree-already-tested, optional: true}]
-  image: $CI_REGISTRY/infrastructure/qore-test-base/qore-test-base:develop
+  needs: [resolve-qore-test-base-images, build-ubuntu-amd64, {job: tree-already-tested, optional: true}]
+  image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
     - k8s
     - amd64
@@ -497,8 +591,8 @@ test-jit-ubuntu-amd64:
   stage: test
   parallel: 2
   timeout: 105 minutes
-  needs: [build-ubuntu-amd64, {job: tree-already-tested, optional: true}]
-  image: $CI_REGISTRY/infrastructure/qore-test-base/qore-test-base:develop
+  needs: [resolve-qore-test-base-images, build-ubuntu-amd64, {job: tree-already-tested, optional: true}]
+  image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
     - k8s
     - amd64
@@ -538,8 +632,8 @@ test-tiered-ubuntu-amd64:
   stage: test
   parallel: 2
   timeout: 105 minutes
-  needs: [build-ubuntu-amd64, {job: tree-already-tested, optional: true}]
-  image: $CI_REGISTRY/infrastructure/qore-test-base/qore-test-base:develop
+  needs: [resolve-qore-test-base-images, build-ubuntu-amd64, {job: tree-already-tested, optional: true}]
+  image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
     - k8s
     - amd64
@@ -588,6 +682,9 @@ test-macos:
     - $QORE_QMOD_CACHE_MACOS_RUNNER_TAG
   services: []
   variables:
+    # no MySQL service in this job: the global QORE_DB_CONNSTR_MYSQL names a server that is not there, and a test
+    # fails when a datasource string it is given cannot be connected to (qore#6934)
+    QORE_DB_CONNSTR_MYSQL: ""
     QORE_TEST_OPTS: '-penable-debug'
     QORE_EXCLUDE_PERF_TESTS: "1"
   before_script:
@@ -609,22 +706,27 @@ test-macos:
             -d "{\"state\": \"failure\", \"context\": \"${REPO_NAME}-macos\", \"description\": \"Gitlab CI macOS\", \"target_url\": \"${CI_JOB_URL}\"}"
           exit 1
         fi
+  # the crash dumps of failed tests, and the compiler output, for check-build-warnings
   artifacts:
-    when: on_failure
+    when: always
     paths:
       - crash-dumps/
+      - build/build.log
     expire_in: 7 days
 
 test-perf:
   stage: test
   timeout: 105 minutes
-  needs: [build-perf, {job: tree-already-tested, optional: true}]
-  image: $CI_REGISTRY/infrastructure/qore-test-base/qore-test-base:develop
+  needs: [resolve-qore-test-base-images, build-perf, {job: tree-already-tested, optional: true}]
+  image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
     - k8s
     - amd64
   services: []
   variables:
+    # no MySQL service in this job: the global QORE_DB_CONNSTR_MYSQL names a server that is not there, and a test
+    # fails when a datasource string it is given cannot be connected to (qore#6934)
+    QORE_DB_CONNSTR_MYSQL: ""
     QORE_PERF_TESTS_ONLY: "1"
     QORE_EXCLUDE_PERF_TESTS: ""
   before_script:
@@ -659,12 +761,16 @@ test-perf:
 test-cmake-ubuntu-amd64:
   stage: test
   timeout: 30 minutes
-  needs: [build-ubuntu-amd64, {job: tree-already-tested, optional: true}]
-  image: $CI_REGISTRY/infrastructure/qore-test-base/qore-test-base:develop
+  needs: [resolve-qore-test-base-images, build-ubuntu-amd64, {job: tree-already-tested, optional: true}]
+  image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
     - k8s
     - amd64
   services: []
+  variables:
+    # no MySQL service in this job: the global QORE_DB_CONNSTR_MYSQL names a server that is not there, and a test
+    # fails when a datasource string it is given cannot be connected to (qore#6934)
+    QORE_DB_CONNSTR_MYSQL: ""
   before_script: []
   script:
     - . test/docker_test/tree-tested-skip.sh
@@ -673,12 +779,16 @@ test-cmake-ubuntu-amd64:
 test-cmake-alpine-amd64:
   stage: test
   timeout: 30 minutes
-  needs: [build-alpine-amd64, {job: tree-already-tested, optional: true}]
-  image: $CI_REGISTRY/infrastructure/qore-test-base/qore-test-base:develop-alpine
+  needs: [resolve-qore-test-base-images, build-alpine-amd64, {job: tree-already-tested, optional: true}]
+  image: $QORE_TEST_BASE_ALPINE_AMD64_IMAGE
   tags:
     - k8s
     - amd64
   services: []
+  variables:
+    # no MySQL service in this job: the global QORE_DB_CONNSTR_MYSQL names a server that is not there, and a test
+    # fails when a datasource string it is given cannot be connected to (qore#6934)
+    QORE_DB_CONNSTR_MYSQL: ""
   before_script: []
   script:
     - . test/docker_test/tree-tested-skip.sh
@@ -693,14 +803,17 @@ test-cmake-alpine-amd64:
 test-tsan-ubuntu-amd64:
   stage: test
   timeout: 60 minutes
-  needs: [{job: tree-already-tested, optional: true}]
-  image: $CI_REGISTRY/infrastructure/qore-test-base/qore-test-base:develop
+  needs: [resolve-qore-test-base-images, {job: tree-already-tested, optional: true}]
+  image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
     - k8s
     - amd64
   services: []
   before_script: []
   variables:
+    # no MySQL service in this job: the global QORE_DB_CONNSTR_MYSQL names a server that is not there, and a test
+    # fails when a datasource string it is given cannot be connected to (qore#6934)
+    QORE_DB_CONNSTR_MYSQL: ""
     TEST_TIMEOUT: "600"
   script:
     - . test/docker_test/tree-tested-skip.sh
@@ -711,3 +824,112 @@ test-tsan-ubuntu-amd64:
       - crash-dumps/
       - tsan-reports/
     expire_in: 7 days
+
+# The required GitHub status of the pipeline (the context "${REPO_NAME}"; qore#7203).  GitHub keeps the last state of
+# a context, so it is posted by these two jobs only, never by a job that tests: when each test job posted its own
+# result there, the check showed the job that finished last, and a job that passed after another had failed made it
+# green.  The other jobs may post contexts of their own (${REPO_NAME}-ir, ...), which are not required.
+# - resolve-qore-test-base-images posts "pending" when the pipeline starts.
+# - pipeline-passed needs every other job of the pipeline (test_ci_required_status.py in examples/test/runner fails
+#   when a job is missing; the jobs that rules can leave out of a pipeline are optional) and runs only when all of
+#   them passed (a parallel job: every shard).  It writes its marker artifact and posts "success"; it fails when it
+#   cannot post it.
+# - github-status runs in every outcome once pipeline-passed has run or was skipped: "success" when the marker is
+#   there, otherwise "failure" (a job failed or was canceled, or was skipped because a job it needs did not pass), so
+#   the check does not stay pending when a job was canceled.
+# A job that is retried and then passes: pipeline-passed, which was skipped, runs then and posts "success" (GitLab runs
+# again the skipped jobs that need a retried job; github-status, which has run, is not run again).  A pipeline that is
+# canceled cancels github-status as well, and the check stays "pending": a pending required check blocks the merge as
+# a failure does, until the pipeline runs again.  In a pipeline whose tree already passed (tree-tested-skip.sh) every
+# job passes at once, and the status names the pipeline that passed the tree.
+pipeline-passed:
+  stage: .post
+  image: $CI_REGISTRY/infrastructure/qore-test-base/qore-test-base:develop
+  tags:
+    - k8s
+    - amd64
+  services: []
+  before_script: []
+  needs:
+    - job: resolve-qore-test-base-images
+      artifacts: false
+    - job: tree-already-tested
+      optional: true
+      artifacts: true
+    - job: check-third-party-sources
+      artifacts: false
+    - job: check-module-release-notes
+      artifacts: false
+    - job: check-fast-routes-core-sanitizers
+      artifacts: false
+    - job: check-build-separate-units
+      artifacts: false
+    - job: build-ubuntu-amd64
+      optional: true
+      artifacts: false
+    - job: build-ubuntu-arm64
+      optional: true
+      artifacts: false
+    - job: build-alpine-amd64
+      optional: true
+      artifacts: false
+    - job: build-alpine-arm64
+      optional: true
+      artifacts: false
+    - job: build-perf
+      optional: true
+      artifacts: false
+    - job: test-ubuntu-amd64
+      artifacts: false
+    - job: test-ubuntu-arm64
+      artifacts: false
+    - job: test-alpine-amd64
+      artifacts: false
+    - job: test-alpine-arm64
+      artifacts: false
+    - job: test-ast-ubuntu-amd64
+      artifacts: false
+    - job: test-ir-ubuntu-amd64
+      artifacts: false
+    - job: test-jit-ubuntu-amd64
+      artifacts: false
+    - job: test-tiered-ubuntu-amd64
+      artifacts: false
+    - job: test-macos
+      optional: true
+      artifacts: false
+    - job: test-perf
+      artifacts: false
+    - job: test-cmake-ubuntu-amd64
+      artifacts: false
+    - job: test-cmake-alpine-amd64
+      artifacts: false
+    - job: test-tsan-ubuntu-amd64
+      artifacts: false
+  when: on_success
+  script:
+    - sh test/docker_test/ci-github-status.sh passed
+  # the marker is uploaded even when the success post failed (the job then fails, and github-status posts it again)
+  artifacts:
+    when: always
+    paths:
+      - ci-pipeline-passed
+    expire_in: 7 days
+
+github-status:
+  stage: .post
+  image: $CI_REGISTRY/infrastructure/qore-test-base/qore-test-base:develop
+  tags:
+    - k8s
+    - amd64
+  services: []
+  before_script: []
+  needs:
+    - job: pipeline-passed
+      artifacts: true
+    - job: tree-already-tested
+      optional: true
+      artifacts: true
+  when: always
+  script:
+    - sh test/docker_test/ci-github-status.sh final

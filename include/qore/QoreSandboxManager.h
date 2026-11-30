@@ -296,6 +296,7 @@ private:
     @since Qore 3.0
 */
 class QoreNetworkSecurityManager : public AbstractPrivateData {
+    friend class qore_network_security_manager_ops;
 public:
     //! Creates a new network security manager with default deny policy
     DLLEXPORT QoreNetworkSecurityManager();
@@ -355,16 +356,10 @@ public:
     */
     DLLEXPORT void addAllowedPortRange(int low, int high, int proto = QSEC_NET_ALL);
 
-    //! Preset: Blocks all private/internal networks
-    /** Blocks the following ranges:
-        - 127.0.0.0/8 (localhost)
-        - 10.0.0.0/8 (RFC 1918 Class A)
-        - 172.16.0.0/12 (RFC 1918 Class B)
-        - 192.168.0.0/16 (RFC 1918 Class C)
-        - 169.254.0.0/16 (link-local, includes cloud metadata 169.254.169.254)
-        - ::1/128 (IPv6 localhost)
-        - fe80::/10 (IPv6 link-local)
-        - fc00::/7 (IPv6 unique local)
+    //! Preset: Blocks every address that is not a public unicast destination
+    /** Blocks every IPv4 and IPv6 range that is not a public unicast destination (see
+        SandboxManager::blockPrivateNetworks() in the language reference for the list); an IPv6 address that embeds an
+        IPv4 address is judged by the IPv4 address
 
         @note This is essential for SSRF prevention in web applications.
     */
@@ -377,11 +372,6 @@ public:
 
     //! Preset: Allows only HTTPS connections (port 443)
     DLLEXPORT void allowHTTPSOnly();
-
-    //! Returns true if a connection to the port with the protocol is allowed by the port rules
-    /** True also when no port rule is set, which allows every port
-    */
-    DLLLOCAL bool allowsPort(int port, int proto) const;
 
     //! Sets default policy for unlisted destinations
     /** @param allow If true, unlisted destinations are allowed; if false (default), denied
@@ -434,7 +424,9 @@ public:
         @return true if allowed, false if denied (exception raised)
 
         The rules are applied in this order:
-        - an IPv4-mapped IPv6 address (<tt>::%ffff:a.b.c.d</tt>) is checked as the IPv4 address it carries, and an
+        - an IPv6 address that embeds an IPv4 address (IPv4-mapped, IPv4-compatible, NAT64 64:%ff9b::/96, 6to4 or
+          Teredo) is checked as the IPv4 address it carries (a denied or allowed range also applies to the address as
+          given), and an
           unspecified destination address (\c 0.0.0.0 or <tt>::</tt>), which the system connects to the local host, is
           checked as the loopback address
         - a denied IP range containing the address denies the connection, also for an allowed host name, so a host
@@ -456,9 +448,10 @@ public:
 
         @return true if allowed, false if denied (exception raised)
 
-        Binding is controlled like a connection to the local address, without host names: an IPv4-mapped address is
-        checked as the IPv4 address it carries; a denied IP range containing the address denies the bind, unless
-        the address is a loopback address (\c 127.0.0.0/8 or <tt>::1</tt>), because a socket bound there can only be
+        Binding is controlled like a connection to the local address, without host names: an IPv6 address that embeds
+        an IPv4 address is checked as the IPv4 address it carries; a denied IP range containing the address denies the
+        bind, unless the address is a loopback address (\c 127.0.0.0/8 or <tt>::1</tt>, also as an IPv4-mapped
+        address, but not in another form that embeds it), because a socket bound there can only be
         reached from the local host, which is less than a bind on all interfaces exposes (denied ranges still deny
         connections to loopback addresses); a
         specific port outside the allowed ports for the protocol denies the bind (a system-assigned port, port 0, is
@@ -514,6 +507,22 @@ private:
     QoreNetworkSecurityManager& operator=(const QoreNetworkSecurityManager&) = delete;
 };
 
+// ---- sandbox enforcement level (QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL): enum ----
+//! The enforcement level of a sandbox: what the sandbox keeps apart besides the functional domains of its code
+/** See QoreSandboxManager::setEnforcementLevel()
+
+    @since Qore 3.0
+*/
+enum QoreSandboxEnforcementLevel : int {
+    //! Code safety: the sandbox applies its policy, limits and functional-domain checks to the code that it governs,
+    //! and nothing more; the code is not isolated from the objects of other code
+    QSEL_CODE_SAFETY = 0,
+    //! Tenant isolation (the default): as for @ref QSEL_CODE_SAFETY, and the owner rules keep the code that the
+    //! sandbox governs from changing or reading the state of objects that its sandbox did not create
+    QSEL_TENANT_ISOLATION = 1,
+};
+// ---- end of sandbox enforcement level: enum ----
+
 //! Unified sandbox manager combining filesystem, network, and resource controls
 /** The QoreSandboxManager class provides a unified interface for all
     sandboxing features including:
@@ -537,6 +546,7 @@ private:
     @since Qore 3.0
 */
 class QoreSandboxManager : public AbstractPrivateData {
+    friend class qore_sandbox_manager_ops;
 public:
     //! Creates a new sandbox manager with default settings
     DLLEXPORT QoreSandboxManager();
@@ -578,6 +588,25 @@ public:
 
     //! Gets the max threads limit
     DLLEXPORT int getMaxThreads() const;
+
+    //! Sets the isolation domain (tenant) of the sandbox; see SandboxManager::setIsolationDomain()
+    /** Only trusted code may set it, only once, and only before the manager governs code (a %Program uses it or it is
+        a part of a composite sandbox)
+
+        @param domain the domain; must not be empty
+        @param xsink for the exceptions: \c SANDBOX-ACCESS-ERROR (sandboxed caller) or \c SANDBOX-CONFIG-ERROR
+
+        @return 0 for success, -1 if an exception was raised
+    */
+    DLLEXPORT int setIsolationDomain(const char* domain, ExceptionSink* xsink);
+
+    //! Returns the isolation domain (tenant) of the sandbox, or an empty string if it has none
+    /** For a composite sandbox, the domain that its members with a domain have; if they have different domains, the
+        mixed value (see qore_isolation_domain_is_mixed()), which is no tenant's domain: such a sandbox belongs to no
+        tenant, and nothing that is kept for a tenant may be given to its code
+    */
+    DLLEXPORT std::string getIsolationDomain() const;
+
 
     //! Sets the wall-clock time limit of each call into the sandbox in milliseconds
     /** @param ms the limit in milliseconds; 0 (or a negative value) = unlimited
@@ -729,6 +758,47 @@ public:
         @since Qore 3.0
     */
     DLLEXPORT bool trustsUncontrolledApis() const;
+
+    //! @name Enforcement level (QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL)
+    //@{
+    //! Sets the enforcement level of the sandbox
+    /** @param level @ref QSEL_TENANT_ISOLATION (the default of a new manager) or @ref QSEL_CODE_SAFETY
+        @param xsink raises \c SANDBOX-ACCESS-ERROR if the change is refused, \c SANDBOX-ENFORCEMENT-LEVEL-ERROR for
+        an invalid level or a composition of sandboxes
+
+        At @ref QSEL_TENANT_ISOLATION, the owner rules apply to the code that the sandbox governs, in addition to the
+        policy, limits and functional-domain checks of the sandbox: they keep that code from changing or reading the
+        state of objects that its sandbox did not create.  At @ref QSEL_CODE_SAFETY, only the policy, limits and
+        functional-domain checks apply: a host that uses a sandbox to keep code that it trusts from mistakes, or for
+        interrupts and limits, and not to isolate one tenant from another, sets it.
+
+        Raising the level to @ref QSEL_TENANT_ISOLATION is always allowed, and fixes it: the level of the manager can
+        never be lowered again.  Lowering it to @ref QSEL_CODE_SAFETY is allowed only to the creator of the manager
+        (trusted code, or the code of the %Program whose code created it, as for the other changes that lift a
+        restriction; see \c SandboxManager), never to code that the manager governs, and only while the level has not
+        been fixed.
+
+        @return 0 if the level was set, -1 if an exception was raised
+
+        @since Qore 3.0
+    */
+    DLLEXPORT int setEnforcementLevel(QoreSandboxEnforcementLevel level, ExceptionSink* xsink);
+
+    //! Returns the enforcement level of the sandbox; see setEnforcementLevel()
+    /** For a composition of sandboxes, the strictest level of its members: @ref QSEL_TENANT_ISOLATION if any member
+        has it
+
+        @since Qore 3.0
+    */
+    DLLEXPORT QoreSandboxEnforcementLevel getEnforcementLevel() const;
+
+    //! Returns true if the enforcement level of the sandbox can no longer be lowered; see setEnforcementLevel()
+    /** For a composition of sandboxes, true if any member's level is fixed
+
+        @since Qore 3.0
+    */
+    DLLEXPORT bool isEnforcementLevelFixed() const;
+    //@}
 
     //! Returns the memory account of the sandbox; for internal use
     DLLLOCAL QoreSandboxMemoryAccount* getMemoryAccount() const {
@@ -977,37 +1047,10 @@ private:
     // reserves and releases thread slots for the workers of a ThreadPool created by a Program with this sandbox
     friend class ThreadPool;
 
-    //! Counts a new thread governed by this sandbox; raises THREAD-CREATION-FAILURE at the thread limit
-    /** @return 0 if the thread is counted, -1 if the limit has been reached (an exception is raised)
-    */
-    DLLLOCAL int acquireThreadSlot(ExceptionSink* xsink);
 
-    //! Counts a new thread like acquireThreadSlot() without waking the thread pools waiting for a slot
-    /** For a ThreadPool taking a slot with its lock held.  A composition that cannot take a slot of every member
-        releases the slots it took again; \a released is then set to true, and the caller must call
-        notifyThreadSlotReleased() once it has released its lock.
-    */
-    DLLLOCAL int acquireThreadSlotQuiet(ExceptionSink* xsink, bool& released);
 
-    //! Stops counting a thread counted with acquireThreadSlot() and wakes the thread pools waiting for a slot
-    /** Must not be called with the lock of a ThreadPool held; see releaseThreadSlotQuiet()
-    */
-    DLLLOCAL void releaseThreadSlot();
 
-    //! Stops counting a thread counted with acquireThreadSlot() without waking the thread pools waiting for a slot
-    /** For a ThreadPool releasing a slot with its lock held, which notifies the waiting pools once it has released
-        its lock
-    */
-    DLLLOCAL void releaseThreadSlotQuiet();
-
-    //! Wakes the thread pools waiting for a slot of this manager or of a member of this composition
-    /** Must not be called with the lock of a ThreadPool held
-
-        @param except a pool not to wake: the pool that released slots itself, which retries only when another
-        thread released one
-    */
-    DLLLOCAL void notifyThreadSlotReleased(const AbstractPrivateData* except = nullptr);
-};
+    };
 
 //! RAII helper that acquires a ref'd sandbox manager for the current running program
 /** Acquires a strong reference under lock to prevent use-after-free
@@ -1071,7 +1114,10 @@ public:
         that calls the program, so a module must not install it as the manager of another program, which would govern
         that program's code alone
 
-        @param pgm the program to get the sandbox manager from; if nullptr, no reference is acquired
+        @param pgm the program to get the sandbox manager from; if nullptr, no reference is acquired: a null Program
+        gives no manager, which does not mean that no sandbox governs the code concerned, so a module must refuse a
+        null Program (an unknown caller, see qore_get_builtin_call_site_program()) before it takes a helper without a
+        manager as unrestricted
     */
     QoreSandboxManagerHelper(QoreProgram* pgm);
 
@@ -1146,8 +1192,112 @@ DLLEXPORT bool qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::P
 */
 DLLEXPORT bool qore_caller_restricts_domain(int64 domain);
 
+//! Returns the isolation domain (the tenant) of the code that calls the library, or an empty string
+/** The domain of the sandbox that governs the calling code (see QoreSandboxManager::setIsolationDomain()), also when
+    that code calls the library through other library code; empty if no sandbox governs it or its sandbox has no
+    domain.  Library code that keeps process-wide state for its callers uses it to keep each tenant's entries apart.
+
+    The sandboxes of different tenants govern code together when one tenant's code calls code or an object of another
+    tenant: such code belongs to no tenant, and the function returns the mixed value (see
+    qore_isolation_domain_is_mixed()), for which the caller must refuse what it keeps for tenants.
+
+    @since %Qore 3.0
+*/
+DLLEXPORT std::string qore_caller_isolation_domain();
+
+//! Returns true if \a domain is the mixed isolation domain value: the sandboxes of different tenants govern the code
+/** Returned by qore_caller_isolation_domain() and QoreSandboxManager::getIsolationDomain() for code or a sandbox that
+    belongs to no tenant because the sandboxes of more than one tenant govern it; it is never a domain that
+    QoreSandboxManager::setIsolationDomain() can set (it starts with a NUL character), and nothing that is kept for a
+    tenant may be given for it.
+
+    @since %Qore 3.0
+*/
+static inline bool qore_isolation_domain_is_mixed(const std::string& domain) {
+    return !domain.empty() && domain[0] == '\0';
+}
+
+//! defined if QoreSandboxManager::setIsolationDomain(), QoreSandboxManager::getIsolationDomain() and
+//! qore_caller_isolation_domain() are available
+#define QORE_HAVE_ISOLATION_DOMAINS 1
+
+//! Returns the functional-domain restrictions that a callable value or an object runs with when other code calls it
+/** A scheduler that runs a callback or task later, on another thread or for other code, can refuse a callable that
+    restricted code created by these restrictions, independently of the code that hands it over: they are those
+    recorded with the call reference, closure or object when it was created (the restrictions of the creating code,
+    for code that is not the creating %Program's own: the code of a module or builtin code), combined with the parse
+    options of the %Program whose code it runs, if that is not a module's %Program (a closure, function or method of
+    a restricted %Program is restricted by that %Program, which records nothing), and with those of the %Program that
+    created it, if that is not a module's %Program (an object of a builtin class, or of a class of the host that it
+    imported, which records nothing).  For a method reference, the code is that of the method's class; for an object,
+    that of its class.  An object of a builtin class that module code created for restricted code, and a copy that
+    restricted code made of an object of the host, have no restrictions yet (issue #7039).
+
+    @param v a call reference, a closure or an object; any other value has no restrictions
+
+    @return the restricting functional domains (\c QDOM_*, as a bitmask; the domains of the options that allow
+    something, such as \c QDOM_INJECTION, never count), or 0 if there are none
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int64 qore_callable_origin_restrictions(const QoreValue v);
+
 //! defined if qore_caller_restricts_domain() is available
 #define QORE_HAVE_CALLER_RESTRICTS_DOMAIN 1
+
+//! Returns true if the code that a method of a lent object was lent to is restricted from any of the given domains
+/** As qore_caller_restricts_domain(), but a method of an object that the host lent (a capability frame, qore#7052)
+    lends nothing: the code below it, which the object was lent to, counts, so library code that binds what it does
+    to the target that the object's creator gave (qore#7262) sees the restrictions of the borrower; the host's policy
+    barriers and system-policy capabilities still lend what they lend.  Without a capability frame it answers as
+    qore_caller_restricts_domain(); it never answers less restricted than that
+
+    @since %Qore 3.0
+*/
+DLLEXPORT bool qore_caller_lent_to_restricts_domain(int64 domain);
+
+//! Returns true if the code that calls into the library could read the host's environment and other ambient
+//! information itself (qore#6844)
+/** False if the calling code is restricted from @ref QDOM_EXTERNAL_INFO, as qore_caller_lent_to_restricts_domain()
+    resolves it: a method of an object that the host lent (a capability frame, qore#7052) lends nothing here, so the
+    code that the object was lent to counts, while the host's policy barriers (SandboxManager::callWithSystemPolicy())
+    and system-policy capabilities (SandboxManager::createSystemPolicyCall()) still lend what they lend.  Library code
+    that resolves ambient host data for its caller (environment variables, instance metadata, application default
+    credentials, the process's default credentials) asks it first; fails closed.  The host's own code (not a
+    module's) that restricted code calls answers for itself, as a policy barrier does, so a host must not expose code
+    of its own that resolves host credentials to restricted code unless it means to grant them
+
+    @since %Qore 3.0
+*/
+DLLEXPORT bool qore_caller_may_read_external_info();
+
+//! Returns true if the code that calls into the library may receive secrets of the host (qore#6844)
+/** True only if qore_caller_may_read_external_info() is true and the calling code is not sandboxed: no sandboxed
+    %Program is on the way (also one that sandboxed code created, without a manager of its own), no sandbox governs
+    the code, and no object or callback whose code runs was created by sandboxed code.  Under a host grant (the
+    innermost policy barrier of SandboxManager::callWithSystemPolicy() or of a capability of
+    SandboxManager::createSystemPolicyCall()) only the code that runs inside it counts, as for the restrictions of the
+    calling code; a capability frame of a lent object lends nothing.  Fails closed: false if the governing sandbox
+    cannot be resolved for lack of memory
+
+    Library code that resolves a credential of the host for its caller (an ambient credential: from the environment,
+    an instance metadata service, the process's default Kerberos credential or a host credential store) asks it first.
+    The host's own code (not a module's) that restricted code calls answers for itself, as for
+    qore_caller_may_read_external_info(); sandboxed callers are refused regardless.
+    For sandboxed code that is not restricted from external information, the refusal protects only what such code
+    cannot reach otherwise: it reads the host's environment itself, reaches a metadata endpoint if its network policy
+    allows it, and reads a file-backed Kerberos store if its file system policy allows it.
+    A sandbox or a restriction from @ref QDOM_EXTERNAL_INFO is the boundary for the host's secrets: code restricted
+    only from other functional domains (ex: PO_NO_FILESYSTEM, PO_NO_NETWORK) may receive them, and this returns true
+    for it
+
+    @since %Qore 3.0
+*/
+DLLEXPORT bool qore_caller_may_receive_host_secrets();
+
+//! defined if qore_caller_lent_to_restricts_domain(), qore_caller_may_read_external_info() and
+//! qore_caller_may_receive_host_secrets() are available
+#define QORE_HAVE_CALLER_AMBIENT_PREDICATES 1
 
 //! Refuses a change to a process-wide registry of callbacks, hooks, handlers or listeners by sandboxed code
 /** A registry that a module or the library keeps for the whole process is shared by the code of every Program, and
@@ -1183,8 +1333,24 @@ DLLEXPORT int qore_check_process_wide_registration(const char* what, ExceptionSi
     call.  Code runs as its own Program's code: a closure or call reference that a Program created runs that Program's
     code wherever it is called, so library code that it calls sees that Program as its caller.
 
+    A module's Program is a module's from its creation, also while the module is initialized: the initialization of a
+    module that a Program loads by its own path serves that Program.  The initialization of library code (a module
+    from a trusted module directory, see QoreModuleManager::isTrustedModulePath(), not one that a sandboxed Program
+    loads into a container of its own) creates state that the whole process shares, whoever loads it first, so the
+    code that loads it is not its caller, which would own that state.
+
+    A trusted build (SandboxManager::createTrustedBuildCall()) runs its creator's code: entered by another Program's
+    code, the code of the Program that created the capability is that Program's code, as a closure's is.  A Program
+    that a build created is a Program like any other, whose code is its own; a module that a build loaded first serves
+    the code that calls it, as any module does.  The code of a Program that several tenants can run code in (a shared
+    Program that a build created, with an expression, for example) identifies no tenant: what it owns is shared by
+    all of them.
+
     The caller is unknown, and the function fails, where the code that the running code serves cannot be identified:
-    - code that a trusted build (SandboxManager::createTrustedBuildCall()) created or runs
+    - the initialization of library code, and the threads and tasks that it starts, whoever loads it (qore#7077)
+    - the module code of a trusted build that module code created, and the threads and tasks that it starts:
+      a build creates shared state for whichever caller needs it first, so the code that entered it is not the caller
+      (it would own that state); also a build that its creator's own code entered
     - work that started on a thread that no code submitted (an I/O callback, a signal handler), when no Program that
       is not a module's runs in it
 
@@ -1203,9 +1369,7 @@ DLLEXPORT int qore_get_caller_program_id(qore_program_id_t& id);
 //! Returns the caller Program: the Program whose code called the running code (qore#6852)
 /** See qore_get_caller_program_id() for the caller Program and when it is unknown
 
-    @return the caller Program, which is not referenced and is valid during the call only, or nullptr if it is unknown;
-    it can also be nullptr when the caller is known by its ID only (the initialization of a module that a Program that
-    has ended loaded); qore_get_caller_program_id() returns the ID then
+    @return the caller Program, which is not referenced and is valid during the call only, or nullptr if it is unknown
 
     @since %Qore 3.0
 */
@@ -1214,6 +1378,158 @@ DLLEXPORT QoreProgram* qore_get_caller_program();
 //! defined if qore_get_caller_program_id() and qore_get_caller_program() are available
 #define QORE_HAVE_CALLER_PROGRAM 1
 
+//! Returns the Program that compiled the code that made the innermost builtin call (qore#7028)
+/** Called in the C++ code of a builtin function or method, this returns the Program whose code called it.  A binary
+    module whose sandbox checks decide by the code that calls it uses it: neither the current Program
+    (getProgram()) nor the Program context of the call (qore_get_call_program_context()) names that code when the call
+    entered another Program, such as a method of a class or an object that another Program owns (a class that a
+    module created for a Program with QoreBuiltinClass(QoreProgram*, ...), as language bridge modules do).
+
+    The Program is the one that compiled the calling code, in every execution mode (also in JIT and AOT code):
+    - the Program that the builtin call's frame records: the Program of the code that made the call
+    - for code that runs in another Program than the one that compiled it, the Program that compiled it: such code is
+      that Program's code wherever it runs
+
+    A callback, closure or call reference reports the Program of the code that runs in it, not the Program of the
+    code that called it: a closure that a Program created runs that Program's code, wherever it is called and whoever
+    calls it, so the builtins that it calls report the closure's Program.  This holds for a call reference to a
+    builtin too: the builtin's call is made by the code that created the reference, so a Program that gives others a
+    call reference to a builtin gives them its own identity for the checks of the builtin's module.  A reference to a
+    builtin that calls code by name (call_function(), call_function_args(), call_builtin_function() and similar) gives
+    them that identity for every builtin of every module: host code that hands such a reference to sandboxed code hands
+    it the host's identity for all module checks.
+
+    Unlike qore_get_caller_program(), library code is not resolved to the code that it serves: a builtin that the
+    code of a module calls reports the module's Program.
+
+    The call site is that of the builtin call that runs, which is not always code that acts for the module: the call
+    of a builtin destructor is made by the code that released the last reference to the object, whoever that is, so
+    a destructor must not decide what may be done with the call site.
+
+    The result is meaningful only in the C++ code of the builtin function or method that the library called (the body
+    of its variant), before that code pushes a stack location of its own (QoreExternalRuntimeStackLocationHelper) or
+    calls %Qore code.  Other C++ code of a module that runs while a builtin runs gets the call site of that outer
+    builtin, which is not its caller: the C++ code of a call reference of the module that a builtin such as
+    call_function() or sort() runs, or of a hook that the library calls for an object's private data.
+
+    The function fails closed: it returns nullptr where the calling code cannot be identified, which the caller must
+    treat as unknown code, and so as restricted code (it refuses what it would refuse a sandboxed caller):
+    - on a thread that is not a %Qore thread (without %Qore thread data)
+    - when the innermost frame of the thread's call stack is not the frame of a builtin call
+    - when the builtin was not called by %Qore code, directly or through builtins that that code called that make
+      their calls in the same Program (call_function() with a name, for example): a builtin that makes its calls in
+      another Program (Program::callFunction() of a builtin) is not the code that the call is made for, and the
+      Program that it makes the call in is not the calling code's
+    - when the builtin, a builtin between it and the calling code, or the calling code itself was called through a
+      call reference or closure whose sandbox provenance (the sandbox of the code that created it, see
+      QoreSandboxProvenanceHelper) does not govern the Program that the frame records: a call reference or closure
+      records the Program that its call enters, which is not the creating code's when it was obtained from another
+      Program (Program::getCallReference(), a closure that an expression of another Program creates), and such a
+      Program is not the code that made the call; a library module's Program is not judged by the code that it serves.
+      This also holds for a call reference or closure that the Program's own code creates while sandboxed code called
+      it, which records that sandbox; Program::callFunction() of the same user function by the sandboxed code still
+      reports the Program, as the builtin calls of that function are the Program's code.  The call of a reference to a
+      builtin method or static method is judged as a whole, as the builtin's frame records the calling code's Program.
+      A builtin call in an argument expression of a call of a closure or of a reference to user code that enters
+      another Program is the calling code's own call (the Program that that code runs in), whenever the arguments are
+      evaluated.  An argument of a call of a reference to a builtin, and an argument of a call that enters the calling
+      code's own Program (where it cannot be told from a default argument value of the called code), fail closed when
+      they are evaluated inside the call, which depends on the execution mode and the code path
+    - while a call of a call reference or closure with sandbox provenance runs that the library could not record for
+      lack of memory
+    - when the frame records no Program
+
+    A builtin call with no frame of Qore code below it (the first call of a thread, such as the builtin call of a
+    \c background expression, also through call_function() with a name) reports the Program of its frame: for a
+    \c background expression, the Program that the expression runs in, which is the Program of the code that holds it,
+    unless the sandbox that the thread inherited from the code that started it does not govern that Program.
+
+    @return the Program of the code that made the innermost builtin call, which is not referenced and is valid during
+    the call only, or nullptr if that code cannot be identified; a caller that keeps it longer takes a reference of its
+    own while the call runs (QoreProgram::depRef(), for example)
+
+    @par Example:
+    @code{.cpp}
+// a builtin method of a class that the module created for a Program: refuses the call if the calling code is
+// sandboxed or cannot be identified
+QoreProgram* pgm = qore_get_builtin_call_site_program();
+if (!pgm || my_module_program_is_sandboxed(pgm)) {
+    xsink->raiseException("PERMISSION-DENIED", "...");
+    return QoreValue();
+}
+    @endcode
+
+    @see
+    - _QORE_HAS_BUILTIN_CALL_SITE_PROGRAM
+    - qore_get_caller_program()
+
+    @since %Qore 3.0
+*/
+DLLEXPORT QoreProgram* qore_get_builtin_call_site_program();
+
+//! defined if qore_get_builtin_call_site_program() is available (qore#7028)
+#define _QORE_HAS_BUILTIN_CALL_SITE_PROGRAM 1
+
+//! Returns the sandbox of the code that created a Program or added code to it (qore#7028)
+/** A Program that sandboxed code created, or that sandboxed code added code to, keeps the sandbox of that code, which
+    governs the Program's code together with the Program's own sandbox wherever its code runs: such a Program is
+    sandboxed even when it has no sandbox manager of its own, or one that restricts nothing.  QoreSandboxManagerHelper
+    with a Program returns only the Program's own manager (the one set with QoreProgram::setSandboxManager()); a binary
+    module that decides whether code of a Program is sandboxed (code of the Program that the module runs outside the
+    Program's calls, for example) checks both.
+
+    The sandbox has two managers, read together:
+    - the governing manager: the manager that governed the creating code (interrupts, limits, isolation domains, and
+      the restrictions of the code)
+    - the policy manager: the manager of the policy checks of the creating code (filesystem, network, process and
+      uncontrolled-API policy), resolved as a policy check resolves it: for a Program that trusted code created for a
+      sandboxed caller under a policy barrier or a system-policy capability, the caller's sandbox
+
+    Either can be nullptr; both are nullptr for a Program that code that no sandbox governed created and changed.  The
+    managers are never to be installed as the manager of another Program: they add to the sandbox of the code that
+    calls the Program, and would govern that Program's code alone.
+
+    In the teardown of the Program (when it is deleted, or cleared at the end of the process), the managers are
+    returned until the data that modules keep in the Program (QoreProgram::setExternalData()) has been released, so a
+    module that asks while its data is released, or on another thread meanwhile, gets them; they govern no code of the
+    Program from the start of its teardown.  After that, and for a Program that has been destroyed, nothing is
+    returned: the caller must hold a reference to \a pgm (a strong or a dependency reference) for the call, which also
+    keeps it from being destroyed.
+
+    @param pgm the Program, which the caller holds a reference to; nullptr returns nullptr (and sets \a policy to
+    nullptr): a null Program gives no manager, which does not mean that the code concerned is unrestricted, so a
+    module must refuse a null Program (an unknown caller, see qore_get_builtin_call_site_program()) before it takes
+    the result as unrestricted
+    @param policy if not nullptr, set to the policy manager, referenced, or nullptr; the caller must call deref() on
+    it if it is not nullptr
+
+    @return the governing manager of the creating code, referenced, or nullptr; the caller must call deref() on it if
+    it is not nullptr
+
+    @par Example:
+    @code{.cpp}
+QoreSandboxManager* policy = nullptr;
+SimpleRefHolder<QoreSandboxManager> creator(qore_program_get_creator_sandbox(pgm, &policy));
+SimpleRefHolder<QoreSandboxManager> creator_policy(policy);
+// the rule of the module for a Program's own manager, applied to both (here: any restriction, or no uncontrolled APIs)
+auto restricts = [] (const QoreSandboxManager* sm) -> bool {
+    return sm && (sm->restricts() || !sm->getUncontrolledApiPolicy());
+};
+bool sandboxed = restricts(*creator) || restricts(*creator_policy);
+    @endcode
+
+    @see
+    - _QORE_HAS_PROGRAM_CREATOR_SANDBOX
+    - QoreSandboxManagerHelper
+
+    @since %Qore 3.0
+*/
+DLLEXPORT QoreSandboxManager* qore_program_get_creator_sandbox(const QoreProgram* pgm,
+        QoreSandboxManager** policy = nullptr);
+
+//! defined if qore_program_get_creator_sandbox() is available (qore#7028)
+#define _QORE_HAS_PROGRAM_CREATOR_SANDBOX 1
+
 //! defined if the uncontrolled-API policy of sandboxes is available
 /** QoreSandboxManager::setUncontrolledApiPolicy(), QoreSandboxManager::getUncontrolledApiPolicy() and
     qore_sandbox_allows_uncontrolled_apis()
@@ -1221,6 +1537,128 @@ DLLEXPORT QoreProgram* qore_get_caller_program();
     @since %Qore 3.0
 */
 #define _QORE_HAS_SANDBOX_UNCONTROLLED_API_POLICY 1
+
+// ---- sandbox enforcement level (QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL): caller query ----
+//! Returns true if the owner rules apply to the code running on the current thread
+/** The owner rules keep the code of a sandbox at the enforcement level @ref QSEL_TENANT_ISOLATION from changing or
+    reading the state of objects that its sandbox did not create (QoreSandboxManager::setEnforcementLevel()).  They
+    apply if the calling code is sandboxed or acts for sandboxed code (decided as qore_check_process_wide_registration()
+    decides it) and a sandbox that governs it, resolved as QoreSandboxManagerHelper::All resolves it (the sandboxes of
+    the call stack, of the objects and callbacks that the code runs, of the thread's start and of a sandboxed caller
+    that the code acts for), has the level @ref QSEL_TENANT_ISOLATION: the strictest level of the governing sandboxes
+    decides.  Fails closed: sandboxed code that no sandbox manager governs is subject to them.
+
+    It reveals only whether the calling code is isolated, so it is not restricted itself.
+
+    @return true if the owner rules apply to the calling code, false if it is trusted or every sandbox that governs it
+    has the level @ref QSEL_CODE_SAFETY
+
+    @since Qore 3.0
+*/
+DLLEXPORT bool qore_caller_tenant_isolated();
+
+//! defined if the enforcement level of sandboxes is available
+/** QoreSandboxEnforcementLevel, QoreSandboxManager::setEnforcementLevel(),
+    QoreSandboxManager::getEnforcementLevel(), QoreSandboxManager::isEnforcementLevelFixed() and
+    qore_caller_tenant_isolated()
+
+    @since %Qore 3.0
+*/
+#define QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL 1
+// ---- end of sandbox enforcement level: caller query ----
+
+// ---- sandbox object owner check (QORE_HAVE_SANDBOX_OBJECT_OWNER_CHECK) ----
+class QoreObject;
+
+//! Returns true if the calling code may change or read the state of an object as its owner
+/** Trusted code may change any object.  Code that is sandboxed or acts for sandboxed code (as decided for
+    qore_check_process_wide_registration()), at the enforcement level @ref QSEL_TENANT_ISOLATION, may change an object
+    only if its sandbox created it: if every sandbox manager at that level that governs the code also governed the
+    creation of the object; code that only sandboxes at the level @ref QSEL_CODE_SAFETY govern owns every object.
+    It fails closed: sandboxed code that no sandbox manager governs, and code whose sandbox cannot be resolved, owns
+    no object.  The C++ counterpart of \c SandboxManager::isObjectOwnedByCaller().
+
+    A binary module's setter of state that other code relies on (such as a logger of an object that can be shared)
+    uses qore_check_caller_owns_object(); code that passes such state on to another object as a side effect of an
+    operation for its caller uses this function to leave the change out.
+
+    @param obj the object to check
+
+    @return true if the calling code is trusted or its sandbox created \a obj, false if not
+
+    @since Qore 3.0
+*/
+DLLEXPORT bool qore_caller_owns_object(const QoreObject& obj);
+
+//! Refuses a change to an object by sandboxed code whose sandbox did not create it
+/** Decides as qore_caller_owns_object() does.  The C++ counterpart of \c SandboxManager::checkObjectOwnedByCaller().
+
+    @param obj the object to check
+    @param what what the caller tried to do, for the exception (ex: \c "change the logger of")
+    @param xsink raises \c SANDBOX-OBJECT-ACCESS-ERROR if the calling code does not own \a obj
+
+    @return 0 if the calling code owns \a obj, -1 if an exception was raised
+
+    @since Qore 3.0
+*/
+DLLEXPORT int qore_check_caller_owns_object(const QoreObject& obj, const char* what, ExceptionSink* xsink);
+
+//! Refuses the explicit deletion of an object for the calling code that the calling code may not delete
+/** For a binary module's API that deletes an object for its caller (such as a call of a destructor with the
+    reflection API).  The checks are made in the order of the \c delete operator: a system constant object is never
+    deleted (\c SYSTEM-OBJECT-ERROR); code that is restricted or acts for restricted code cannot delete a shared object
+    (\c SHARED-OBJECT-ERROR, see \c SandboxManager::shareObject()), whoever created it; then the owner check of
+    qore_check_caller_owns_object() (\c SANDBOX-OBJECT-ACCESS-ERROR)
+
+    @param obj the object to delete
+    @param xsink for the exception if the deletion is refused
+
+    @return 0 if the calling code may delete \a obj, -1 if an exception was raised
+
+    @since Qore 3.0
+*/
+DLLEXPORT int qore_check_caller_deletes_object(const QoreObject& obj, ExceptionSink* xsink);
+
+//! defined if qore_caller_owns_object(), qore_check_caller_owns_object() and qore_check_caller_deletes_object() are
+//! available
+/** @since %Qore 3.0
+*/
+#define QORE_HAVE_SANDBOX_OBJECT_OWNER_CHECK 1
+// ---- end of sandbox object owner check ----
+
+// ---- sandbox object transfer (QORE_HAVE_SANDBOX_OBJECT_TRANSFER) ----
+//! Hands an object that trusted code created to the sandboxed code that it serves, which then owns it
+/** An object is owned by a sandbox if sandboxed code created it (or trusted class code did directly in a method of an
+    object that the sandbox owns); an object that trusted code creates while it serves sandboxed code is governed by
+    that code's sandbox but owned by none, so that a shared object that trusted code creates lazily, for example, does
+    not become the object of whichever sandboxed caller came first.  Trusted code that creates an object for the
+    sandboxed code that it serves (a factory, or host code that configures the object for its caller) hands it to that
+    code with this function; the transfer is one-way.
+
+    It is refused (\c SANDBOX-ACCESS-ERROR) for sandboxed code, for an object that a sandbox owns already, when no
+    sandboxed caller is served, and for an object that was not created while the caller was served (its provenance
+    does not name the caller's sandbox): so that an object that exists already, such as a shared object, is never
+    handed to a sandbox by mistake.  To give the caller such an object, create a new object while serving the caller
+    and transfer that; a copy of such an object cannot be transferred either, as it keeps the provenance of the object
+    that it copies.
+
+    @param obj the object to hand over
+    @param xsink raises \c SANDBOX-ACCESS-ERROR if the transfer is refused
+
+    @return 0 if the caller owns \a obj now, -1 if an exception was raised
+
+    @since Qore 3.0
+*/
+DLLEXPORT int qore_transfer_object_to_caller(QoreObject& obj, ExceptionSink* xsink);
+
+//! defined if qore_transfer_object_to_caller() is available
+/** @since %Qore 3.0
+*/
+#define QORE_HAVE_SANDBOX_OBJECT_TRANSFER 1
+// ---- end of sandbox object transfer ----
+
+//! defined if SandboxManager::callGoverned() is available (qore#7052)
+#define _QORE_HAS_SANDBOX_CALL_GOVERNED 1
 
 
 //! RAII barrier that stops a sandboxed CALLER's policy from being inherited
@@ -1382,9 +1820,10 @@ public:
     //! Returns true if a sandbox governed the thread that captured the object
     DLLEXPORT bool isSandboxed() const;
 
-    //! Returns true if both objects captured the same sandbox (or both captured none)
+    //! Returns true if both objects captured the same sandbox (or both captured none) for code with the same
+    //! functional-domain restrictions
     /** Work captured under the same sandbox can be combined, for example into one batch, and run under either
-        capture.
+        capture: the work of either then runs with the same restrictions (see QoreSandboxCaptureHelper).
     */
     DLLEXPORT bool sameSandbox(const QoreSandboxCapture& other) const;
 
@@ -1442,6 +1881,11 @@ private:
 /** The captured sandbox governs the work as its outermost caller, exactly as if the work ran on a thread that the
     capturing code had started: a Program that the work enters and that has a sandbox manager of its own is still
     governed by that manager.
+
+    The work also runs for the capturing code: it has the functional-domain restrictions of that code (the
+    restrictions of a restricted Program that made the capture, or of the restricted caller that library code made it
+    for, see @ref Qore::SandboxManager::isCallerRestricted() "SandboxManager::isCallerRestricted()") instead of those
+    of the code that started the thread, also when no sandbox governed the capturing code.
 
     @since %Qore 3.0
 */

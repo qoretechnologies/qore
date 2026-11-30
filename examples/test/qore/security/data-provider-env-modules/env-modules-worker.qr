@@ -1,0 +1,59 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# the checks of data-provider-env-modules.qtest, run in an environment that the test controls: no QORE_DATA_PROVIDERS
+# when the process starts (qore#7693)
+
+%no-child-restrictions
+%requires DataProvider
+
+#! runs a lookup in a Program with the given restrictions after its code named the probe module; returns whether the
+#! probe module was loaded
+bool sub probe(string mod_path, int po, *bool sandbox) {
+    unsetenv("QORE_TEST_ENV_PROBE_LOADED");
+    on_exit unsetenv("QORE_DATA_PROVIDERS");
+    Program p(PO_NEW_STYLE | po, True);
+    p.loadModule("DataProvider");
+    # the caller may also be refused setenv() itself, which leaves the module unloaded as well: code that a restricting
+    # sandbox governs (PROCESS-ACCESS-DENIED, qore#7872) and code restricted from external information
+    # (SANDBOX-ACCESS-ERROR, qore#8013)
+    p.parse(sprintf("sub probe() {
+    try {
+        setenv('QORE_DATA_PROVIDERS', %y);
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != 'PROCESS-ACCESS-DENIED' && ex.err != 'SANDBOX-ACCESS-ERROR') {
+            rethrow;
+        }
+        return;
+    }
+    try {
+        DataProvider::getFactory('qore-test-no-such-factory');
+    } catch (hash<ExceptionInfo> ex) {
+    }
+}", mod_path), "probe");
+    if (sandbox) {
+        SandboxManager sm();
+        sm.setIsolationDomain("env-modules");
+        p.setSandboxManager(sm);
+    }
+    p.callFunction("probe");
+    return getenv("QORE_TEST_ENV_PROBE_LOADED") == "1";
+}
+
+#! the host's own lookup reads the environment as it is
+bool sub host(string mod_path) {
+    unsetenv("QORE_TEST_ENV_PROBE_LOADED");
+    on_exit unsetenv("QORE_DATA_PROVIDERS");
+    setenv("QORE_DATA_PROVIDERS", mod_path);
+    try {
+        DataProvider::getFactory("qore-test-no-such-factory");
+    } catch (hash<ExceptionInfo> ex) {
+    }
+    return getenv("QORE_TEST_ENV_PROBE_LOADED") == "1";
+}
+
+string mod_path = get_script_dir() + DirSep + "EnvProbe.qm";
+printf("start=%s\n", exists ENV.QORE_DATA_PROVIDERS ? "set" : "unset");
+printf("noext=%s\n", probe(mod_path, PO_NO_EXTERNAL_INFO) ? "loaded" : "not-loaded");
+printf("sandboxed=%s\n", probe(mod_path, 0, True) ? "loaded" : "not-loaded");
+printf("host=%s\n", host(mod_path) ? "loaded" : "not-loaded");

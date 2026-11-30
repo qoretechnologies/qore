@@ -41,12 +41,17 @@ public class AssemblyAiActions {
                 if (!action.output_type && !action.get_output_type) {
                     action.output_type = EmptyResponseType;
                 }
+                if (action.action == "create-chat-completion") {
+                    action.billing = <DataProviderBillingInfo>{"unit": "token"};
+                } else if (set.getOperationEx(action.action).getMethod().upr() == "GET") {
+                    action.billing = <DataProviderBillingInfo>{"model": "included"};
+                }
                 result += action;
             }
         }
         result += <DataProviderActionInfo>{
             "app": app, "action": "transcribe", "path": "/transcribe",
-            "display_name": "Transcribe Audio",
+            "display_name": "Transcribe audio",
             "short_desc": "Submit an audio URL and wait for its completed transcript",
             "desc": "Transcribe recorded audio and return the completed result. Configure model routing, speakers, redaction, and analysis as needed. The polling interval and timeout control how long this action waits.",
             "action_code": DPAT_API, "mutates_state": True,

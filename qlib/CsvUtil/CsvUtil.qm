@@ -39,7 +39,7 @@
 module CsvUtil {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.12";
+    version = "1.13";
     desc = "user module for working with CSV files";
     author = "Petr Vanek <petr@yarpen.cz>, David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -68,7 +68,7 @@ module CsvUtil {
             "path": "/",
             "action": "read",
             "subtype": "csvread",
-            "display_name": "Read CSV File",
+            "display_name": "Read CSV file",
             "short_desc": "Read CSV file data from a specific file location",
             "desc": "Read CSV file data from a specific file location",
             "action_code": DPAT_FIND,
@@ -90,7 +90,7 @@ module CsvUtil {
             "path": "/",
             "action": "read-data",
             "subtype": "csvread",
-            "display_name": "Read CSV Inline Data",
+            "display_name": "Read CSV inline data",
             "short_desc": "Read CSV inline data",
             "desc": "Read CSV inline data",
             "action_code": DPAT_FIND,
@@ -111,7 +111,7 @@ module CsvUtil {
             "app": CsvUtil::AppName,
             "path": "/",
             "action": "profile",
-            "display_name": "Profile CSV Data",
+            "display_name": "Profile CSV data",
             "short_desc": "Detect the format of CSV data and describe its layout and columns",
             "desc": "Detects the format of CSV data and describes how it is laid out, so it can be read correctly "
                 "before an integration is built around it.\n\n"
@@ -124,6 +124,7 @@ module CsvUtil {
                 "Sample values are redacted to their shape by default (`redact`), so a profile can be shared "
                 "without the data itself.",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "cls": "CsvUtil::CsvProfileDataProvider",
             "output_type": TabularWorkbookProfileDataType,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
@@ -139,7 +140,7 @@ module CsvUtil {
             "path": "/",
             "action": "write",
             "subtype": "csvwrite",
-            "display_name": "Write CSV Data",
+            "display_name": "Write CSV data",
             "short_desc": "Write CSV file data to a specific file location",
             "desc": "Write CSV file data to a specific file location",
             "action_code": DPAT_CREATE,
@@ -160,7 +161,7 @@ module CsvUtil {
             "app": CsvUtil::AppName,
             "path": "/",
             "action": "write-data",
-            "display_name": "Create CSV Data",
+            "display_name": "Create CSV data",
             "short_desc": "Create CSV data from records and return it as bytes",
             "desc": "Creates CSV data from the records given to the action and returns it as bytes with the number "
                 "of records, for example to attach the data to an email, upload it with another action, or store "
@@ -168,6 +169,8 @@ module CsvUtil {
                 "The data is written as RFC 4180 CSV data by default, in the encoding of the `encoding` option "
                 "(UTF-8 by default), with a header row from `headers` unless `write_headers` is `false`.",
             "action_code": DPAT_CREATE,
+            # the data is generated in memory and returned; the path and stream options are not offered (qore#7454)
+            "mutates_state": False,
             "output_data_type": DPAD_CREATE_OUTPUT,
             "output_type": GeneratedDataOutputDataType,
             "cls": "CsvUtil::CsvWriteDataProvider",
@@ -227,6 +230,21 @@ module CsvUtil {
 */
 /** @page csvutil_relnotes Release Notes
 
+
+    @section csvutil_v1_13 Version 1.13
+    - the constructors of @ref CsvUtil::CsvFileIterator "CsvFileIterator" and
+      @ref CsvUtil::CsvFileWriter "CsvFileWriter" are in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain:
+      code restricted from the file system cannot create them
+      (<a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
+    - an \c "int", \c "float" or \c "number" field with no value, as an empty value or a field after the last value
+      of a line with fewer values than the fields, raises \c FIELD-VALUE-ERROR (it raised
+      \c RUNTIME-OVERLOAD-ERROR), and the \c FIELD-VALUE-ERROR of a field names the field, its type and the line
+      (<a href="https://github.com/qoretechnologies/qore/issues/7935">issue 7935</a>)
+    - the data providers created with a file path refuse a creator restricted from the file system
+      (\c PERMISSION-DENIED)
+      (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>)
+    - the CSV \c profile action takes the \c "header_row" option: the 1-based row holding the column names, or \c 0
+      if the data has none, for when the person who knows the file says where the column names are
 
     @section csvutil_v1_12 Version 1.12
     - the readers take the \c "encoding_errors" option, which says what a line that is not valid in its encoding gives:

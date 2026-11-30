@@ -204,8 +204,8 @@
           "message": "Cargar un archivo usando multipart/form-data"
         },
         "app.VmVydGV4QUk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOm11bHRpcGFydA.desc": {
-          "source": "Upload a file using `multipart/form-data`. The body must be a @ref DataProvider::FileDataType \"FileDataType\" structure (filename + content + mime_type). The framework builds the multipart envelope and sets the boundary header.",
-          "message": "Cargue un archivo usando `multipart/form-data`. El cuerpo debe ser una estructura @ref DataProvider::FileDataType \"FileDataType\" (filename + content + mime_type). El marco construye el sobre multipart y establece el encabezado boundary."
+          "source": "Upload a file using `multipart/form-data`. The body must be a `FileDataType` structure (filename + content + mime_type). The framework builds the multipart envelope and sets the boundary header.",
+          "message": "Cargue un archivo usando `multipart/form-data`. El cuerpo debe ser una estructura `FileDataType` (filename + content + mime_type). El marco construye el sobre multipart y establece el encabezado boundary."
         },
         "app.VmVydGV4QUk.action.bWFrZS1hcGktY2FsbA.option.Ym9keV90eXBl.allowed-value.c3RyaW5nOnhtbA.display_name": {
           "source": "XML",
@@ -340,7 +340,7 @@
           "message": "Si es `True`, el hash de respuesta incluye un sub-hash `debug` que contiene el método/URL/encabezados de la solicitud (con valores confidenciales redactados), tamaños de solicitud y respuesta, y la duración del viaje de ida y vuelta. Útil para investigar llamadas lentas o con fallos. Desactivado de forma predeterminada para mantener las respuestas ligeras."
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.display_name": {
-          "source": "Generate Content",
+          "source": "Generate content",
           "message": "Generar contenido"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.short_desc": {
@@ -396,8 +396,8 @@
           "message": "Ajustes de generación"
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.Z2VuZXJhdGlvbkNvbmZpZw.desc": {
-          "source": "Generation parameters: `temperature`, `topP`, `topK`, `maxOutputTokens`, `responseMimeType`, `responseSchema`, `thinkingConfig.thinkingLevel` (Gemini 3.x) or `thinkingConfig.thinkingBudget` (Gemini 2.5). Gemini 3.x omits sampling parameters and numeric thinking budgets. Use an explicit thinking level to control reasoning depth and cost.",
-          "message": "Parámetros de generación: `temperature`, `topP`, `topK`, `maxOutputTokens`, `responseMimeType`, `responseSchema`, `thinkingConfig.thinkingLevel` (Gemini 3.x), `thinkingConfig.thinkingBudget` (Gemini 2.5). Gemini 3.x omite los parámetros de muestreo y los presupuestos numéricos de razonamiento. Use un nivel explícito para controlar la profundidad y el coste del razonamiento."
+          "source": "Generation parameters: `temperature`, `topP`, `topK`, `maxOutputTokens`, `responseMimeType`, `responseSchema`, `thinkingConfig.thinkingLevel` (Gemini 3.x and 4.x) or `thinkingConfig.thinkingBudget` (Gemini 2.5). Gemini 3.x and 4.x omit sampling parameters and numeric thinking budgets. Use an explicit thinking level to control reasoning depth and cost.",
+          "message": "Parámetros de generación: `temperature`, `topP`, `topK`, `maxOutputTokens`, `responseMimeType`, `responseSchema`, `thinkingConfig.thinkingLevel` (Gemini 3.x y 4.x), `thinkingConfig.thinkingBudget` (Gemini 2.5). Gemini 3.x y 4.x omite los parámetros de muestreo y los presupuestos numéricos de razonamiento. Use un nivel explícito para controlar la profundidad y el coste del razonamiento."
         },
         "app.VmVydGV4QUk.action.Z2VuZXJhdGUtY29udGVudA.option.dG9vbHM.display_name": {
           "source": "Tools",
@@ -448,7 +448,7 @@
           "message": "Referencia a un recurso de contenido en caché creado previamente (p. ej., `projects/{project}/locations/{region}/cachedContents/{id}`); reducción importante de costos para prompts del sistema repetidos"
         },
         "app.VmVydGV4QUk.action.ZW1iZWQ.display_name": {
-          "source": "Embed Text",
+          "source": "Embed text",
           "message": "Incrustar texto"
         },
         "app.VmVydGV4QUk.action.ZW1iZWQ.short_desc": {

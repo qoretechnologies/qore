@@ -144,8 +144,92 @@ public hashdecl FileResourceResult {
     hash<FileResourceInfo> info;
 }
 
+#! The connection policy's exemption of the location that a conn location resolves to (qore#6959)
+/** Not exported: only this module's code can create one.  The \c conn handler creates one for the handler and scheme
+    that the connection resolves a location to, just before it gives the location to that handler; the handler's
+    caller check takes it at once (take()), so it covers that call only, and the object removes it when it goes out of
+    scope if it was not taken.  The exemption is kept in a static member of this class, by thread, so code outside the
+    class can neither read nor create it (a class that other code declares with the same name and signature has static
+    members of its own), as with HttpClientIo's caller exemption
+*/
+class FileLocationCallerExemption {
+    private:internal {
+        #! the token of this exemption; the exemption of the thread while it is held
+        FileLocationCallerToken token;
+
+        #! the key of this exemption's thread
+        string tid = string(gettid());
+
+        #! the exemptions held, by thread
+        static hash<string, FileLocationCallerToken> active = {};
+
+        #! the lock of \c active
+        static Mutex lock();
+    }
+
+    #! Grants the exemption from the given domains for the next call of the handler for the scheme in this thread
+    /** @param domains the domains that the connection's policy decides: those of the handler for the scheme with the
+        options that the connection gives; the options that the caller gives are checked (qore#6959)
+    */
+    constructor(AbstractFileLocationHandler handler, string scheme, int domains) {
+        token = new FileLocationCallerToken(handler, scheme, domains);
+        AutoLock al(lock);
+        active{tid} = token;
+    }
+
+    #! Removes the exemption if it was not taken
+    destructor() {
+        AutoLock al(lock);
+        if (active{tid} === token) {
+            remove active{tid};
+        }
+    }
+
+    #! Takes the exemption of the thread: returns the domains that it exempts if it is for the given handler and
+    #! scheme, else 0
+    static int take(AbstractFileLocationHandler handler, string scheme) {
+        *FileLocationCallerToken t;
+        {
+            AutoLock al(lock);
+            t = remove active{string(gettid())};
+        }
+        return t ? t.getDomains(handler, scheme) : 0;
+    }
+}
+
+#! The token of a FileLocationCallerExemption; not exported
+class FileLocationCallerToken {
+    private:internal {
+        AbstractFileLocationHandler handler;
+        string scheme;
+        int domains;
+    }
+
+    constructor(AbstractFileLocationHandler handler, string scheme, int domains) {
+        self.handler = handler;
+        self.scheme = scheme;
+        self.domains = domains;
+    }
+
+    #! returns the domains exempted for the handler and scheme, 0 if the token is for another handler or scheme
+    int getDomains(AbstractFileLocationHandler handler, string scheme) {
+        return (self.handler == handler && self.scheme == scheme) ? domains : 0;
+    }
+}
+
 #! The abstract file location handler class
 public class AbstractFileLocationHandler {
+    private:internal {
+        #! the token of the names of the directories of the virtual working directory of getFileUri() (qore#7586)
+        static string cwd_token = get_random_string(12, 1).lwr();
+
+        #! the number of parent directories of the virtual working directory beyond those that a path names
+        const VirtualCwdSlack = 8;
+
+        #! the maximum number of parent directories of the virtual working directory (a path naming more is refused)
+        const VirtualCwdMaxLevel = 4096;
+    }
+
     public {
         #! The \c encoding_errors read option of the handlers that read text
         /** See @ref filelocationhandler_encoding_errors
@@ -168,6 +252,7 @@ public class AbstractFileLocationHandler {
         @return the string of the file's contents, if it can be retrieved
     */
     string getTextFile(string scheme, string location, *hash<auto> opts) {
+        checkCaller(scheme, opts);
         return getTextFileImpl(scheme, location, opts);
     }
 
@@ -179,6 +264,7 @@ public class AbstractFileLocationHandler {
         @return the binary data of the file's contents, if it can be retrieved
     */
     binary getBinaryFile(string scheme, string location, *hash<auto> opts) {
+        checkCaller(scheme, opts);
         return getBinaryFileImpl(scheme, location, opts);
     }
 
@@ -190,6 +276,7 @@ public class AbstractFileLocationHandler {
         @return an I/O poller to retrieve the file's data
     */
     Qore::AbstractPollOperation getIoPollerForLocation(string scheme, string location, *hash<auto> opts) {
+        checkCaller(scheme, opts);
         return getIoPollerForLocationImpl(scheme, location, opts);
     }
 
@@ -203,6 +290,7 @@ public class AbstractFileLocationHandler {
         @since FileLocationHandler 3.0
     */
     hash<FileResourceResult> getResource(string scheme, string location, *hash<auto> opts) {
+        checkCaller(scheme, opts);
         return getResourceImpl(scheme, location, opts);
     }
 
@@ -218,6 +306,7 @@ public class AbstractFileLocationHandler {
     */
     Qore::AbstractPollOperation<hash<FileResourceResult>> getResourcePoller(string scheme, string location,
             *hash<auto> opts) {
+        checkCaller(scheme, opts);
         return getResourcePollerImpl(scheme, location, opts);
     }
 
@@ -231,6 +320,7 @@ public class AbstractFileLocationHandler {
         @note The data is read in the background and added to the input stream backing the stream reader
     */
     Qore::StreamReader getStreamReader(string scheme, string location, *hash<auto> opts) {
+        checkCaller(scheme, opts);
         return getStreamReaderImpl(scheme, location, opts);
     }
 
@@ -244,6 +334,7 @@ public class AbstractFileLocationHandler {
         @note The data is read in the background and added to the input stream
     */
     Qore::InputStream getBinaryStream(string scheme, string location, *hash<auto> opts) {
+        checkCaller(scheme, opts);
         return getBinaryStreamImpl(scheme, location, opts);
     }
 
@@ -254,6 +345,7 @@ public class AbstractFileLocationHandler {
         @param opts write options
     */
     writeFile(string scheme, string location, data contents, *hash<auto> opts) {
+        checkCaller(scheme, opts);
         return writeFileImpl(scheme, location, contents, opts);
     }
 
@@ -271,7 +363,47 @@ public class AbstractFileLocationHandler {
           has been written to the target, call OutputStreamWrapper::waitForIo()
     */
     OutputStreamWrapper getOutputStream(string scheme, string location, *hash<auto> opts) {
+        checkCaller(scheme, opts);
         return getOutputStreamImpl(scheme, location, opts);
+    }
+
+    #! Returns the functional domains that the handler uses for the code that calls it for the given scheme
+    /** A caller restricted from any of them (see @ref Qore::SandboxManager::isCallerRestricted()
+        "SandboxManager::isCallerRestricted()") cannot read or write a location of the scheme with the handler:
+        - the \c file handler: @ref Qore::DOM_FILESYSTEM "DOM_FILESYSTEM"
+        - the \c http, \c https, \c ftp, \c ftps, \c sftp, \c rest and \c rests handlers:
+          @ref Qore::DOM_NETWORK "DOM_NETWORK", unless the handler is bound to a client that code not restricted from
+          the network bound it to (see isBound()): such a handler, given to restricted code, keeps working for it as
+          the capability of the code that bound it, while the module's default handlers are not bound and refuse a
+          restricted caller; and @ref Qore::DOM_FILESYSTEM "DOM_FILESYSTEM" when the options
+          name local files that the handler reads for the caller (the \c ssl_cert_path and \c ssl_key_path options of
+          the \c http, \c https, \c rest and \c rests handlers, the \c ssh2_private_key and \c ssh2_public_key
+          options of the \c sftp handler), and the domains of the location of the \c swagger option of the \c rest
+          and \c rests handlers (its schema, which the handler reads for the caller; a path without a scheme is a
+          local file)
+        - the \c conn handler: the domains of the options above that the caller adds to the location (they replace
+          the connection's own), and @ref Qore::DOM_NETWORK "DOM_NETWORK" for a \c proxy option that the caller adds;
+          the connection's policy decides the rest (see
+          @ref FileLocationHandler::setConnectionFilter()): the handler that the connection gives the location to does
+          not refuse the domains that it uses with the options of the connection
+        - other handlers, such as those of the \c data scheme and the handlers that host code registers: none, by
+          default: the handler applies its own policy
+
+        A caller restricted from more than one of the domains is refused with the names of all of them.
+
+        @param scheme the scheme being used
+        @param opts the location options
+
+        @return the @ref Qore::functional_domain_constants "functional domains" of the handler for the scheme, as a
+        bitmask of \c DOM_* constants
+
+        @throw LOCATION-ERROR a location that an option gives (such as \c swagger) cannot be parsed or has an unknown
+        scheme
+
+        @since %FileLocationHandler 3.0
+    */
+    int getCallerDomains(string scheme, *hash<auto> opts) {
+        return getCallerDomainsImpl(scheme, opts);
     }
 
     #! Gets supported read options
@@ -318,6 +450,91 @@ public class AbstractFileLocationHandler {
     */
     bool isBound() {
         return isBoundImpl();
+    }
+
+    #! Returns the functional domains that the handler uses for the code that calls it for the given scheme
+    /** @see getCallerDomains()
+    */
+    private int getCallerDomainsImpl(string scheme, *hash<auto> opts) {
+        return 0;
+    }
+
+    #! Refuses a caller restricted from the functional domains of the handler for the given scheme (qore#6959)
+    /** A \c conn location's handler gives the location to the handler that its connection resolves it to, which
+        the connection's policy allows (FileLocationCallerExemption)
+    */
+    private:internal checkCaller(string scheme, *hash<auto> opts) {
+        int exempt = FileLocationCallerExemption::take(self, scheme);
+        int dom = getCallerDomainsImpl(scheme, opts) & ~exempt;
+        if (!dom || !SandboxManager::isCallerRestricted(dom)) {
+            return;
+        }
+        # the names of the domains that the caller is restricted from
+        list<string> denied = map $1.key, DomainNames.pairIterator(),
+            (dom & $1.value) && SandboxManager::isCallerRestricted($1.value);
+        throw "PERMISSION-DENIED", sprintf("the calling code may not use this %y location, as it is restricted from "
+            "the %s functional domain%s", scheme, denied.join(" and "), denied.size() > 1 ? "s" : "");
+    }
+
+    #! the names of the functional domains, for the errors of checkCaller()
+    const DomainNames = {
+        "FILESYSTEM": DOM_FILESYSTEM,
+        "NETWORK": DOM_NETWORK,
+        "EXTERNAL_INFO": DOM_EXTERNAL_INFO,
+        "EXTERNAL_PROCESS": DOM_EXTERNAL_PROCESS,
+        "DATABASE": DOM_DATABASE,
+        "PROCESS_CONTROL": DOM_PROCESS_CONTROL,
+        "THREAD_CONTROL": DOM_THREAD_CONTROL,
+        "EMBEDDED_LOGIC": DOM_EMBEDDED_LOGIC,
+    };
+
+    private:internal {
+        #! the location options of the built-in handlers that name local files, which the handler reads for the caller
+        const LocalFileOptions = ("ssl_cert_path", "ssl_key_path", "ssh2_private_key", "ssh2_public_key");
+
+        #! the location options of the built-in handlers that give a location that the handler reads for the caller
+        const LocationOptions = ("swagger",);
+
+        #! the location options of the built-in handlers that name a host that the handler connects to for the caller
+        const NetworkOptions = ("proxy",);
+    }
+
+    #! Returns the functional domains of the location options that name local files or locations
+    /** @ref Qore::DOM_FILESYSTEM "DOM_FILESYSTEM" if an option names a local file (LocalFileOptions),
+        @ref Qore::DOM_NETWORK "DOM_NETWORK" if an option names a host to connect to (NetworkOptions), and the domains
+        of the location that an option gives (LocationOptions, see
+        @ref FileLocationHandler::FileLocationHandler::getLocationCallerDomains() "FileLocationHandler::getLocationCallerDomains()")
+
+        @param opts the location options
+
+        @return the domains of the options, as a bitmask of \c DOM_* constants
+
+        @throw LOCATION-ERROR a location that an option gives cannot be parsed or has an unknown scheme
+    */
+    private static int getOptionCallerDomains(*hash<auto> opts) {
+        int rv = 0;
+        foreach string opt in (LocalFileOptions) {
+            if (opts{opt}.val()) {
+                rv |= DOM_FILESYSTEM;
+                break;
+            }
+        }
+        foreach string opt in (NetworkOptions) {
+            if (opts{opt}.val()) {
+                rv |= DOM_NETWORK;
+                break;
+            }
+        }
+        foreach string opt in (LocationOptions) {
+            auto v = opts{opt};
+            if (v.val()) {
+                # a value that is not a string is counted as a local file
+                rv |= v.typeCode() == NT_STRING
+                    ? FileLocationHandler::getLocationCallerDomains(v)
+                    : DOM_FILESYSTEM;
+            }
+        }
+        return rv;
     }
 
     #! Checks text read in its encoding with the given encoding_errors option
@@ -499,6 +716,17 @@ public class AbstractFileLocationHandler {
         removed; symbolic links are not resolved, so relative references resolved against the URI behave as
         they would for the path as given.  Each path segment is percent-encoded.
 
+        For code restricted from external information (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"), which
+        may not read the current working directory, a relative path is resolved against a virtual working directory
+        instead: a directory of the root of the URI whose name (\c "qore-cwd-<token>-<n>", with a token of the
+        process) stands for the current working directory, below as many virtual parent directories as the path
+        names plus 8 more (at most 4096; a path that names more parent directories raises \c LOCATION-ERROR).
+        Relative references resolved against such a URI behave as for the path as given, and
+        @ref getPathFromFileUri() returns the relative path of the target; a reference that climbs above all virtual
+        parent directories resolves to a path of the root.  The token is the same for all code of the process, so
+        restricted code learns nothing of the host from it, but two restricted callers of one process can tell that
+        they share the process (see @ref sandbox_ambient_host_data).
+
         @par Example:
         @code{.py}
 string uri = AbstractFileLocationHandler::getFileUri("/var/data/my file#1.xml");
@@ -513,6 +741,10 @@ string uri = AbstractFileLocationHandler::getFileUri("/var/data/my file#1.xml");
     */
     static string getFileUri(string path) {
         string abs = normalize_dir(path);
+        if (!absolute_path(abs)) {
+            # a relative path for a caller that may not read the current working directory (qore#7586)
+            abs = AbstractFileLocationHandler::getVirtualCwdPath(abs);
+        }
         if (PlatformOS == "Windows") {
             abs =~ s/\\/\//g;
         }
@@ -543,7 +775,8 @@ string path = AbstractFileLocationHandler::getPathFromFileUri("file:///var/data/
 
         @param uri the absolute \c file:// URI
 
-        @return the local path named by the URI
+        @return the local path named by the URI; for a path below the virtual working directory of
+        @ref getFileUri() of this process, the relative path (ex: \c "./schema/b.yaml" or \c "../b.yaml")
 
         @throw LOCATION-ERROR the URI is not an absolute \c file URI of a supported form: it has another scheme, an
         authority other than \c localhost, a query (even an empty one), a relative path, a malformed
@@ -574,10 +807,83 @@ string path = AbstractFileLocationHandler::getPathFromFileUri("file:///var/data/
             throw "LOCATION-ERROR", sprintf("file URI %y has an encoded NUL character", uri);
         }
         path = decode_url(path);
+        # a path below the virtual working directory of getFileUri() (qore#7586)
+        if (*string rel = AbstractFileLocationHandler::getVirtualCwdRelativePath(path)) {
+            return rel;
+        }
         if (PlatformOS == "Windows" && path =~ /^\/[A-Za-z]:/) {
             path = path.substr(1);
         }
         return path;
+    }
+
+    #! Returns the name of a directory of the virtual working directory: the working directory for 0, its parents for
+    #! higher levels
+    private:internal static string getVirtualCwdName(int level) {
+        return sprintf("qore-cwd-%s-%d", cwd_token, level);
+    }
+
+    #! Returns the absolute path below the virtual working directory for a normalized relative path (qore#7586)
+    private:internal static string getVirtualCwdPath(string rel) {
+        if (PlatformOS == "Windows") {
+            rel =~ s/\\/\//g;
+        }
+        list<string> segs = select rel.split("/"), $1 != "" && $1 != ".";
+        int up = 0;
+        foreach string seg in (segs) {
+            if (seg != "..") {
+                break;
+            }
+            ++up;
+        }
+        if (up + VirtualCwdSlack > VirtualCwdMaxLevel) {
+            throw "LOCATION-ERROR", sprintf("relative path %y names more than %d parent directories", rel,
+                VirtualCwdMaxLevel - VirtualCwdSlack);
+        }
+        list<string> path = ();
+        for (int level = up + VirtualCwdSlack; level >= 0; --level) {
+            push path, AbstractFileLocationHandler::getVirtualCwdName(level);
+        }
+        foreach string seg in (segs) {
+            if (seg == "..") {
+                pop path;
+            } else {
+                push path, seg;
+            }
+        }
+        return "/" + path.join("/");
+    }
+
+    #! Returns the relative path for a path below the virtual working directory, or @ref nothing for another path
+    private:internal static *string getVirtualCwdRelativePath(string path) {
+        list<string> segs = path.split("/");
+        if (segs.size() < 2 || segs[0] !== "") {
+            return;
+        }
+        *list<*string> m = (segs[1] =~ x/^qore-cwd-([a-z0-9]+)-([0-9]+)$/);
+        if (!m || m[0] != cwd_token) {
+            return;
+        }
+        # no more levels than getVirtualCwdPath() creates: a larger level is not a virtual working directory
+        if (m[1].size() > 4 || m[1].toInt() > VirtualCwdMaxLevel) {
+            return;
+        }
+        int level = m[1].toInt();
+        int i = 2;
+        while (level > 0 && i < segs.size() && segs[i] == AbstractFileLocationHandler::getVirtualCwdName(level - 1)) {
+            --level;
+            ++i;
+        }
+        list<string> rest = select segs[i..], $1 != "";
+        string rv = strmul(".." + DirSep, level);
+        if (rest) {
+            return (level ? rv : "." + DirSep) + rest.join(DirSep);
+        }
+        if (!level) {
+            return ".";
+        }
+        # without the trailing separator
+        return rv.substr(0, -1);
     }
 
     #! Returns HTTP headers with lower-case names, each with the list of values received
@@ -861,12 +1167,95 @@ public class FileLocationHandler {
         return exists cache{scheme};
     }
 
+    #! Returns the functional domains that the handler of a location uses for the code that calls it
+    /** The handler of the location's scheme decides the domains with the location's options (see
+        @ref FileLocationHandler::AbstractFileLocationHandler::getCallerDomains() "AbstractFileLocationHandler::getCallerDomains()");
+        checkCallerLocation() refuses a caller restricted from any of them.
+
+        @param location the location, as given to the read or write methods
+        @param read @ref True if the location is read, @ref False if it is written (for the check of its options)
+        @param opts options for the location's handler that are given with the location, such as the
+        \c read_options of getResourceFromLocation(); they take precedence over the options in the location string
+
+        @return the @ref Qore::functional_domain_constants "functional domains" of the location, as a bitmask of
+        \c DOM_* constants
+
+        @throw LOCATION-ERROR the location string cannot be parsed; unknown location scheme; invalid location option
+
+        @since %FileLocationHandler 3.0
+    */
+    static int getLocationCallerDomains(string location, bool read = True, *hash<auto> opts) {
+        hash<InternalLocationInfo> info = FileLocationHandler::getInfo(location, read, opts);
+        return info.handler.getCallerDomains(info.scheme, info.opts);
+    }
+
+    #! Refuses a location that the calling code gives if that code is restricted from a functional domain of its handler
+    /** Library code that reads or writes a location that its caller gives (for example a field of a data provider
+        action's request) calls this method before it uses the location and before any other operation for the
+        request.
+
+        The handler of the location's scheme decides the domains (see
+        @ref FileLocationHandler::AbstractFileLocationHandler::getCallerDomains() "AbstractFileLocationHandler::getCallerDomains()"),
+        as for the read and write methods, which refuse a calling code that is restricted from them themselves; the
+        calling code is judged here as by @ref Qore::SandboxManager::isLentToRestricted()
+        "SandboxManager::isLentToRestricted()", however: in a method of an object that the host lent to restricted code
+        (see @ref sandbox_lent_objects), which lends the file system and the network to the code that it calls, the code
+        that the object was lent to counts, as the location is that code's input, whoever created the object.
+
+        The read and write methods judge only the code that calls them (as by
+        @ref Qore::SandboxManager::isCallerRestricted() "SandboxManager::isCallerRestricted()"), so that an object that
+        the host creates with a location of its own and lends keeps reading it for the code that it is lent to: in a
+        method of a lent object they do not refuse a location that the borrower gave, which a borrower restricted from
+        the network or the file system could otherwise have the object read or write for it (an \c http, \c rest or
+        \c sftp location, a local file named in an option such as \c ssl_cert_path, or a \c proxy added to a
+        \c conn location).  Library code whose objects
+        the host can lend must therefore call this method for every location that its caller gives, and only for those
+        (not for the locations that the object was created with).
+
+        A @ref Qore::SandboxManager "SandboxManager" policy that governs the calling code is not checked here: it
+        applies when the location is used, also when a lent object uses a location that the host configured it with
+        (a host whose sandboxed tenants use such an object allows the location in the sandbox).
+
+        @param location the location, as given to the read or write methods
+        @param read @ref True if the location is read, @ref False if it is written (for the check of its options)
+        @param opts options for the location's handler that are given with the location, such as the
+        \c read_options of getResourceFromLocation(); they take precedence over the options in the location string,
+        so options that the caller gives must be checked with it
+
+        @throw LOCATION-ERROR the location string cannot be parsed; unknown location scheme; invalid location option
+        @throw PERMISSION-DENIED the calling code (or the code that a lent object was lent to) is restricted from a
+        functional domain of the location's handler
+
+        @par Example:
+        @code{.py}
+FileLocationHandler::checkCallerLocation(req.location);
+binary data = FileLocationHandler::getBinaryFileFromLocation(req.location);
+        @endcode
+
+        @since %FileLocationHandler 3.0
+    */
+    static checkCallerLocation(string location, bool read = True, *hash<auto> opts) {
+        hash<InternalLocationInfo> info = FileLocationHandler::getInfo(location, read, opts);
+        int dom = info.handler.getCallerDomains(info.scheme, info.opts);
+        if (!dom || !SandboxManager::isLentToRestricted(dom)) {
+            return;
+        }
+        # the names of the domains that the caller is restricted from
+        list<string> denied = map $1.key, AbstractFileLocationHandler::DomainNames.pairIterator(),
+            (dom & $1.value) && SandboxManager::isLentToRestricted($1.value);
+        throw "PERMISSION-DENIED", sprintf("the calling code may not use this %y location, as it is restricted from "
+            "the %s functional domain%s", info.scheme, denied.join(" and "), denied.size() > 1 ? "s" : "");
+    }
+
     #! Returns string data for the given file location
     /** @param location the location of the file data
 
         @return the resource data as a string
 
         @throw LOCATION-ERROR the location string cannotbe parsed; unknown location scheme; invalid location option
+
+        @note Library code that uses a location that its caller gives calls checkCallerLocation() first, as this
+        method does not refuse the code that a lent object was lent to
     */
     static string getTextFileFromLocation(string location) {
         hash<InternalLocationInfo> info = FileLocationHandler::getInfo(location, True);
@@ -879,6 +1268,9 @@ public class FileLocationHandler {
         @return the resource data as a binary value
 
         @throw LOCATION-ERROR the location string cannotbe parsed; unknown location scheme; invalid location option
+
+        @note Library code that uses a location that its caller gives calls checkCallerLocation() first, as this
+        method does not refuse the code that a lent object was lent to
     */
     static binary getBinaryFileFromLocation(string location) {
         hash<InternalLocationInfo> info = FileLocationHandler::getInfo(location, True);
@@ -890,6 +1282,9 @@ public class FileLocationHandler {
         @param location the location string
 
         @throw LOCATION-ERROR invalid location or empty location string
+
+        @note Library code that uses a location that its caller gives calls checkCallerLocation() first, as this
+        method does not refuse the code that a lent object was lent to
     */
     static data getFileFromLocation(bool text, string location) {
         return text
@@ -901,6 +1296,9 @@ public class FileLocationHandler {
     /** @param location the location string
 
         @throw LOCATION-ERROR invalid location or empty location string
+
+        @note Library code that uses a location that its caller gives calls checkCallerLocation() first, as this
+        method does not refuse the code that a lent object was lent to
     */
     static Qore::AbstractPollOperation getIoPollerForLocation(string location) {
         hash<InternalLocationInfo> info = FileLocationHandler::getInfo(location, True);
@@ -927,6 +1325,9 @@ string base = res.info.effective_location ?? res.info.requested_location;
         @note This method can throw any exception raised by the location's handler when retrieving the data
 
         @since FileLocationHandler 3.0
+
+        @note Library code that uses a location that its caller gives calls checkCallerLocation() first, with the
+        read options that the caller gives, as this method does not refuse the code that a lent object was lent to
     */
     static hash<FileResourceResult> getResourceFromLocation(string location, *hash<auto> read_options) {
         hash<InternalLocationInfo> info = FileLocationHandler::getInfo(location, True, read_options);
@@ -967,6 +1368,9 @@ hash<FileResourceResult> res = op.getOutput();
         @throw UNIMPLEMENTED the location's handler does not support non-blocking reads
 
         @since FileLocationHandler 3.0
+
+        @note Library code that uses a location that its caller gives calls checkCallerLocation() first, with the
+        read options that the caller gives, as this method does not refuse the code that a lent object was lent to
     */
     static Qore::AbstractPollOperation<hash<FileResourceResult>> getResourcePollerForLocation(string location,
             *hash<auto> read_options) {
@@ -989,6 +1393,9 @@ hash<FileResourceResult> res = op.getOutput();
     /** @param location the location of the file data
 
         @return a stream reader for the file's data
+
+        @note Library code that uses a location that its caller gives calls checkCallerLocation() first, as this
+        method does not refuse the code that a lent object was lent to
     */
     static Qore::StreamReader getStreamReaderFromLocation(string location) {
         hash<InternalLocationInfo> info = FileLocationHandler::getInfo(location, True);
@@ -999,6 +1406,9 @@ hash<FileResourceResult> res = op.getOutput();
     /** @param location the location of the file data
 
         @return an input stream for the file's data
+
+        @note Library code that uses a location that its caller gives calls checkCallerLocation() first, as this
+        method does not refuse the code that a lent object was lent to
     */
     static Qore::InputStream getBinaryStreamFromLocation(string location) {
         hash<InternalLocationInfo> info = FileLocationHandler::getInfo(location, True);
@@ -1008,6 +1418,9 @@ hash<FileResourceResult> res = op.getOutput();
     #! Writes data to a file at the given location
     /** @param location the location of the file data
         @param contents the file contents to write to the location
+
+        @note Library code that uses a location that its caller gives calls checkCallerLocation() first, as this
+        method does not refuse the code that a lent object was lent to
     */
     static writeFileToLocation(string location, data contents) {
         hash<InternalLocationInfo> info = FileLocationHandler::getInfo(location, False);
@@ -1023,6 +1436,9 @@ getHandlerNames
           deadlock
         - The data written to the OutputStreamWrapper object may be written in the background; to ensure that the data has
           been written to the target, call OutputStreamWrapper::waitForIo()
+
+        @note Library code that uses a location that its caller gives calls checkCallerLocation() first, as this
+        method does not refuse the code that a lent object was lent to
     */
     static OutputStreamWrapper getOutputStreamForLocation(string location) {
         hash<InternalLocationInfo> info = FileLocationHandler::getInfo(location, False);
@@ -1370,7 +1786,7 @@ getHandlerNames
                 try {
                     load_module(handler);
                 } catch (hash<ExceptionInfo> ex) {
-                    if (!(get_parse_options() & PO_NO_TERMINAL_IO)) {
+                    if (SandboxManager::isTerminalIoAllowed()) {
                         stderr.printf("error loading FileLocationHandler module %y: %s\n", handler,
                             get_exception_string(ex));
                     }

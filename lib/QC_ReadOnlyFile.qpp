@@ -34,6 +34,7 @@
 #include "qore/intern/QC_Queue.h"
 #include "qore/intern/StringReaderHelper.h"
 #include "qore/intern/qore_qf_private.h"
+#include "qore/intern/QoreIoClassesOps.h"
 #include <qore/QoreSandboxManager.h>
 
 #include <cerrno>
@@ -195,6 +196,14 @@ const S_ISVTX = S_ISVTX;
     thread is cancelled or its @ref Qore::Program "Program" is interrupted, with a \c THREAD-CANCELLED or
     \c PROGRAM-INTERRUPTED exception.
 
+    @anchor file_fifo_end
+    Every read of a named pipe returns its end once its last writer has closed it.  On macOS, a blocking
+    \c read(2) of a named pipe can miss the end of the pipe and wait forever when the last writer closes the pipe just
+    as the read starts to wait, while \c select(2) reports it; there, the reads of a named pipe or a socket wait
+    until it is readable before they read it, including the reads of lines, characters and binary integers (see
+    <a href="https://github.com/qoretechnologies/qore/issues/8008">issue #8008</a>).  Regular files, anonymous pipes
+    and devices are read at once.
+
     @anchor file_close_on_exec
     The descriptors of files opened with this class and with @ref Qore::File "File", of sockets created or accepted by
     @ref Qore::Socket "Socket" and of the pipes of @ref Qore::File::getPipe() "File::getPipe()" are close-on-exec: a
@@ -265,7 +274,7 @@ ReadOnlyFile::constructor(string path, *string encoding, *string encoding_errors
         return;
     }
 
-    if (f->openCheckAccess(xsink, path->c_str(), O_RDONLY, 0, qe)) {
+    if (qore_file_ops(f).openCheckAccess(xsink, path->c_str(), O_RDONLY, 0, qe)) {
         if (!*xsink) {
             xsink->raiseErrnoException("READONLYFILE-OPEN-ERROR", errno, "cannot open '%s'", path->c_str());
         }
@@ -335,12 +344,15 @@ nothing ReadOnlyFile::open(string path, *string encoding) [flags=NAMED_ARGS] {
     if (check_terminal_io(self, "ReadOnlyFile::open", xsink))
         return QoreValue();
 
+    if (check_system_object_change(self, "ReadOnlyFile::open", xsink))
+        return QoreValue();
+
     if (q_check_path(*path, "READONLYFILE-OPEN-ERROR", xsink)) {
         return QoreValue();
     }
 
     const QoreEncoding *qe = encoding ? QEM.findCreate(encoding) : f->getEncoding();
-    if (f->openCheckAccess(xsink, path->c_str(), O_RDONLY, 0, qe) && !*xsink) {
+    if (qore_file_ops(f).openCheckAccess(xsink, path->c_str(), O_RDONLY, 0, qe) && !*xsink) {
         xsink->raiseErrnoException("READONLYFILE-OPEN-ERROR", errno, "cannot open '%s'", path->c_str());
     }
 }
@@ -362,6 +374,10 @@ if (f.close())
 */
 int ReadOnlyFile::close() {
     if (check_terminal_io(self, "ReadOnlyFile::close", xsink)) {
+        return QoreValue();
+    }
+
+    if (check_system_object_change(self, "ReadOnlyFile::close", xsink)) {
         return QoreValue();
     }
 
@@ -873,7 +889,7 @@ while (exists (*string line = f.readLine(False))) {
         eol = 0;
 
     // the marker is converted to the file's encoding
-    return eol ? f->readUntilText(*eol, include_eol, xsink) : f->readLine(include_eol, xsink);
+    return eol ? qore_file_ops(f).readUntilText(*eol, include_eol, xsink) : f->readLine(include_eol, xsink);
 }
 
 //! Sets the @ref character_encoding "character encoding" for the %ReadOnlyFile; if called with no argument, the @ref default_encoding "default encoding" is set
@@ -890,6 +906,9 @@ f.setEncoding("ISO-8859-1");
  */
 nothing ReadOnlyFile::setEncoding(*string encoding) [flags=NAMED_ARGS] {
     if (check_terminal_io(self, "ReadOnlyFile::setEncoding", xsink))
+        return QoreValue();
+
+    if (check_system_object_change(self, "ReadOnlyFile::setEncoding", xsink))
         return QoreValue();
 
     const QoreEncoding *qe = encoding ? QEM.findCreate(encoding) : QCS_DEFAULT;
@@ -929,6 +948,9 @@ f.setEncodingErrors(ENCODING_ERRORS_LATIN1);
  */
 nothing ReadOnlyFile::setEncodingErrors(*string encoding_errors) [flags=NAMED_ARGS] {
     if (check_terminal_io(self, "ReadOnlyFile::setEncodingErrors", xsink))
+        return QoreValue();
+
+    if (check_system_object_change(self, "ReadOnlyFile::setEncodingErrors", xsink))
         return QoreValue();
 
     qore_encoding_errors_t ee;
@@ -971,6 +993,9 @@ f.setPos(0); # go to the beginning of the file
  */
 int ReadOnlyFile::setPos(int position = 0) [flags=NAMED_ARGS] {
     if (check_terminal_io(self, "ReadOnlyFile::setPos", xsink))
+        return QoreValue();
+
+    if (check_system_object_change(self, "ReadOnlyFile::setPos", xsink))
         return QoreValue();
 
     return f->setPos(position, xsink);
@@ -1079,13 +1104,16 @@ nothing ReadOnlyFile::setEventQueue(Queue[Queue] queue, auto argument, *bool wit
     if (check_terminal_io(self, "ReadOnlyFile::setEventQueue", xsink))
         return QoreValue();
 
+    if (check_system_object_change(self, "ReadOnlyFile::setEventQueue", xsink))
+        return QoreValue();
+
     if (queue->getMax() != -1)
         return xsink->raiseException("QUEUE-ERROR", "the Queue object passed as a maximum size of " QLLD " entr%s, "
             "which could cause internal I/O to freeze in the File object if used; use a Queue object with no maximum "
             "size for I/O monitoring", (int64)queue->getMax(), queue->getMax() == 1 ? "y" : "ies");
 
     // pass reference from QoreObject::getReferencedPrivateData() to function
-    f->setEventQueue(xsink, queue.release(), argument.refSelf(), with_data);
+    qore_file_ops(f).setEventQueue(xsink, queue.release(), argument.refSelf(), with_data);
 }
 
 //! Removes any @ref Qore::Thread::Queue "Queue" object from the %ReadOnlyFile object so that @ref file_events "file events" are no longer added to the @ref Qore::Thread::Queue "Queue"
@@ -1102,7 +1130,10 @@ nothing ReadOnlyFile::setEventQueue() {
     if (check_terminal_io(self, "ReadOnlyFile::setEventQueue", xsink))
         return QoreValue();
 
-    f->setEventQueue(xsink, nullptr, QoreValue(), false);
+    if (check_system_object_change(self, "ReadOnlyFile::setEventQueue", xsink))
+        return QoreValue();
+
+    qore_file_ops(f).setEventQueue(xsink, nullptr, QoreValue(), false);
 }
 
 //! Returns a @ref stat_list about the file's status or throws an exception if any errors occur
@@ -1207,18 +1238,47 @@ bool ReadOnlyFile::isTty() [flags=CONSTANT] {
    return f->isTty();
 }
 
+//! returns @ref True "True" if the File is the controlling terminal and the process is in its foreground group
+/** A process that is not in the foreground process group of its controlling terminal (a background job of an
+    interactive shell) cannot read from the terminal, and setting the terminal's attributes changes them under the
+    process in the foreground; a program that reads keys from a terminal or sets its attributes checks this before
+    doing so.
+
+    @par Example:
+    @code{.py}
+if (stdin.isForegroundTty()) {
+    # read keys from the terminal
+}
+    @endcode
+
+    @return @ref True "True" if the File is the controlling terminal of the process and the process is in the
+    terminal's foreground process group, @ref False "False" if not (also if the File is not connected to a terminal
+    device or the terminal is not the controlling terminal of the process); on Windows, which has no process groups,
+    the same as @ref ReadOnlyFile::isTty()
+
+    @see @ref ReadOnlyFile::isTty()
+
+    @since %Qore 3.0
+*/
+bool ReadOnlyFile::isForegroundTty() [flags=CONSTANT] {
+   return qore_qf_private::get(*f)->isForegroundTty();
+}
+
 //! returns the file path/name used to open the file if the file is open, otherwise @ref nothing
 /** @par Example:
     @code{.py}
 *string fn = f.getFileName();
     @endcode
 
-    @return the file path/name used to open the file if the file is open, otherwise @ref nothing
+    @return the file path/name used to open the file if the file is open, otherwise @ref nothing; code restricted
+    from external information (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") gets the name of a file opened
+    with @ref Qore::Dir::openFile() "Dir::openFile()" in a directory that derives from the current directory of the
+    process relative to that directory; a file opened by an absolute path keeps its name (see @ref sandbox_fs_dir_cwd)
 
     @since %Qore 0.8.6
  */
 *string ReadOnlyFile::getFileName() [flags=CONSTANT] {
-   return f->getFileName();
+   return qore_qf_private::get(*f)->getFileNameForCaller();
 }
 
 //! Returns an @ref Qore::AbstractPollOperation "AbstractPollOperation" object to read a file from the filesystem
@@ -1371,6 +1431,16 @@ static list<auto> ReadOnlyFile::stat(string path) [flags=NAMED_ARGS;dom=FILESYST
       return QoreValue();
    }
    struct stat sbuf;
+#ifndef _Q_WINDOWS
+   QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
+   if (smh) {
+      // the status of the path checked, pinned against a concurrent change (qore#7518)
+      if (q_sandbox_pinned_stat(*smh.get(), path->c_str(), true, sbuf, xsink)) {
+         return *xsink ? QoreValue() : xsink->raiseErrnoException("FILE-STAT-ERROR", errno, "stat() command failed");
+      }
+      return stat_to_list(sbuf);
+   }
+#endif
    if (stat(path->c_str(), &sbuf))
       return xsink->raiseErrnoException("FILE-STAT-ERROR", errno, "stat() command failed");
 
@@ -1405,6 +1475,16 @@ static list<auto> ReadOnlyFile::lstat(string path) [flags=NAMED_ARGS;dom=FILESYS
       return QoreValue();
    }
    struct stat sbuf;
+#ifndef _Q_WINDOWS
+   QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
+   if (smh) {
+      // the status of the path checked, pinned against a concurrent change (qore#7518)
+      if (q_sandbox_pinned_stat(*smh.get(), path->c_str(), false, sbuf, xsink)) {
+         return *xsink ? QoreValue() : xsink->raiseErrnoException("FILE-LSTAT-ERROR", errno, "lstat() command failed");
+      }
+      return stat_to_list(sbuf);
+   }
+#endif
 #ifdef HAVE_LSTAT
    if (lstat(path->c_str(), &sbuf))
 #else
@@ -1442,6 +1522,16 @@ static hash<StatInfo> ReadOnlyFile::hstat(string path) [flags=NAMED_ARGS;dom=FIL
       return QoreValue();
    }
    struct stat sbuf;
+#ifndef _Q_WINDOWS
+   QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
+   if (smh) {
+      // the status of the path checked, pinned against a concurrent change (qore#7518)
+      if (q_sandbox_pinned_stat(*smh.get(), path->c_str(), true, sbuf, xsink)) {
+         return *xsink ? QoreValue() : xsink->raiseErrnoException("FILE-HSTAT-ERROR", errno, "stat() command failed");
+      }
+      return stat_to_hash(sbuf);
+   }
+#endif
    if (stat(path->c_str(), &sbuf))
       return xsink->raiseErrnoException("FILE-HSTAT-ERROR", errno, "stat() command failed");
 
@@ -1476,6 +1566,16 @@ static hash<StatInfo> ReadOnlyFile::hlstat(string path) [flags=NAMED_ARGS;dom=FI
       return QoreValue();
    }
    struct stat sbuf;
+#ifndef _Q_WINDOWS
+   QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
+   if (smh) {
+      // the status of the path checked, pinned against a concurrent change (qore#7518)
+      if (q_sandbox_pinned_stat(*smh.get(), path->c_str(), false, sbuf, xsink)) {
+         return *xsink ? QoreValue() : xsink->raiseErrnoException("FILE-HLSTAT-ERROR", errno, "lstat() command failed");
+      }
+      return stat_to_hash(sbuf);
+   }
+#endif
 #ifdef HAVE_LSTAT
    if (lstat(path->c_str(), &sbuf))
 #else
@@ -1514,6 +1614,19 @@ static hash<FilesystemInfo> ReadOnlyFile::statvfs(string path) [flags=NAMED_ARGS
       return QoreValue();
    }
    struct statvfs vfs;
+#ifndef _Q_WINDOWS
+   {
+      QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
+      if (smh) {
+         // the file system of the path checked, pinned against a concurrent change (qore#7518)
+         if (q_sandbox_pinned_statvfs(*smh.get(), path->c_str(), vfs, xsink)) {
+            return *xsink ? QoreValue() : xsink->raiseErrnoException("FILE-STATVFS-ERROR", errno,
+               "statvfs() call failed");
+         }
+         return statvfs_to_hash(vfs);
+      }
+   }
+#endif
    if (statvfs(path->c_str(), &vfs))
       return xsink->raiseErrnoException("FILE-STATVFS-ERROR", errno, "statvfs() call failed");
 

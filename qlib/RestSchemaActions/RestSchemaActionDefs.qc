@@ -498,6 +498,18 @@ public hashdecl RestSchemaActionInfo {
     #! The HTTP method
     string method;
 
+    #! Whether the action changes state, where its HTTP method does not say it (qore#7454)
+    /** Unset, an action is read-only when its method is \c GET, \c HEAD, \c OPTIONS or \c TRACE and changes state
+        otherwise (see @ref DataProvider::DataProviderActionInfo "DataProviderActionInfo" \c mutates_state).  Set it
+        to @ref False for an operation with another method that only reads or computes - a search, a query, a
+        validation, an inference that stores nothing - as its documentation shows, never because of its name or
+        method alone; set it to @ref True for one that changes state although its method is read-only.
+    */
+    *bool mutates_state;
+
+    #! Option conditions copied to @ref DataProvider::DataProviderActionBaseInfo::read_only_options
+    *list<hash<DataProvider::DataProviderReadOnlyOption>> read_only_options;
+
     #! The OpenAPI path template, including any \c {variable} placeholders
     string path;
 
@@ -560,6 +572,10 @@ public hashdecl RestSchemaActionInfo {
     /** Use when an action deliberately selects one representation, such as a complete JSON response from an
         operation that also declares streamed events. The selected schema supplies the output contract and
         the request sends the corresponding \c Accept header. Omit to publish all declared representations.
+
+        A sequence of JSON records, one per line (\c application/x-ndjson), is read as a complete response and
+        published as the list of its records, each of the type that the schema declares; @ref response_fields
+        apply to each record, and @ref response_unwrap cannot be given.
     */
     *string response_content_type;
 

@@ -490,6 +490,26 @@ ColumnarResult again = df.toColumnarResult();
     provide <i>O(ln(n))</i> complexity to execute; in the best case finding a particular key in a hash is executed in
     constant time (ie <i>O(1)</i> complexity).\n\n
 
+    @anchor hash_key_hardening
+    The keys of a hash can come from untrusted input, such as the keys of a JSON object received from a client.  So
+    that such keys cannot make the key lookups of a hash slow by sharing the internal hash value that places keys in
+    the hash's table, a hash whose insert would place too many keys in one bucket of its table switches, with that
+    insert, to a keyed hash function (SipHash-1-3) whose 128-bit key is chosen at random once per process, from a
+    cryptographic random source.  The switch is automatic and affects only that hash, and its copies; it
+    does not change the order of the keys, the results of any operation or the code that accesses the hash, in any
+    @ref execution_modes "execution mode".\n\n
+
+    @anchor keyed_internal_tables
+    The internal hash tables of %Qore whose keys the data that it processes can choose, with no bound on their number,
+    use the same keyed hash function with the same secret key of the process from the start, or are ordered maps;
+    this applies also to such tables of the \c json, \c dataframe and \c ml modules (ex: the property names of a JSON
+    schema, the values that a data frame groups or joins by, the terms and labels of a model).  If no random source
+    works when the key is first needed, the operation that needs it raises a \c HASH-SECRET-KEY-ERROR exception.\n\n
+
+    @anchor hash_max_size
+    A hash can have at most 2^31 (2147483648) keys; adding a key beyond that fails as an allocation does when memory
+    is exhausted (see @ref exception_memory).\n\n
+
     @anchor hash_key_nul
     A hash key or object member name cannot contain a NUL character: a key with one raises a \c HASH-KEY-ERROR
     exception giving the key and the byte offset of its first NUL character, when the code is parsed for a constant
@@ -891,7 +911,14 @@ sub test() {
 
     Lists, hashes, closures and references that are part of a recursive graph are treated the same way: as long as
     any of them is also referenced from outside the graph, for example a list of the graph's objects that is also
-    assigned to a local variable, none of the objects in the graph are collected.
+    assigned to a local variable, none of the objects in the graph are collected.  @anchor closure_var_collection A
+    variable captured by a closure of the graph is collected with it.  A value of the graph that another thread
+    references through a weak reference once the collection has been decided (an object, a list, a hash, a closure or
+    a captured variable of the graph, also through a call of a closure that captured the variable) keeps the whole
+    graph if it is referenced before the collection is made (before the variable's value is taken, or before the
+    object whose release decided is destroyed): the collection is then decided again when the value is released, and
+    the value's methods and closures find the graph intact.  A call of the closure that starts once the value has been
+    taken, through a reference to the closure taken after that, reads @ref nothing for the variable.
 
     A cycle can also be closed by a value stored in a @ref Qore::Thread::Queue "Queue" or a
     @ref Qore::TreeMap "TreeMap" (for example a reference to an object's member pushed into a queue that the object
@@ -924,6 +951,18 @@ sub test() {
     As mentioned in the previous section, objects are automatically collected and have their destructors run when their scope-relevant reference count reaches zero or when
     the scope-relevant reference count is equal to the number of recursive references for every object in a recursive directed graph (note that objects can be deleted
     manually at any time by using the @ref delete "delete operator"). Whenever an object is collected, the object's destructor method as defined in the object's class is run on the object (multiple destructor methods can be run on objects instantiated from a class hierarchy).
+
+    @anchor destructors_at_stack_limit
+    A destructor also runs when its object is released with little stack left, such as in the frames that unwind from
+    a \c STACK-LIMIT-EXCEEDED exception: on x86_64 and aarch64, when the stack check of a destructor, or of a call that
+    it makes, finds the thread's stack limit reached, the limit is lowered by 32 KB, a slice of the stack reserved below
+    it, until that destructor returns; the destructor, every call that it makes and the destructors of the objects that
+    it releases run against the lower limit.  A destructor that recurses raises \c STACK-LIMIT-EXCEEDED at the lower
+    limit, and once the slice is used up, a destructor that cannot start raises \c STACK-LIMIT-EXCEEDED, which is
+    chained to the exception being raised.  The limit of a
+    @ref sandbox_stack_limit "sandbox stack size limit" is never lowered: in a call into a sandbox with a stack size
+    limit, a destructor that cannot start within the sandbox's limit does not run, also that of an object of trusted
+    code that the sandboxed code releases (qore#6861).
 
     The following affect objects' scope:
     - external references to the object: an object's automatic scope is prolonged as long as the object has valid external references
@@ -987,5 +1026,8 @@ sub test() {
     ordinary method call, in every @ref execution_modes "execution mode"; object state and exceptions raised by
     \c copy() methods are therefore identical in @ref exec_mode_ir "IR", @ref exec_mode_jit "JIT", and
     @ref exec_mode_aot "AOT" execution.\n\n
-        Not all built-in classes can be copied. Classes not supporting copying will throw an exception when the \c copy() methods are called. See the documentation for each class for more information.
+        Not all built-in classes can be copied. Classes not supporting copying will throw an exception when the \c copy() methods are called. See the documentation for each class for more information.\n\n
+        Code that is sandboxed or acts for sandboxed code can copy an object that trusted code marked as shared by every
+        %Program of the process only if a class of the copy declares a \c copy() method in %Qore code; see
+        @ref sandbox_shared_objects.
 */

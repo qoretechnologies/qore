@@ -76,7 +76,7 @@ double QoreDateTimeFeatures::extractFeature(const DateTimeNode* dt,
 
 QoreListNode* QoreDateTimeFeatures::transform(const QoreListNode* dates,
         ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (!dates || dates->empty()) {
         xsink->raiseException("ML-DATETIMEFEATURES-ERROR",
@@ -110,7 +110,7 @@ QoreListNode* QoreDateTimeFeatures::transform(const QoreListNode* dates,
 }
 
 QoreListNode* QoreDateTimeFeatures::getOutputFeatureNames(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     ReferenceHolder<QoreListNode> result(new QoreListNode(stringTypeInfo), xsink);
     for (const auto& f : features) {
         result->push(new QoreStringNode(f), xsink);
@@ -120,7 +120,7 @@ QoreListNode* QoreDateTimeFeatures::getOutputFeatureNames(ExceptionSink* xsink) 
 
 // --- Serialization ---
 
-std::vector<uint8_t> QoreDateTimeFeatures::serializeState() const {
+std::vector<uint8_t> QoreDateTimeFeatures::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     MLSerialization::writeStringVector(buf, features);
     return buf;
@@ -136,8 +136,20 @@ QoreDateTimeFeatures* QoreDateTimeFeatures::deserializeState(const uint8_t* data
         return nullptr;
     }
 
-    if (!validateFeatures(feats, xsink)) {
+    // the state must satisfy the invariants that the constructor establishes (qore#7844)
+    using namespace MLSerialization;
+    if (checkEnd(remaining, "DateTimeFeatures", xsink)) {
         return nullptr;
+    }
+    if (feats.empty()) {
+        stateError(xsink, "DateTimeFeatures", "at least one feature must be specified");
+        return nullptr;
+    }
+    for (const auto& f : feats) {
+        if (VALID_FEATURES.find(f) == VALID_FEATURES.end()) {
+            stateError(xsink, "DateTimeFeatures", "feature '%s' is not a valid value", f.c_str());
+            return nullptr;
+        }
     }
 
     return new QoreDateTimeFeatures(feats);

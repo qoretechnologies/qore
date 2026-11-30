@@ -104,6 +104,10 @@ DLLLOCAL QoreStringNode* encode_hex(const unsigned char* ptr, size_t len, Except
     const char* context);
 // checks that a string has no NUL character: a string passed to the Kerberos or GSSAPI libraries, or decoded from
 // hex, is used as a C string, which would be cut at a NUL character; a secret is not shown in the exception
+//! Returns true if the calling code may read the Kerberos configuration of the host (it is not restricted from
+//! external information, see qore_caller_may_read_external_info(); fails closed with a libqore without it, qore#6844)
+DLLLOCAL bool krb5_caller_may_read_host_config();
+
 DLLLOCAL int krb5_check_no_nul(const QoreString* str, const char* what, const char* what_plural, const char* err,
     bool secret, ExceptionSink* xsink);
 DLLLOCAL bool krb5_is_empty_cache_error(krb5_error_code rc);
@@ -198,6 +202,12 @@ public:
 class QoreGssCredential : public AbstractPrivateData {
 public:
     gss_cred_id_t cred = GSS_C_NO_CREDENTIAL;
+    //! the prefix of the isolation domain of the code that a sandbox governs that acquired the credential from a
+    //! keytab, naming the replay cache of the domain, or empty (qore#7756)
+    std::string accept_prefix;
+    //! the replay cache directory and file of a credential with \c accept_prefix (qore#7756)
+    std::string rcache_dir;
+    std::string rcache_path;
 
     DLLLOCAL QoreGssCredential(const QoreKrb5CredentialCache& cache, ExceptionSink* xsink);
     DLLLOCAL QoreGssCredential(const QoreKrb5Keytab& keytab, const QoreKrb5Principal* principal,
@@ -212,6 +222,9 @@ class QoreKrb5CredentialCache : public AbstractPrivateData {
 public:
     krb5_context ctx = nullptr;
     krb5_ccache cache = nullptr;
+    //! the prefix of the names of the caches of the isolation domain of the code that a sandbox governs that opened
+    //! the cache, which the names that it gives leave out (qore#7671)
+    std::string visible_prefix;
 
     DLLLOCAL QoreKrb5CredentialCache(const char* cache_name, bool use_default, ExceptionSink* xsink);
     DLLLOCAL ~QoreKrb5CredentialCache() override;
@@ -275,6 +288,9 @@ class QoreKrb5Keytab : public AbstractPrivateData {
 public:
     krb5_context ctx = nullptr;
     krb5_keytab keytab = nullptr;
+    //! the prefix of the names of the keytabs of the isolation domain of the code that a sandbox governs that opened
+    //! the keytab, which the names that it gives leave out (qore#7736)
+    std::string visible_prefix;
 
     DLLLOCAL QoreKrb5Keytab(const char* keytab_name, bool use_default, ExceptionSink* xsink);
     DLLLOCAL ~QoreKrb5Keytab() override;

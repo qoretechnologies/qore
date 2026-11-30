@@ -1,0 +1,44 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - JIT code generation of calls of many arguments, which pass them by the platform's ABI
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class ManyArgCallsTest
+
+#! Calls of more than 16 arguments give the same results and release their arguments in the same order in every mode
+/** The IR interpreter counts the slots of the arguments of a call of more than 16 arguments in a sorted array, and
+    passes the arguments of a call of more than 8 in an array, both taken from storage of the thread that is kept
+    between calls (qore#5728): the worker makes such calls with temporaries, a local and a temporary given many times,
+    a destructor of an argument that makes such a call while the caller's arrays are taken, calls as arguments, an
+    exception raised by the callee and by the evaluation of an argument, recursion (deep enough to grow the storage),
+    a closure that captures an argument, closure, call reference, method, self and static method calls, and calls in
+    threads; its output, which logs the destructions in order, must be the same in every execution mode and on the IR
+    tier
+*/
+class ManyArgCallsTest inherits QUnit::Test {
+    constructor() : Test("ManyArgCallsTest", "1.0") {
+        addTestCase("calls of many arguments", \manyArgCallsTest());
+        set_return_value(main());
+    }
+
+    manyArgCallsTest() {
+        string qore = TestInterpreter::qore_interpreter();
+        string dir = get_script_dir();
+        string worker = dir + "/many-arg-calls-worker.q";
+        string expected = ReadOnlyFile::readTextFile(dir + "/many-arg-calls.expected");
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string out = ExecModeHarness::run(sprintf("'%s' --exec-mode=%s '%s'", qore, mode, worker));
+            assertEq(expected, out, mode);
+        }
+        string out = ExecModeHarness::run_ir_tier(sprintf("'%s' --exec-mode=tiered '%s'", qore, worker));
+        assertEq(expected, out, "ir tier");
+    }
+}

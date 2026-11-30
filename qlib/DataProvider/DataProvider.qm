@@ -52,7 +52,7 @@ module DataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks), and starts
     # the background threads of its asynchronous operations (ex: AbstractDataProvider::searchRecordsAsync())
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "3.12";
+    version = "3.13";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -94,7 +94,7 @@ module DataProvider {
             "app": QoreApp::AppName,
             "path": "/",
             "action": "filter-records",
-            "display_name": "Filter Records",
+            "display_name": "Filter records",
             "short_desc": "Filter records by expression or DPQL string",
             "desc": "Filter pipeline records using either a structured `where_cond` expression or a `dpql_where` "
                 "string; matching records pass through, non-matching records are dropped",
@@ -142,7 +142,7 @@ module DataProvider {
             "app": QoreApp::AppName,
             "path": "/",
             "action": "select-fields",
-            "display_name": "Select Fields",
+            "display_name": "Select fields",
             "short_desc": "Select and optionally rename fields from records",
             "desc": "Select specific fields from each record and optionally rename them; "
                 "only the selected fields appear in the output.\n\n"
@@ -166,7 +166,7 @@ module DataProvider {
             "app": QoreApp::AppName,
             "path": "/",
             "action": "set-fields",
-            "display_name": "Set Fields",
+            "display_name": "Set fields",
             "short_desc": "Set fields to constant values in each record",
             "desc": "Add or overwrite fields with constant values in each record passing through "
                 "the pipeline",
@@ -189,7 +189,7 @@ module DataProvider {
             "app": QoreApp::AppName,
             "path": "/",
             "action": "remove-fields",
-            "display_name": "Remove Fields",
+            "display_name": "Remove fields",
             "short_desc": "Remove specified fields from records",
             "desc": "Remove one or more fields from each record passing through the pipeline; "
                 "fields not in the removal list are passed through unchanged",
@@ -212,7 +212,7 @@ module DataProvider {
             "app": QoreApp::AppName,
             "path": "/",
             "action": "search-replace",
-            "display_name": "Search and Replace",
+            "display_name": "Search and replace",
             "short_desc": "Search and replace text in a record field",
             "desc": "Perform search and replace on a string field in each record; supports both "
                 "literal string matching and regular expression patterns",
@@ -239,7 +239,7 @@ module DataProvider {
             "app": QoreApp::AppName,
             "path": "/",
             "action": "record-limit",
-            "display_name": "Record Limit",
+            "display_name": "Record limit",
             "short_desc": "Limit the number of records passing through",
             "desc": "Limit the number of records passing through the pipeline; the first N records "
                 "pass through and all subsequent records are dropped",
@@ -262,7 +262,7 @@ module DataProvider {
             "app": QoreApp::AppName,
             "path": "/",
             "action": "running-stats",
-            "display_name": "Running Statistics",
+            "display_name": "Running statistics",
             "short_desc": "Compute running statistics over windows of numeric records",
             "desc": "Compute running statistics over a sliding window of records for each "
                 "configured numeric field; emits one analytics event per field when each "
@@ -289,7 +289,7 @@ module DataProvider {
             "app": QoreApp::AppName,
             "path": "/",
             "action": "moving-average",
-            "display_name": "Moving Average",
+            "display_name": "Moving average",
             "short_desc": "Compute simple and exponential moving averages per record",
             "desc": "Compute simple moving average (`SMA`) and exponential moving average (`EMA`) "
                 "for each configured numeric field; emits one analytics event per input record "
@@ -316,7 +316,7 @@ module DataProvider {
             "app": QoreApp::AppName,
             "path": "/",
             "action": "trend-analysis",
-            "display_name": "Trend Analysis",
+            "display_name": "Trend analysis",
             "short_desc": "Detect trends using linear regression over windows of records",
             "desc": "Compute linear regression trend analysis (`slope`, `intercept`, "
                 "`r_squared`, `direction`) over a window of records for each configured "
@@ -345,7 +345,7 @@ module DataProvider {
             "app": QoreApp::AppName,
             "path": "/",
             "action": "anomaly-detection",
-            "display_name": "Anomaly Detection",
+            "display_name": "Anomaly detection",
             "short_desc": "Detect anomalous values using z-score analysis per record",
             "desc": "Detect anomalous values in each configured numeric field using z-score "
                 "analysis against a sliding window; emits one analytics event per input record "
@@ -372,7 +372,7 @@ module DataProvider {
             "app": QoreApp::AppName,
             "path": "/",
             "action": "percentile",
-            "display_name": "Calculate Data Distribution",
+            "display_name": "Calculate data distribution",
             "short_desc": "Computes median, quartiles, and spread of values",
             "desc": "Analyzes the distribution of numeric values in each window by computing "
                 "percentiles (median, quartiles, and custom values), interquartile range "
@@ -403,7 +403,7 @@ module DataProvider {
             "app": QoreApp::AppName,
             "path": "/",
             "action": "correlation",
-            "display_name": "Find Related Fields",
+            "display_name": "Find related fields",
             "short_desc": "Measures how strongly fields move together",
             "desc": "Computes the Pearson correlation coefficient between all pairs of "
                 "configured numeric fields to measure how strongly they move together. "
@@ -429,7 +429,7 @@ module DataProvider {
             "app": QoreApp::AppName,
             "path": "/",
             "action": "cross-correlation",
-            "display_name": "Find Delayed Relationships",
+            "display_name": "Find delayed relationships",
             "short_desc": "Discovers if changes in one field predict changes in another",
             "desc": "Computes time-lagged cross-correlation between two fields to discover "
                 "whether changes in one field predict changes in another after a delay.\n\n"
@@ -459,7 +459,7 @@ module DataProvider {
             "app": QoreApp::AppName,
             "path": "/",
             "action": "histogram",
-            "display_name": "Count Value Ranges",
+            "display_name": "Count value ranges",
             "short_desc": "Groups values into ranges and counts how many fall in each",
             "desc": "Creates a frequency distribution by dividing the range of values into "
                 "bins and counting how many values fall in each bin. Supports `uniform` "
@@ -488,7 +488,7 @@ module DataProvider {
             "app": QoreApp::AppName,
             "path": "/",
             "action": "rate-of-change",
-            "display_name": "Measure Speed of Change",
+            "display_name": "Measure speed of change",
             "short_desc": "Tracks how fast values are changing and accelerating",
             "desc": "Computes the `rate_of_change` (first derivative), `acceleration` "
                 "(second derivative), and `percent_change` for each record relative to its "
@@ -517,7 +517,7 @@ module DataProvider {
             "app": QoreApp::AppName,
             "path": "/",
             "action": "ewma-control-chart",
-            "display_name": "Monitor Process Stability",
+            "display_name": "Monitor process stability",
             "short_desc": "Detects when values drift outside normal operating range",
             "desc": "Monitors a process using an Exponentially Weighted Moving Average (EWMA) "
                 "control chart to detect when values drift outside the normal operating range. "
@@ -549,7 +549,7 @@ module DataProvider {
             "app": QoreApp::AppName,
             "path": "/",
             "action": "seasonality-detection",
-            "display_name": "Detect Repeating Patterns",
+            "display_name": "Detect repeating patterns",
             "short_desc": "Finds cyclical patterns in data automatically",
             "desc": "Detects repeating cyclical patterns in the data using autocorrelation "
                 "analysis. It automatically identifies the dominant period without requiring "
@@ -581,7 +581,7 @@ module DataProvider {
             "app": QoreApp::AppName,
             "path": "/",
             "action": "group-by",
-            "display_name": "Group By and Aggregate",
+            "display_name": "Group by and aggregate",
             "short_desc": "Group records by field values and compute aggregates per group",
             "desc": "Group records by one or more field values and compute aggregate "
                 "functions per group; emits one output record per group on flush with the "
@@ -875,6 +875,44 @@ DataProviderRetryUtil::setTransportRetryDelayUnit(1ms);
     @ref DataProvider::AbstractDataProviderBulkRecordInterface::getValue() "getValue()" method remains the
     compatibility API and materializes a hash-of-lists view when the native block is columnar.
 
+    @subsection dataprovider_bulk_empty_records Bulk Blocks of Records With No Fields or With Different Fields
+
+    The bulk APIs give and take the same records as the per-record APIs:
+    - <b>Records with different fields are aligned</b>: a hash-of-lists block built from records that do not all
+      have the same fields has a column for each field of any of its records, with one value for each record; a field
+      that a record does not have is @ref nothing in its row.  This applies to the blocks of
+      @ref DataProvider::DefaultBulkRecordInterface "DefaultBulkRecordInterface", to lists of records given to
+      @ref DataProvider::AbstractDataProvider::createRecordsBulk() "createRecordsBulk()",
+      @ref DataProvider::AbstractDataProvider::upsertRecordsBulk() "upsertRecordsBulk()",
+      @ref DataProvider::AbstractDataProvider::createRecordsShape() "createRecordsShape()",
+      @ref DataProvider::AbstractDataProvider::upsertRecordsShape() "upsertRecordsShape()" and
+      @ref DataProvider::AbstractDataProviderBulkOperation::queueData() "AbstractDataProviderBulkOperation::queueData()",
+      to lists of records submitted to a pipeline and to the results of bulk creates; see
+      @ref DataProvider::AbstractDataProcessor::alignedRecordsToHashList() "AbstractDataProcessor::alignedRecordsToHashList()".
+      A value that is not a hash is refused.
+    - <b>No record is lost</b>: a hash of lists with no columns cannot give the number of its records, so a bulk
+      read block whose records all have no fields is a @ref DataProvider::DataProviderShape::RowRecords "RowRecords"
+      list of empty hashes, such as <tt>({}, {})</tt>
+      (@ref DataProvider::AbstractDataProcessor::hasOnlyEmptyRecords() "AbstractDataProcessor::hasOnlyEmptyRecords()").
+      @ref DataProvider::AbstractDataProviderBulkRecordInterface::getShapedValue() "getShapedValue()" returns it and
+      counts each of its records for \c limit, \c max_records and \c requires_result, and the stream ends only
+      when its source has no more records.  A block with records with and without fields is an aligned hash of lists,
+      where a record with no fields has @ref nothing in every column.  The record iterator of a bulk reader
+      (@ref DataProvider::AbstractDataProviderBulkRecordInterface::getRecordIterator() "getRecordIterator()"), the
+      bulk create and upsert stream overloads, the bulk inserter and upserter, pipelines and the bulk paths of
+      the \c Mapper module accept such a list block;
+      @ref DataProvider::AbstractDataProviderBulkRecordInterface::getValue() "getValue()", which can only return a
+      hash of lists, returns the next block after it.
+    - <b>Writers match the per-record path</b>: each record with no fields of a list given to a bulk create or
+      upsert, of a bulk read stream or of a @ref Qore::HashListIterator "HashListIterator" is created or upserted as
+      @ref DataProvider::AbstractDataProvider::createRecord() "createRecord()" or
+      @ref DataProvider::AbstractDataProvider::upsertRecord() "upsertRecord()" does, also by a data provider that
+      supports bulk creates and upserts, and the data written that a bulk create returns has one value for each
+      record.  @ref DataProvider::DefaultBulkInserter "DefaultBulkInserter" and
+      @ref DataProvider::DefaultBulkUpserter "DefaultBulkUpserter" take an empty hash as one record: in a buffer with
+      columns it is a row with no value, and in a buffer with no columns it is written with a list of empty hashes
+      when the buffer is flushed.
+
     @subsection dataprovider_pipeline_shapes Data Provider Pipeline Shape Negotiation
 
     Pipelines can also negotiate explicit data shapes between processor stages with
@@ -1061,9 +1099,11 @@ pipeline.append(new QoreFilterRecordsProcessor({
     @anchor dpql_exists
     @par Fields That a Record Does Not Have
     A field reference to a field that the record does not have raises an error; <tt>exists \@field</tt> is \c true
-    when the record has the field, also when its value is \c null, and \c false when it does not, so records of
-    different shapes can be told apart: <tt>exists \@type && \@type == &quot;return&quot;</tt> is \c false for a record
-    without \c type, while <tt>\@type == &quot;return&quot;</tt> raises an error for it.  \c exists binds tighter than any
+    when the record has the field with a value, and \c false when it does not have it or its value is \c null (as
+    with Qore's \c exists operator; an SQL \c NULL is a value), so records of different shapes can be told apart,
+    and a record gives the same result on its own and in a block, where every record has every field:
+    <tt>exists \@type && \@type == &quot;return&quot;</tt> is \c false for a record without \c type, while
+    <tt>\@type == &quot;return&quot;</tt> raises an error for it.  \c exists binds tighter than any
     other operator (<tt>!exists \@type</tt>, <tt>exists \@type == false</tt>), and its field reference can be in
     parentheses (<tt>exists(\@type)</tt>).  Its field reference is a path:
     - <tt>exists \@a.b</tt> and <tt>exists \@a{b}</tt>: the record has \c a, which is a hash with the key \c b
@@ -1074,8 +1114,8 @@ pipeline.append(new QoreFilterRecordsProcessor({
     - the field reference is a path as everywhere else (@ref dpql_field_paths): <tt>exists \@&quot;x.y&quot;</tt> is the
       path \c x, \c y, and <tt>exists \@&quot;a\\.b&quot;</tt> is the key <tt>a.b</tt>
 
-    Whether a field has a value is tested with <tt>isNotNull(\@field)</tt>, which needs the record to have the
-    field.  A database cannot search with \c exists, as every row has every column: it is not pushed down, and is
+    <tt>isNotNull(\@field)</tt> is also \c false for an SQL \c NULL, and needs the record to have the field.  A
+    database cannot search with \c exists, as every row has every column: it is not pushed down, and is
     evaluated on the records read where the provider filters on the client (such as a database table with the
     \c allow_client_side_filter search option); a provider that searches only on its server reports it with
     \c DPQL-E041.
@@ -1222,6 +1262,69 @@ auto skus = AbstractDataProvider::evalGenericExpressionValue(rec,
 auto has_2 = AbstractDataProvider::evalGenericExpressionValue(rec,
     DataProvider::parseDpqlExpression('listContains(@orders[*].id, 2)'));
     @endcode
+
+    @section dpql_list_reducers DPQL list reducers
+
+    |!Function|!Example|!Result
+    |<tt>sum(list [, path])</tt>|<tt>sum(\@lines, "dispute.amount")</tt>|Total disputed amount across the invoice lines
+    |<tt>avg(list [, path])</tt>|<tt>avg(\@lines, "weight")</tt>|Arithmetic mean of the recorded weights
+    |<tt>min(list [, path])</tt>|<tt>min(\@names)</tt>|First name in string comparison order
+    |<tt>max(list [, path])</tt>|<tt>max(\@deliveries, "date")</tt>|Latest recorded delivery date
+
+    Each function skips missing paths, @ref nothing, and @ref null. If no values remain, \c sum returns integer zero
+    and the other reducers return @ref nothing. Paths use the same notation as \c findIn.
+
+    Numeric inputs promote to \c number when any input is a number, then to \c float when any input is a float.
+    With integer inputs, an integral result in the integer range stays an integer. A fractional mean or a sum
+    outside that range is a number. Both \c min and \c max also accept lists of dates or lists of strings.
+    Mixing dates or strings with another type raises a data provider expression error.
+
+    @subsection dpql_list_functions Other list and aggregate functions
+
+    |!Function|!Example|!Result
+    |<tt>count_if(list, condition)</tt>|<tt>count_if(\@lines, \@disputed)</tt>|Count of disputed lines
+    |<tt>distinct(list [, path])</tt>|<tt>distinct(\@lines, "carrier")</tt>|Carrier names in first-seen order
+    |<tt>sort(list [, path [, order]])</tt>|<tt>sort(\@lines, "amount", "desc")</tt>|Lines ordered by decreasing amount
+    |<tt>group_by(list, path)</tt>|<tt>group_by(\@lines, "postcode")</tt>|Original lines grouped by postcode
+    |<tt>join(list, separator)</tt>|<tt>join(\@reasons, ", ")</tt>|A single string such as "late, damaged"
+    |<tt>greatest(value, ...)</tt>|<tt>greatest(\@quote, \@minimum)</tt>|Higher charge
+    |<tt>least(value, ...)</tt>|<tt>least(\@quote, \@cap)</tt>|Lower charge
+    |<tt>median(list [, path])</tt>|<tt>median(\@lines, "amount")</tt>|Middle amount, averaging the central pair for an even count
+    |<tt>flatten(list)</tt>|<tt>flatten(\@invoices[*].lines)</tt>|All invoice lines in source order
+    |<tt>min_by(list, path)</tt>|<tt>min_by(\@quotes, "price")</tt>|First quote with the lowest price
+    |<tt>max_by(list, path)</tt>|<tt>max_by(\@lines, "dispute.amount")</tt>|First line with the largest dispute
+    |<tt>percentile(list, percentage [, path])</tt>|<tt>percentile(\@deliveries, 95, "delay_minutes")</tt>|95th percentile of recorded delays
+
+    The \c flatten function expands one level in source order. Empty sublists contribute zero elements.
+    Scalars, nulls, and deeper lists retain their positions as individual elements. For example,
+    <tt>sum(flatten(\@invoices[*].lines), "dispute.amount")</tt> totals disputes across all invoices.
+
+    Both \c min_by and \c max_by return the original element with the winning key. They compare numeric keys,
+    strings, or dates, skip missing and null keys, keep the first element on ties, and return @ref nothing if
+    no key qualifies. Numeric keys follow the same promotion rules as \c min and \c max.
+
+    The \c percentile function accepts a finite percentage from 0 to 100. Given N present numeric values, it
+    sorts them and linearly interpolates at zero-based rank <tt>(N - 1) * percentage / 100</tt>. Percentiles
+    0 and 100 give the endpoints, and 50 gives the same value and type as \c median. Missing and null values
+    are skipped. An empty set of values gives @ref nothing.
+
+    The predicate of \c count_if reads the fields of each record or <tt>\@value</tt> for a scalar element.
+    Its result is zero for an empty list. The \c distinct function returns projected values in first-seen order,
+    skips absent values, and compares both type and value. For example, <tt>count distinct(\@lines, "carrier")</tt> counts the distinct carriers present on
+    an invoice. Its result is zero when every line lacks a carrier. The \c sort function keeps the original elements.
+    Equal keys retain their input order, with missing or null keys last in both directions.
+    The default order is ascending. Use an empty path to sort scalar values in descending order.
+
+    The \c group_by function skips absent keys and accepts string or integer keys. Hash keys are strings,
+    so integer 1 and string "1" share a group. Within each group, elements retain their input order.
+    For example, <tt>sum(key(group_by(\@lines, "postcode"), "10001"), "dispute.amount")</tt> totals the disputed
+    amounts for that postcode when the group exists. Empty inputs give an empty hash for \c group_by, an
+    empty list for \c distinct and \c sort, and an empty string for \c join. The existing \c join operator
+    converts each element to a string, retaining an empty field for a null or missing value.
+
+    The scalar extrema accept one or more values with the comparison and promotion rules of \c min and \c max.
+    The \c median function accepts numeric values with the promotion rules of \c avg.
+    All three skip missing or null values and return @ref nothing when no values remain.
 
     @section dpql_examples DPQL Examples
 
@@ -1597,6 +1700,11 @@ fetch
     observer, collects the failures, and then throws an aggregate \c OBSERVER-NOTIFICATION-ERROR
     exception carrying the individual exceptions.
 
+    Consumers can check \c getInfo().supports_refusal_redelivery before relying on the source to retry.
+    File and FTP pollers keep a refused file for a later poll. Watch providers leave their cursor at the
+    last successful delivery. Retrying from that cursor across restarts requires
+    @ref dataprovider_watch_durability "checkpoint persistence".
+
     Both halves of that are load-bearing. Notifying every observer means one broken handler cannot
     starve the handlers registered after it. Letting the failures out means the event source is told
     the truth: a watch provider's entire durability guarantee rests on the fact that raising an event
@@ -1749,7 +1857,122 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
+    @section dataprovider_v3_13 DataProvider v3.13
+    - added @ref DataProvider::WatchCheckpointCommit "WatchCheckpointCommit", the capability that the watch base classes
+      pass only to the provider's own step, with which a watch data provider that sandboxed code declares stores its
+      checkpoint through the host's saver (see @ref watch_checkpoint_commit)
+      (<a href="https://github.com/qoretechnologies/qore/issues/7032">issue 7032</a>)
+    - @ref DataProvider::AbstractDataField::getDisplayName() "AbstractDataField::getDisplayName()" renders display
+      names in sentence case in English and without a locale, and keeps the case of a word written with a capital
+      after its first letter in sentence case
+      (<a href="https://github.com/qoretechnologies/qore/issues/6784">issue 6784</a>)
+    - @ref DataProvider::TabularProfiler "TabularProfiler" reports a header of two rows, a row of group names over
+      the row of the column names
+      (@ref DataProvider::TabularSheetProfile::header_rows "TabularSheetProfile::header_rows", with the merged
+      ranges of the header in @ref DataProvider::TabularSheetProfile::header_merged "header_merged"), and names each
+      column by its cells of both rows
+      (<a href="https://github.com/qoretechnologies/qore/issues/7751">issue 7751</a>)
+    - added @ref dpql_list_functions "DPQL list functions" for grouping, sorting, selecting distinct values,
+      flattening nested lists, counting matches, selecting records by extreme keys, and computing percentiles
+    - added @ref dpql_list_reducers "DPQL list reducers" for totals, averages, and extrema
+    - added @ref DataProvider::DataProviderPresentation::findDocumentationMarkup()
+      "DataProviderPresentation::findDocumentationMarkup()", which finds the documentation commands that a user
+      interface would show verbatim in a label or a description; \c qore-data-provider-i18n rejects source texts and
+      translations that contain one
+      (<a href="https://github.com/qoretechnologies/qore/issues/7815">issue 7815</a>)
+    - @ref DataProvider::DataProvider::listKnownFactories() "factory discovery" includes the optional native
+      PDF provider and its installed actions
+    - @ref DataProvider::DataProviderBaseInfo::supports_refusal_redelivery "supports_refusal_redelivery"
+      tells consumers whether the source redelivers a refused event
+    - added @ref DataProvider::DataProviderActionCatalog::getDiscoveryInventoryFailures() "DataProviderActionCatalog::getDiscoveryInventoryFailures()"
+      to report the producers that could not register their applications, each with the module that registered its
+      inventory provider, without a discovery session
+      (<a href="https://github.com/qoretechnologies/qore/issues/7788">issue 7788</a>)
+    - the spreadsheet \c profile actions and @ref DataProvider::TabularProfiler::profile() "TabularProfiler::profile()"
+      take a \c header_row option: the 1-based row holding the column names, or \c 0 if the sheets have none, for when
+      the person who knows the file says where the column names are
+    - fixed a bug where @ref DataProvider::DefaultBulkRecordInterface "DefaultBulkRecordInterface" built a block
+      from records that do not all have the same fields with columns of different lengths, misaligning the values
+      of later records; a field that a record lacks is now @ref nothing in that record's row
+      (<a href="https://github.com/qoretechnologies/qore/issues/7718">issue 7718</a>)
+    - fixed a bug where a bulk read with @ref DataProvider::DefaultBulkRecordInterface "DefaultBulkRecordInterface"
+      ended at a block of records with no fields, so the records after it were not read
+      (<a href="https://github.com/qoretechnologies/qore/issues/7933">issue 7933</a>)
+    - bulk blocks built from records that do not all have the same fields have one value for each record in every
+      column, also in bulk creates and upserts, the bulk inserter and a list of records submitted to a pipeline;
+      see @ref DataProvider::AbstractDataProcessor::alignedRecordsToHashList() "alignedRecordsToHashList()" and
+      @ref DataProvider::AbstractDataProcessor::appendHashListBlock() "appendHashListBlock()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/7933">issue 7933</a>)
+    - fixed bulk reads to keep a block of records with no fields as a list of empty hashes, so that such records at
+      the end of a stream or in a stream of only such records are not lost, and bulk creates, upserts, the bulk
+      inserter and upserter to write one record for each empty hash as the per-record APIs do; the list overloads of
+      @ref DataProvider::AbstractDataProvider::createRecordsBulk() "createRecordsBulk()" and
+      @ref DataProvider::AbstractDataProvider::upsertRecordsBulk() "upsertRecordsBulk()" align records with
+      different fields instead of refusing them; see @ref dataprovider_bulk_empty_records
+      (<a href="https://github.com/qoretechnologies/qore/issues/7980">issue 7980</a>)
+    - fixed @ref DataProvider::DefaultBulkInserter "DefaultBulkInserter", @ref DataProvider::DefaultBulkUpserter
+      "DefaultBulkUpserter" and the other bulk operations to write a value of a bulk block that is not a list as a
+      value of each of its records instead of dropping it
+      (<a href="https://github.com/qoretechnologies/qore/issues/7982">issue 7982</a>)
+    - fixed @ref DataProvider::HashDataType::getDefaultValue() "HashDataType::getDefaultValue()" to remove the default
+      value of the type only when the type refuses it, not when its check fails in the context of the caller
+      (<a href="https://github.com/qoretechnologies/qore/issues/7734">issue 7734</a>)
+    - fixed a bug where a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" in a global variable kept
+      the program from ending, as its queue threads waited for data until its destructor ran, which only happens
+      after the program has waited for its threads; the queue threads now run only while the pipeline processes data
+      (<a href="https://github.com/qoretechnologies/qore/issues/7771">issue 7771</a>)
+    - fixed a deadlock of a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" whose
+      @ref DataProvider::PipelineOptionInfo::thread_callback "thread_callback" raised an error; the error is now
+      raised by the call that starts the run
+      (<a href="https://github.com/qoretechnologies/qore/issues/7777">issue 7777</a>)
+    - fixed a bug where a synchronous @ref DataProvider::DataProviderPipeline "DataProviderPipeline" given an iterator
+      queued its records for a queue thread that it does not start, so that
+      @ref DataProvider::DataProviderPipeline::waitDone() "waitDone()" never returned; the records are now processed
+      on the caller's thread (<a href="https://github.com/qoretechnologies/qore/issues/7793">issue 7793</a>)
+
     @section dataprovider_v3_12 DataProvider v3.12
+    - code restricted from external information does not get the process-wide logger from
+      @ref DataProvider::DataProvider::getGlobalLogger() "DataProvider::getGlobalLogger()" and cannot set it, as it
+      receives the messages of every caller (see @ref sandbox_ambient_host_data;
+      <a href="https://github.com/qoretechnologies/qore/issues/7597">issue 7597</a>)
+    - @ref DataProvider::DataProvider::getAutoConfig() "DataProvider::getAutoConfig()" returns @ref False for code
+      restricted from external information and for sandboxed code, so data providers take no options (which include
+      passwords and client secrets) from the host's environment for it (see @ref sandbox_ambient_host_data)
+    - @ref DataProvider::AbstractDataProviderType::freeze() "AbstractDataProviderType::freeze()" and
+      @ref DataProvider::AbstractDataField::freeze() "AbstractDataField::freeze()" also mark the type or field as a
+      @ref sandbox_shared_objects "shared object" when the calling code may share objects
+      (<a href="https://github.com/qoretechnologies/qore/issues/6843">issue 6843</a>)
+    - added @ref DataProvider::Observable::hasObservers() "Observable::hasObservers()" and
+      @ref DataProvider::Observable::getObserverCount() "getObserverCount()" for subclasses, which cannot use the
+      private members of the class when sandboxed code declares them; a subclass that needs its observers keeps track
+      of them itself (<a href="https://github.com/qoretechnologies/qore/issues/6843">issue 6843</a>)
+    - the methods that subclasses call are public, so that a subclass declared in a sandboxed Program, which cannot
+      use the private methods of the library's classes, can call them:
+      @ref DataProvider::AbstractDataProvider::checkOptions() "AbstractDataProvider::checkOptions()",
+      @ref DataProvider::AbstractDataProvider::processSearchParameters() "processSearchParameters()" and
+      @ref DataProvider::AbstractDataProvider::getWrappedExceptionArg() "getWrappedExceptionArg()";
+      @ref DataProvider::AbstractDataProviderType::checkChange() "AbstractDataProviderType::checkChange()";
+      @ref DataProvider::AbstractDataProviderRecordIterator::doMemberGate() "AbstractDataProviderRecordIterator::doMemberGate()"
+      and @ref DataProvider::AbstractDataProviderRecordIterator::matchGeneric() "matchGeneric()";
+      @ref DataProvider::AbstractWatchDataProviderBase::isStopping() "AbstractWatchDataProviderBase::isStopping()" and
+      @ref DataProvider::AbstractWatchDataProviderBase::logPollError() "logPollError()";
+      @ref DataProvider::AbstractTimestampWatchDataProvider::getEventName() "AbstractTimestampWatchDataProvider::getEventName()"
+      and @ref DataProvider::AbstractTimestampWatchDataProvider::getWatchRecordTimestamp() "getWatchRecordTimestamp()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/6843">issue 6843</a>)
+    - @ref DataProvider::DataProviderActionCatalog::deregisterDynamicApp() "DataProviderActionCatalog::deregisterDynamicApp()"
+      refuses code restricted with @ref Qore::PO_NO_PROCESS_CONTROL "PO_NO_PROCESS_CONTROL" also when it calls the
+      method through library code, such as a library function that it gives a call reference to the method
+      (<a href="https://github.com/qoretechnologies/qore/issues/7394">issue 7394</a>)
+    - @ref DataProvider::DataProviderActionCatalog::actionMutatesState() "actionMutatesState()" can classify
+      an action with its configured options using the producer's read-only conditions (issue 7470)
+    - added @ref DataProvider::DataProvider::setModuleHostHooks() "DataProvider::setModuleHostHooks()" and
+      @ref DataProvider::DataProvider::getModuleHostHooks() "DataProvider::getModuleHostHooks()": the host sets, once
+      and before a module is loaded, the hooks the module needs to run code for sandboxed callers, and the module reads
+      them in its initialization, even when it is loaded lazily
+      (<a href="https://github.com/qoretechnologies/qore/issues/6845">issue 6845</a>)
+    - @ref DataProvider::DataProviderMessageFormat "DataProviderMessageFormat" describes registered and indexed
+      delivery forms, checks a saved form against the installed action and variant, and evaluates provider-declared
+      Boolean conditions on the current action options (issues 6880 and 8020)
     - added optional processing-locality and billing-model metadata to apps and actions: the \c processing
       (@ref DataProvider::DataProviderProcessingInfo "DataProviderProcessingInfo") and \c billing
       (@ref DataProvider::DataProviderBillingInfo "DataProviderBillingInfo") fields of
@@ -1769,8 +1992,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       sensitive, a value that its type or its allowed values refuse is still given
       (<a href="https://github.com/qoretechnologies/qore/issues/6467">issue 6467</a>)
     - the errors of data provider modules that are written to @ref Qore::stderr "stderr" without a logger are left out
-      when the module's code has no terminal I/O (@ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO") instead of raising
-      an exception (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
+      when the module's code or the code that calls it has no terminal I/O
+      (@ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO") instead of raising an exception
+      (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/7140">issue 7140</a>)
     - the errors of an option whose value or type is a hash, list or object no longer contain its value, which can
       hold credentials, such as headers; a type error names the field of a hash type that refused its value
       (<a href="https://github.com/qoretechnologies/qore/issues/6504">issue 6504</a>)
@@ -1820,6 +2045,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - added @ref DataProvider::DataProviderActionCatalog::checkModuleSandboxAccess()
       "DataProviderActionCatalog::checkModuleSandboxAccess()" and
       @ref DataProvider::DataProviderActionCatalog::initLoadedApps() "DataProviderActionCatalog::initLoadedApps()"
+    - fixed @ref DataProvider::HashDataType::addField() "HashDataType::addField()" and the \c QoreDataField
+      constructor for a hashdecl member with a default value, which raised \c RUNTIME-TYPE-ERROR; the field now also
+      has the generated display name (<a href="https://github.com/qoretechnologies/qore/issues/7162">issue 7162</a>)
     - fixed @ref DataProvider::DataProvider::renderExpression() "DataProvider::renderExpression()" for expressions
       rendered with a template listing all of their arguments, such as \c map: an argument with a list value raised
       \c RUNTIME-OVERLOAD-ERROR, and a missing argument was described with the default value of the first argument
@@ -1837,6 +2065,23 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       standard modules refuse changes of their process-wide registries to sandboxed code; the process-wide type cache
       (@ref DataProvider::DataProvider::getTypeCache() "DataProvider::getTypeCache()") refuses them too
       (<a href="https://github.com/qoretechnologies/qore/issues/6747">issue 6747</a>)
+    - sandboxed code cannot change a data type or a data field that code no sandbox governs created, which every
+      %Program of the process can share; added @ref DataProvider::AbstractDataProviderType::freeze()
+      "AbstractDataProviderType::freeze()" and @ref DataProvider::AbstractDataField::freeze()
+      "AbstractDataField::freeze()" for types that a module builds in a sandboxed call and keeps for every caller
+      (<a href="https://github.com/qoretechnologies/qore/issues/6843">issue 6843</a>)
+    - @ref DataProvider::DataProvider::getGlobalLogger() "DataProvider::getGlobalLogger()" returns
+      @ref nothing "NOTHING" for code that is sandboxed or acts for sandboxed code, which does not get the process-wide
+      logger that the host set; the messages that the module produces for such code still go to that logger
+      (<a href="https://github.com/qoretechnologies/qore/issues/6746">issue 6746</a>)
+    - @ref DataProvider::DataProviderTypeCache::getLock() "DataProviderTypeCache::getLock()" raises
+      \c DATA-PROVIDER-REGISTRATION-DENIED for the process-wide type cache when the calling code is sandboxed, as its
+      lock serializes every caller of the module
+      (<a href="https://github.com/qoretechnologies/qore/issues/6749">issue 6749</a>)
+    - @ref DataProvider::DataProvider::tryLoadProviderForConnectionFromEnv() "DataProvider::tryLoadProviderForConnectionFromEnv()"
+      looks up every connection name through the \c QORE_DATA_PROVIDERS modules also after a lookup through them,
+      which made every later lookup return nothing, and passes on an exception of a lookup instead of reporting the
+      module as invalid (<a href="https://github.com/qoretechnologies/qore/issues/7484">issue 7484</a>)
 
     @section dataprovider_v3_11 DataProvider v3.11
     - added @ref DataProvider::DataProviderActionCatalog::registerLazyAppActions()
@@ -1849,18 +2094,21 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - added @ref DataProvider::DataProviderActionCatalog::registerLazyValue()
       "DataProviderActionCatalog::registerLazyValue()" and
       @ref DataProvider::DataProviderActionCatalog::getLazyValue() "DataProviderActionCatalog::getLazyValue()" to
-      build shared values, such as types built from a vendored API description, on first use in the same way
+      build shared values, such as types built from a vendored API description, on first use, with
+      @ref Qore::Thread::LazySharedValue "LazySharedValue"; a value is given only to the code of the module that
+      registered it (<a href="https://github.com/qoretechnologies/qore/issues/6843">issue 6843</a>)
     - the module needs a %Qore with \c register_exit_hook(), \c SandboxManager::createSystemThreadCall(),
       \c SandboxManager::isSandboxed() and module initialization with no sandbox provenance (a module from the module
       path is initialized as library code, also when sandboxed code loads it first, so its registrations and what
       they create belong to no tenant); when the @ref Qore::Program "Program" that loads it first
       may not create the worker's capability (@ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS"), every
-      deferred registration runs and every lazy value is built when it is registered, as before they were deferred;
+      deferred registration runs when it is registered, as before registrations were deferred;
       code restricted with \c PO_NO_UNCONTROLLED_APIS uses the catalog as any other code after a trusted load
     - registrations (pending or lazy) made by code that a sandbox governs, also under a policy barrier, run when they
       are made, and so do the output type and dynamic option callbacks of the actions that it registers, so that no
-      code registered under a sandbox runs later on another thread; for a sandboxed reader, the catalog workers run
-      the registrations that trusted code made
+      code registered under a sandbox runs later on another thread (except the builder of a lazy value of a module
+      that sandboxed code loaded by its path, which is private and built on its first use, on the thread of its
+      first reader); for a sandboxed reader, the catalog workers run the registrations that trusted code made
     - sandboxed code cannot add a catalog change listener, nor set or clear the scheme lookup callback or the
       generic API call action or child builder; a catalog change listener never runs on a sandboxed thread
     - a lazy value registered by a module whose load fails and is rolled back is removed
@@ -3008,4 +3256,20 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 #! contains all public definitions in the DataProvider module
 public namespace DataProvider {
+#! Refuses the directories of native catalog discovery options that the calling code gives (qore#6980)
+/** The presentation catalogs are read with the module's access: a search path that the options name (\c search_path
+    or \c override_path) is refused for code restricted from the file system; the default search path is not.  The
+    code that gives the options is judged as their creator (see @ref Util::check_creator_file_access()
+    "check_creator_file_access()"): a catalog object that the host created with its options and lent to such code
+    discovers its catalogs with them, also when it builds them later, for the code that it is lent to
+
+    @param opts the discovery options
+*/
+sub check_catalog_search_path(*hash<auto> opts) {
+    if (!exists opts.search_path && !exists opts.override_path) {
+        return;
+    }
+    check_creator_file_access(sprintf("the catalog search path %y", opts.search_path ?? opts.override_path));
+}
+
 }

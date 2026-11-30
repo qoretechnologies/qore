@@ -205,6 +205,13 @@ public:
         return h2_state == H2ServerState::CLOSED || error_info != nullptr;
     }
 
+    //! Returns why the operation closed the connection, or nullptr while it has not (qore#7443)
+    /** A static description of the place that closed it: the details of an error are in @ref getErrorInfo()
+    */
+    DLLLOCAL const char* getCloseReason() const {
+        return close_reason.load(std::memory_order_acquire);
+    }
+
     //! Returns error information if an error occurred (ref'd)
     DLLLOCAL QoreHashNode* getErrorInfo() const {
         AutoLocker al(op_lock);
@@ -327,6 +334,8 @@ public:
     DLLLOCAL void registerStreamFrameState(int32_t stream_id, Queue* queue,
         QoreObject* queue_obj);
 
+    DLLLOCAL void setStreamWebSocketMessageLimit(int32_t stream_id, size_t size);
+
     //! Binds a Queue to receive the persistent-session close signal for this connection
     /** HTTP/2 has one persistent session per TCP connection.  When the peer
         resets a stream on a still-open connection (e.g. a timed-out request),
@@ -438,12 +447,40 @@ private:
     //! The state; atomic: goalReached(), isClosed() and the other accessors read it without op_lock, from other
     //! threads too, while the I/O thread and abort() change it with op_lock held
     std::atomic<H2ServerState> h2_state;
+    //! why the connection was closed: a static string, set once, so that recording it costs nothing (qore#7443)
+    std::atomic<const char*> close_reason{nullptr};
+
+    //! closes the connection for the given reason (a static string); the first reason given is kept
+    DLLLOCAL void setClosed(const char* reason) {
+        const char* none = nullptr;
+        close_reason.compare_exchange_strong(none, reason, std::memory_order_acq_rel);
+        h2_state = H2ServerState::CLOSED;
+    }
     //! set by startDrain(); read on every read cycle, so only the drain itself pays for the session check
     std::atomic<bool> drain_requested{false};
 
     //! Returns true if a drain was started and is complete; called on the I/O thread at the end of a read cycle
     DLLLOCAL bool isDrainComplete() const {
         return drain_requested.load(std::memory_order_acquire) && sock && qore_socket_object_private(sock).isHttp2DrainComplete();
+    }
+
+    //! Closes the connection if its session has ended; called on the I/O thread at the end of a read cycle
+    /** nghttp2 wants to neither read nor write once it has sent the GOAWAY frame of a connection error, after which
+        the connection must be closed (RFC 9113 section 5.4.1), or once a GOAWAY frame has been sent or received and
+        no stream is active.  The connection was left open before: its client waited for an answer until its own
+        timeout (qore#7770)
+
+        @return true if the connection was closed
+    */
+    DLLLOCAL bool closeIfSessionDone(ExceptionSink* xsink) {
+        if (!sock || !qore_socket_object_private(sock).isHttp2SessionDone()) {
+            return false;
+        }
+        clearStreamQueues(xsink);
+        setClosed(qore_socket_object_private(sock).getHttp2GoawayErrorSent() >= 0
+            ? "the server ended the connection for a connection error with a GOAWAY frame (see the log)"
+            : "the session ended: a GOAWAY frame was sent or received and no stream is active");
+        return true;
     }
     bool headers_only;                          //!< dispatch on HEADERS before END_STREAM
     mutable bool request_pending;               //!< set by continuePoll, cleared by getOutput
@@ -470,6 +507,7 @@ private:
     // --- I/O-thread-only data (no lock needed) ---
 
     //! Registered stream queues — I/O-thread-only
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int32_t, StreamQueueInfo> stream_queues;
 
     //! Stream IDs that had data drained — I/O-thread-only
@@ -492,6 +530,7 @@ private:
         @ref isStreamPeerClosed(), so this set stays bounded by the number of
         resets seen on the connection.
     */
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_set<int32_t> peer_closed_streams;
 
     //! Persistent-session close-delivery Queue for this connection, or nullptr.
@@ -521,7 +560,54 @@ private:
     /** @return poll info hash if more polling needed, nullptr if done
     */
     DLLLOCAL QoreHashNode* continueSendPoll(ExceptionSink* xsink);
+
+#ifdef DEBUG
+    //! The poll info of the read pass in progress, not referenced; the I/O thread only, with op_lock held
+    /** Read by the dbg_h2_server_fail_drain_read() test hook (see dbgFailDrainRead())
+    */
+    const QoreHashNode* dbg_pass_poll_info = nullptr;
+
+    //! The poll info of the pass whose drain read the test hook failed, referenced; with op_lock held
+    QoreHashNode* dbg_drain_read_pass_info = nullptr;
+
+    //! Fails the stream queue drain's read of a stream's data when the dbg_h2_server_fail_drain_read() hook is armed
+    /** The read fails only in a pass whose step returned a poll info; the hook then takes a reference to the poll
+        info, which shows at the end of the pass whether the pass released its own (see dbgFinishDrainReadPass())
+
+        @return true if the read fails (an exception was raised in \a xsink)
+    */
+    DLLLOCAL bool dbgFailDrainRead(ExceptionSink* xsink);
+
+    //! Reports the end of a read pass whose drain read the test hook failed: whether it released, returned or leaked
+    //! its poll info
+    /** @param rv the poll info that the pass returns
+        @param xsink for releasing the hook's reference
+    */
+    DLLLOCAL void dbgFinishDrainReadPass(const QoreHashNode* rv, ExceptionSink* xsink);
+#endif
 };
+
+#ifdef DEBUG
+//! Debug-only: arms or disarms the failure of an HTTP/2 server connection's stream queue drain at its read of a stream
+//! (issue #7846)
+/** Called by the dbg_h2_server_fail_drain_read() test hook.  When armed, the stream queue drain of the next read pass
+    of an HTTP/2 server connection whose step returned a poll info fails its first read of a stream's data, as when
+    the connection's HTTP/2 session is gone; qore_dbg_h2_server_wait_drain_read_pass() then reports what the pass did
+    with its poll info.
+
+    @param arm true to arm the hook, false to disarm it
+*/
+DLLLOCAL void qore_dbg_h2_server_fail_drain_read(bool arm);
+
+//! Debug-only: waits until the read pass whose drain read dbg_h2_server_fail_drain_read() failed has ended
+/** @param timeout_ms the maximum time to wait
+
+    @return what the pass did with the poll info of its step: \c "released" (it ended without returning it and
+    released it), \c "returned" (it returned it for the next wait), \c "leaked" (it ended without returning or
+    releasing it), or @ref nullptr if the wait timed out
+*/
+DLLLOCAL const char* qore_dbg_h2_server_wait_drain_read_pass(int64_t timeout_ms);
+#endif
 
 DLLLOCAL QoreClass* initHttp2PollOperationBaseClass(QoreNamespace& qorens);
 

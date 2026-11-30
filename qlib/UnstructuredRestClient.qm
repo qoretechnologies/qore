@@ -30,6 +30,7 @@
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 %requires QoreRagTypes
+%requires Util
 
 module UnstructuredRestClient {
     version = "1.0";
@@ -246,9 +247,15 @@ public class UnstructuredRestClientIo inherits RestClientIo::RestClientIo, Unstr
         @param options optional Unstructured fields
 
         @return list of element hashes
+
+        @throw PERMISSION-DENIED the calling code is restricted from the file system, also when the client was lent
+        to it (see @ref sandbox_caller_domains,
+        <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     list<hash<auto>> partitionFile(string path, string content_type,
             *hash<auto> options) {
+        # the path is the caller's input, also for a client that the host lent (qore#6980)
+        check_caller_file_access(sprintf("the file %y to partition", path));
         binary body = File::readBinaryFile(path);
         # Extract just the basename for the multipart filename
         string filename = path;
@@ -484,8 +491,14 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
         \c platform_url option overrides it.
     */
     UnstructuredPlatformRestClientIo getPlatformClient(*hash<auto> rtopts) {
+        # for restricted code that was lent the connection, from its creator's file and location options (qore#7499)
         return new UnstructuredPlatformRestClientIo(
-            RestConnection::getConnectionOptions(rtopts) ?? {});
+            cast<UnstructuredRestConnection>(getLentTargetSource(rtopts)).getPlatformClientOptions(rtopts));
+    }
+
+    #! Returns the options of the Platform API client: the REST connection's options
+    private hash<auto> getPlatformClientOptions(*hash<auto> rtopts) {
+        return RestConnection::getConnectionOptions(rtopts) ?? {};
     }
 
     #! Returns the deployments to try when the configured one rejects the API key

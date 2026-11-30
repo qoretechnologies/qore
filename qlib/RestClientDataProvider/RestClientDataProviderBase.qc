@@ -42,8 +42,8 @@ public class RestClientDataProviderBase inherits DataProvider::AbstractDataProvi
 
     #! Accepts a LoggerInterface object for logging (or clears it)
     setLogger(*LoggerInterface logger) {
-        rest.setLogger(logger);
         LoggerWrapper::setLogger(logger);
+        rest.setLogger(logger);
     }
 
     #! This app opts out of the framework-injected generic API call child
@@ -123,8 +123,8 @@ public class RestClientDataProviderBase inherits DataProvider::AbstractDataProvi
         date end_time = now_us();
         int duration_ms = (end_time - start_time).durationMilliseconds();
 
-        # Build full URL
-        string url = rest.getUrl();
+        # Build full URL; without a password: the debug info goes to any collector that the caller sets
+        string url = rest.getSafeUrl();
         if (path) {
             if (!url.endsWith("/") && !path.startsWith("/")) {
                 url += "/";

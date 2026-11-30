@@ -1,0 +1,413 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - caller-domain checks of file reads and writes in temporary directories and of connections to closed local ports
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+# the module of the lent object of testLent()
+%prepend-module-path "${SCRIPT_DIR}"
+%requires FileLocationHandler
+%requires FileLocationLentReader
+
+%exec-class FileLocationHandlerRestrictedCallersTest
+
+#! Tests that FileLocationHandler refuses a caller restricted from the domain of a location's scheme (qore#6959)
+/** The domain is decided per scheme: a \c file location (and a location without a scheme) is in the FILESYSTEM domain,
+    an \c http, \c https, \c ftp, \c ftps, \c sftp, \c rest or \c rests location in the NETWORK domain, and a \c data
+    location in none.  A caller restricted from the domain of a location's scheme gets PERMISSION-DENIED from every
+    static method of FileLocationHandler that reads or writes a location and from the handler that getHandler()
+    returns; a caller restricted only from the other domain is not refused.  This holds also when unrestricted code
+    loaded the module first (a Program that loads a module that is already loaded gets the module's code as it is, so
+    only the module's own checks restrict the calls).  The restricted calls leave the directory of the test as it was.
+    A \c conn location follows the policy of the connection (FileLocationHandlerConnection.qtest), and a scheme that
+    host code registers the policy of its handler (testRegistered()).
+
+    The read and write methods do not refuse the code that a lent object was lent to; library code checks the
+    locations that its caller gives with checkCallerLocation(), which refuses a borrower restricted from a domain of
+    the location, including the options that name local files or locations (qore#7806, testLent()).
+*/
+class FileLocationHandlerRestrictedCallersTest inherits QUnit::Test {
+    private {
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        #! the uses refused to a caller restricted from the file system (given the directory "d" with the file "f")
+        const FilesystemUses = {
+            "getTextFileFromLocation": "FileLocationHandler::getTextFileFromLocation(\"file://\" + d + \"/f\")",
+            "no scheme": "FileLocationHandler::getBinaryFileFromLocation(d + \"/f\")",
+            "getFileFromLocation": "FileLocationHandler::getFileFromLocation(True, \"file://\" + d + \"/f\")",
+            "getResourceFromLocation": "FileLocationHandler::getResourceFromLocation(\"file://\" + d + \"/f\")",
+            "getIoPollerForLocation": "FileLocationHandler::getIoPollerForLocation(\"file://\" + d + \"/f\")",
+            "getResourcePollerForLocation":
+                "FileLocationHandler::getResourcePollerForLocation(\"file://\" + d + \"/f\")",
+            "getStreamReaderFromLocation":
+                "FileLocationHandler::getStreamReaderFromLocation(\"file://\" + d + \"/f\")",
+            "getBinaryStreamFromLocation":
+                "FileLocationHandler::getBinaryStreamFromLocation(\"file://\" + d + \"/f\")",
+            "writeFileToLocation": "FileLocationHandler::writeFileToLocation(\"file://\" + d + \"/w\", \"x\")",
+            "getOutputStreamForLocation":
+                "FileLocationHandler::getOutputStreamForLocation(\"file://\" + d + \"/w\")",
+            "getHandler": "FileLocationHandler::AbstractFileLocationHandler h = FileLocationHandler::getHandler(\"file\"); "
+                "h.getTextFile(\"file\", d + \"/f\")",
+        };
+
+        #! the uses refused to a caller restricted from the network (given the closed port "port")
+        const NetworkUses = {
+            "http": "FileLocationHandler::getTextFileFromLocation(sprintf(\"http://localhost:%d/\", port))",
+            "https": "FileLocationHandler::getBinaryFileFromLocation(sprintf(\"https://localhost:%d/\", port))",
+            "ftp": "FileLocationHandler::getTextFileFromLocation(sprintf(\"ftp://localhost:%d/x\", port))",
+            "sftp": "FileLocationHandler::getTextFileFromLocation(sprintf(\"sftp://localhost:%d/x\", port))",
+            "rest": "FileLocationHandler::getTextFileFromLocation(sprintf(\"rest://localhost:%d/x\", port))",
+            "write": "FileLocationHandler::writeFileToLocation(sprintf(\"http://localhost:%d/x\", port), \"x\")",
+            "getHandler": "FileLocationHandler::AbstractFileLocationHandler h = FileLocationHandler::getHandler(\"http\"); "
+                "h.getTextFile(\"http\", sprintf(\"localhost:%d/\", port))",
+            "ftps": "FileLocationHandler::getTextFileFromLocation(sprintf(\"ftps://localhost:%d/x\", port))",
+            "rests": "FileLocationHandler::getTextFileFromLocation(sprintf(\"rests://localhost:%d/x\", port))",
+        };
+
+        #! the handler of every built-in scheme that is in a domain, from getHandler(): the restriction and the
+        #! location (given the directory "d" and the closed port "port")
+        const HandlerUses = {
+            "file": (PO_NO_FILESYSTEM, "d + \"/f\""),
+            "http": (PO_NO_NETWORK, "sprintf(\"localhost:%d/\", port)"),
+            "https": (PO_NO_NETWORK, "sprintf(\"localhost:%d/\", port)"),
+            "ftp": (PO_NO_NETWORK, "sprintf(\"localhost:%d/x\", port)"),
+            "ftps": (PO_NO_NETWORK, "sprintf(\"localhost:%d/x\", port)"),
+            "sftp": (PO_NO_NETWORK, "sprintf(\"localhost:%d/x\", port)"),
+            "rest": (PO_NO_NETWORK, "sprintf(\"localhost:%d/x\", port)"),
+            "rests": (PO_NO_NETWORK, "sprintf(\"localhost:%d/x\", port)"),
+        };
+
+        #! the options that name local files, which a caller restricted from the file system cannot give even where it
+        #! may use the network (given the directory "d" with the file "f" and the closed port "port")
+        const PathOptionUses = {
+            "https ssl_cert_path": "FileLocationHandler::getTextFileFromLocation(sprintf(\"https://localhost:%d/x"
+                "{ssl_cert_path=%s}\", port, d + \"/f\"))",
+            "https ssl_key_path": "FileLocationHandler::getTextFileFromLocation(sprintf(\"https://localhost:%d/x"
+                "{ssl_key_path=%s}\", port, d + \"/f\"))",
+            "sftp ssh2_private_key": "FileLocationHandler::getTextFileFromLocation(sprintf(\"sftp://localhost:%d/x"
+                "{ssh2_private_key=%s}\", port, d + \"/f\"))",
+            "rest ssl_cert_path": "FileLocationHandler::getTextFileFromLocation(sprintf(\"rest://localhost:%d/x"
+                "{ssl_cert_path=%s}\", port, d + \"/f\"))",
+            "rests ssl_key_path": "FileLocationHandler::getTextFileFromLocation(sprintf(\"rests://localhost:%d/x"
+                "{ssl_key_path=%s}\", port, d + \"/f\"))",
+            "rest swagger": "FileLocationHandler::getTextFileFromLocation(sprintf(\"rest://localhost:%d/x"
+                "{swagger=%s}\", port, d + \"/f\"))",
+        };
+
+        #! the locations that a borrower restricted from the network gives a lent object (given the closed port)
+        const LentNetworkLocations = {
+            "http": "http://localhost:%d/x",
+            "https": "https://localhost:%d/x",
+            "rest": "rest://localhost:%d/x",
+            "rests": "rests://localhost:%d/x",
+            "ftp": "ftp://localhost:%d/x",
+            "ftps": "ftps://localhost:%d/x",
+            "sftp": "sftp://localhost:%d/x",
+        };
+
+        #! the locations that a borrower restricted from the file system gives a lent object (given the closed port
+        #! and the file)
+        const LentFilesystemLocations = {
+            "file": "file://%s",
+            "no scheme": "%s",
+            "https ssl_cert_path": "https://localhost:%d/x{ssl_cert_path=%s}",
+            "https ssl_key_path": "https://localhost:%d/x{ssl_key_path=%s}",
+            "rest ssl_cert_path": "rest://localhost:%d/x{ssl_cert_path=%s}",
+            "rests ssl_key_path": "rests://localhost:%d/x{ssl_key_path=%s}",
+            "rest swagger path": "rest://localhost:%d/x{swagger=%s}",
+            "rest swagger file location": "rest://localhost:%d/x{swagger=file://%s}",
+            "sftp ssh2_private_key": "sftp://localhost:%d/x{ssh2_private_key=%s}",
+            "sftp ssh2_public_key": "sftp://localhost:%d/x{ssh2_public_key=%s}",
+        };
+    }
+
+    constructor() : QUnit::Test("FileLocationHandlerRestrictedCallers", "1.0", \ARGV) {
+        foreach string mode in (keys Modes) {
+            string m = mode;
+            addTestCase("file system, " + m, sub () { testDomain(m, PO_NO_FILESYSTEM, FilesystemUses); });
+            addTestCase("network, " + m, sub () { testDomain(m, PO_NO_NETWORK, NetworkUses); });
+            addTestCase("other domains and schemes, " + m, sub () { testAllowed(m); });
+            addTestCase("the handlers of getHandler(), " + m, sub () { testHandlers(m); });
+            addTestCase("options that name local files, " + m, sub () { testPathOptions(m); });
+            addTestCase("handlers bound to a client, " + m, sub () { testBound(m); });
+            addTestCase("locations that a lent object reads, " + m, sub () { testLent(m); });
+        }
+        addTestCase("registered scheme", \testRegistered());
+        addTestCase("the domains of locations", \testLocationDomains());
+        set_return_value(main());
+    }
+
+    private testDomain(string mode, int po, hash<string, string> uses) {
+        TmpDir tmp("qore-flh-restricted-");
+        string d = tmp.path;
+        writeFile(d + "/f");
+        string before = listing(d);
+        int port = get_free_port();
+
+        foreach hash<auto> i in (uses.pairIterator()) {
+            assertEq("PERMISSION-DENIED", run(mode, po, i.value, d, port), sprintf("%s, %s", i.key, mode));
+        }
+        assertEq(before, listing(d), "the directory after the restricted uses, " + mode);
+    }
+
+    private testAllowed(string mode) {
+        TmpDir tmp("qore-flh-allowed-");
+        string d = tmp.path;
+        writeFile(d + "/f");
+        int port = get_free_port();
+
+        # data locations are in no domain
+        assertEq("called", run(mode, PO_NO_FILESYSTEM | PO_NO_NETWORK,
+            "FileLocationHandler::getTextFileFromLocation(\"data://test\")", d, port), "data, " + mode);
+        # a caller restricted from the network reads a file
+        assertEq("called", run(mode, PO_NO_NETWORK,
+            "FileLocationHandler::getTextFileFromLocation(\"file://\" + d + \"/f\")", d, port), "file, " + mode);
+        # a caller restricted from the file system makes a request, which the closed port refuses
+        string rv = run(mode, PO_NO_FILESYSTEM,
+            "FileLocationHandler::getTextFileFromLocation(sprintf(\"http://localhost:%d/\", port))", d, port);
+        assertNeq("PERMISSION-DENIED", rv, "http, " + mode);
+        assertNeq("called", rv, "http, " + mode);
+    }
+
+    #! the handler of every built-in scheme in a domain refuses a caller restricted from it
+    private testHandlers(string mode) {
+        TmpDir tmp("qore-flh-handlers-");
+        string d = tmp.path;
+        writeFile(d + "/f");
+        int port = get_free_port();
+        foreach hash<auto> i in (HandlerUses.pairIterator()) {
+            string code = sprintf("FileLocationHandler::AbstractFileLocationHandler h = "
+                "FileLocationHandler::getHandler(%y); h.getBinaryFile(%y, %s)", i.key, i.key, i.value[1]);
+            assertEq("PERMISSION-DENIED", run(mode, i.value[0], code, d, port), sprintf("%s, %s", i.key, mode));
+        }
+    }
+
+    #! a caller restricted from the file system that may use the network cannot give options that name local files
+    private testPathOptions(string mode) {
+        TmpDir tmp("qore-flh-path-options-");
+        string d = tmp.path;
+        writeFile(d + "/f");
+        int port = get_free_port();
+        foreach hash<auto> i in (PathOptionUses.pairIterator()) {
+            assertEq("PERMISSION-DENIED", run(mode, PO_NO_FILESYSTEM, i.value, d, port), sprintf("%s, %s", i.key, mode));
+        }
+        # without them, the request is made, and fails as nothing listens on the port
+        string rv = run(mode, PO_NO_FILESYSTEM, "FileLocationHandler::getTextFileFromLocation(sprintf("
+            "\"https://localhost:%d/x\", port))", d, port);
+        assertNeq("PERMISSION-DENIED", rv, "https without path options, " + mode);
+        assertNeq("called", rv, "https without path options, " + mode);
+    }
+
+    #! a handler bound to a client is the capability of the code that bound it: a handler that code restricted from
+    #! the network bound to a client that it made is refused, one that trusted code bound is not
+    private testBound(string mode) {
+        int port = get_free_port();
+        string url = sprintf("http://localhost:%d", port);
+        string code = sprintf("object m = create_object(\"HttpClientIo::HttpClientConnectionManager\"); "
+            "FileLocationHandler::AbstractFileLocationHandler h = FileLocationHandler::getHttpHandlerForClient(m, %y); "
+            "h.getTextFile(\"http\", \"/x\")", url);
+        Program p(PO_NEW_STYLE | PO_NO_NETWORK);
+        p.setExecMode(Modes{mode});
+        p.parse("%modern\n%requires FileLocationHandler\n%requires HttpClientIo\nstring sub t() { try { " + code
+            + "; return \"called\"; } catch (hash<ExceptionInfo> ex) { return ex.err; } }\n"
+            "string sub host(FileLocationHandler::AbstractFileLocationHandler h) { try { h.getTextFile(\"http\", "
+            "\"/x\"); return \"called\"; } catch (hash<ExceptionInfo> ex) { return ex.err; } }", "bound");
+        assertEq("PERMISSION-DENIED", p.callFunction("t"), "bound by restricted code, " + mode);
+        # a handler that trusted code bound is the host's capability: the request is made and fails as nothing
+        # listens on the port
+        load_module("HttpClientIo");
+        object m = create_object("HttpClientIo::HttpClientConnectionManager");
+        AbstractFileLocationHandler h = FileLocationHandler::getHttpHandlerForClient(m, url);
+        string rv = p.callFunction("host", h);
+        assertNeq("PERMISSION-DENIED", rv, "bound by trusted code, " + mode);
+        assertNeq("called", rv, "bound by trusted code, " + mode);
+    }
+
+    #! a borrower of a lent object that is restricted from a domain of a location that it gives is refused by
+    #! checkCallerLocation(), while the object's own location keeps working for it (qore#7806)
+    private testLent(string mode) {
+        TmpDir tmp("qore-flh-lent-");
+        string d = tmp.path;
+        string f = d + "/f";
+        writeFile(f);
+        string before = listing(d);
+        int port = get_free_port();
+        LentReader lr();
+        string rv;
+
+        foreach hash<auto> i in (LentNetworkLocations.pairIterator()) {
+            string loc = sprintf(i.value, port);
+            assertEq("PERMISSION-DENIED", lent(mode, PO_NO_NETWORK, lr, "read", loc), sprintf("network %s, %s",
+                i.key, mode));
+        }
+        assertEq("PERMISSION-DENIED", lent(mode, PO_NO_NETWORK, lr, "write", sprintf("http://localhost:%d/x", port),
+            "x"), "network write, " + mode);
+
+        foreach hash<auto> i in (LentFilesystemLocations.pairIterator()) {
+            string loc = i.value =~ /%d/ ? sprintf(i.value, port, f) : sprintf(i.value, f);
+            assertEq("PERMISSION-DENIED", lent(mode, PO_NO_FILESYSTEM, lr, "read", loc), sprintf("file system %s, %s",
+                i.key, mode));
+        }
+        assertEq("PERMISSION-DENIED", lent(mode, PO_NO_FILESYSTEM, lr, "write", "file://" + d + "/w", "x"),
+            "file system write, " + mode);
+        # read options that the caller gives are checked with the location
+        assertEq("PERMISSION-DENIED", lent(mode, PO_NO_FILESYSTEM, lr, "readResource",
+            sprintf("https://localhost:%d/x", port), NOTHING, NOTHING, {"ssl_cert_path": f}),
+            "file system read option, " + mode);
+        rv = lent(mode, PO_NO_FILESYSTEM, lr, "readResource", sprintf("https://localhost:%d/x", port), NOTHING,
+            NOTHING, {"timeout": 1000});
+        assertNeq("PERMISSION-DENIED", rv, "read option without a file, " + mode);
+        assertNeq("called", rv, "read option without a file, " + mode);
+        assertEq(before, listing(d), "the directory after the restricted uses, " + mode);
+
+        # without options that name local files, or with a schema on the network, the request is made, and fails as
+        # nothing listens on the port
+        foreach string loc in (sprintf("rest://localhost:%d/x", port),
+                sprintf("rest://localhost:%d/x{swagger=http://localhost:%d/s}", port, port)) {
+            rv = lent(mode, PO_NO_FILESYSTEM, lr, "read", loc);
+            assertNeq("PERMISSION-DENIED", rv, sprintf("file system %s, %s", loc, mode));
+            assertNeq("called", rv, sprintf("file system %s, %s", loc, mode));
+        }
+        # an unrestricted borrower: the certificate file is read, and is not a certificate
+        rv = lent(mode, 0, lr, "read", sprintf("rest://localhost:%d/x{ssl_cert_path=%s}", port, f));
+        assertNeq("PERMISSION-DENIED", rv, "unrestricted, " + mode);
+        assertNeq("called", rv, "unrestricted, " + mode);
+        assertEq("data", lent(mode, PO_NO_NETWORK, lr, "read", "file://" + f, NOTHING, True),
+            "a file for a borrower restricted from the network, " + mode);
+
+        # the location that the host created the object with is read for a borrower restricted from the file system
+        LentReader own("file://" + f);
+        assertEq("data", lent(mode, PO_NO_FILESYSTEM, own, "readOwn", NOTHING, NOTHING, True),
+            "the object's own location, " + mode);
+    }
+
+    #! the domains of locations with the options that name local files or locations (qore#7806)
+    private testLocationDomains() {
+        hash<string, int> expected = {
+            "file:///x": DOM_FILESYSTEM,
+            "/x": DOM_FILESYSTEM,
+            "data://x": 0,
+            "https://localhost/x": DOM_NETWORK,
+            "https://localhost/x{ssl_cert_path=/x}": DOM_NETWORK | DOM_FILESYSTEM,
+            "rest://localhost/x": DOM_NETWORK,
+            "rest://localhost/x{ssl_key_path=/x}": DOM_NETWORK | DOM_FILESYSTEM,
+            "rest://localhost/x{swagger=/x}": DOM_NETWORK | DOM_FILESYSTEM,
+            "rest://localhost/x{swagger=http://localhost/s}": DOM_NETWORK,
+            "rest://localhost/x{swagger=data://s}": DOM_NETWORK,
+            "sftp://localhost/x{ssh2_public_key=/x}": DOM_NETWORK | DOM_FILESYSTEM,
+            "ftp://localhost/x": DOM_NETWORK,
+            "conn://c/x": 0,
+            "conn://c/x{ssl_cert_path=/x}": DOM_FILESYSTEM,
+            "conn://c/x{ssh2_private_key=/x}": DOM_FILESYSTEM,
+            "conn://c/x{swagger=/x}": DOM_FILESYSTEM,
+            "conn://c/x{swagger=http://localhost/s}": DOM_NETWORK,
+            "conn://c/x{proxy=http://localhost:1}": DOM_NETWORK,
+        };
+        foreach hash<auto> i in (expected.pairIterator()) {
+            assertEq(i.value, FileLocationHandler::getLocationCallerDomains(i.key), i.key);
+        }
+        # options given with the location
+        assertEq(DOM_NETWORK | DOM_FILESYSTEM, FileLocationHandler::getLocationCallerDomains("https://localhost/x",
+            True, {"ssl_key_path": "/x"}), "https with a read option");
+        assertEq(DOM_FILESYSTEM, FileLocationHandler::getLocationCallerDomains("conn://c/x", True,
+            {"ssl_cert_path": "/x"}), "conn with a read option");
+        assertThrows("LOCATION-ERROR", \FileLocationHandler::getLocationCallerDomains(),
+            "rest://localhost/x{swagger=nosuchscheme://s}");
+    }
+
+    #! calls a method of a lent object from a Program with the given restrictions; returns "called", the text read
+    #! (with \a text) or the code of its exception
+    private static string lent(string mode, int po, object o, string method, *string arg, *string data,
+            *bool text, *hash<auto> read_options) {
+        Program p(PO_NEW_STYLE | po);
+        p.setExecMode(Modes{mode});
+        p.parse("%modern\nstring sub t(object o, string m, list<auto> args, bool text) { try { auto v = "
+            "call_object_method_args(o, m, args); return text ? v : \"called\"; } catch (hash<ExceptionInfo> ex) { "
+            "return ex.err; } }", "borrower");
+        list<auto> args = ();
+        if (exists arg) {
+            push args, arg;
+        }
+        if (exists data) {
+            args += data;
+        }
+        if (exists read_options) {
+            push args, read_options;
+        }
+        return p.callFunction("t", o, method, args, text ?? False);
+    }
+
+    #! a scheme that unrestricted host code registers follows its handler's own policy
+    private testRegistered() {
+        FileLocationHandler::tryRegisterHandler("qore6959", new HostHandler());
+        assertEq("called", run("ast", PO_NO_FILESYSTEM | PO_NO_NETWORK,
+            "FileLocationHandler::getTextFileFromLocation(\"qore6959://x\")", "", 0));
+    }
+
+    #! runs a use in a Program with the given restrictions and returns "called" or the code of its exception
+    private static string run(string mode, int po, string code, string d, int port) {
+        Program p(PO_NEW_STYLE | po);
+        p.setExecMode(Modes{mode});
+        p.parse(sprintf("%%modern\n%%requires FileLocationHandler\nstring sub t(string d, int port) { try { %s; "
+            "return \"called\"; } catch (hash<ExceptionInfo> ex) { return ex.err; } }", code), "use");
+        return p.callFunction("t", d, port);
+    }
+
+    private static writeFile(string path) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("data");
+    }
+
+    #! returns the sorted paths under a directory
+    private static string listing(string dir) {
+        list<string> rv;
+        Dir d();
+        d.chdir(dir);
+        foreach string e in (d.list() ?? ()) {
+            rv += e;
+            if (is_dir(dir + "/" + e)) {
+                rv += map e + "/" + $1, split(",", listing(dir + "/" + e));
+            }
+        }
+        return ((map $1, sort(rv), $1 != "") ?? ()).join(",");
+    }
+}
+
+#! a handler that host code registers; it serves its locations from memory
+class HostHandler inherits FileLocationHandler::AbstractFileLocationHandler {
+    private string getTextFileImpl(string scheme, string location, *hash<auto> opts) {
+        return "host:" + location;
+    }
+    private binary getBinaryFileImpl(string scheme, string location, *hash<auto> opts) {
+        return binary("host:" + location);
+    }
+    private Qore::AbstractPollOperation getIoPollerForLocationImpl(string scheme, string location,
+            *hash<auto> opts) {
+        throw "UNSUPPORTED";
+    }
+    private Qore::StreamReader getStreamReaderImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNSUPPORTED";
+    }
+    private Qore::InputStream getBinaryStreamImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNSUPPORTED";
+    }
+    private writeFileImpl(string scheme, string location, data contents, *hash<auto> opts) {
+        throw "UNSUPPORTED";
+    }
+    private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNSUPPORTED";
+    }
+    private hash<string, hash<FileHandlerOptionInfo>> getReadOptionsImpl() {
+        return {};
+    }
+    private hash<string, hash<FileHandlerOptionInfo>> getWriteOptionsImpl() {
+        return {};
+    }
+}

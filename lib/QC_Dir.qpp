@@ -34,11 +34,24 @@
 #include "qore/intern/QC_File.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/qore_qd_private.h"
+#include "qore/intern/qore_qf_private.h"
 #include <qore/QoreSandboxManager.h>
+#include "qore/intern/QoreSandboxProvenance.h"
 
 #include <cerrno>
 #include <memory>
 #include <sys/types.h>
+
+// returns true if a name that must name an entry of the directory contains a directory separator: on Windows, both
+// '\\' and '/' separate directories, so that a name with either would name a path that the methods do not expect
+// (such as an absolute one; qore#7662)
+static bool dir_name_has_sep(const char* name) {
+#ifdef _Q_WINDOWS
+    return strchr(name, '\\') || strchr(name, '/');
+#else
+    return strchr(name, QORE_DIR_SEP);
+#endif
+}
 
 // returns true if the sandbox policy, if any, allows the given directory entry to be read; an entry that it does not
 // allow to be read is left out of a listing instead of being revealed
@@ -51,6 +64,96 @@ static bool dir_entry_readable(QoreSandboxManager* sm, const QoreString& path) {
     denied.clear();
     return rv;
 }
+
+// gets the status of an entry of a directory being listed: the entry is found in the directory opened (its
+// descriptor), not by its path again, so that a directory put in the place of one of the components of the path
+// meanwhile is not read (qore#7498); follow: true to get the status of the file that a link refers to, false for the
+// link itself
+static int dir_entry_stat(DIR* dptr, const char* name, const QoreString& fname, bool follow, struct stat& buf) {
+#ifndef _Q_WINDOWS
+    return fstatat(dirfd(dptr), name, &buf, follow ? 0 : AT_SYMLINK_NOFOLLOW);
+#else
+    return ::stat(fname.getBuffer(), &buf);
+#endif
+}
+
+// reads the target of a link that is an entry of a directory being listed; see dir_entry_stat()
+static qore_offset_t dir_entry_readlink(DIR* dptr, const char* name, const QoreString& fname, char* buf,
+        size_t size) {
+#ifndef _Q_WINDOWS
+    return readlinkat(dirfd(dptr), name, buf, size);
+#else
+    return readlink(fname.getBuffer(), buf, size);
+#endif
+}
+
+#ifndef _Q_WINDOWS
+// gets the status of an entry of a directory listed under a file-system policy, for a listing that reports it: the
+// status of the entry is read relative to the directory opened, which the policy checked, and the policy decides for
+// the entry's canonical path in that directory (the directory's canonical path and the entry's name), which is not
+// resolved again; the status of the target of a link is that of the target that the link's text names, read with the
+// policy's decision in one step (q_sandbox_pinned_stat(), qore#7518), so that a link replaced meanwhile does not make
+// the listing report the status of a file outside of the policy (qore#7833), and it is reported only if it is the file
+// that the link reaches from the directory opened; an entry of /dev/fd where it is not a link is decided for the file
+// of its descriptor instead
+// buf: the status of the entry, following a link; link_text: the text of the link if the entry is a link; returns 0
+// for OK, -1 if the entry is left out: the policy does not allow it or the target of its link to be read, its status
+// cannot be read, or it changed while it was read
+static int dir_entry_policy_status(QoreSandboxManager& sm, DIR* dptr, const char* name, const QoreString& fname,
+        const QoreString& cname, const std::string& check_dir, struct stat& buf, std::string& link_text) {
+    ExceptionSink denied;
+    // an entry of /dev/fd where it is not a link (macOS, the BSDs) is not a link either, but reaches the file of a
+    // descriptor, whatever its path: the policy decides for that file, and its status is read through the descriptor
+    // (q_sandbox_pinned_stat())
+    if (!strncmp(cname.c_str(), "/dev/fd/", 8)) {
+        int rc = q_sandbox_pinned_stat(sm, cname.c_str(), true, buf, &denied);
+        denied.clear();
+        return rc ? -1 : 0;
+    }
+    struct stat lbuf;
+    if (fstatat(dirfd(dptr), name, &lbuf, AT_SYMLINK_NOFOLLOW)) {
+        return -1;
+    }
+    bool allowed = QoreSandboxComposition::checkCanonicalFilesystemAccess(sm, cname.c_str(), fname.c_str(), QSEC_READ,
+        &denied);
+    denied.clear();
+    if (!allowed) {
+        return -1;
+    }
+    if (!S_ISLNK(lbuf.st_mode)) {
+        buf = lbuf;
+        return 0;
+    }
+#ifdef DEBUG
+    // test hook: the link replaced between the policy's decision for the entry and the read of the link (qore#7833)
+    q_dbg_fs_swap_point(fname.c_str());
+#endif
+    char tbuf[QORE_PATH_MAX + 1];
+    ssize_t len = readlinkat(dirfd(dptr), name, tbuf, QORE_PATH_MAX);
+    // a link replaced by an entry that is not a link is left out, as is a link whose text may have been cut short
+    if (len < 0 || len == QORE_PATH_MAX) {
+        return -1;
+    }
+    tbuf[len] = '\0';
+    // the target that the text names, relative to the directory of the link
+    std::string target = tbuf[0] == '/' ? std::string(tbuf) : (check_dir == "/" ? check_dir : check_dir
+        + QORE_DIR_SEP_STR) + tbuf;
+    int rc = q_sandbox_pinned_stat(sm, target.c_str(), true, buf, &denied);
+    denied.clear();
+    if (rc) {
+        return -1;
+    }
+    // the target that the text names must be the file that the link reaches from the directory opened: a link whose
+    // text names another file (a procfs link to a removed file, "/x (deleted)") or a directory renamed since it was
+    // opened (relative text) is left out; the status read here only identifies the file and is not reported
+    struct stat fbuf;
+    if (fstatat(dirfd(dptr), name, &fbuf, 0) || fbuf.st_dev != buf.st_dev || fbuf.st_ino != buf.st_ino) {
+        return -1;
+    }
+    link_text = tbuf;
+    return 0;
+}
+#endif
 
 QoreListNode* qore_qd_private::list(ExceptionSink *xsink, int stat_filter, const QoreString *regex, int regex_options,
         bool full, bool omit_unreadable) const {
@@ -82,10 +185,35 @@ QoreListNode* qore_qd_private::list(ExceptionSink *xsink, int stat_filter, const
 
     DIR *dptr = opendir(dirname.c_str());
     if (!dptr) {
-        xsink->raiseErrnoException("DIR-READ-FAILURE", errno, "error opening directory '%s' for reading", dirname.c_str());
+        xsink->raiseErrnoException("DIR-READ-FAILURE", errno, "error opening directory '%s' for reading",
+            qore_msg_path(dirname.c_str()).c_str());
         return nullptr;
     }
     ON_BLOCK_EXIT(closedir, dptr);
+
+    // the directory whose entries the policy checks: the one actually opened (qore#7498)
+    std::string check_dir = dirname;
+#ifndef _Q_WINDOWS
+    // the policy checked the name of the directory; the directory actually opened is checked too
+    {
+        QoreSandboxManagerHelper psmh(QoreSandboxManagerHelper::Policy);
+        if (psmh && q_check_opened_file_policy(*psmh.get(), dirfd(dptr), dirname.c_str(), QSEC_READ, xsink)) {
+            return nullptr;
+        }
+        // the entries are checked as entries of the directory opened, not of the directory that its name reaches now
+        if (sm) {
+            struct stat dbuf;
+            std::string canon;
+            if (fstat(dirfd(dptr), &dbuf) || q_get_open_file_path(dirfd(dptr), dbuf, dirname.c_str(), canon)) {
+                xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: the directory opened "
+                    "cannot be identified by a path, so the security policy cannot be applied to it",
+                    qore_msg_path(dirname.c_str()).c_str());
+                return nullptr;
+            }
+            check_dir = std::move(canon);
+        }
+    }
+#endif
 
     struct dirent *de;
     int cancel_check = 0;
@@ -108,65 +236,103 @@ QoreListNode* qore_qd_private::list(ExceptionSink *xsink, int stat_filter, const
         }
 
         QoreString fname;
+        // the path of the entry in the directory opened, which the policy checks
+        QoreString cname;
         if (sm || full || stat_filter != -1) {
             fname.concat(dirname);
             fname.concat(QORE_DIR_SEP);
             fname.concat(de->d_name);
-            // an entry that the sandbox does not allow to be read is left out
-            if (!dir_entry_readable(sm, fname)) {
-                continue;
+            if (sm) {
+                cname.concat(check_dir);
+                // the canonical path of an entry of the root directory has one separator
+                if (check_dir != QORE_DIR_SEP_STR) {
+                    cname.concat(QORE_DIR_SEP);
+                }
+                cname.concat(de->d_name);
+                // an entry that the sandbox does not allow to be read is left out; for a listing that reports the
+                // status of the entries, the policy decides with the status (dir_entry_policy_status(), qore#7833)
+#ifndef _Q_WINDOWS
+                bool decided_with_status = full || stat_filter != -1;
+#else
+                bool decided_with_status = false;
+#endif
+                if (!decided_with_status && !dir_entry_readable(sm, cname)) {
+                    continue;
+                }
             }
+#ifdef DEBUG
+            // test hook: the directory replaced between the check of an entry and the read of its status (qore#7498)
+            if (sm) {
+                q_dbg_fs_swap_point(dirname.c_str());
+            }
+#endif
         }
 
         // if we are filtering out directories, then we have to stat the file
         if (full || stat_filter != -1) {
+            // the status of the entry, following a link
             struct stat buf;
+            SimpleRefHolder<QoreStringNode> lpath;
+#ifndef _Q_WINDOWS
+            if (sm) {
+                std::string link_text;
+                if (dir_entry_policy_status(*sm, dptr, de->d_name, fname, cname, check_dir, buf, link_text)) {
+                    continue;
+                }
+#ifdef HAVE_LSTAT
+                if (full && !link_text.empty()) {
+                    lpath = new QoreStringNode(link_text);
+                }
+#endif
+            } else
+#endif
             if (!full) {
-                if (::stat(fname.getBuffer(), &buf)) {
+                if (dir_entry_stat(dptr, de->d_name, fname, true, buf)) {
+                    // ignore the file if we cannot stat it, instead of returning
+                    continue;
+                }
+            } else {
+#ifdef HAVE_LSTAT
+                if (dir_entry_stat(dptr, de->d_name, fname, false, buf)) {
                     // ignore the file if we cannot stat it, instead of returning
                     continue;
                 }
 
-                if (!(buf.st_mode & stat_filter))
-                  continue;
+                if (S_ISLNK(buf.st_mode)) {
+                    {
+                        char lbuf[QORE_PATH_MAX + 1];
+                        qore_offset_t len = dir_entry_readlink(dptr, de->d_name, fname, lbuf, QORE_PATH_MAX);
+                        if (len < 0) {
+                            xsink->raiseErrnoException("DIR-READ-FAILURE", errno, "readlink('%s') failed",
+                                qore_msg_path(fname.getBuffer()).c_str());
+                            return 0;
+                        }
+                        assert(len <= QORE_PATH_MAX);
+                        lbuf[len] = '\0';
+                        lpath = new QoreStringNode(lbuf);
+                    }
 
+                    if (dir_entry_stat(dptr, de->d_name, fname, true, buf)) {
+                        // ignore the file if we cannot stat it, instead of returning
+                        continue;
+                    }
+                }
+#else
+                if (dir_entry_stat(dptr, de->d_name, fname, true, buf)) {
+                    // ignore the file if we cannot stat it, instead of returning
+                    continue;
+                }
+#endif
+            }
+
+            if (stat_filter != -1 && !(buf.st_mode & stat_filter))
+                continue;
+
+            if (!full) {
                 lst->push(new QoreStringNode(de->d_name, enc), xsink);
                 continue;
             }
-#ifdef HAVE_LSTAT
-            if (::lstat(fname.getBuffer(), &buf)) {
-                // ignore the file if we cannot stat it, instead of returning
-                continue;
-            }
 
-            SimpleRefHolder<QoreStringNode> lpath;
-
-            if (S_ISLNK(buf.st_mode)) {
-                {
-                    char lbuf[QORE_PATH_MAX + 1];
-                    qore_offset_t len = readlink(fname.getBuffer(), lbuf, QORE_PATH_MAX);
-                    if (len < 0) {
-                        xsink->raiseErrnoException("DIR-READ-FAILURE", errno, "readlink('%s') failed", fname.getBuffer());
-                        return 0;
-                    }
-                    assert(len <= QORE_PATH_MAX);
-                    lbuf[len] = '\0';
-                    lpath = new QoreStringNode(lbuf);
-                }
-
-                if (::stat(fname.getBuffer(), &buf)) {
-                    // ignore the file if we cannot stat it, instead of returning
-                    continue;
-                }
-            }
-#else
-            if (::stat(fname.getBuffer(), &buf)) {
-                // ignore the file if we cannot stat it, instead of returning
-                continue;
-            }
-#endif
-            if (stat_filter != -1 && !(buf.st_mode & stat_filter))
-                continue;
             QoreHashNode* h = stat_to_hash(buf, hashdeclDirStatInfo);
             qore_hash_private::get(*h)->setKeyValueIntern("name", new QoreStringNode(de->d_name, enc));
 #ifdef HAVE_LSTAT
@@ -195,7 +361,8 @@ QoreHashNode* qore_qd_private::hstat(ExceptionSink *xsink) const {
 
     struct stat sbuf;
     if (::stat(dirname.c_str(), &sbuf)) {
-        xsink->raiseErrnoException("DIR-HSTAT-FAILURE", errno, "stat() call failed on '%s'", dirname.c_str());
+        xsink->raiseErrnoException("DIR-HSTAT-FAILURE", errno, "stat() call failed on '%s'",
+            qore_msg_path(dirname.c_str()).c_str());
         return nullptr;
     }
 
@@ -223,6 +390,9 @@ qclass Dir [arg=Dir* d; dom=FILESYSTEM];
 
 //! Creates the Directory object
 /** The object will point to the currect directory of the process
+
+    Code restricted from external information (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") gets the paths
+    that derive from this directory relative to it; see @ref sandbox_fs_dir_cwd
 
     @param encoding the name of the default character encoding for filenames retrieved; if this argument is not given, filename strings retrieved will be tagged with the @ref default_encoding "default character encoding" of the process
 
@@ -283,6 +453,13 @@ bool Dir::chdir(string path) [flags=NAMED_ARGS] {
 //! Returns the path of the Dir object or @ref nothing if no path is set
 /** This path does not necessarily need to exist; the path is adjusted to remove \c "." and \c ".." from the path if present
 
+    While the path derives from the current directory of the process, which the object starts in, code restricted
+    from external information (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") gets it relative to that
+    directory: \c "." for the directory itself, a path starting with \c "./" below it and one starting with \c ".."
+    otherwise; after an absolute path was given to chdir(), the path and the paths that derive from it are given as
+    they are, also when the host gave it to an object that it lends.  Such a relative path is resolved against the current directory of the process when it is used; see
+    @ref sandbox_fs_dir_cwd
+
     @return the path of the Dir object or @ref nothing if no path is set
 
     @par Example:
@@ -291,7 +468,7 @@ bool Dir::chdir(string path) [flags=NAMED_ARGS] {
     @endcode
  */
 *string Dir::path() {
-    return d->dirname();
+    return d->dirnameForCaller();
 }
 
 //! Returns @ref True if the path in the Dir object points to a directory that already exists and is openable by the current user, @ref False otherwise
@@ -516,7 +693,7 @@ nothing Dir::mkdir(string subdir, softint mode = 0777) [flags=NAMED_ARGS] {
       return QoreValue();
    }
    // check if there is a path delimiter
-   if (strchr(subdir->getBuffer(), QORE_DIR_SEP))
+   if (dir_name_has_sep(subdir->getBuffer()))
       xsink->raiseException("DIR-MKDIR-PARAMETER-ERROR", "only single, direct subdirectories are allowed");
    else
       d->mkdir(xsink, subdir->getBuffer(), (int)mode);
@@ -546,7 +723,7 @@ nothing Dir::rmdir(string subdir) [flags=NAMED_ARGS] {
       return QoreValue();
    }
    // check if there is a path delimiter
-   if (strchr(subdir->getBuffer(), QORE_DIR_SEP))
+   if (dir_name_has_sep(subdir->getBuffer()))
       xsink->raiseException("DIR-RMDIR-PARAMETER-ERROR", "only direct subdirectories are allowed");
    else
       d->rmdir(subdir->getBuffer(), xsink);
@@ -1288,19 +1465,29 @@ File Dir::openFile(string filename, int flags = O_RDONLY, int mode = 0666, *stri
    if (q_check_path(*filename, "DIR-OPENFILE-PARAMETER-ERROR", xsink)) {
       return QoreValue();
    }
-   if (strchr(filename->getBuffer(), QORE_DIR_SEP))
+   if (dir_name_has_sep(filename->getBuffer()))
       return xsink->raiseException("DIR-OPENFILE-PARAMETER-ERROR", "only filenames without path (i.e. without '%c' characters) are allowed", QORE_DIR_SEP);
 
    const QoreEncoding *qe = encoding ? QEM.findCreate(encoding) : QCS_DEFAULT;
 
    // open the file with exception
    ReferenceHolder<File> f(new File(qe), xsink);
-   std::string path = d->getPath(filename->getBuffer());
+   // the path and the directory that it derives from are read together, so that a concurrent chdir() cannot pair a
+   // path that derives from the process's current directory with no base (qore#7662)
+   std::string cwd_base;
+   std::string path = d->getPath(filename->getBuffer(), cwd_base);
 
-   if (f->open2(xsink, path.c_str(), flags, mode, qe)) {
-      assert(*xsink);
-      return QoreValue();
+   {
+      // the messages name a path that derives from the process's current directory relative to it for code that is
+      // not given host directories that it did not give itself (qore#7662)
+      QoreHostDirBaseMessageScopeHelper msg_scope(cwd_base);
+      if (f->open2(xsink, path.c_str(), flags, mode, qe)) {
+         assert(*xsink);
+         return QoreValue();
+      }
    }
+   // the name of the file derives from the same directory (see ReadOnlyFile::getFileName())
+   qore_qf_private::get(**f)->setCwdBase(cwd_base);
 
    // create the QoreObject and set the File object as private data of the class tagged with the CID_FILE class ID
    return new QoreObject(QC_FILE, getProgram(), f.release());
@@ -1326,11 +1513,16 @@ Dir Dir::openDir(string subdir, *string encoding) [flags=NAMED_ARGS] {
       return QoreValue();
    }
    // check if there is a path delimiter in
-   if (strchr(subdir->getBuffer(), QORE_DIR_SEP))
+   if (dir_name_has_sep(subdir->getBuffer()))
       return xsink->raiseException("DIR-OPENDIR-PARAMETER-ERROR", "only direct directory names without path (i.e. without '%c' characters) are allowed", QORE_DIR_SEP);
 
    const QoreEncoding *qe = encoding ? QEM.findCreate(encoding) : d->getEncoding();
-   ReferenceHolder<Dir> dc(new Dir(xsink, qe, d->getPath(subdir->getBuffer()).c_str()), xsink);
+   // the path of the new object derives from the process's current directory if this one's does; both are read
+   // together (qore#7662)
+   std::string cwd_base;
+   std::string path = d->getPath(subdir->getBuffer(), cwd_base);
+   ReferenceHolder<Dir> dc(new Dir(xsink, qe, path.c_str()), xsink);
+   dc->setCwdBase(cwd_base);
    // create the qoreObject and set the Dir object as private data of the class tagged with the CID_DIR class ID
    return new QoreObject(QC_DIR, getProgram(), dc.release());
 }
@@ -1363,10 +1555,15 @@ bool Dir::removeFile(string filename) [flags=NAMED_ARGS] {
       return QoreValue();
    }
    // check if there is a path delimiter in
-   if (strchr(filename->getBuffer(), QORE_DIR_SEP))
+   if (dir_name_has_sep(filename->getBuffer()))
       return xsink->raiseException("DIR-REMOVEFILE-PARAMETER-ERROR", "only filenames without path (i.e. without '%c' characters) are allowed", QORE_DIR_SEP);
 
-   std::string path = d->getPath(filename->getBuffer());
+   std::string cwd_base;
+   std::string path = d->getPath(filename->getBuffer(), cwd_base);
+
+   // the messages name a path that derives from the process's current directory relative to it for code that is not
+   // given host directories that it did not give itself (qore#7662)
+   QoreHostDirBaseMessageScopeHelper msg_scope(std::move(cwd_base));
 
    // the sandbox policy must allow the file to be deleted
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
@@ -1375,7 +1572,23 @@ bool Dir::removeFile(string filename) [flags=NAMED_ARGS] {
    }
 
    errno = 0; // clear errno flag
-   if (unlink(path.c_str()) && errno != ENOENT)
+   int rc;
+#ifndef _Q_WINDOWS
+   // the file is removed from the directory that the policy checked, pinned against a concurrent change (qore#7518)
+   if (smh) {
+      QoreSandboxPinnedPath pin;
+      rc = q_sandbox_pin_path(*smh.get(), path.c_str(), QSEC_DELETE, true, pin, xsink);
+      if (*xsink) {
+         return QoreValue();
+      }
+      if (!rc) {
+         errno = 0;
+         rc = unlinkat(pin.dirfd, pin.leaf.c_str(), 0);
+      }
+   } else
+#endif
+   rc = unlink(path.c_str());
+   if (rc && errno != ENOENT)
       return xsink->raiseErrnoException("DIR-REMOVEFILE-FAILURE", errno, "error removing file '%s'", filename->getBuffer());
 
    // if an errno was set it must be ENOENT at this point.

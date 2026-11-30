@@ -93,7 +93,7 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
     *string getDesc() {
         return sprintf("Swagger/OpenAPI data provider for URL `%s`, URI path `%s`, and HTTP method `%s`.\n\n"
             "## Summary\n\n%s\n\n## Description\n\n%s",
-            rest.getUrl(), uri_path, op.method.upr(), op.summary, op.desc);
+            rest.getSafeUrl(), uri_path, op.method.upr(), op.summary, op.desc);
     }
 
     #! Returns data provider info
@@ -131,12 +131,23 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
     */
     private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
         if (!record_type) {
-            record_type = getRecordTypeIntern();
+            *hash<string, AbstractDataField> rt = getRecordTypeIntern();
+            # a provider instance can be shared between tenants: a type that a sandboxed caller builds is private to
+            # that caller and is not kept in the instance for the others (qore#7104)
+            if (!DataProvider::mayRegisterShared()) {
+                return rt;
+            }
+            record_type = rt;
         }
         return record_type;
     }
 
     private *hash<string, AbstractDataField> getRecordTypeIntern() {
+        # the schema's own fields are built in a type build of the schema (qore#6843)
+        return schema.runTypeBuild(*hash<string, AbstractDataField> sub () { return buildRecordType(); });
+    }
+
+    private *hash<string, AbstractDataField> buildRecordType() {
         *ResponseObject response = getSuccessResponse();
         if (response.schema) {
             AbstractDataField response_field = schema.getResponseFieldFromSchema("body", "REST response body argument",
@@ -156,7 +167,22 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
         if (request_type) {
             return request_type;
         }
+        # the schema's own fields are built in a type build of the schema, without the defaults of the REST client,
+        # so that a schema that is shared by every Program keeps them for every caller; the type with the defaults is
+        # then made from them outside the build (qore#6843)
+        AbstractDataProviderType rt = schema.runTypeBuild(AbstractDataProviderType sub () {
+            return buildRequestType();
+        });
+        if (rest) {
+            rt = buildRequestType(rest);
+        }
+        # a provider instance can be shared between tenants: a type that a sandboxed caller builds is private to
+        # that caller and is not kept in the instance for the others (qore#7104)
+        return DataProvider::mayRegisterShared() ? (request_type = rt) : rt;
+    }
 
+    #! Builds the type of a request, with the request body defaults of the given REST client, if any
+    private AbstractDataProviderType buildRequestType(*AbstractRestClient rest_client) {
         HashDataType rv(getName() + ": request");
         bool required = False;
         *hash<string, AbstractParameterObject> params = pio.parameters + op.parameters;
@@ -166,7 +192,7 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
         *AbstractParameterObject body = op.body ?? pio.body;
         if (body) {
             AbstractDataField body_field = schema.getFieldFromSchema("body", "REST request body argument",
-                cast<BodyParameter>(body).schema, body.required ?? False, rest);
+                cast<BodyParameter>(body).schema, body.required ?? False, rest_client);
             rv.addField(body_field);
             if (!required && body.required) {
                 required = True;
@@ -184,7 +210,7 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
             }
             rv.addField(new QoreDataField("formData", "REST request form data", formData));
         }
-        return request_type = required ? rv : rv.getOrNothingType();
+        return required ? rv : rv.getOrNothingType();
     }
 
     #! Returns the description of a successful response message, if any
@@ -195,7 +221,10 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
 
         *ResponseObject response = getSuccessResponse();
         if (response) {
-            return response_type = getResponseTypeIntern(response, "success");
+            AbstractDataProviderType rt = getResponseTypeIntern(response, "success");
+            # a provider instance can be shared between tenants: a type that a sandboxed caller builds is private to
+            # that caller and is not kept in the instance for the others (qore#7104)
+            return DataProvider::mayRegisterShared() ? (response_type = rt) : rt;
         }
     }
 
@@ -231,6 +260,12 @@ public class SwaggerRequestDataProvider inherits SwaggerDataProviderBase {
 
     #! Returns a data provider type object for a Swagger response
     private AbstractDataProviderType getResponseTypeIntern(ResponseObject response, string label) {
+        # the schema's own fields are built in a type build of the schema (qore#6843)
+        return schema.runTypeBuild(AbstractDataProviderType sub () { return buildResponseType(response, label); });
+    }
+
+    #! Builds a data provider type object for a Swagger response
+    private AbstractDataProviderType buildResponseType(ResponseObject response, string label) {
         label += " response";
         HashDataType rv();
         if (response.schema) {

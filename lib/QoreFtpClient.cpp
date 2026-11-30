@@ -47,6 +47,7 @@
 #include "qore/intern/SocketSyncPoll.h"
 #include "qore/intern/qore_socket_private.h"
 
+#include <string_view>
 #include <atomic>
 #include <memory>
 #include <mutex>
@@ -63,6 +64,7 @@
 #include <unistd.h>
 
 #include "qore/intern/AsyncIoControllerPriv.h"
+#include "qore/intern/QoreIoClassesOps.h"
 
 #define FTPDEBUG 5
 
@@ -340,19 +342,45 @@ static void qore_ftp_raise_file_open_error(ExceptionSink& open_xsink, const char
     xsink->raiseException("FTP-FILE-OPEN-ERROR", "%s", msg.c_str());
 }
 
-static int qore_ftp_write_temp_file_to_local_path(const char* tmp_path, const char* local_path,
-        ExceptionSink* xsink) {
-    int ifd = ::open(tmp_path, O_RDONLY);
+//! copies the temporary file that a download was written to to the local file
+/** The temporary file is in a directory that the caller can change: it is opened again without following a link, and
+    it must be the file that the download was written to (its device and inode), so that a file put in its place
+    meanwhile is never copied (qore#7498)
+
+    @param tmp_dev the device of the temporary file written
+    @param tmp_ino the inode of the temporary file written
+*/
+static int qore_ftp_write_temp_file_to_local_path(const char* tmp_path, dev_t tmp_dev, ino_t tmp_ino,
+        const char* local_path, ExceptionSink* xsink) {
+#ifdef O_NOFOLLOW
+    int ifd = q_open_policy_checked(tmp_path, O_RDONLY | O_NOFOLLOW, 0, xsink);
+#else
+    int ifd = q_open_policy_checked(tmp_path, O_RDONLY, 0, xsink);
+#endif
     if (ifd < 0) {
-        xsink->raiseErrnoException("FTP-FILE-WRITE-ERROR", errno, "cannot open temporary file '%s'", tmp_path);
+        if (!*xsink) {
+            xsink->raiseErrnoException("FTP-FILE-WRITE-ERROR", errno, "cannot open temporary file '%s'", tmp_path);
+        }
         return -1;
     }
+    {
+        struct stat sbuf;
+        if (fstat(ifd, &sbuf) || sbuf.st_dev != tmp_dev || sbuf.st_ino != tmp_ino) {
+            ::close(ifd);
+            xsink->raiseException("FTP-FILE-WRITE-ERROR", "the temporary file '%s' was replaced during the "
+                "download", tmp_path);
+            return -1;
+        }
+    }
 
-    int ofd = ::open(local_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    // the policy checked the name; the file actually opened is checked too, and it is truncated only then (qore#7498)
+    int ofd = q_open_policy_checked(local_path, O_WRONLY | O_CREAT | O_TRUNC, 0644, xsink);
     if (ofd < 0) {
         int en = errno;
         ::close(ifd);
-        xsink->raiseErrnoException("FTP-FILE-OPEN-ERROR", en, "%s", local_path);
+        if (!*xsink) {
+            xsink->raiseErrnoException("FTP-FILE-OPEN-ERROR", en, "%s", local_path);
+        }
         return -1;
     }
 
@@ -858,7 +886,7 @@ struct qore_ftp_private {
         if (event_queue) {
             event_queue->ref();
         }
-        control.setEventQueue(xsink, event_queue, event_arg.refSelf(), event_with_data);
+        qore_socket_ops(control).setEventQueue(xsink, event_queue, event_arg.refSelf(), event_with_data);
         if (*xsink) {
             return;
         }
@@ -874,7 +902,7 @@ struct qore_ftp_private {
         if (data_event_queue) {
             data_event_queue->ref();
         }
-        data.setEventQueue(xsink, data_event_queue, data_event_arg.refSelf(), data_event_with_data);
+        qore_socket_ops(data).setEventQueue(xsink, data_event_queue, data_event_arg.refSelf(), data_event_with_data);
     }
 
     DLLLOCAL void setEventQueue(ExceptionSink* xsink, Queue* q, QoreValue arg, bool with_data) {
@@ -894,14 +922,14 @@ struct qore_ftp_private {
         if (event_queue) {
             event_queue->ref();
         }
-        control.setEventQueue(xsink, event_queue, event_arg.refSelf(), event_with_data);
+        qore_socket_ops(control).setEventQueue(xsink, event_queue, event_arg.refSelf(), event_with_data);
         if (*xsink) {
             return;
         }
         if (event_queue) {
             event_queue->ref();
         }
-        data.setEventQueue(xsink, event_queue, event_arg.refSelf(), event_with_data);
+        qore_socket_ops(data).setEventQueue(xsink, event_queue, event_arg.refSelf(), event_with_data);
         if (*xsink) {
             return;
         }
@@ -911,10 +939,10 @@ struct qore_ftp_private {
     DLLLOCAL void cleanup(ExceptionSink* xsink) {
         AutoLocker al(m);
         cleanupAsync(xsink);
-        if (data.getQueue() && (data.getQueue() == control.getQueue())) {
+        if (qore_socket_ops(data).getQueue() && (qore_socket_ops(data).getQueue() == qore_socket_ops(control).getQueue())) {
             // make sure only one close event is pushed on the queue
             data.cleanup(xsink);
-            control.setEventQueue(xsink, nullptr, QoreValue(), false);
+            qore_socket_ops(control).setEventQueue(xsink, nullptr, QoreValue(), false);
             return;
         }
 
@@ -988,7 +1016,7 @@ struct qore_ftp_private {
         ctrl_op_obj = new QoreObject(QC_FTPCONTROLPOLLOPERATION, getProgram());
         // Set sock member (setMemberValue takes ownership)
         QoreObject* sock_obj = new QoreObject(QC_SOCKET, getProgram(), sock_priv);
-        ctrl_op_obj->setMemberValue("sock", QC_FTPCONTROLPOLLOPERATION, sock_obj, xsink);
+        qore_poll_op_set_member(ctrl_op_obj, "sock", sock_obj, xsink);
         if (*xsink) {
             sock_obj->deref(xsink);
             connect_op->deref(xsink);
@@ -996,8 +1024,7 @@ struct qore_ftp_private {
             ctrl_op_obj = nullptr;
             return -1;
         }
-        ctrl_op_obj->setMemberValue("goal", QC_FTPCONTROLPOLLOPERATION,
-            new QoreStringNode("ftp-login"), xsink);
+        qore_poll_op_set_member(ctrl_op_obj, "goal", new QoreStringNode("ftp-login"), xsink);
         if (*xsink) {
             connect_op->deref(xsink);
             ctrl_op_obj->deref(xsink);
@@ -1131,14 +1158,14 @@ struct qore_ftp_private {
         // Create QoreObject for the data poll op
         QoreObject* dop_obj = new QoreObject(QC_FTPDATAPOLLOPERATION, getProgram());
         QoreObject* dsock_obj = new QoreObject(QC_SOCKET, getProgram(), dsock);
-        dop_obj->setMemberValue("sock", QC_FTPDATAPOLLOPERATION, dsock_obj, xsink);
+        qore_poll_op_set_member(dop_obj, "sock", dsock_obj, xsink);
         if (*xsink) {
             dsock_obj->deref(xsink);
             dconnect->deref(xsink);
             dop_obj->deref(xsink);
             return nullptr;
         }
-        dop_obj->setMemberValue("goal", QC_FTPDATAPOLLOPERATION,
+        qore_poll_op_set_member(dop_obj, "goal",
             new QoreStringNode(recv_mode ? "ftp-data-recv" : "ftp-data-send"), xsink);
         if (*xsink) {
             dconnect->deref(xsink);
@@ -1351,9 +1378,8 @@ struct qore_ftp_private {
         // Create FtpPortAcceptPollOperation (composite: accept + optional SSL)
         QoreObject* accept_op_obj = new QoreObject(QC_FTPPORTACCEPTPOLLOPERATION, getProgram());
         listen_obj->ref();
-        accept_op_obj->setMemberValue("sock", QC_FTPPORTACCEPTPOLLOPERATION, listen_obj, xsink);
-        accept_op_obj->setMemberValue("goal", QC_FTPPORTACCEPTPOLLOPERATION,
-            new QoreStringNode("ftp-port-accept"), xsink);
+        qore_poll_op_set_member(accept_op_obj, "sock", listen_obj, xsink);
+        qore_poll_op_set_member(accept_op_obj, "goal", new QoreStringNode("ftp-port-accept"), xsink);
         if (*xsink) {
             raw_accept->deref(xsink);
             accept_op_obj->deref(xsink);
@@ -1449,9 +1475,9 @@ struct qore_ftp_private {
         // 8. Create FtpDataPollOperation with adopt-socket constructor.
         QoreObject* data_op_obj = new QoreObject(QC_FTPDATAPOLLOPERATION, getProgram());
         accepted_obj->ref();
-        data_op_obj->setMemberValue("sock", QC_FTPDATAPOLLOPERATION, accepted_obj, xsink);
+        qore_poll_op_set_member(data_op_obj, "sock", accepted_obj, xsink);
         bool recv_mode = recv_output || recv_output_stream;
-        data_op_obj->setMemberValue("goal", QC_FTPDATAPOLLOPERATION,
+        qore_poll_op_set_member(data_op_obj, "goal",
             new QoreStringNode(recv_mode ? "ftp-data-recv" : "ftp-data-send"), xsink);
         if (*xsink) {
             data_op_obj->deref(xsink);
@@ -1925,22 +1951,25 @@ struct qore_ftp_private {
     }
 
     //! Async LIST: directory listing via async I/O controller
-    DLLLOCAL QoreStringNode* listAsyncBlocking(const char* path, bool long_list,
+    DLLLOCAL QoreStringNode* listAsyncBlocking(const char* path, const char* cmd,
             ExceptionSink* xsink) {
-        // 1. TYPE A (ASCII)
+        // MLSD sets its transfer representation for this command only (RFC 3659 section 7.2).
+        bool machine_listing = !strcmp(cmd, "MLSD");
         int code;
-        QoreStringNodeHolder resp(sendMsgAsyncBlocking(code, "TYPE", "A", xsink));
-        if (*xsink || (code / 100) != 2) {
-            if (!*xsink) {
-                xsink->raiseException("FTP-ERROR", "TYPE A failed: %s", resp ? resp->c_str() : "no response");
+        QoreStringNodeHolder resp;
+        if (!machine_listing) {
+            resp = sendMsgAsyncBlocking(code, "TYPE", "A", xsink);
+            if (*xsink || (code / 100) != 2) {
+                if (!*xsink) {
+                    xsink->raiseException("FTP-ERROR", "TYPE A failed: %s", resp ? resp->c_str() : "no response");
+                }
+                return nullptr;
             }
-            return nullptr;
         }
 
         // PORT mode
         if (mode == FTP_MODE_PORT) {
             BinaryNode* output = nullptr;
-            const char* cmd = long_list ? "LIST" : "NLST";
             if (portTransferAsyncBlocking(cmd, (path && *path) ? path : nullptr,
                     nullptr, 0, nullptr, nullptr, &output, xsink)) {
                 return nullptr;
@@ -1971,22 +2000,22 @@ struct qore_ftp_private {
         ReferenceHolder<QoreObject> data_op_holder(data_op_obj, xsink);
         ReferenceHolder<QoreObject> data_queue_holder(data_queue_obj, xsink);
 
-        // 4. LIST/NLST command
-        resp = sendMsgAsyncBlocking(code, long_list ? "LIST" : "NLST",
+        // 4. Send the listing command
+        resp = sendMsgAsyncBlocking(code, cmd,
             (path && *path) ? path : nullptr, xsink);
         if (*xsink) {
             qore_ftp_cancel_and_close_controller_socket(data_op->getDataSocket());
             return nullptr;
         }
-        // 5xx = file not found
-        if ((code / 100) == 5) {
+        // LIST and NLST historically return nothing on a 5xx reply.
+        if ((code / 100) == 5 && !machine_listing) {
             qore_ftp_cancel_and_close_controller_socket(data_op->getDataSocket());
             return nullptr;
         }
         if ((code / 100) != 1) {
             qore_ftp_cancel_and_close_controller_socket(data_op->getDataSocket());
             xsink->raiseException("FTP-LIST-ERROR",
-                "LIST/NLST failed: %s", resp ? resp->c_str() : "no response");
+                "%s failed: %s", cmd, resp ? resp->c_str() : "no response");
             return nullptr;
         }
 
@@ -2170,9 +2199,145 @@ QoreStringNode* QoreFtpClient::list(const char* path, bool long_list, ExceptionS
     if (priv->checkConnectedUnlocked(xsink))
         return nullptr;
 
-    QoreStringNode* rv = priv->listAsyncBlocking(path, long_list, xsink);
+    QoreStringNode* rv = priv->listAsyncBlocking(path, long_list ? "LIST" : "NLST", xsink);
     sl.unlock();
     return rv;
+}
+
+// Take one FTP reply or listing line. A pathname may contain spaces, including leading and trailing ones.
+static std::string_view ftp_take_line(std::string_view& text) {
+    size_t end = text.find('\n');
+    auto line = text.substr(0, end);
+    text.remove_prefix(end == text.npos ? text.size() : end + 1);
+    if (!line.empty() && line.back() == '\r') {
+        line.remove_suffix(1);
+    }
+    return line;
+}
+
+QoreHashNode* QoreFtpClient::getFeatures(ExceptionSink* xsink) {
+    SafeLocker sl(priv->m);
+    if (priv->checkConnectedUnlocked(xsink)) {
+        return nullptr;
+    }
+    int code;
+    QoreStringNodeHolder response(priv->sendMsg(code, "FEAT", nullptr, xsink));
+    if (*xsink) {
+        return nullptr;
+    }
+    sl.unlock();
+    ReferenceHolder<QoreHashNode> features(new QoreHashNode(stringTypeInfo), xsink);
+    if (code == 500 || code == 502) {
+        return features.release();
+    }
+    if (code != 211) {
+        xsink->raiseException("FTP-FEAT-ERROR", "FEAT failed: %s", response->c_str());
+        return nullptr;
+    }
+    std::string_view text(response->c_str(), response->size());
+    while (!text.empty()) {
+        auto line = ftp_take_line(text);
+        if (line.empty() || line.front() != ' ') {
+            continue;
+        }
+        line.remove_prefix(1);
+        size_t sep = line.find(' ');
+        std::string key(line.substr(0, sep));
+        if (key.empty() || key.find('\0') != key.npos) {
+            xsink->raiseException("FTP-FEAT-ERROR", "invalid feature name in FEAT reply");
+            return nullptr;
+        }
+        for (char& c : key) {
+            if (c >= 'a' && c <= 'z') {
+                c -= 'a' - 'A';
+            }
+        }
+        auto params = sep == line.npos ? line.substr(line.size()) : line.substr(sep + 1);
+        features->setKeyValue(key.c_str(), new QoreStringNode(params.data(), params.size()), xsink);
+    }
+    return features.release();
+}
+
+static QoreListNode* ftp_parse_entries(const QoreString* response, bool control_reply, ExceptionSink* xsink) {
+    ReferenceHolder<QoreListNode> entries(new QoreListNode(hashdeclFtpEntryInfo->getTypeInfo()), xsink);
+    std::string_view text(response->c_str(), response->size());
+    while (!text.empty()) {
+        auto line = ftp_take_line(text);
+        if (control_reply) {
+            // Intermediate lines of a 250 MLST reply have an additional space before the entry.
+            if (line.empty() || line.front() != ' ') {
+                continue;
+            }
+            line.remove_prefix(1);
+        }
+        size_t sep = line.find(' ');
+        if (sep == line.npos || sep + 1 == line.size() || line.find('\0') != line.npos) {
+            xsink->raiseException("FTP-FACTS-ERROR", "expected FTP facts, a space, and a pathname");
+            return nullptr;
+        }
+        auto fields = line.substr(0, sep);
+        auto path = line.substr(sep + 1);
+        ReferenceHolder<QoreHashNode> facts(new QoreHashNode(stringTypeInfo), xsink);
+        while (!fields.empty()) {
+            size_t end = fields.find(';');
+            auto field = fields.substr(0, end);
+            size_t eq = field.find('=');
+            if (end == fields.npos || eq == field.npos || !eq) {
+                xsink->raiseException("FTP-FACTS-ERROR", "expected a name=value; fact in the FTP listing");
+                return nullptr;
+            }
+            std::string key(field.substr(0, eq));
+            for (char& c : key) {
+                if (c >= 'A' && c <= 'Z') {
+                    c += 'a' - 'A';
+                }
+            }
+            if (facts->existsKey(key.c_str())) {
+                xsink->raiseException("FTP-FACTS-ERROR", "duplicate FTP fact '%s'", key.c_str());
+                return nullptr;
+            }
+            auto value = field.substr(eq + 1);
+            facts->setKeyValue(key.c_str(), new QoreStringNode(value.data(), value.size()), xsink);
+            fields.remove_prefix(end + 1);
+        }
+        ReferenceHolder<QoreHashNode> entry(new QoreHashNode(hashdeclFtpEntryInfo, xsink), xsink);
+        entry->setKeyValue("name", new QoreStringNode(path.data(), path.size()), xsink);
+        entry->setKeyValue("facts", facts.release(), xsink);
+        entries->push(entry.release(), xsink);
+    }
+    if (control_reply && !entries->size()) {
+        xsink->raiseException("FTP-FACTS-ERROR", "MLST reply contains no entry");
+        return nullptr;
+    }
+    return entries.release();
+}
+
+QoreListNode* QoreFtpClient::mlst(const char* path, ExceptionSink* xsink) {
+    SafeLocker sl(priv->m);
+    if (priv->checkConnectedUnlocked(xsink)) {
+        return nullptr;
+    }
+    int code;
+    QoreStringNodeHolder response(priv->sendMsg(code, "MLST", path, xsink));
+    if (*xsink) {
+        return nullptr;
+    }
+    sl.unlock();
+    if (code != 250) {
+        xsink->raiseException("FTP-MLST-ERROR", "MLST failed: %s", response->c_str());
+        return nullptr;
+    }
+    return ftp_parse_entries(*response, true, xsink);
+}
+
+QoreListNode* QoreFtpClient::mlsd(const char* path, ExceptionSink* xsink) {
+    SafeLocker sl(priv->m);
+    if (priv->checkConnectedUnlocked(xsink)) {
+        return nullptr;
+    }
+    QoreStringNodeHolder listing(priv->listAsyncBlocking(path, "MLSD", xsink));
+    sl.unlock();
+    return listing ? ftp_parse_entries(*listing, false, xsink) : nullptr;
 }
 
 // public locked
@@ -2272,13 +2437,20 @@ int QoreFtpClient::get(const char* remotepath, const char* localname, ExceptionS
         }
         return rv;
     }
+    // the identity of the file written, which the copy must read (qore#7498)
+    struct stat tmp_sbuf;
+    if (fstat(os->getFD(), &tmp_sbuf)) {
+        xsink->raiseErrnoException("FTP-FILE-WRITE-ERROR", errno, "cannot get the status of temporary file '%s'",
+            tmp_path.c_str());
+        return -1;
+    }
     os->close(xsink);
     os.discard();
     if (*xsink) {
         return -1;
     }
 
-    return qore_ftp_write_temp_file_to_local_path(tmp_path.c_str(), *ln, xsink);
+    return qore_ftp_write_temp_file_to_local_path(tmp_path.c_str(), tmp_sbuf.st_dev, tmp_sbuf.st_ino, *ln, xsink);
 }
 
 // public locked
@@ -2674,20 +2846,20 @@ const char* QoreFtpClient::getHostName() const {
     return priv->host;
 }
 
-void QoreFtpClient::setEventQueue(ExceptionSink* xsink, Queue* q, QoreValue arg, bool with_data) {
-    priv->setEventQueue(xsink, q, arg, with_data);
+void qore_ftp_client_ops::setEventQueueImpl(QoreFtpClient* b, ExceptionSink* xsink, Queue* q, QoreValue arg, bool with_data) {
+    b->priv->setEventQueue(xsink, q, arg, with_data);
 }
 
-void QoreFtpClient::setControlEventQueue(ExceptionSink* xsink, Queue* q, QoreValue arg, bool with_data) {
-    priv->setControlEventQueue(xsink, q, arg, with_data);
+void qore_ftp_client_ops::setControlEventQueueImpl(QoreFtpClient* b, ExceptionSink* xsink, Queue* q, QoreValue arg, bool with_data) {
+    b->priv->setControlEventQueue(xsink, q, arg, with_data);
 }
 
-void QoreFtpClient::setDataEventQueue(ExceptionSink* xsink, Queue* q, QoreValue arg, bool with_data) {
-    priv->setDataEventQueue(xsink, q, arg, with_data);
+void qore_ftp_client_ops::setDataEventQueueImpl(QoreFtpClient* b, ExceptionSink* xsink, Queue* q, QoreValue arg, bool with_data) {
+    b->priv->setDataEventQueue(xsink, q, arg, with_data);
 }
 
-void QoreFtpClient::cleanup(ExceptionSink* xsink) {
-    priv->cleanup(xsink);
+void qore_ftp_client_ops::cleanupImpl(QoreFtpClient* b, ExceptionSink* xsink) {
+    b->priv->cleanup(xsink);
 }
 
 void QoreFtpClient::clearWarningQueue(ExceptionSink* xsink) {
@@ -2707,12 +2879,12 @@ void QoreFtpClient::clearStats() {
     priv->clearStats();
 }
 
-void QoreFtpClient::setTimeout(int timeout_ms) {
-    priv->timeout_ms = timeout_ms;
+void qore_ftp_client_ops::setTimeoutImpl(QoreFtpClient* b, int timeout_ms) {
+    b->priv->timeout_ms = timeout_ms;
 }
 
-int QoreFtpClient::getTimeout() const {
-    return priv->timeout_ms;
+int qore_ftp_client_ops::getTimeoutImpl(QoreFtpClient* b) {
+    return b->priv->timeout_ms;
 }
 
 void QoreFtpClient::setNetworkFamily(int family) {

@@ -37,18 +37,22 @@
 #include "qore/intern/WeakReferenceNode.h"
 #include "qore/intern/AsyncIoControllerPriv.h"
 #include "qore/intern/qore_socket_private.h"
+#include "qore/intern/SocketRecvHttpLinePollOperation.h"
 #include "qore/intern/QC_Socket.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
+#include "qore/intern/ql_debug.h"
 #include "qore/intern/QC_SocketPollOperation.h"
 #include "qore/intern/QC_SSLCertificate.h"
 #include "qore/intern/QC_SSLPrivateKey.h"
 #include "qore/intern/Http2Session.h"
 #include "qore/intern/QuicCommon.h"
+#include "qore/intern/QuicPollTimeout.h"
 #include "qore/intern/SocketSyncPoll.h"
 #include "qore/intern/FileInputStream.h"
 #include "qore/intern/FileOutputStream.h"
 #include "qore/intern/AsyncCompletionAction.h"
 #include "qore/intern/HttpStreamConsumeHook.h"
+#include "qore/intern/QoreIoClassesOps.h"
 
 #include <atomic>
 #include <cstdio>
@@ -1044,6 +1048,11 @@ public:
             return nullptr;
         }
 
+#ifdef DEBUG
+        // a test can hold a stream's data until this flush, which writes it then (on the I/O thread of the socket)
+        qore_dbg_quic_flush_releases_held(session_id);
+#endif
+        // the datagrams that earlier sends of the session did not send come first (qore#7414)
         QuicPacketBatch pkt_batch;
         auto tw = session->processTimerAndWrite(pkt_batch, xsink);
         if (tw.error || *xsink) {
@@ -1061,12 +1070,34 @@ public:
             session->getLocalAddrCopy(local_addr, local_addrlen);
 
             my_socket_priv* priv = my_socket_priv::getPriv(*sock);
-            int fd = priv->socket->getDescriptor();
-            int sent = sendQuicPacketsBatch(fd, pkt_batch,
+            int fd = qore_socket_ops(priv->socket).getDescriptor();
+            // the datagrams not sent are kept by the session and sent when they can be, by this operation or by
+            // whichever writes next for the session: ngtcp2 counts them as sent (qore#7414)
+#ifdef DEBUG
+            // a test can fail the sends of this operation alone
+            QuicTestFlushSending flush_sending;
+#endif
+            QuicSendResult rc = session->sendPackets(fd, pkt_batch,
                 reinterpret_cast<const struct sockaddr*>(&peer_addr), peer_addrlen,
                 reinterpret_cast<const struct sockaddr*>(&local_addr), local_addrlen);
-            if (sent < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
-                xsink->raiseErrnoException("QUIC-SEND-ERROR", errno, "sendto/sendmmsg() failed");
+            switch (rc) {
+                case QuicSendResult::Sent:
+                    break;
+                case QuicSendResult::WaitWritable:
+                    return getSocketPollInfoHash(xsink, SOCK_POLLOUT);
+                case QuicSendResult::Backoff: {
+                    // no event reports when the datagrams can be sent, and a UDP socket is writable all the while:
+                    // the operation waits for no event, only for the time to send them again
+                    QoreHashNode* poll_info = getSocketPollInfoHash(xsink, 0);
+                    if (poll_info) {
+                        poll_info->setKeyValue("poll_timeout_ms",
+                            qore_quic_poll_timeout_ms(session->getSendRetryAt(), QuicSession::timestamp()), xsink);
+                    }
+                    return poll_info;
+                }
+                case QuicSendResult::Error:
+                    xsink->raiseErrnoException("QUIC-SEND-ERROR", errno, "sendto/sendmmsg() failed");
+                    break;
             }
         }
 
@@ -1098,7 +1129,25 @@ public:
         StreamTrailers,
         MaxDatagramSize,
         DatagramSupported,
+        FirstSessionStreamAcked,
+        StreamAcked,
+        SetInputStreamSendBound,
+        CheckStreamSendRate,
     };
+
+    //! Sets the bounds that the SetInputStreamSendBound action applies (qore#7280)
+    DLLLOCAL void setSendBound(int64_t n_min_rate, int64_t n_window_ms, int64_t n_stall_ms) {
+        min_rate = n_min_rate;
+        window_ms = n_window_ms;
+        stall_ms = n_stall_ms;
+    }
+
+    //! Sets the arguments of the CheckStreamSendRate action (qore#7280)
+    DLLLOCAL void setSendRateCheck(bool n_waiting, int64_t n_min_rate, int64_t n_window_ms) {
+        waiting = n_waiting;
+        min_rate = n_min_rate;
+        window_ms = n_window_ms;
+    }
 
     DLLLOCAL QoreSocketObjectQuicQueryPollOperation(QoreSocketObject* sock, Action action,
             int64_t session_id = 0, int64_t stream_id = 0)
@@ -1177,6 +1226,37 @@ public:
             case Action::DatagramSupported:
                 setDatagramSupported(xsink);
                 break;
+
+            case Action::FirstSessionStreamAcked:
+                setFirstSessionStreamAcked();
+                break;
+
+            case Action::StreamAcked:
+                setStreamAcked();
+                break;
+
+            case Action::SetInputStreamSendBound: {
+                std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(sock, session_id);
+                if (session) {
+                    session->setInputStreamSendBound(min_rate, window_ms, stall_ms);
+                }
+                output = (bool)session;
+                break;
+            }
+
+            // bit 0: the send must end for the rate; bit 1: this check found the connection below the rate; -1: no
+            // session
+            case Action::CheckStreamSendRate: {
+                std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(sock, session_id);
+                if (!session) {
+                    output = -1;
+                    break;
+                }
+                bool verdict;
+                bool ended = session->checkStreamSendRate(stream_id, waiting, min_rate, window_ms, verdict);
+                output = (ended ? 1 : 0) | (verdict ? 2 : 0);
+                break;
+            }
         }
 
         if (*xsink) {
@@ -1196,6 +1276,12 @@ public:
     }
 
 private:
+    //! the bounds that SetInputStreamSendBound applies, and the arguments of CheckStreamSendRate
+    int64_t min_rate = 0;
+    int64_t window_ms = 0;
+    int64_t stall_ms = 0;
+    bool waiting = false;
+
     DLLLOCAL QoreValue defaultValue() const {
         switch (action) {
             case Action::FirstSessionClosed:
@@ -1204,8 +1290,11 @@ private:
             case Action::FirstSessionId:
             case Action::MaxDatagramSize:
                 return 0;
+            case Action::CheckStreamSendRate:
+                return -1;
             case Action::GoawayReceived:
             case Action::DatagramSupported:
+            case Action::SetInputStreamSendBound:
                 return false;
             case Action::GoawayState:
             case Action::PeerCertificate:
@@ -1224,6 +1313,16 @@ private:
             xsink->raiseException(err, desc, (long long)session_id);
         }
         return session;
+    }
+
+    DLLLOCAL void setFirstSessionStreamAcked() {
+        std::shared_ptr<QuicSession> session = qore_socket_object_get_first_quic_session(sock);
+        output = session ? session->streamAckedBytes(stream_id) : static_cast<int64_t>(-1);
+    }
+
+    DLLLOCAL void setStreamAcked() {
+        std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(sock, session_id);
+        output = session ? session->streamAckedBytes(stream_id) : static_cast<int64_t>(-1);
     }
 
     DLLLOCAL void setFirstSessionClosed() {
@@ -1360,62 +1459,6 @@ static void qore_socket_object_wake_async_controller(QoreSocketObject* s, Except
         return;
     }
     ctl_priv->wakeSocketByObject(*sock_obj, xsink);
-}
-
-static int qore_socket_object_parse_http2_request_headers(const QoreHashNode* headers, std::string& method,
-        std::string& path, std::vector<std::pair<std::string, std::string>>& request_headers,
-        ExceptionSink* xsink) {
-    if (!headers) {
-        xsink->raiseException("HTTP2-ERROR", "HTTP/2 request headers are required");
-        return -1;
-    }
-
-    request_headers.reserve(headers->size() + 4);
-    auto append = [&](const std::string& key, const char* sval) {
-        if (key == ":method") {
-            if (sval && *sval) {
-                method = sval;
-            }
-        } else if (key == ":path") {
-            if (sval && *sval) {
-                path = sval;
-            }
-        }
-        request_headers.emplace_back(key, sval ? sval : "");
-    };
-
-    ConstHashIterator hi(headers);
-    while (hi.next()) {
-        const char* key = hi.getKey();
-        QoreValue val = hi.get();
-        std::string skey(key);
-        // a NT_STRING value may be stored inline (SSO short string) with no QoreStringNode to
-        // dereference; QoreStringValueHelper yields the string buffer safely in either case
-        if (val.getType() == NT_STRING) {
-            QoreStringValueHelper str(val);
-            append(skey, str->c_str());
-        } else if (val.getType() == NT_LIST) {
-            const QoreListNode* l = val.get<const QoreListNode>();
-            for (size_t i = 0; i < l->size(); ++i) {
-                QoreValue elem = l->retrieveEntry(i);
-                if (elem.getType() == NT_STRING) {
-                    QoreStringValueHelper str(elem);
-                    append(skey, str->c_str());
-                }
-            }
-        }
-    }
-
-    if (method.empty()) {
-        xsink->raiseException("HTTP2-ERROR", "HTTP/2 request ':method' header is missing or empty");
-        return -1;
-    }
-    if (path.empty()) {
-        xsink->raiseException("HTTP2-ERROR", "HTTP/2 request ':path' header is missing or empty");
-        return -1;
-    }
-
-    return 0;
 }
 
 static std::shared_ptr<QuicSession> qore_socket_object_get_quic_session(const QoreSocketObject* s,
@@ -1699,7 +1742,7 @@ static void qore_socket_object_set_quic_headers(qore_http_header_pairs_t& out, c
 }
 
 static QoreHashNode* qore_socket_object_make_sockaddr_output(const struct sockaddr_storage& addr, socklen_t len,
-        const std::string& socketname, const std::string& hostname = std::string()) {
+        const std::string& socketname, const std::string& hostname = std::string(), int v6only = -1) {
     QoreHashNode* h = new QoreHashNode(autoTypeInfo);
     BinaryNode* b = new BinaryNode();
     b->append(&addr, sizeof(addr));
@@ -1710,6 +1753,9 @@ static QoreHashNode* qore_socket_object_make_sockaddr_output(const struct sockad
     }
     if (!hostname.empty()) {
         h->setKeyValue("hostname", new QoreStringNode(hostname), nullptr);
+    }
+    if (v6only >= 0) {
+        h->setKeyValue("v6only", static_cast<int64>(v6only), nullptr);
     }
     return h;
 }
@@ -1756,7 +1802,7 @@ public:
             const void* body_ptr, size_t body_len, bool streaming, bool wake_controller, ExceptionSink* xsink)
             : sock(sock), action(Action::Request), streaming(streaming), wake_controller(wake_controller) {
         sock->ref();
-        parseRequestHeaders(headers, xsink);
+        qore_get_http2_request_headers(headers, method, path, request_headers, xsink);
         if (body_ptr && body_len) {
             body = new BinaryNode;
             body->append(body_ptr, body_len);
@@ -1926,9 +1972,9 @@ public:
             case Action::Cleanup:
                 h2->cleanupStream(stream_id);
                 output = 0;
-                // the end of the last stream of a draining connection: the connection's poll operation must run to
-                // close it (qore#5899)
-                if (h2->isDraining() && h2->isDrainComplete()) {
+                // the end of the last stream of a draining connection, or of a session that has ended after a GOAWAY:
+                // the connection's poll operation must run to close it (qore#5899, qore#7770)
+                if ((h2->isDraining() && h2->isDrainComplete()) || h2->isSessionDone()) {
                     wake_controller = true;
                 }
                 break;
@@ -1953,6 +1999,11 @@ public:
                 if (output != 0) {
                     printd(2, "resetHttp2StreamAsync() submitRstStream failed for stream %d (rv=%d), "
                         "cleaning up local state anyway\n", stream_id, (int)output);
+                } else {
+                    // the RST_STREAM is sent with the session's next write, after the wake that follows; the
+                    // stream's send state is released now, so that the stream is gone when the reset returns
+                    // (qore#7532)
+                    h2->releaseResetStream(stream_id, h2_error_code);
                 }
                 h2->cleanupStream(stream_id);
                 break;
@@ -1977,10 +2028,6 @@ public:
     }
 
 private:
-    DLLLOCAL void parseRequestHeaders(const QoreHashNode* headers, ExceptionSink* xsink) {
-        qore_socket_object_parse_http2_request_headers(headers, method, path, request_headers, xsink);
-    }
-
     QoreSocketObject* sock;
     Action action;
     int32_t stream_id = 0;
@@ -2226,10 +2273,15 @@ public:
 
 
             case Action::RegisterConnectQueue:
-                session->registerConnectStreamQueue(stream_id, queue);
+            {
+                // the room listener of a bounded queue wakes the socket's I/O thread (issue #5877); the reference is
+                // the session's from the call
+                Queue* q = queue;
                 queue = nullptr;
+                session->registerConnectStreamQueue(stream_id, q, sock->getIoIdentityHash());
                 output = 0;
                 break;
+            }
 
             case Action::DeregisterConnectQueue:
                 session->deregisterConnectStreamQueue(stream_id);
@@ -2460,7 +2512,7 @@ public:
             qore_socket_private* sp = qore_socket_private::get(*priv->socket);
             int rc = action == Action::Peer
                 ? sp->getPeerSockAddr(xsink, addr, len)
-                : sp->getSocketSockAddr(xsink, addr, len);
+                : sp->getSocketSockAddr(xsink, addr, len, &v6only);
             if (rc) {
                 done = true;
                 return nullptr;
@@ -2493,7 +2545,7 @@ public:
     }
 
     DLLLOCAL virtual QoreValue getOutput() const override {
-        return success ? qore_socket_object_make_sockaddr_output(addr, len, socketname, hostname) : QoreValue();
+        return success ? qore_socket_object_make_sockaddr_output(addr, len, socketname, hostname, v6only) : QoreValue();
     }
 
     DLLLOCAL virtual const char* getStateImpl() const override {
@@ -2527,6 +2579,7 @@ private:
     socklen_t len = 0;
     std::string socketname;
     std::string hostname;
+    int v6only = -1;
     bool done = false;
     bool success = false;
 };
@@ -2539,6 +2592,8 @@ public:
         IsSecure,
         SetAlpnProtocols,
         SetCaLocations,
+        SetCaTrustStore,
+        SetTrustStore,
         GetAlpnProtocol,
         IsHttp2,
         VerifyPeerCertificate,
@@ -2561,11 +2616,34 @@ public:
         sock->ref();
     }
 
+    //! Sets the trust store of CA locations read under a sandbox policy; takes a reference to it (qore#7518)
+    DLLLOCAL QoreSocketObjectTlsStatePollOperation(QoreSocketObject* sock, QoreSSLTrustStore* ts,
+            std::string&& ca_file, std::string&& ca_path)
+            : sock(sock), action(Action::SetCaTrustStore), ca_file(std::move(ca_file)), ca_path(std::move(ca_path)),
+            trust_store(ts) {
+        sock->ref();
+        if (ts) {
+            ts->ref();
+        }
+    }
+
+    //! Sets or clears the in-memory trust store; takes a reference to it (qoretechnologies/qore#7248)
+    DLLLOCAL QoreSocketObjectTlsStatePollOperation(QoreSocketObject* sock, QoreSSLTrustStore* ts)
+            : sock(sock), action(Action::SetTrustStore), trust_store(ts) {
+        sock->ref();
+        if (ts) {
+            ts->ref();
+        }
+    }
+
     DLLLOCAL ~QoreSocketObjectTlsStatePollOperation() override {
         ExceptionSink xsink;
         output.discard(&xsink);
         if (xsink) {
             xsink.clear();
+        }
+        if (trust_store) {
+            trust_store->deref();
         }
         sock->deref(&xsink);
         if (xsink) {
@@ -2621,8 +2699,20 @@ public:
                 break;
 
             case Action::SetCaLocations:
+                // CA locations set again replace any read under a sandbox policy (qore#7518)
+                sp->setSslCaTrustStore(nullptr, nullptr, nullptr);
                 sp->ssl_ca_file = ca_file;
                 sp->ssl_ca_path = ca_path;
+                output = 0;
+                break;
+
+            case Action::SetCaTrustStore:
+                sp->setSslCaTrustStore(trust_store, ca_file.c_str(), ca_path.c_str());
+                output = 0;
+                break;
+
+            case Action::SetTrustStore:
+                sp->setSslTrustStore(trust_store);
                 output = 0;
                 break;
 
@@ -2668,6 +2758,8 @@ private:
                 return static_cast<int64>(-1);
             case Action::SetAlpnProtocols:
             case Action::SetCaLocations:
+            case Action::SetCaTrustStore:
+            case Action::SetTrustStore:
                 return static_cast<int64>(-1);
             case Action::GetCipherName:
             case Action::GetCipherVersion:
@@ -2702,6 +2794,8 @@ private:
     //! the CA locations for Action::SetCaLocations
     std::string ca_file;
     std::string ca_path;
+    //! the trust store for Action::SetTrustStore; a reference is held
+    QoreSSLTrustStore* trust_store = nullptr;
     bool done = false;
 };
 
@@ -2718,8 +2812,8 @@ static QoreObject* qore_socket_object_make_poll_op(QoreObject* sock_obj, SocketP
     poller_holder.release();
 
     if (!*xsink) {
-        op_obj->setValue("sock", new WeakReferenceNode(sock_obj), xsink);
-        op_obj->setValue("goal", new QoreStringNode(goal), xsink);
+        qore_poll_op_set_member(op_obj, "sock", new WeakReferenceNode(sock_obj), xsink);
+        qore_poll_op_set_member(op_obj, "goal", new QoreStringNode(goal), xsink);
     }
     return *xsink ? nullptr : op_obj.release();
 }
@@ -3341,8 +3435,14 @@ static QoreHashNode* qore_socket_object_get_addr_info_from_output(const QoreValu
         hostname = QoreStringDataHelper(hostname_value).c_str();
     }
 
+    int v6only = -1;
+    QoreValue v6only_value = h->getKeyValue("v6only");
+    if (v6only_value.getType() == NT_INT) {
+        v6only = v6only_value.getAsBigInt() ? 1 : 0;
+    }
+
     return qore_socket_private::makeAddrInfo(addr, static_cast<socklen_t>(raw_len), socketname,
-        hostname.empty() ? nullptr : hostname.c_str());
+        hostname.empty() ? nullptr : hostname.c_str(), v6only);
 }
 
 static QoreHashNode* qore_socket_object_exec_address_info(QoreSocketObject* s,
@@ -3938,10 +4038,14 @@ static QoreHashNode* qore_socket_object_exec_read_http_header(QoreSocketObject* 
 
 static QoreStringNode* qore_socket_object_exec_read_http_header_string(QoreSocketObject* s,
         int timeout_ms, ExceptionSink* xsink) {
+    // the rest of a chunked body that was not read to its end would be taken for the header (issue 7417)
+    if (my_socket_priv::getPriv(*s)->checkHttpChunkedBodyFinished(xsink)) {
+        return nullptr;
+    }
     SimpleRefHolder<QoreStringNode> pattern(new QoreStringNode("\r\n\r\n"));
     s->ref();
     ValueHolder result(qore_socket_object_exec_recv_poll(s,
-        new SocketRecvUntilBytesPollOperation(xsink, *pattern, s, true, true),
+        new SocketRecvHttpLinePollOperation(xsink, *pattern, s, true, true, "header"),
         timeout_ms, "readHTTPHeaderString", xsink), xsink);
     if (*xsink) {
         return nullptr;
@@ -3958,8 +4062,11 @@ static QoreStringNode* qore_socket_object_exec_read_http_header_string(QoreSocke
     const QoreStringNode* raw = *raw_holder;
     const size_t len = raw->size();
     SimpleRefHolder<QoreStringNode> hdr;
-    if (len >= 4 && !memcmp(raw->c_str() + len - 4, "\r\n\r\n", 4)) {
-        hdr = new QoreStringNode(raw->c_str(), len - 4, raw->getEncoding());
+    // the header is given without the empty line that ends it, whatever its line ends (qore#7491), and its last
+    // line ends with LF
+    size_t text_size = qore_socket_private::getHttpHeaderTextSize(raw->c_str(), len);
+    if (text_size < len) {
+        hdr = new QoreStringNode(raw->c_str(), text_size, raw->getEncoding());
         hdr->concat('\n');
     } else {
         hdr = raw->stringRefSelf();
@@ -3970,11 +4077,8 @@ static QoreStringNode* qore_socket_object_exec_read_http_header_string(QoreSocke
 }
 
 static size_t qore_socket_object_exec_http_line_payload_size(const QoreStringNode& line) {
-    size_t len = line.size();
-    while (len && (line.c_str()[len - 1] == '\r' || line.c_str()[len - 1] == '\n')) {
-        --len;
-    }
-    return len;
+    // the line is taken as every reader of a chunked body takes it (issue 7417)
+    return my_socket_priv::httpLinePayloadSize(line.c_str(), line.size());
 }
 
 static bool qore_socket_object_exec_http_blank_line(const QoreStringNode& line) {
@@ -4016,12 +4120,16 @@ static int qore_socket_object_exec_run_http_recv_header_callback(QoreObject* obj
     return *xsink ? -1 : 0;
 }
 
+//! reads a chunk size line or a line of a trailer section, within the size limit of the socket (qore#6867)
+/** @param what \c "chunk size line" or \c "chunked body trailer"
+    @param used the size of the part of the trailer section read before this line, which counts against the limit
+*/
 static QoreStringNode* qore_socket_object_exec_recv_http_line(QoreSocketObject* s, int timeout_ms,
-        const char* owner_name, ExceptionSink* xsink) {
+        const char* owner_name, ExceptionSink* xsink, const char* what, size_t used = 0) {
     SimpleRefHolder<QoreStringNode> pattern(new QoreStringNode("\r\n"));
     s->ref();
     ValueHolder result(qore_socket_object_exec_recv_poll(s,
-        new SocketRecvUntilBytesPollOperation(xsink, *pattern, s, true, true),
+        new SocketRecvHttpLinePollOperation(xsink, *pattern, s, true, true, what, used),
         timeout_ms, owner_name, xsink), xsink);
     if (*xsink) {
         return nullptr;
@@ -4045,8 +4153,10 @@ static int qore_socket_object_exec_read_http_chunked_trailers(QoreSocketObject* 
             return -1;
         }
 
+        // the lines of the trailer section count together against the limit
         SimpleRefHolder<QoreStringNode> line(
-            qore_socket_object_exec_recv_http_line(s, timeout_ms, owner_name, xsink));
+            qore_socket_object_exec_recv_http_line(s, timeout_ms, owner_name, xsink, "chunked body trailer",
+                trailers.size()));
         if (*xsink) {
             return -1;
         }
@@ -4102,7 +4212,8 @@ static QoreHashNode* qore_socket_object_exec_read_http_chunked_body(QoreSocketOb
         return nullptr;
     }
 
-    priv->clearHttpExpectChunkedBody();
+    // the body is unfinished until the read reaches its end (issue 7417)
+    priv->startHttpChunkedBodyRead();
 
     SimpleRefHolder<BinaryNode> body_bin(binary_body && !os && !recv_callback ? new BinaryNode : nullptr);
     SimpleRefHolder<QoreStringNode> body_str(binary_body || recv_callback
@@ -4119,19 +4230,15 @@ static QoreHashNode* qore_socket_object_exec_read_http_chunked_body(QoreSocketOb
         }
 
         SimpleRefHolder<QoreStringNode> line(
-            qore_socket_object_exec_recv_http_line(s, timeout_ms, owner_name, xsink));
+            qore_socket_object_exec_recv_http_line(s, timeout_ms, owner_name, xsink, "chunk size line"));
         if (*xsink) {
             return nullptr;
         }
 
         size_t line_len = qore_socket_object_exec_http_line_payload_size(**line);
-        const char* line_str = line->c_str();
-        const char* semi = static_cast<const char*>(memchr(line_str, ';', line_len));
-        size_t hex_len = semi ? static_cast<size_t>(semi - line_str) : line_len;
-        std::string hex(line_str, hex_len);
-        long chunk_size = strtol(hex.c_str(), nullptr, 16);
-        if (chunk_size < 0) {
-            xsink->raiseException("READ-HTTP-CHUNK-ERROR", "negative value given for chunk size (%ld)", chunk_size);
+        // the size is parsed as the other readers of a chunked body parse it (issue 7417)
+        int64_t chunk_size = 0;
+        if (my_socket_priv::parseHttpChunkSize(line->c_str(), line_len, chunk_size, xsink)) {
             return nullptr;
         }
 
@@ -4153,6 +4260,8 @@ static QoreHashNode* qore_socket_object_exec_read_http_chunked_body(QoreSocketOb
                     xsink, *info, &has_trailers)) {
                 return nullptr;
             }
+            // the whole body has been read
+            priv->finishHttpChunkedBodyRead();
             if (recv_callback) {
                 if (qore_socket_object_exec_run_http_recv_header_callback(obj, recv_callback,
                         has_trailers ? *output : nullptr, info.release(), xsink)) {
@@ -4161,12 +4270,6 @@ static QoreHashNode* qore_socket_object_exec_read_http_chunked_body(QoreSocketOb
                 return nullptr;
             }
             return output.release();
-        }
-
-        if (static_cast<unsigned long>(chunk_size) > static_cast<unsigned long>(std::numeric_limits<ssize_t>::max())) {
-            xsink->raiseException("READ-HTTP-CHUNK-ERROR", "chunk size %ld exceeds the maximum supported size",
-                chunk_size);
-            return nullptr;
         }
 
         // apply the limit before the chunk is read, so no data over the limit is read, written, or delivered
@@ -4191,14 +4294,19 @@ static QoreHashNode* qore_socket_object_exec_read_http_chunked_body(QoreSocketOb
             if (write_rc == -1 || *xsink) {
                 return nullptr;
             }
-        } else if (!recv_callback && binary_body) {
-            body_bin->append(chunk->getPtr(), chunk->size());
-        } else if (!recv_callback) {
-            body_str->concat(static_cast<const char*>(chunk->getPtr()), chunk->size());
+        } else if (!recv_callback && qore_socket_append_http_body(xsink, *body_bin,
+                binary_body ? nullptr : *body_str, chunk->getPtr(), chunk->size())) {
+            return nullptr;
         }
 
         SimpleRefHolder<BinaryNode> crlf(qore_socket_object_exec_recv_bytes(s, 2, timeout_ms, xsink));
         if (*xsink) {
+            return nullptr;
+        }
+        // the chunk data ends with a line end (RFC 9112 section 7.1)
+        if (crlf->size() != 2 || memcmp(crlf->getPtr(), "\r\n", 2)) {
+            xsink->raiseException("READ-HTTP-CHUNK-ERROR", "the data of a chunk of " QLLD " bytes is not followed by "
+                "a line end", static_cast<int64>(chunk_size));
             return nullptr;
         }
         priv->doChunkedReadEvent(QORE_EVENT_HTTP_CHUNKED_DATA_RECEIVED, static_cast<size_t>(chunk_size),
@@ -4778,6 +4886,8 @@ QoreSocketObject::QoreSocketObject(QoreSocketObject& orig, int descriptor)
     }
     dst->ssl_ca_file = src->ssl_ca_file;
     dst->ssl_ca_path = src->ssl_ca_path;
+    dst->setSslTrustStore(src->ssl_trust_store);
+    dst->setSslCaTrustStore(src->ssl_ca_trust_store, src->ssl_ca_file_read.c_str(), src->ssl_ca_path_read.c_str());
     dst->async_io_route_key = getIoIdentityHash();
     // the connections accepted from a listener share its HTTP fast context (routes and extra headers): a change
     // reaches the connections that are already open
@@ -4794,7 +4904,7 @@ QoreSocketObject::~QoreSocketObject() {
 
 void QoreSocketObject::deref(ExceptionSink* xsink) {
     if (ROdereference()) {
-        priv->socket->cleanup(xsink);
+        priv->socket->priv->cleanup(xsink, true);
         delete this;
     }
 }
@@ -4802,7 +4912,7 @@ void QoreSocketObject::deref(ExceptionSink* xsink) {
 void QoreSocketObject::deref() {
     if (ROdereference()) {
         ExceptionSink xsink;
-        priv->socket->cleanup(&xsink);
+        priv->socket->priv->cleanup(&xsink, true);
         delete this;
     }
 }
@@ -4810,7 +4920,8 @@ void QoreSocketObject::deref() {
 void QoreSocketObject::closeIo(ExceptionSink* xsink) {
     priv->socket->priv->prepareForClose();
     AutoLocker al(priv->m);
-    if (priv->socket->isOpen()) {
+    // a socket with no descriptor gets none from a connection being made (ex: resolving its host) (qore#7003)
+    if (!priv->socket->priv->endConnectIfNoDescriptor()) {
         qore_socket_private::get(*priv->socket)->shutdown_direct();
         priv->socket->priv->close();
     }
@@ -4840,8 +4951,10 @@ bool QoreSocketObject::hasPendingData() const {
     // Check H2/H3 session for pending data at the protocol level:
     // - hasStreamData(): CONNECT stream DATA received in a previous read cycle
     //   but not yet drained by the poll operation
-    // - wantWrite(): nghttp2 has outgoing frames (SETTINGS_ACK, WINDOW_UPDATE)
-    //   OR bytes buffered in our send_buffer waiting to go out
+    // - wantWriteNow(): nghttp2 has outgoing frames (SETTINGS_ACK, WINDOW_UPDATE) and no earlier output in our
+    //   send_buffer waits for the socket; output that the socket refused waits for the socket to become writable,
+    //   which the operation waits for (SOCK_POLLOUT), so running it at once would only repeat the refused write
+    //   while the peer does not read (qoretechnologies/qore#7641)
     // Without these checks, the SSL/TCP buffers appear empty so epoll never
     // triggers a re-poll, but the H2 session has actionable work.
     //
@@ -4852,7 +4965,7 @@ bool QoreSocketObject::hasPendingData() const {
     // inbound data waiting to be processed shows up in SSL_pending() /
     // buflen (checked above) — not in nghttp2's internal state.
     Http2SessionPtr h2 = qore_socket_object_get_h2_session(this);
-    if (h2 && (h2->hasStreamData() || h2->wantWrite())) {
+    if (h2 && (h2->hasStreamData() || h2->wantWriteNow())) {
         return true;
     }
     return false;
@@ -4883,7 +4996,7 @@ void QoreSocketObject::invalidate(ExceptionSink* xsink) {
         AutoLocker al(priv->m);
         priv->invalidate();
     }
-    priv->socket->cleanup(xsink);
+    priv->socket->priv->cleanup(xsink, is_unique());
 }
 
 AbstractPollState* QoreSocketObject::startConnect(ExceptionSink* xsink, const char* name) {
@@ -5616,6 +5729,12 @@ int qore_socket_object_private::checkIdleDataForAsyncPoll(ExceptionSink* xsink, 
     return checkIdleDataForAsyncPollLocked(xsink, buffered_is_data);
 }
 
+size_t qore_socket_object_private::getBufferedReadBytes() const {
+    AutoLocker al(priv->m);
+    qore_socket_private* p = qore_socket_private::get(*priv->socket);
+    return p->buflen > 0 ? (size_t)p->buflen : 0;
+}
+
 int qore_socket_object_private::checkIdleDataForAsyncPollLocked(ExceptionSink* xsink, bool buffered_is_data) {
     assert(priv->m.trylock());
 
@@ -5624,8 +5743,10 @@ int qore_socket_object_private::checkIdleDataForAsyncPollLocked(ExceptionSink* x
         return -1;
     }
     // bytes that the socket has already read from the descriptor are not seen by a peek of the descriptor: a client
-    // that sent its next request before the response to the previous one (pipelining) has it here; for a server only
-    // (an HTTP client may have bytes there that it does not use, such as a body that a server sent to a HEAD request)
+    // that sent its next request before the response to the previous one (pipelining) has it here, and an HTTP client
+    // has bytes here that follow the response it read, which keep the connection from being reused (qore#7471): the
+    // client checks for them when a response ends, which closes such a connection, and again before it sends its
+    // next request on the connection
     if (buffered_is_data && p->buflen > 0) {
         return 1;
     }
@@ -5695,6 +5816,40 @@ void QoreSocketObject::setSslCaLocations(const char* ca_file, const char* ca_pat
         -1, "setSslCaLocations", "tls-state", xsink), xsink);
 }
 
+void qore_socket_object_private::setSslTrustStore(QoreSSLTrustStore* ts, ExceptionSink* xsink) {
+    if (qore_on_async_io_thread() || qore_in_async_io_continue_poll_worker()) {
+        setSslTrustStoreForAsyncPoll(ts, xsink);
+        return;
+    }
+
+    ValueHolder rv(qore_socket_object_exec_poll_output(so, new QoreSocketObjectTlsStatePollOperation(so, ts),
+        -1, "setSslTrustStore", "tls-state", xsink), xsink);
+}
+
+void qore_socket_object_private::setSslCaTrustStore(QoreSSLTrustStore* ts, const char* ca_file, const char* ca_path,
+        ExceptionSink* xsink) {
+    if (qore_on_async_io_thread() || qore_in_async_io_continue_poll_worker()) {
+        AutoLocker al(priv->m);
+        if (priv->checkValid(xsink)) {
+            return;
+        }
+        qore_socket_private::get(*priv->socket)->setSslCaTrustStore(ts, ca_file, ca_path);
+        return;
+    }
+
+    ValueHolder rv(qore_socket_object_exec_poll_output(so, new QoreSocketObjectTlsStatePollOperation(so, ts,
+        std::string(ca_file ? ca_file : ""), std::string(ca_path ? ca_path : "")),
+        -1, "setSslCaLocations", "tls-state", xsink), xsink);
+}
+
+void qore_socket_object_private::setSslTrustStoreForAsyncPoll(QoreSSLTrustStore* ts, ExceptionSink* xsink) {
+    AutoLocker al(priv->m);
+    if (priv->checkValid(xsink)) {
+        return;
+    }
+    qore_socket_private::get(*priv->socket)->setSslTrustStore(ts);
+}
+
 void qore_socket_object_private::setSslCaLocationsForAsyncPoll(const char* ca_file, const char* ca_path,
         ExceptionSink* xsink) {
     AutoLocker al(priv->m);
@@ -5702,6 +5857,8 @@ void qore_socket_object_private::setSslCaLocationsForAsyncPoll(const char* ca_fi
         return;
     }
     qore_socket_private* sp = qore_socket_private::get(*priv->socket);
+    // CA locations set again replace any read under a sandbox policy (qore#7518)
+    sp->setSslCaTrustStore(nullptr, nullptr, nullptr);
     sp->ssl_ca_file = ca_file ? ca_file : "";
     sp->ssl_ca_path = ca_path ? ca_path : "";
 }
@@ -5761,6 +5918,27 @@ bool qore_socket_object_private::isHttp2(ExceptionSink* xsink) const {
         return priv->socket->isHttp2();
     }
 
+    // the protocol negotiated in a completed handshake is recorded, and is read without the TLS state and without a
+    // poll operation (qore#7223); only a handshake that has not completed is queried on the I/O thread
+    {
+        // -2: the connection has no TLS, and has negotiated nothing
+        int rec;
+        {
+            AutoLocker al(priv->m);
+            qore_socket_private::SslRef ssl = qore_socket_private::get(*priv->socket)->getSsl();
+            rec = ssl ? ssl->recordedHttp2() : -2;
+        }
+        if (rec == -2) {
+            return false;
+        }
+        if (rec >= 0) {
+            return rec;
+        }
+    }
+
+#ifdef DEBUG
+    qore_dbg_note_is_http2_poll();
+#endif
     ValueHolder rv(qore_socket_object_exec_poll_output(const_cast<QoreSocketObject*>(so),
         new QoreSocketObjectTlsStatePollOperation(const_cast<QoreSocketObject*>(so),
             QoreSocketObjectTlsStatePollOperation::Action::IsHttp2),
@@ -5807,7 +5985,7 @@ static int32_t qore_socket_object_submit_http2_request(QoreSocketObject* s, cons
         std::string method;
         std::string path;
         std::vector<std::pair<std::string, std::string>> request_headers;
-        if (qore_socket_object_parse_http2_request_headers(headers, method, path, request_headers, xsink)) {
+        if (qore_get_http2_request_headers(headers, method, path, request_headers, xsink)) {
             return -1;
         }
         Http2SessionPtr h2 = qore_socket_object_get_h2_session(s);
@@ -6131,6 +6309,16 @@ bool qore_socket_object_private::isHttp2DrainComplete() const {
     return h2 && h2->isDrainComplete();
 }
 
+bool qore_socket_object_private::isHttp2SessionDone() const {
+    Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
+    return h2 && h2->isSessionDone();
+}
+
+int64_t qore_socket_object_private::getHttp2GoawayErrorSent() const {
+    Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
+    return h2 ? h2->getGoawayErrorSent() : -1;
+}
+
 std::vector<std::pair<int32_t, bool>> qore_socket_object_private::takeHttp2ResponseSendResultsForAsyncPoll() {
     Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
     if (!h2) {
@@ -6146,9 +6334,10 @@ void QoreSocketObject::cleanupHttp2StreamAsync(int32_t stream_id) {
         Http2SessionPtr h2 = qore_socket_object_get_h2_session(this);
         if (h2) {
             h2->cleanupStream(stream_id);
-            // the end of the last stream of a draining connection: its poll operation must run to close it; on the
-            // I/O thread, the cycle that runs this sees it (qore#5899)
-            if (h2->isDraining() && !qore_on_async_io_thread() && h2->isDrainComplete()) {
+            // the end of the last stream of a draining connection, or of a session that has ended after a GOAWAY:
+            // its poll operation must run to close it; on the I/O thread, the cycle that runs this sees it
+            // (qore#5899, qore#7770)
+            if (!qore_on_async_io_thread() && ((h2->isDraining() && h2->isDrainComplete()) || h2->isSessionDone())) {
                 ExceptionSink wake_xsink;
                 qore_socket_object_wake_async_controller(this, &wake_xsink);
                 wake_xsink.clear();
@@ -6182,6 +6371,9 @@ int qore_socket_object_private::resetHttp2StreamAsync(int32_t stream_id, uint32_
         if (rv != 0) {
             printd(2, "resetHttp2StreamAsync() submitRstStream failed for stream %d (rv=%d), "
                 "cleaning up local state anyway\n", stream_id, rv);
+        } else {
+            // the stream is gone when the reset returns, also if its RST_STREAM stays unsent (qore#7532)
+            h2->releaseResetStream(stream_id, error_code);
         }
         if (!rv && !*xsink) {
             if (on_io_thread) {
@@ -6270,6 +6462,25 @@ bool qore_socket_object_private::isHttp2StreamRemoteClosedForAsyncPoll(int32_t s
     return !h2 || h2->isStreamRemoteClosed(stream_id);
 }
 
+qore_socket_object_private::Http2StreamEnd qore_socket_object_private::getHttp2StreamEndForAsyncPoll(
+        int32_t stream_id) const {
+    if (!qore_on_async_io_thread()) {
+        return so->isHttp2StreamRemoteClosed(stream_id) || so->isHttp2StreamClosed(stream_id)
+            ? Http2StreamEnd::Ended
+            : Http2StreamEnd::Open;
+    }
+
+    // the session is taken once: the reference keeps the session, and the state of its streams, when the socket is
+    // closed on another thread meanwhile (issue #7699)
+    Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
+    if (!h2) {
+        return Http2StreamEnd::ConnectionClosed;
+    }
+    return h2->isStreamRemoteClosed(stream_id) || h2->isStreamClosed(stream_id)
+        ? Http2StreamEnd::Ended
+        : Http2StreamEnd::Open;
+}
+
 bool qore_socket_object_private::isHttp2StreamBodyTooLargeForAsyncPoll(int32_t stream_id) const {
     Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
     return h2 && h2->isStreamBodyTooLarge(stream_id);
@@ -6294,6 +6505,11 @@ QoreHashNode* qore_socket_object_private::getHttp2StreamTrailers(int32_t stream_
 bool qore_socket_object_private::isHttp2StreamEndStreamReceivedForAsyncPoll(int32_t stream_id) const {
     Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
     return h2 && h2->isStreamEndStreamReceived(stream_id);
+}
+
+bool qore_socket_object_private::isHttp2StreamLocalOpen(int32_t stream_id) const {
+    Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
+    return h2 && h2->isStreamLocalOpen(stream_id);
 }
 
 bool qore_socket_object_private::isHttp2StreamResetForAsyncPoll(int32_t stream_id) const {
@@ -6330,11 +6546,23 @@ void qore_socket_object_private::releaseHttp2StreamBodyConsumer(int32_t stream_i
     }
 }
 
+void qore_socket_object_private::releaseHttp2TunnelConsumer(int32_t stream_id) {
+    Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
+    if (h2) {
+        h2->releaseTunnelConsumer(stream_id);
+    }
+}
+
 void qore_socket_object_private::releaseQuicStream(int64_t session_id, int64_t stream_id) {
     std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(so, session_id);
     if (session) {
         session->releaseStream(stream_id);
     }
+}
+
+bool qore_socket_object_private::isQuicBidiStreamOpen(int64_t session_id, int64_t stream_id) const {
+    std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(so, session_id);
+    return session && session->isBidiStreamOpen(stream_id);
 }
 
 int QoreSocketObject::waitForHttp2StreamDrain(int32_t stream_id, int timeout_ms) {
@@ -6383,7 +6611,7 @@ long qore_socket_object_private::verifyPeerCertificate(ExceptionSink* xsink) {
 }
 
 int QoreSocketObject::getPollableDescriptor() const {
-    return priv->socket->getDescriptor();
+    return qore_socket_ops(priv->socket).getDescriptor();
 }
 
 int QoreSocketObject::holdPollableDescriptor(int fd, std::shared_ptr<void>& hold) const {
@@ -6432,6 +6660,14 @@ void qore_socket_object_private::dbgForceSslErrorSslAtNextWrite() {
     qore_socket_private::get(*priv->socket)->dbg_force_ssl_error_ssl.store(true, std::memory_order_release);
 }
 
+void qore_socket_object_private::dbgForceStagedWriteFailure() {
+    qore_socket_private::get(*priv->socket)->dbg_force_staged_write_failure.store(true, std::memory_order_release);
+}
+
+void qore_socket_object_private::dbgTlsWriteWaitsRead() {
+    qore_socket_private::get(*priv->socket)->dbg_tls_write_waits_read.store(true, std::memory_order_release);
+}
+
 QoreHashNode* qore_socket_object_private::dbgGetStreamRecordCounts(int64_t session_id, ExceptionSink* xsink) {
     if (session_id) {
         std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(so, session_id);
@@ -6448,6 +6684,64 @@ QoreHashNode* qore_socket_object_private::dbgGetStreamRecordCounts(int64_t sessi
         return nullptr;
     }
     return h2->dbgGetStreamRecordCounts();
+}
+
+int qore_socket_object_private::dbgHoldH2Writes(bool hold, ExceptionSink* xsink) {
+    Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
+    if (!h2) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "the socket has no HTTP/2 session");
+        return -1;
+    }
+    h2->dbgHoldWrites(hold);
+    return 0;
+}
+
+int qore_socket_object_private::dbgTlsWriteNow(const char* data, size_t size, int timeout_ms, int& fd,
+        ExceptionSink* xsink) {
+    AutoLocker al(priv->m);
+    qore_socket_private* sp = qore_socket_private::get(*priv->socket);
+    qore_socket_private::IoUseHelper io_use(*sp);
+    SSLSocketHelper* ssl = io_use.getSsl();
+    fd = io_use.getDescriptor();
+    if (!ssl || fd == QORE_INVALID_SOCKET) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "the socket has no TLS connection");
+        return -1;
+    }
+    OptionalNonBlockingHelper nbh(*sp, true, xsink);
+    if (*xsink) {
+        return -1;
+    }
+    int64 deadline_us = q_get_monotonic_us() + static_cast<int64>(timeout_ms) * 1000;
+    size_t sent = 0;
+    size_t awaiting_drain = 0;
+    while (sent < size) {
+        size_t real_io = 0;
+        int rc = ssl->sendNonBlocking(xsink, "dbg_tls_answer_and_reset", const_cast<char*>(data + sent),
+            size - sent, real_io, awaiting_drain);
+        if (*xsink) {
+            return -1;
+        }
+        sent += real_io;
+        if (sent == size) {
+            break;
+        }
+        int64 left_ms = (deadline_us - q_get_monotonic_us()) / 1000;
+        if (left_ms <= 0) {
+            xsink->raiseException("DBG-TLS-WRITE-ERROR", "timeout writing on the TLS connection: " QLLD " of " QLLD
+                " bytes written", static_cast<int64>(sent), static_cast<int64>(size));
+            return -1;
+        }
+        if (!rc) {
+            continue;
+        }
+        assert(rc == SOCK_POLLIN || rc == SOCK_POLLOUT);
+        pollfd p = {fd, static_cast<short>(rc == SOCK_POLLIN ? POLLIN : POLLOUT), 0};
+        if (::poll(&p, 1, static_cast<int>(left_ms)) < 0 && errno != EINTR) {
+            xsink->raiseErrnoException("DBG-TLS-WRITE-ERROR", errno, "poll() failed");
+            return -1;
+        }
+    }
+    return 0;
 }
 #endif
 
@@ -6528,17 +6822,21 @@ QoreSocketObject* QoreSocketObject::acceptSSL(ExceptionSink* xsink, int timeout_
 // c must be already referenced before this call
 void QoreSocketObject::setCertificate(QoreSSLCertificate* c) {
     AutoLocker al(priv->m);
-    if (priv->cert)
+    if (priv->cert) {
         priv->cert->deref();
+    }
     priv->cert = c;
+    priv->opaque_cert = false;
 }
 
 // p must be already referenced before this call
 void QoreSocketObject::setPrivateKey(QoreSSLPrivateKey* p) {
     AutoLocker al(priv->m);
-    if (priv->pk)
+    if (priv->pk) {
         priv->pk->deref();
+    }
     priv->pk = p;
+    priv->opaque_key = false;
 }
 
 void QoreSocketObject::setCertificateAndPrivateKey(QoreSSLCertificate* c, QoreSSLPrivateKey* p) {
@@ -6547,10 +6845,12 @@ void QoreSocketObject::setCertificateAndPrivateKey(QoreSSLCertificate* c, QoreSS
         priv->cert->deref();
     }
     priv->cert = c;
+    priv->opaque_cert = false;
     if (priv->pk) {
         priv->pk->deref();
     }
     priv->pk = p;
+    priv->opaque_key = false;
 }
 
 void QoreSocketObject::freeQuicServerSslCtx() {
@@ -6568,12 +6868,12 @@ void QoreSocketObject::upgradeServerToSSL(ExceptionSink* xsink, int timeout_ms) 
 
 void QoreSocketObject::setEventQueue(ExceptionSink* xsink, Queue* q, QoreValue arg, bool with_data) {
     AutoLocker al(priv->m);
-    priv->socket->setEventQueue(xsink, q, arg, with_data);
+    qore_socket_ops(priv->socket).setEventQueue(xsink, q, arg, with_data);
 }
 
 void QoreSocketObject::setEventQueue(Queue* cbq, ExceptionSink* xsink) {
     AutoLocker al(priv->m);
-    priv->socket->setEventQueue(xsink, cbq, QoreValue(), false);
+    qore_socket_ops(priv->socket).setEventQueue(xsink, cbq, QoreValue(), false);
 }
 
 int QoreSocketObject::setNoDelay(int nodelay) {
@@ -6803,6 +7103,24 @@ void QoreSocketObject::setMaxChunkedBodySize(int64 size) {
 int64 QoreSocketObject::getMaxChunkedBodySize() const {
     AutoLocker al(priv->m);
     return priv->socket->getMaxChunkedBodySize();
+}
+
+void QoreSocketObject::setMaxHeaderSize(size_t size) {
+    // an atomic value that is only read when a section is read: no lock and no round trip to the I/O thread
+    priv->socket->setMaxHeaderSize(size);
+}
+
+size_t QoreSocketObject::getMaxHeaderSize() const {
+    return priv->socket->getMaxHeaderSize();
+}
+
+void QoreSocketObject::setMaxLineSize(size_t size) {
+    // an atomic value that is only read when a line is read: no lock and no round trip to the I/O thread
+    priv->socket->setMaxLineSize(size);
+}
+
+size_t QoreSocketObject::getMaxLineSize() const {
+    return priv->socket->getMaxLineSize();
 }
 
 void QoreSocketObject::setHttp2MaxRequestBodySize(int64 size) {
@@ -7036,6 +7354,130 @@ int QoreSocketObject::waitForQuicClientStreamDrain(int64_t stream_id, int timeou
         owner_name.c_str(), xsink);
 }
 
+int qore_socket_object_h2_set_input_stream_send_bound(QoreSocketObject* s, int64_t min_rate, int64_t window_ms,
+        int64_t stall_ms, ExceptionSink* xsink) {
+    Http2SessionPtr h2;
+    {
+        my_socket_priv* priv = my_socket_priv::getPriv(*s);
+        AutoLocker al(priv->m);
+        qore_socket_private* sp = qore_socket_private::get(*priv->socket);
+        h2 = sp->h2_session;
+        // the session that the socket gets later takes the bounds (qore#7653); the first bounds set apply, as with a
+        // session
+        if (!h2 && !sp->h2_send_bound_set.load(std::memory_order_relaxed)) {
+            sp->h2_send_bound_min_rate.store(min_rate, std::memory_order_relaxed);
+            sp->h2_send_bound_window_ms.store(window_ms, std::memory_order_relaxed);
+            sp->h2_send_bound_stall_ms.store(stall_ms, std::memory_order_relaxed);
+            sp->h2_send_bound_set.store(true, std::memory_order_release);
+        }
+    }
+    if (h2) {
+        h2->setInputStreamSendBound(min_rate, window_ms, stall_ms);
+    }
+    return 0;
+}
+
+int qore_socket_object_h2_check_stream_send_rate(QoreSocketObject* s, int64_t stream_id, bool waiting,
+        int64_t min_rate, int64_t window_ms, ExceptionSink* xsink) {
+    Http2SessionPtr h2 = qore_socket_object_get_h2_session(s);
+    if (!h2) {
+        xsink->raiseException("HTTP2-ERROR", "no HTTP/2 session active");
+        return -1;
+    }
+    bool verdict;
+    bool rv = h2->checkStreamSendRate(static_cast<int32_t>(stream_id), waiting, min_rate, window_ms, verdict);
+    // the other bodies that the verdict ended are reset by the I/O thread
+    if (verdict) {
+        qore_socket_object_wake_async_controller(s, xsink);
+        if (*xsink) {
+            return -1;
+        }
+    }
+    return rv ? 1 : 0;
+}
+
+int64_t qore_socket_object_h2_stream_taken(QoreSocketObject* s, int64_t stream_id, ExceptionSink* xsink) {
+    Http2SessionPtr h2 = qore_socket_object_get_h2_session(s);
+    if (!h2) {
+        xsink->raiseException("HTTP2-ERROR", "no HTTP/2 session active");
+        return -1;
+    }
+#ifdef DEBUG
+    int64_t rv = h2->streamTakenBytes(static_cast<int32_t>(stream_id));
+    // the hold of dbg_http2_hold_stream_reset() ends once the count of the stream, reset and its RST_STREAM held, has
+    // been read: the I/O thread is woken to send the RST_STREAM (qore#7532)
+    if (h2->dbgStreamResetHeld() && qore_dbg_h2_stream_reset_release(static_cast<int32_t>(stream_id))) {
+        qore_socket_object_wake_async_controller(s, xsink);
+    }
+    return rv;
+#else
+    return h2->streamTakenBytes(static_cast<int32_t>(stream_id));
+#endif
+}
+
+int64_t qore_socket_object_quic_client_stream_acked(QoreSocketObject* s, int64_t stream_id, ExceptionSink* xsink) {
+    ValueHolder rv(qore_socket_object_exec_quic_query(s,
+        new QoreSocketObjectQuicQueryPollOperation(s,
+            QoreSocketObjectQuicQueryPollOperation::Action::FirstSessionStreamAcked, 0, stream_id),
+        "getQuicClientStreamAckedBytes", xsink), xsink);
+    if (*xsink) {
+        return -1;
+    }
+    return rv->getAsBigInt();
+}
+
+int qore_socket_object_quic_set_input_stream_send_bound(QoreSocketObject* s, int64_t session_id, int64_t min_rate,
+        int64_t window_ms, int64_t stall_ms, ExceptionSink* xsink) {
+    QoreSocketObjectQuicQueryPollOperation* op = new QoreSocketObjectQuicQueryPollOperation(s,
+        QoreSocketObjectQuicQueryPollOperation::Action::SetInputStreamSendBound, session_id, 0);
+    op->setSendBound(min_rate, window_ms, stall_ms);
+    ValueHolder rv(qore_socket_object_exec_quic_query(s, op, "setQuicInputStreamSendBound", xsink), xsink);
+    if (*xsink) {
+        return -1;
+    }
+    if (!rv->getAsBool()) {
+        xsink->raiseException("QUIC-SESSION-ERROR", "no QUIC session %lld", (long long)session_id);
+        return -1;
+    }
+    return 0;
+}
+
+int qore_socket_object_quic_check_stream_send_rate(QoreSocketObject* s, int64_t session_id, int64_t stream_id,
+        bool waiting, int64_t min_rate, int64_t window_ms, ExceptionSink* xsink) {
+    QoreSocketObjectQuicQueryPollOperation* op = new QoreSocketObjectQuicQueryPollOperation(s,
+        QoreSocketObjectQuicQueryPollOperation::Action::CheckStreamSendRate, session_id, stream_id);
+    op->setSendRateCheck(waiting, min_rate, window_ms);
+    ValueHolder rv(qore_socket_object_exec_quic_query(s, op, "checkQuicStreamSendRate", xsink), xsink);
+    if (*xsink) {
+        return -1;
+    }
+    int64_t result = rv->getAsBigInt();
+    if (result < 0) {
+        xsink->raiseException("QUIC-SESSION-ERROR", "no QUIC session %lld", (long long)session_id);
+        return -1;
+    }
+    // the other bodies that the verdict ended are cancelled; the I/O thread sends their frames
+    if (result & 2) {
+        qore_socket_object_wake_async_controller(s, xsink);
+        if (*xsink) {
+            return -1;
+        }
+    }
+    return (result & 1) ? 1 : 0;
+}
+
+int64_t qore_socket_object_quic_stream_acked(QoreSocketObject* s, int64_t session_id, int64_t stream_id,
+        ExceptionSink* xsink) {
+    ValueHolder rv(qore_socket_object_exec_quic_query(s,
+        new QoreSocketObjectQuicQueryPollOperation(s,
+            QoreSocketObjectQuicQueryPollOperation::Action::StreamAcked, session_id, stream_id),
+        "getQuicStreamAckedBytes", xsink), xsink);
+    if (*xsink) {
+        return -1;
+    }
+    return rv->getAsBigInt();
+}
+
 int qore_socket_object_wait_stream_flushed(QoreSocketObject* s, bool http2, int64_t stream_id, int timeout_ms,
         ExceptionSink* xsink) {
     const char* method = http2 ? "waitForHttp2StreamFlushed" : "waitForQuicClientStreamFlushed";
@@ -7098,6 +7540,11 @@ static bool qore_socket_object_set_action_consume_hook(AbstractAsyncAction* acti
     }
     // startSseStreaming(): the events are taken from the action's Queue
     if (SseAction* a = dynamic_cast<SseAction*>(action)) {
+        return a->setConsumeHook(hook);
+    }
+    // the AWS binary event stream (qore#7247): installed in a ChannelAction, which takes the hook above; an action of
+    // its own takes it as SseAction does
+    if (EventStreamAction* a = dynamic_cast<EventStreamAction*>(action)) {
         return a->setConsumeHook(hook);
     }
     return false;
@@ -7443,6 +7890,12 @@ void QoreSocketObject::cleanupQuicStream(int64_t session_id, int64_t stream_id,
         "cleanupQuicStream", xsink);
 }
 
+void qore_socket_object_private::setQuicWebSocketMessageLimit(int64_t session_id, int64_t stream_id, size_t size) {
+    if (auto session = qore_socket_object_get_quic_session(so, session_id)) {
+        session->setStreamWebSocketMessageLimit(stream_id, size);
+    }
+}
+
 bool qore_socket_object_private::isQuicSessionClosedOrGone(int64_t session_id) const {
     // a stream's session is in the map from before the stream exists until it is reaped after its close
     std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(so, session_id);
@@ -7543,4 +7996,10 @@ void my_socket_priv::shutdownAllQuicStreamReads() {
     for (auto& sess : sessions) {
         sess->shutdownStreamReads();
     }
+}
+
+int64 qore_socket_object_private::getUnacknowledgedSendBytes() const {
+    // the lock keeps another thread from closing the descriptor, or from its number being reused, during the query
+    AutoLocker al(priv->m);
+    return qore_socket_private::getUnacknowledgedBytes(qore_socket_private::get(*priv->socket)->sock);
 }

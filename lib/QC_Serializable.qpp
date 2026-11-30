@@ -35,6 +35,38 @@
 #include "qore/intern/BinaryInputStream.h"
 #include "qore/intern/StringInputStream.h"
 #include "qore/intern/QC_TimeZone.h"
+#include "qore/intern/qore_thread_intern.h"
+#include "qore/intern/QoreSandboxProvenance.h"
+
+// returns the Program of the calling code, for which the trusted forms of the serialization API serialize and
+// deserialize all state, or nullptr with a SANDBOX-ACCESS-ERROR exception if the calling code is restricted by a sandbox
+// or acts for restricted code, also through a call reference (qore#7146)
+static QoreProgram* serializable_trusted_program(const char* api, ExceptionSink* xsink) {
+    if (!qore_serialization_calling_code_trusted()) {
+        xsink->raiseException("SANDBOX-ACCESS-ERROR", "Serializable::%s() can only be called by trusted code: "
+            "sandboxed code, and code that acts for it, cannot get or set the non-public state of classes declared by "
+            "trusted code", api);
+        return nullptr;
+    }
+    // the Program of the code that invokes the builtin, which is not restricted (checked above), or the current one
+    QoreProgram* pgm = qore_builtin_caller_program();
+    if (!pgm) {
+        pgm = getProgram();
+    }
+    // the classes of the data are resolved and their code runs in this Program, which must not be restricted, as the
+    // restriction rules decide it (qore#7737): a Program that a sandbox restricts, such as one with a class that
+    // trusted code parsed before the Program got its sandbox manager, is refused; a Program that a sandbox governs
+    // (one that allows uncontrolled APIs), whose code is trusted code, is not; fails closed
+    if (!pgm || qore_program_is_restricted(pgm)) {
+        xsink->raiseException("SANDBOX-ACCESS-ERROR", "Serializable::%s() can only be called by trusted code in a "
+            "Program that is not restricted by a sandbox", api);
+        return nullptr;
+    }
+    // note: deserializeTrusted() passes this Program to QoreSerializable::deserializeForProgram(), whose check of class
+    // names that name classes declared by sandboxed code compares the other Programs of the stack only: the data is
+    // the trusted code's own by the contract of the API
+    return pgm;
+}
 
 static QoreHashNode* Serializable_serializer(const QoreObject& self, const TimeZoneData& z,
         QoreSerializationContext& context, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -60,6 +92,13 @@ static void Serializable_deserializer(QoreObject& self, const QoreHashNode* sdat
 ///@{
 //! Serialize static class vars of classes serialized
 const QSF_INCLUDE_STATIC_CLASS_VARS = QSF_INCLUDE_STATIC_CLASS_VARS;
+
+//! Serialize only data: an object anywhere in the value raises \c SERIALIZATION-ERROR
+/** See @ref serializable_data_only.
+
+    @since %Qore 3.0
+*/
+const QSF_DATA_ONLY = QSF_DATA_ONLY;
 ///@}
 
 /** @defgroup qore_deserialization_flags Qore Deserialization Flags
@@ -68,9 +107,16 @@ const QSF_INCLUDE_STATIC_CLASS_VARS = QSF_INCLUDE_STATIC_CLASS_VARS;
 */
 ///@{
 //! Deserialize static class vars
+/** The deserialized value of each static class variable replaces its current value; see
+    @ref Qore::QDF_MERGE_STATIC_CLASS_VARS "QDF_MERGE_STATIC_CLASS_VARS" to merge hashes instead
+*/
 const QDF_STATIC_CLASS_VARS = QDF_STATIC_CLASS_VARS;
 
 //! Deserialize static class vars and merge hashes; implies QDF_STATIC_CLASS_VARS
+/** When both the current and the deserialized value of a static class variable are hashes, the deserialized hash
+    is merged into a copy of the current one, which then becomes the variable's value; any other deserialized value
+    replaces the current value
+*/
 const QDF_MERGE_STATIC_CLASS_VARS = QDF_MERGE_STATIC_CLASS_VARS;
 
 //! Register the character encoding of a string in binary serialized data that %Qore does not know
@@ -187,11 +233,43 @@ hashdecl ListSerializationInfo {
     deserializes to the class that the data was written from; unqualified types in data written by %Qore 2.x are
     also accepted.  An empty list keeps its declared element type.
 
+    @anchor serializable_time_zones
+    The time zone of an absolute date and a @ref Qore::TimeZone "TimeZone" object are serialized by their region
+    name or UTC offset.  When they are deserialized, the name is data and never opens a file: it is a time zone region
+    (see @ref sandbox_fs_tz_regions), the name of the local time zone (the local zone, also when its name is a path)
+    or a UTC offset; any other name, such as the path of a zone that was loaded from a zoneinfo file given as a path,
+    raises \c TZINFO-ERROR <tt>unknown time zone region</tt>, as an unknown region does.  A date or a
+    @ref Qore::TimeZone "TimeZone" whose zone was loaded from a path therefore does not round-trip through
+    serialization unless the receiver loads that zone by its path itself.
+
     @anchor serializable_rejected_input
     When deserialization rejects its input, the error that rejected it is raised, and the objects created for the
     rejected data are discarded without running their destructors, also when they reference each other or
     themselves; a reference to such an object that a custom deserialization method kept raises
     \c OBJECT-ALREADY-DELETED when it is used.
+
+    @anchor serializable_data_only
+    With the @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" flag, serialization serializes only data: an object anywhere in
+    the value, also a live @ref weak_assignment_operator "weak reference" to an object or an object reachable only
+    through a container that the value references more than once, raises \c SERIALIZATION-ERROR when the
+    serialization reaches it, before any serialization code of its class (a \c serializeMembers() method or a builtin
+    serializer) runs and before any other check of the object, so that serialized data written with this flag never
+    represents an object.  This error therefore takes the place of the errors that the object would raise otherwise,
+    such as the error for an object of a class that does not inherit @ref Qore::Serializable "Serializable" or
+    \c SHARED-OBJECT-ERROR; the errors for other values are raised as without the flag.  A value without objects is
+    serialized as without the flag, with the same output (typed containers, dates, binary values, enums, the values
+    of the plugin types of binary modules and containers referenced more than once), which ordinary deserialization
+    reads.  The methods of an object that serialize the object raise the error for the object itself.
+
+    When serialization writes to an output stream, the value is serialized completely before any data is written, so
+    an error raised while the value is serialized, such as this one, writes nothing to the stream, with or without the
+    flag; an error raised by the output stream or while the serialized data is written can leave part of the data in
+    the stream.
+
+    @anchor serializable_sandboxed_code
+    Sandboxed code does not get or set the non-public state of the classes that trusted code declared through
+    serialization, unless a class opts in with @ref Qore::SandboxSerializable "SandboxSerializable"; see
+    @ref sandbox_serialization (since %Qore 3.0).
 
     @since %Qore 0.9
  */
@@ -232,9 +310,13 @@ hash<SerializationInfo> h = obj.serializeToData();
     @throw SERIALIZATION-ERROR the object cannot be serialized as it contains non-serializable data
     (@ref closure "closures", @ref call_reference "call references", @ref lvalue_references "references",
     and non-serializable objects)
+    @throw SERIALIZATION-ERROR @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" is given, as the object is not data (see
+    @ref serializable_data_only)
+    @throw SHARED-OBJECT-ERROR code that is sandboxed or acts for sandboxed code serializes an object that is shared by
+    every %Program of the process, also one that the value holds (see @ref sandbox_shared_objects)
 */
 hash<SerializationInfo> Serializable::serializeToData(*int flags) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-    return s->serializeToData(self, flags, xsink);
+    return QoreSerializable::serializeReceiverToData(*self, flags, xsink);
 }
 
 //! converts the object to binary data representing the object
@@ -253,6 +335,10 @@ obj.serialize(stream);
     @throw SERIALIZATION-ERROR the object cannot be serialized as it contains non-serializable data
     (@ref closure "closures", @ref call_reference "call references", @ref lvalue_references "references",
     and non-serializable objects)
+    @throw SERIALIZATION-ERROR @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" is given, as the object is not data (see
+    @ref serializable_data_only)
+    @throw SHARED-OBJECT-ERROR code that is sandboxed or acts for sandboxed code serializes an object that is shared by
+    every %Program of the process, also one that the value holds (see @ref sandbox_shared_objects)
 */
 Serializable::serialize(OutputStream[OutputStream] output_stream, *int flags) [flags=NAMED_ARGS] {
     QoreSerializable::serialize(*self, **output_stream, flags, xsink);
@@ -275,6 +361,10 @@ binary b = obj.serialize();
     @throw SERIALIZATION-ERROR the object cannot be serialized as it contains non-serializable data
     (@ref closure "closures", @ref call_reference "call references", @ref lvalue_references "references",
     and non-serializable objects)
+    @throw SERIALIZATION-ERROR @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" is given, as the object is not data (see
+    @ref serializable_data_only)
+    @throw SHARED-OBJECT-ERROR code that is sandboxed or acts for sandboxed code serializes an object that is shared by
+    every %Program of the process, also one that the value holds (see @ref sandbox_shared_objects)
 */
 binary Serializable::serialize(*int flags) [flags=NAMED_ARGS] {
     ReferenceHolder<BinaryOutputStream> stream(new BinaryOutputStream, xsink);
@@ -324,6 +414,10 @@ class MyClass inherits Qore::Serializable {
     serialization logic in this case.
 
     @see deserializeMembers()
+
+    @note Code that is sandboxed or acts for sandboxed code cannot serialize an object that is shared by every
+    %Program of the process (see @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()"), whatever
+    this method does (see @ref sandbox_shared_objects)
 */
 private:internal *hash<auto> Serializable::serializeMembers(*hash<auto>[doc] members) [flags=NAMED_ARGS] {
 }
@@ -520,6 +614,10 @@ hash<SerializationInfo> h = serializeToData(val);
     @throw SERIALIZATION-ERROR the object cannot be serialized as it contains non-serializable data
     (@ref closure "closures", @ref call_reference "call references", @ref lvalue_references "references",
     and non-serializable objects)
+    @throw SERIALIZATION-ERROR the value holds an object and @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" is given (see
+    @ref serializable_data_only)
+    @throw SHARED-OBJECT-ERROR code that is sandboxed or acts for sandboxed code serializes an object that is shared by
+    every %Program of the process, also one that the value holds (see @ref sandbox_shared_objects)
 */
 static hash<SerializationInfo> Serializable::serializeToData(auto value,
         *int flags) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
@@ -543,6 +641,10 @@ Serializable::serialize(val, stream);
     @throw SERIALIZATION-ERROR the object cannot be serialized as it contains non-serializable data
     (@ref closure "closures", @ref call_reference "call references", @ref lvalue_references "references",
     and non-serializable objects)
+    @throw SERIALIZATION-ERROR the value holds an object and @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" is given (see
+    @ref serializable_data_only)
+    @throw SHARED-OBJECT-ERROR code that is sandboxed or acts for sandboxed code serializes an object that is shared by
+    every %Program of the process, also one that the value holds (see @ref sandbox_shared_objects)
 */
 static Serializable::serialize(auto value, OutputStream[OutputStream] output_stream, *int flags) [flags=NAMED_ARGS] {
     QoreSerializable::serialize(value, **output_stream, flags, xsink);
@@ -566,9 +668,257 @@ binary bin = Serializable::serialize(val);
     @throw SERIALIZATION-ERROR the object cannot be serialized as it contains non-serializable data
     (@ref closure "closures", @ref call_reference "call references", @ref lvalue_references "references",
     and non-serializable objects)
+    @throw SERIALIZATION-ERROR the value holds an object and @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" is given (see
+    @ref serializable_data_only)
+    @throw SHARED-OBJECT-ERROR code that is sandboxed or acts for sandboxed code serializes an object that is shared by
+    every %Program of the process, also one that the value holds (see @ref sandbox_shared_objects)
 */
 static binary Serializable::serialize(auto value, *int flags) [flags=NAMED_ARGS] {
     ReferenceHolder<BinaryOutputStream> stream(new BinaryOutputStream, xsink);
     QoreSerializable::serialize(value, **stream, flags, xsink);
     return *xsink ? QoreValue() : stream->getData(xsink);
+}
+
+//! Serializes a value with all of its state for trusted code and returns the serialized data as a binary object
+/** @par Example:
+    @code{.py}
+binary bin = Serializable::serializeTrusted(val);
+    @endcode
+
+    The value is serialized as @ref Qore::Serializable::serialize() "Serializable::serialize()" serializes it for
+    trusted code that no sandboxed code calls: with the non-public members and static variables of the classes declared
+    by trusted code, also when sandboxed code is in the chain of callers (see @ref sandbox_trusted_serialization).  The
+    calling code must not give the output to sandboxed code.
+
+    @param value the value to serialize
+    @param flags optional @ref qore_serialization_flags "serialization flags" as a bitfield
+
+    @return serialized data representing the value
+
+    @throw SERIALIZATION-ERROR the value cannot be serialized, also when it holds an object and
+    @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" is given (see @ref serializable_data_only)
+    @throw SHARED-OBJECT-ERROR an object of the value is shared by every %Program of the process and sandboxed code is
+    in the chain of callers (see @ref sandbox_shared_objects)
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted by a sandbox or acts for restricted code, or restricted
+    code invokes the method through a call reference (see @ref sandbox_trusted_serialization)
+
+    @note Code that also runs with older versions of %Qore can test for this method with the
+    \c QORE_HAS_SERIALIZE_TRUSTED parse define (see @ref conditional_parsing)
+
+    @since %Qore 3.0
+*/
+static binary Serializable::serializeTrusted(auto value, *int flags) [flags=NAMED_ARGS] {
+    if (!serializable_trusted_program("serializeTrusted", xsink)) {
+        return QoreValue();
+    }
+    ReferenceHolder<BinaryOutputStream> stream(new BinaryOutputStream, xsink);
+    QoreSerializable::serializeTrusted(value, **stream, flags, xsink);
+    return *xsink ? QoreValue() : stream->getData(xsink);
+}
+
+//! Serializes a value with all of its state for trusted code and writes the serialized data to the given output stream
+/** @par Example:
+    @code{.py}
+Serializable::serializeTrusted(val, stream);
+    @endcode
+
+    The value is serialized as with @ref Qore::Serializable::serializeTrusted(auto, *int) "Serializable::serializeTrusted()"
+    (see @ref sandbox_trusted_serialization); the calling code must not give the output to sandboxed code.
+
+    @param value the value to serialize
+    @param output_stream an output stream where the serialized data will be written
+    @param flags optional @ref qore_serialization_flags "serialization flags" as a bitfield
+
+    @throw SERIALIZATION-ERROR the value cannot be serialized, also when it holds an object and
+    @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" is given (see @ref serializable_data_only)
+    @throw SHARED-OBJECT-ERROR an object of the value is shared by every %Program of the process and sandboxed code is
+    in the chain of callers (see @ref sandbox_shared_objects)
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted by a sandbox or acts for restricted code, or restricted
+    code invokes the method through a call reference (see @ref sandbox_trusted_serialization)
+
+    @note Code that also runs with older versions of %Qore can test for this method with the
+    \c QORE_HAS_SERIALIZE_TRUSTED parse define (see @ref conditional_parsing)
+
+    @since %Qore 3.0
+*/
+static Serializable::serializeTrusted(auto value, OutputStream[OutputStream] output_stream, *int flags)
+        [flags=NAMED_ARGS] {
+    if (!serializable_trusted_program("serializeTrusted", xsink)) {
+        return QoreValue();
+    }
+    QoreSerializable::serializeTrusted(value, **output_stream, flags, xsink);
+}
+
+//! Converts a value with all of its state for trusted code to a serialization hash representing the value
+/** @par Example:
+    @code{.py}
+hash<SerializationInfo> h = Serializable::serializeTrustedToData(val);
+    @endcode
+
+    The value is serialized as with @ref Qore::Serializable::serializeTrusted(auto, *int) "Serializable::serializeTrusted()"
+    (see @ref sandbox_trusted_serialization); the calling code must not give the output to sandboxed code.
+
+    @param value the value to serialize
+    @param flags optional @ref qore_serialization_flags "serialization flags" as a bitfield
+
+    @return a serialization hash representing the value
+
+    @throw SERIALIZATION-ERROR the value cannot be serialized, also when it holds an object and
+    @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" is given (see @ref serializable_data_only)
+    @throw SHARED-OBJECT-ERROR an object of the value is shared by every %Program of the process and sandboxed code is
+    in the chain of callers (see @ref sandbox_shared_objects)
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted by a sandbox or acts for restricted code, or restricted
+    code invokes the method through a call reference (see @ref sandbox_trusted_serialization)
+
+    @note Code that also runs with older versions of %Qore can test for this method with the
+    \c QORE_HAS_SERIALIZE_TRUSTED parse define (see @ref conditional_parsing)
+
+    @since %Qore 3.0
+*/
+static hash<SerializationInfo> Serializable::serializeTrustedToData(auto value, *int flags) [flags=NAMED_ARGS] {
+    if (!serializable_trusted_program("serializeTrustedToData", xsink)) {
+        return QoreValue();
+    }
+    return QoreSerializable::serializeToDataTrusted(value, flags, xsink);
+}
+
+//! Deserializes data with all of its state for trusted code and returns the value represented by the data
+/** @par Example:
+    @code{.py}
+auto val = Serializable::deserializeTrusted(bin);
+    @endcode
+
+    The data is deserialized as @ref Qore::Serializable::deserialize() "Serializable::deserialize()" deserializes it
+    for trusted code that no sandboxed code calls: the non-public members and static variables of the classes declared
+    by trusted code are set as in the data, also when sandboxed code is in the chain of callers; the classes of the
+    data are resolved in the %Program of the calling code, where their code runs (see
+    @ref sandbox_trusted_serialization).  The calling code must never deserialize data that sandboxed code can
+    influence.
+
+    @param binary_data binary data representing serialized data as generated by
+    @ref Qore::Serializable::serializeTrusted(auto, *int) "Serializable::serializeTrusted()" or
+    @ref Qore::Serializable::serialize() "Serializable::serialize()"
+    @param flags optional @ref qore_deserialization_flags "deserialization flags" as a bitfield
+
+    @return the value represented by the data
+
+    @throw DESERIALIZATION-ERROR the data cannot be deserialized due to an error in the serialization format or a
+    reference to an unknown class or @ref hashdecl
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted by a sandbox or acts for restricted code, or restricted
+    code invokes the method through a call reference (see @ref sandbox_trusted_serialization)
+
+    @note Code that also runs with older versions of %Qore can test for this method with the
+    \c QORE_HAS_SERIALIZE_TRUSTED parse define (see @ref conditional_parsing)
+
+    @since %Qore 3.0
+*/
+static auto Serializable::deserializeTrusted(binary binary_data, *int flags) [flags=NAMED_ARGS] {
+    QoreProgram* pgm = serializable_trusted_program("deserializeTrusted", xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    ReferenceHolder<BinaryInputStream> stream(new BinaryInputStream(binary_data), xsink);
+    return QoreSerializable::deserializeForProgram(xsink, pgm, **stream, flags);
+}
+
+//! Deserializes data with all of its state for trusted code and returns the value represented by the data
+/** @par Example:
+    @code{.py}
+auto val = Serializable::deserializeTrusted(str);
+    @endcode
+
+    The data is deserialized as with @ref Qore::Serializable::deserializeTrusted(binary, *int)
+    "Serializable::deserializeTrusted()" (see @ref sandbox_trusted_serialization); the calling code must never
+    deserialize data that sandboxed code can influence.
+
+    @param string_data string data representing serialized data
+    @param flags optional @ref qore_deserialization_flags "deserialization flags" as a bitfield
+
+    @return the value represented by the data
+
+    @throw DESERIALIZATION-ERROR the data cannot be deserialized due to an error in the serialization format or a
+    reference to an unknown class or @ref hashdecl
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted by a sandbox or acts for restricted code, or restricted
+    code invokes the method through a call reference (see @ref sandbox_trusted_serialization)
+
+    @note Code that also runs with older versions of %Qore can test for this method with the
+    \c QORE_HAS_SERIALIZE_TRUSTED parse define (see @ref conditional_parsing)
+
+    @since %Qore 3.0
+*/
+static auto Serializable::deserializeTrusted(string string_data, *int flags) [flags=NAMED_ARGS] {
+    QoreProgram* pgm = serializable_trusted_program("deserializeTrusted", xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    ReferenceHolder<StringInputStream> stream(new StringInputStream(string_data), xsink);
+    return QoreSerializable::deserializeForProgram(xsink, pgm, **stream, flags);
+}
+
+//! Deserializes data from an input stream with all of its state for trusted code and returns the value represented by the data
+/** @par Example:
+    @code{.py}
+auto val = Serializable::deserializeTrusted(stream);
+    @endcode
+
+    The data is deserialized as with @ref Qore::Serializable::deserializeTrusted(binary, *int)
+    "Serializable::deserializeTrusted()" (see @ref sandbox_trusted_serialization); the calling code must never
+    deserialize data that sandboxed code can influence.
+
+    @param input_stream an input stream providing serialized binary data
+    @param flags optional @ref qore_deserialization_flags "deserialization flags" as a bitfield
+
+    @return the value represented by the data
+
+    @throw DESERIALIZATION-ERROR the data cannot be deserialized due to an error in the serialization format or a
+    reference to an unknown class or @ref hashdecl
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted by a sandbox or acts for restricted code, or restricted
+    code invokes the method through a call reference (see @ref sandbox_trusted_serialization)
+
+    @note Code that also runs with older versions of %Qore can test for this method with the
+    \c QORE_HAS_SERIALIZE_TRUSTED parse define (see @ref conditional_parsing)
+
+    @since %Qore 3.0
+*/
+static auto Serializable::deserializeTrusted(InputStream[InputStream] input_stream, *int flags) [flags=NAMED_ARGS] {
+    QoreProgram* pgm = serializable_trusted_program("deserializeTrusted", xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    return QoreSerializable::deserializeForProgram(xsink, pgm, **input_stream, flags);
+}
+
+//! Deserializes data produced with serializeTrustedToData() with all of its state for trusted code and returns the value represented by the data
+/** @par Example:
+    @code{.py}
+auto val = Serializable::deserializeTrusted(h);
+    @endcode
+
+    The data is deserialized as with @ref Qore::Serializable::deserializeTrusted(binary, *int)
+    "Serializable::deserializeTrusted()" (see @ref sandbox_trusted_serialization); the calling code must never
+    deserialize data that sandboxed code can influence.
+
+    @param serialization_info the data representing the value as generated by
+    @ref Qore::Serializable::serializeTrustedToData() "Serializable::serializeTrustedToData()"
+    @param flags optional @ref qore_deserialization_flags "deserialization flags" as a bitfield
+
+    @return the value represented by the data
+
+    @throw DESERIALIZATION-ERROR the data cannot be deserialized due to an error in the serialization format or a
+    reference to an unknown class or @ref hashdecl
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted by a sandbox or acts for restricted code, or restricted
+    code invokes the method through a call reference (see @ref sandbox_trusted_serialization)
+
+    @note Code that also runs with older versions of %Qore can test for this method with the
+    \c QORE_HAS_SERIALIZE_TRUSTED parse define (see @ref conditional_parsing)
+
+    @since %Qore 3.0
+*/
+static auto Serializable::deserializeTrusted(hash<SerializationInfo> serialization_info, *int flags)
+        [flags=NAMED_ARGS] {
+    QoreProgram* pgm = serializable_trusted_program("deserializeTrusted", xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    return QoreSerializable::deserializeForProgram(xsink, pgm, *serialization_info, flags);
 }

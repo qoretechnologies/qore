@@ -38,6 +38,7 @@
 #include "qore/intern/typed_hash_decl_private.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/QoreSandboxManager.h"
+#include "qore/intern/QoreSandboxProvenance.h"
 
 const char* get_access_string(ClassAccess access) {
     switch (access) {
@@ -143,6 +144,12 @@ bool qore_type_get_code_param_types(const QoreTypeInfo* ti, type_vec_t& params) 
     return true;
 }
 
+const type_vec_t* qore_type_get_code_param_types(const QoreTypeInfo* ti) {
+    const QoreComplexCodeTypeInfo* code_type = QoreTypeInfo::getComplexCodeType(ti);
+    // a copy kept with the type, whose elements are orphaned with the type's own (issue #6936)
+    return code_type ? code_type->getLegacyParamTypes() : nullptr;
+}
+
 bool qore_type_code_has_varargs(const QoreTypeInfo* ti) {
     const QoreComplexCodeTypeInfo* code_type = QoreTypeInfo::getComplexCodeType(ti);
     return code_type && code_type->hasVarArgs();
@@ -169,6 +176,20 @@ bool qore_type_get_type_arguments(const QoreTypeInfo* ti, type_vec_t& args) {
         return true;
     }
     return false;
+}
+
+const type_vec_t* qore_type_get_type_arguments(const QoreTypeInfo* ti) {
+    const QoreParameterizedClassTypeInfo* parameterized_type = QoreTypeInfo::getParameterizedClassType(ti);
+    if (parameterized_type) {
+        // a copy kept with the type, whose elements are orphaned with the type's own (issue #6936)
+        return parameterized_type->getLegacyTypeArgs();
+    }
+    const TypedHashDecl* hd = QoreTypeInfo::getUniqueReturnHashDecl(ti);
+    if (hd && typed_hash_decl_private::get(*hd)->isParameterizedHashDecl()) {
+        // the hashdecl's own vector, as before
+        return &typed_hash_decl_private::get(*hd)->getTypeArgs();
+    }
+    return nullptr;
 }
 
 bool qore_type_is_type_parameter(const QoreTypeInfo* ti) {
@@ -380,11 +401,16 @@ int QoreExternalStaticMember::setValue(const QoreValue val, const QoreProgram* w
 }
 
 int QoreExternalStaticMember::setValue(const QoreValue val, ExceptionSink* xsink) const {
-    LValueHelper lvh(xsink);
-    if (const_cast<QoreVarInfo*>(reinterpret_cast<const QoreVarInfo*>(this))->getLValue(lvh)) {
-        return -1;
-    }
-    lvh.assign(val.refSelf(), "<set static class member value>");
+    // a store whose check records reference elements is made again after they have been bound with no lvalue lock
+    // held (qore#7391)
+    QoreVarInfo* vi = const_cast<QoreVarInfo*>(reinterpret_cast<const QoreVarInfo*>(this));
+    qore_store_with_bind_retry_lazy(xsink, false, [&]() -> QoreValue { return val.refSelf(); },
+        [vi](LValueHelper& lvh) -> int {
+            return vi->getLValue(lvh);
+        },
+        [](LValueHelper& lvh, QoreValue v) -> int {
+            return lvh.assign(v, "<set static class member value>");
+        });
     return *xsink ? -1 : 0;
 }
 
@@ -414,6 +440,10 @@ bool QoreExternalConstant::isBuiltin() const {
 
 const QoreTypeInfo* QoreExternalConstant::getTypeInfo() const {
     return reinterpret_cast<const ConstantEntry*>(this)->getParseTypeInfo();
+}
+
+int64 QoreExternalConstant::getDomain() const {
+    return reinterpret_cast<const ConstantEntry*>(this)->getDomain();
 }
 
 QoreValue QoreExternalConstant::getReferencedValue() const {
@@ -716,12 +746,16 @@ int QoreExternalGlobalVar::setValue(const QoreValue val, const QoreProgram* writ
 }
 
 int QoreExternalGlobalVar::setValue(const QoreValue val, ExceptionSink* xsink) const {
-    LValueHelper lvh(xsink);
-    if (const_cast<Var*>(reinterpret_cast<const Var*>(this))->getLValue(lvh, false)) {
-        return -1;
-    }
-
-    lvh.assign(val.refSelf(), "<value arugment to GlobalVar::setValue()>");
+    // a store whose check records reference elements is made again after they have been bound with no lvalue lock
+    // held (qore#7391)
+    Var* var = const_cast<Var*>(reinterpret_cast<const Var*>(this));
+    qore_store_with_bind_retry_lazy(xsink, false, [&]() -> QoreValue { return val.refSelf(); },
+        [var](LValueHelper& lvh) -> int {
+            return var->getLValue(lvh, false);
+        },
+        [](LValueHelper& lvh, QoreValue v) -> int {
+            return lvh.assign(v, "<value arugment to GlobalVar::setValue()>");
+        });
     return *xsink ? -1 : 0;
 }
 
@@ -764,9 +798,10 @@ QoreReflectionCaller::QoreReflectionCaller() : pgm(::getProgram()), po(runtime_g
     // module Programs carry the in-module domain, which restricts nothing that the caller asks for here
     QoreParseOptions restricting = po & (qore_restricting_domains & ~QoreParseOptions(QDOM_IN_MODULE));
     if (!restricting) {
-        // also through a policy barrier: it masks the sandbox's filesystem and network policy, not the sandbox
-        QoreSandboxManagerHelper governing(QoreSandboxManagerHelper::All);
-        member_access = static_cast<bool>(governing);
+        // restricted code (rule B of qore#7635): also through a policy barrier, which masks the sandbox's filesystem
+        // and network policy, not the sandbox; code that a trusted (governed) sandbox governs may use every member, as
+        // other trusted code may (qore#7737); fails closed
+        member_access = qore_caller_is_restricted();
     } else {
         member_access = true;
     }
@@ -863,9 +898,28 @@ int QoreReflectionCaller::checkProgramAccess(const QoreProgram* target, const ch
         // A user module Program has no manager of its own: sandbox resolution walks out of it to the code that
         // calls it, so code that runs there for this caller is governed by the caller's manager, as it is when the
         // caller calls the module directly.  Any other Program must have the governing manager as its own.
-        privileged = target_sm ? target_sm == sm : tpo.hasAny(QoreParseOptions(PO_IN_MODULE));
         if (target_sm) {
+            privileged = target_sm == sm;
             target_sm->deref(nullptr);
+        } else if (tpo.hasAny(QoreParseOptions(PO_IN_MODULE))) {
+            // a module Program that keeps the sandbox of the code that loaded it instead of a manager of its own (a
+            // module loaded into a Program that trusted code created in a system-policy capability, qore#6311) gives
+            // privileges only to code governed by that same sandbox: another tenant's code is refused, as by a
+            // module Program whose own manager is the loading code's
+            QoreSandboxManager* creator;
+            QoreSandboxManager* creator_policy;
+            qore_program_private::get(*const_cast<QoreProgram*>(target))->getCreatorSandboxRefs(creator,
+                creator_policy);
+            // compared by its members: a composite is a new object at each resolution of the same sandboxes
+            privileged = !creator || QoreSandboxComposition::same(creator, sm);
+            if (creator) {
+                creator->deref(nullptr);
+            }
+            if (creator_policy) {
+                creator_policy->deref(nullptr);
+            }
+        } else {
+            privileged = false;
         }
     }
     if (privileged) {
@@ -875,6 +929,10 @@ int QoreReflectionCaller::checkProgramAccess(const QoreProgram* target, const ch
         "that Program, did not create it, and has fewer privileges than it", (int64)pgm_id, what,
         (int64)target->getProgramId());
     return -1;
+}
+
+const QoreProgram* QoreReflectionCaller::getModuleCallerProgram(ExceptionSink* xsink) const {
+    return qore_reflection_get_module_application_program(pgm, xsink);
 }
 
 bool QoreReflectionCaller::appliesMemberAccess() const {
@@ -896,7 +954,10 @@ int QoreReflectionCaller::checkClassElementAccess(const QoreClass* cls, ClassAcc
             allowed = caller_class == qc;
             break;
         case Private:
-            allowed = qc->runtimeCheckPrivateClassAccess(caller_class);
+            // a class that sandboxed code declared cannot use the private declarations of a class that trusted code
+            // declared (qore#6843)
+            allowed = qc->runtimeCheckPrivateClassAccess(caller_class)
+                && !qore_class_private::sandboxDeniesPrivateAccess(qc, caller_class);
             break;
         default:
             allowed = false;
@@ -915,6 +976,37 @@ int QoreReflectionCaller::checkClassElementAccess(const QoreClass* cls, ClassAcc
             privpub(access));
     }
     return -1;
+}
+
+bool QoreReflectionCaller::canUseObjectElementClass(const QoreObject& obj, const QoreClass& cls) const {
+    if (!obj.isValid()) {
+        return false;
+    }
+    const qore_class_private* oc = qore_class_private::get(*obj.getClass());
+    const qore_class_private* decl = qore_class_private::get(cls);
+    // a class reached without a private:internal edge below the object's class, by identity for a caller that the
+    // language's rules govern: a class with only the name and signature of a class of the object's hierarchy is
+    // another class (qore#7036)
+    {
+        ClassAccess access = Public;
+        if (oc->getAccessClass(*decl, access)) {
+            return true;
+        }
+    }
+    if (!member_access) {
+        // a caller that may use every element of a class may use every class of the object's hierarchy, by identity
+        ClassAccess access = Public;
+        return oc->inAccessHierarchy(*decl, access);
+    }
+    // the language's rules: the class context is in the object's hierarchy, and is the class or reaches it, also
+    // through a class that it inherits with private:internal itself
+    if (!caller_class) {
+        return false;
+    }
+    // the classes by identity, never by name and signature (qore#7036)
+    ClassAccess access;
+    return oc->getAccessClass(*caller_class, access)
+        && (caller_class == decl || caller_class->getAccessClass(*decl, access));
 }
 
 bool QoreReflectionCaller::appliesModuleExports(const QoreProgram* target) const {

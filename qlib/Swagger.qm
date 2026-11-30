@@ -144,6 +144,19 @@ RestHandler handler(NOTHING, swagger);
 
 
     @section swagger_2_6 Swagger v2.6
+    - @ref Swagger::SwaggerLoader::fromFile() "SwaggerLoader::fromFile()" and the external references of a schema raise
+      \c PERMISSION-DENIED for a file of code restricted from the file system, also for a schema lent to it (see
+      @ref sandbox_caller_domains; <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
+    - the external references of a schema expand no environment variables of the host for code restricted from
+      external information (see @ref sandbox_ambient_host_data)
+    - the types of a document are built in type builds, as those of an OpenAPI 3 document are (see
+      @ref Swagger::SchemaObject::getTypeBuildSchema() "SchemaObject::getTypeBuildSchema()";
+      <a href="https://github.com/qoretechnologies/qore/issues/6843">issue 6843</a>)
+    - the server-side request validation reads the fields of a request, including the header parameters, which it
+      checks and sets defaults for under \c "headers", from the \c "headers" key of its header hash, or from the top
+      level of a hash built by user code (see @ref HttpUtil::http_get_field() "http_get_field()"), so it works with
+      the HttpServer option \c http_fields_at_top_level set to @ref False
+      (<a href="https://github.com/qoretechnologies/qore/issues/6851">issue 6851</a>)
     - a path template with a parameter is checked and its pattern compiled when the schema is loaded: one that is not
       valid (such as \c "/c/{a}/{b") raises \c INVALID-PATH-COMPONENT then (or the path is left out with
       @ref Swagger::LM_IGNORE_INVALID_PATHS "LM_IGNORE_INVALID_PATHS"), instead of failing each request to it; the
@@ -359,6 +372,24 @@ RestHandler handler(NOTHING, swagger);
 
 #! main namespace for all public %Swagger declarations
 public namespace Swagger {
+#! Runs a closure that updates a cache of an object of the module, in an update scope if the object is shared
+/** A schema or schema object that trusted code created is shared by every Program of the process, so it can only be
+    changed by sandboxed code, or code that acts for it, in an update scope (qore#6843; see
+    @ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()").  Each caller computes the
+    new state of the cache from the object itself, never from data that its caller gives.
+
+    @param obj the object whose cache is updated
+    @param update a closure created by a method of a class of \a obj in this module
+
+    @return the value that \a update returns
+*/
+auto sub update_shared_cache(object obj, code update) {
+    if (SandboxManager::isSharedObject(obj)) {
+        return SandboxManager::updateSharedObject(obj, update);
+    }
+    return update();
+}
+
 /** @defgroup ParseOptionFlags Parse Option Flags
     Options that determine which common errors are acceptable when parsing Swagger schemas
 */
@@ -579,6 +610,13 @@ public class SwaggerLoader {
         @param opts options as per @ref SwaggerSchema::SwaggerOptions
 
         @throws JSON-MODULE-MISSING trying to parse a JSON %Swagger specification with JSON module unavailable
+
+        @note a tenant that calls it owns the new schema (see
+        @ref RestSchemaValidator::AbstractObjectBase::transferToCaller() "AbstractObjectBase::transferToCaller()")
+
+        @throw PERMISSION-DENIED the calling code is restricted from the file system and gives a local file (or names
+            one in an external reference), also when the object was lent to it (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     static SwaggerSchema fromString(string swaggerSpecification, *bool json, *hash<auto> opts) {
         string ser;
@@ -587,8 +625,11 @@ public class SwaggerLoader {
         } else {
             ser = json ? "json" : "yaml";
         }
-        return new SwaggerSchema(swaggerSpecification, SwaggerLoader::parseSchemaSource(swaggerSpecification, ser),
-            opts);
+        SwaggerSchema rv(swaggerSpecification, SwaggerLoader::parseSchemaSource(swaggerSpecification, ser), opts);
+        if (!SandboxManager::createsSharedObjects()) {
+            RestSchemaValidator::AbstractObjectBase::transferToCaller(rv, SandboxManager::getImmediateCaller());
+        }
+        return rv;
     }
 
     #! Load <a href="https://swagger.io/">Swagger</a> definition from a file.
@@ -599,10 +640,22 @@ public class SwaggerLoader {
         @throws EMPTY-SCHEMA-FILE %Swagger file is empty
         @throws JSON-MODULE-MISSING trying to parse a JSON %Swagger specification with the json module unavailable
         @throws XML-MODULE-MISSING trying to parse an XML %Swagger specification with the xml module unavailable
+
+        @note a tenant that calls it owns the new schema (see
+        @ref RestSchemaValidator::AbstractObjectBase::transferToCaller() "AbstractObjectBase::transferToCaller()")
+
+        @throw PERMISSION-DENIED the calling code is restricted from the file system and gives a local file (or names
+            one in an external reference), also when the object was lent to it (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     static SwaggerSchema fromFile(string filepath, *hash<auto> opts) {
+        check_caller_file_access(sprintf("the Swagger file %y", filepath));
         string file_data = ReadOnlyFile::readTextFile(filepath);
-        return new SwaggerSchema(file_data, SwaggerLoader::parseSchemaContent(filepath, file_data), opts);
+        SwaggerSchema rv(file_data, SwaggerLoader::parseSchemaContent(filepath, file_data), opts);
+        if (!SandboxManager::createsSharedObjects()) {
+            RestSchemaValidator::AbstractObjectBase::transferToCaller(rv, SandboxManager::getImmediateCaller());
+        }
+        return rv;
     }
 
     #! Load <a href="https://swagger.io/">Swagger</a> definition from a URL or file path.
@@ -616,6 +669,9 @@ public class SwaggerLoader {
         @throws EMPTY-SCHEMA-FILE %Swagger file is empty
         @throws JSON-MODULE-MISSING trying to parse a JSON %Swagger specification with the json module unavailable
         @throws XML-MODULE-MISSING trying to parse an XML %Swagger specification with the xml module unavailable
+
+        @note a tenant that calls it owns the new schema (see
+        @ref RestSchemaValidator::AbstractObjectBase::transferToCaller() "AbstractObjectBase::transferToCaller()")
     */
     static SwaggerSchema fromUrl(string url, *bool json, *hash<auto> opts) {
         if (!exists json) {
@@ -729,6 +785,8 @@ public class ParameterGroup inherits ObjectBase {
 
     #! Adds a parameter to the group
     addParameter(string key, AbstractSwaggerParameterObject p) {
+        # a shared schema cannot be changed by sandboxed code (qore#6843)
+        SandboxManager::checkSharedObjectChange(self, "add a parameter");
         if (p.inLoc == "query" && cast<OtherParameter>(p).type == "object") {
             if (exists query_obj) {
                 throw "SWAGGER-SCHEMA-ERROR", sprintf("Query parameter %y has already been defined with type "
@@ -742,12 +800,56 @@ public class ParameterGroup inherits ObjectBase {
 
 #! This is the root document object for the API specification. It combines what previously was the Resource Listing and API Declaration (version 1.2 and earlier) together into one document.
 public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator {
+    private:internal {
+        #! True if the code that created the schema may read local files (qore#6980): the files of the external
+        #! references of the schema are read only then, also when a reference is resolved later for other code, such
+        #! as the code that the host lends the schema to; transient: the code that deserializes the schema decides
+        transient bool ext_files_allowed = !SandboxManager::isCallerRestricted(DOM_FILESYSTEM);
+
+        #! The external references that the document itself names (qore#6980), also in the files of its external
+        #! references: only they are read with the access of the code that created the schema; a reference that
+        #! other code gives to a method of the schema is read only if that code may read the file itself; serialized
+        #! with the document, which a deserialized schema does not parse again
+        hash<string, bool> own_ext_refs = {};
+    }
+
+    #! Adds the external references and discriminator mappings that a parsed document names (qore#6980)
+    private:internal static addExtRefs(auto v, reference<hash<string, bool>> refs) {
+        switch (v.typeCode()) {
+            case NT_HASH:
+                foreach hash<auto> i in (v.pairIterator()) {
+                    if (i.key == "$ref") {
+                        if (i.value.typeCode() == NT_STRING && i.value !~ /^#/) {
+                            refs{i.value} = True;
+                        }
+                    } else {
+                        # a mapping value that is a reference (a bare name is a schema of the document); the key may
+                        # also be the name of a property
+                        if (i.key == "discriminator" && i.value.typeCode() == NT_HASH
+                            && i.value.mapping.typeCode() == NT_HASH) {
+                            map refs{$1} = True, i.value.mapping.iterator(),
+                                $1.typeCode() == NT_STRING && $1 =~ /[\/#:]/ && $1 !~ /^#/;
+                        }
+                        SwaggerSchema::addExtRefs(i.value, \refs);
+                    }
+                }
+                break;
+            case NT_LIST:
+                map SwaggerSchema::addExtRefs($1, \refs), v;
+                break;
+        }
+    }
+
     private {
         #! Whether a schema of the document has a read-only property
         bool readonly_properties = False;
 
         #! The response copies of the types the document's schemas built, by the unique hash of the type
         transient hash<string, AbstractDataProviderType> response_types = {};
+
+        #! The number of types built from a sandboxed caller's data that a shared document keeps for a Program
+        /** see getType() and getResponseDataType() */
+        const CallerTypeCacheSize = 256;
     }
 
     public {
@@ -949,6 +1051,11 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
 
     #! common constructor implementation
     private constructorIntern(string schema_source, hash<auto> oh, *hash<auto> opts) {
+        {
+            hash<string, bool> refs = {};
+            SwaggerSchema::addExtRefs(oh, \refs);
+            own_ext_refs = refs;
+        }
         hash_str = schema_source.toSHA256();
 
         # process options
@@ -1210,21 +1317,116 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         return res;
     }
 
+    #! Restores the document; a shared document restores no type in its type cache (qore#6843)
+    /** @see @ref RestSchemaValidator::AbstractRestSchemaObject::deserializeMembers() "AbstractRestSchemaObject::deserializeMembers()"
+    */
+    private:internal deserializeMembers(*hash<auto> members) {
+        # the transient member is initialized here, as this method is defined
+        response_types = {};
+        self += members;
+        # a transient member is initialized here, after the members, as this method is defined: the code that
+        # deserializes the schema decides whether the files of its references are read (qore#6980)
+        ext_files_allowed = !SandboxManager::isCallerRestricted(DOM_FILESYSTEM);
+        if (SandboxManager::createsSharedObjects()) {
+            remove typemap;
+        }
+    }
+
+    #! Copies the document without its type caches, which a copy builds for itself
+    /** The type cache and the response copies of its types are what the document guards when it is shared (see
+        getType() and getResponseDataType()); code that is sandboxed or acts for sandboxed code can copy a shared
+        document because this class declares a copy method (qore#7667)
+
+        @since Swagger 2.6
+    */
+    copy() {
+        remove typemap;
+        response_types = {};
+    }
+
     #! Returns the reusable schema object for the given reference name or @ref nothing if there is none
     private *RestSchemaValidator::AbstractRestSchemaObject getSchemaObjectForReferenceImpl(string rstr) {
         return definitions{rstr};
     }
 
     #! Returns the data type corresponding to the values
+    /** A document that is shared by every Program (see
+        @ref Qore::SandboxManager::isSharedObject() "SandboxManager::isSharedObject()") writes its type cache only in
+        its own type builds (see
+        @ref RestSchemaValidator::AbstractRestSchemaValidator::runTypeBuild() "AbstractRestSchemaValidator::runTypeBuild()"):
+        a type asked for outside a type build of the document is taken from its type cache if it is there, and
+        otherwise built with no cache write, and kept in the per-Program cache of the calling code (qore#6843)
+    */
     AbstractDataProviderType getType(string path, string typestr, *string format, *SchemaObject arrayItems,
             bool required = True) {
         string id;
+        if (SandboxManager::isSharedObject(self) && !isTypeBuildActive()) {
+            # outside a type build of a shared document: the document's cache is read, never written; the unique
+            # hash of a schema object that the document did not build is the caller's, so its id is not looked up
+            # there
+            id = sprintf("%s-%s-%s-%s", path, typestr, format ?? "x", arrayItems ? arrayItems.uniqueHash() : "x");
+            if (!arrayItems || SandboxManager::isSharedObject(arrayItems)) {
+                if (*AbstractDataProviderType rv = typemap{id}{required ? "Y" : "N"}) {
+                    return rv;
+                }
+            }
+            string key = (required ? "type-Y-" : "type-N-") + id;
+            if (*AbstractDataProviderType rv = SandboxManager::getProgramCacheValue(self, key)) {
+                return rv;
+            }
+            AbstractDataProviderType rv = getTypeIntern(path, typestr, format, arrayItems, required);
+            # a value of a per-Program cache can be given to other code of the Program, also to trusted code that
+            # sandboxed code calls, so it cannot be changed (qore#6843)
+            rv.freeze();
+            SandboxManager::setProgramCacheValue(self, key, rv, CallerTypeCacheSize);
+            return rv;
+        }
         if (*AbstractDataProviderType rv = checkType(path, typestr, format, arrayItems, required, \id)) {
             return rv;
         }
         AbstractDataProviderType rv = getTypeIntern(path, typestr, format, arrayItems, required);
-        typemap{id}{required ? "Y" : "N"} = rv;
+        string key = required ? "Y" : "N";
+        if (isTypeBuildActive()) {
+            # the type built from the document, which is shared as the document is (qore#6843)
+            recordTypeBuildCache(rv);
+            bool had_outer = exists typemap && typemap.hasKey(id);
+            recordTypeBuildUndo({
+                "restore": getTypeUndoRestore(),
+                "id": id,
+                "key": key,
+                "prev": typemap{id}{key},
+                "had_key": had_outer && typemap{id}.typeCode() == NT_HASH && typemap{id}.hasKey(key),
+                "had_outer": had_outer,
+                "had_cache": exists typemap,
+            });
+        }
+        update_shared_cache(self, sub () { typemap{id}{key} = rv; });
         return rv;
+    }
+
+    #! Returns the code that restores a record of getType(); it binds no variable of a caller
+    private:internal code getTypeUndoRestore() {
+        return sub (hash<auto> record) { undoCachedType(record); };
+    }
+
+    #! Restores an entry of the type cache in the failure path of the type build that made the record (qore#6843)
+    private:internal undoCachedType(hash<auto> record) {
+        if (!isUndoingTypeBuild(record.build)) {
+            return;
+        }
+        update_shared_cache(self, sub () {
+            if (record.had_key) {
+                typemap{record.id}{record.key} = record.prev;
+            } else {
+                remove typemap{record.id}{record.key};
+                if (!record.had_outer) {
+                    remove typemap{record.id};
+                }
+                if (!record.had_cache) {
+                    remove typemap;
+                }
+            }
+        });
     }
 
     private *AbstractDataProviderType checkType(string path, string typestr, *string format,
@@ -1307,6 +1509,10 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         @since Swagger 2.6
     */
     setReadOnlyProperties() {
+        # a shared schema cannot be changed by sandboxed code; a call that changes nothing is not refused (qore#6843)
+        if (!readonly_properties) {
+            SandboxManager::checkSharedObjectChange(self, "record a read-only property");
+        }
         readonly_properties = True;
     }
 
@@ -1325,7 +1531,35 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         if (!readonly_properties) {
             return type;
         }
-        return SwaggerHashDataType::forResponse(type, \response_types);
+        # a type that is not a shared object is the caller's, and its unique hash is the caller's too: its copy is
+        # made with the document's copies of the shared types that it refers to, and is kept for the calling
+        # Program only (qore#6843)
+        bool shared = SandboxManager::isSharedObject(self);
+        if (shared && SandboxManager::isSharedObject(type)) {
+            # the response copy of a type of the document that was made before
+            if (*AbstractDataProviderType rv = response_types{type.uniqueHash()}) {
+                return rv;
+            }
+        } else if (shared) {
+            string key = "response-" + type.uniqueHash();
+            if (*AbstractDataProviderType rv = SandboxManager::getProgramCacheValue(self, key)) {
+                return rv;
+            }
+            hash<string, AbstractDataProviderType> copies = response_types;
+            AbstractDataProviderType rv = SwaggerHashDataType::forResponse(type, \copies);
+            # a value of a per-Program cache cannot be changed (see getType())
+            rv.freeze();
+            SandboxManager::setProgramCacheValue(self, key, rv, CallerTypeCacheSize);
+            return rv;
+        }
+        # the response copies are a cache of the document, built from its types, and shared as the document is
+        return update_shared_cache(self, AbstractDataProviderType sub () {
+            AbstractDataProviderType rv = SwaggerHashDataType::forResponse(type, \response_types);
+            if (SandboxManager::isSharedObject(self)) {
+                rv.freeze();
+            }
+            return rv;
+        });
     }
 
     #! Returns a field definition from the Swagger parameter
@@ -1501,10 +1735,12 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         auto body;
         # deserialize body according to Content-Type
         if (exists http_body) {
-            if (!headers.hasKey("content-type")) {
+            # the fields of a request received are read from its "headers" key (qore#6851)
+            auto ct_field = http_get_field(headers, "content-type");
+            if (!exists ct_field) {
                 throw "DESERIALIZATION-ERROR", "message includes body but is missing Content-Type header";
             }
-            string ct = headers."content-type";
+            string ct = ct_field;
             if (ct =~ /^multipart\/form-data/) {
                 hash<string, hash<FormDataMessageInfo>> h =
                     MultiPartFormDataMessage::parseMessage(ct, http_body.toString());
@@ -1606,7 +1842,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             "hdr": hdr,
         ));
 
-        auto content = hdr."content-type" ?? hdr."Content-Type";
+        auto content = http_get_field(hdr, "content-type") ?? hdr."Content-Type";
         if (content.typeCode() == NT_LIST) {
             content = content[0];
         }
@@ -1617,7 +1853,8 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         if (exists response_body && content) {
             if (content =~ /^multipart\/form-data/) {
                 hash<string, hash<FormDataMessageInfo>> h =
-                    MultiPartFormDataMessage::parseMessage(hdr."content-type", response_body.toString());
+                    MultiPartFormDataMessage::parseMessage(http_get_field(hdr, "content-type"),
+                        response_body.toString());
                 rv.body = map {$1.key: $1.value.body}, h.pairIterator();
                 content = MimeTypeMultipartFormData;
             } else {
@@ -1801,18 +2038,41 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         #! get file content
         string content;
 
+        # a reference that the document does not name is the calling code's input (qore#6980), also for an
+        # import callback, which reads it with the access of the code that gave the callback
+        bool own_ref = own_ext_refs{refstr} ?? False;
+        if (!own_ref) {
+            check_caller_file_access(sprintf("the external reference %y", refstr));
+        }
+
         if (try_import)
             content = call_function(try_import, ext_ref);
         else {
             # do environment variable substitution
-            map ext_ref = replace(ext_ref, "\$" + $1, ENV.$1), (ext_ref =~ x/\$(\w+)/g);
+            # the environment of the host only for a caller that could read it itself (qore#6844)
+            # (an empty value for each variable, as in the caller's own environment)
+            bool env_allowed = SandboxManager::callerMayReadExternalInfo();
+            map ext_ref = replace(ext_ref, "\$" + $1, env_allowed ? ENV.$1 : ""), (ext_ref =~ x/\$(\w+)/g);
             # derive target file name if def_path is set and the reference is not an absolute path
             if (def_path && !absolute_path(ext_ref))
                 ext_ref = def_path + DirSep + ext_ref;
+            # the code that created the schema decides (qore#6980): its content may come from the calling code
+            # through other library code, and a schema that the host created and lent reads its own references
+            if (!ext_files_allowed) {
+                throw "PERMISSION-DENIED", sprintf("the file %y of the external reference cannot be read: the code "
+                    "that created the schema is restricted from the FILESYSTEM functional domain", ext_ref);
+            }
             content = ReadOnlyFile::readTextFile(ext_ref);
         }
 
         hash<auto> h = SwaggerLoader::parseSchemaContent(ext_ref, content);
+        # the references of the file of a reference of the document are the document's as well
+        if (own_ref) {
+            hash<string, bool> refs = {};
+            SwaggerSchema::addExtRefs(h, \refs);
+            # one key at a time: a concurrent resolution adds its own
+            map own_ext_refs{$1} = True, keys refs;
+        }
         if (int_ref) {
             if (!h.hasKey(int_ref))
                 throw "INVALID-REFERENCE", sprintf("%y: external reference %y loaded (%d bytes) and parsed, but "
@@ -3037,8 +3297,10 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
             h.params = remove h.params{query_obj};
         }
 
-        # check header parameters
-        foreach string key in (keys headers) {
+        # check header parameters; the fields of a request received are under its "headers" key, and also at its
+        # top level if they are given there (deprecated; qore#6851)
+        bool msg_fields = headers.headers.typeCode() == NT_HASH;
+        foreach string key in (keys (msg_fields ? headers.headers : headers)) {
             # find URI parameter object
             *AbstractSwaggerParameterObject po = parameters{key} ?? pio.parameters{key};
             # extra headers are OK
@@ -3046,7 +3308,14 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
                 continue;
             }
 
-            po.check(serialize, True, path, method, key, \headers{key});
+            if (msg_fields) {
+                po.check(serialize, True, path, method, key, \headers.headers{key});
+                if (headers.hasKey(key) && !HttpUtil::HttpReservedFieldNames{key}) {
+                    headers{key} = headers.headers{key};
+                }
+            } else {
+                po.check(serialize, True, path, method, key, \headers{key});
+            }
         }
         # check body parameters
         {
@@ -3138,7 +3407,7 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
 
         # check content-type
         if (exists body && mime_types) {
-            string content = headers."content-type" ?? headers."Content-Type";
+            string content = http_get_field(headers, "content-type") ?? headers."Content-Type";
             int pos = content.find(";");
             if (pos != -1)
                 content = content.substr(0, pos);
@@ -3340,8 +3609,9 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
                             h.params{ph.key} = val;
                         break;
                     case "header":
-                        if (!exists headers{ph.key})
-                            headers{ph.key} = val;
+                        # the fields of a request received are under its "headers" key (qore#6851)
+                        if (!exists http_get_field(headers, ph.key))
+                            http_set_field(\headers, ph.key, val);
                         break;
                     case "formData":
                         if (!exists body{ph.key})
@@ -3368,7 +3638,7 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
                                 ph.key);
                         break;
                     case "header":
-                        if (!exists headers{ph.key})
+                        if (!exists http_get_field(headers, ph.key))
                             error("SCHEMA-VALIDATION-ERROR", "request is missing required header parameter %y",
                                 ph.key);
                         break;
@@ -4143,6 +4413,8 @@ public class SwaggerHashDataType inherits HashDataType {
         @param after the name of the property declared before it, if any
     */
     addResponseField(AbstractDataField field, *string after) {
+        # a shared type cannot be changed by sandboxed code (qore#6843)
+        checkChange("fields");
         response_fields += {"field": field, "after": after};
     }
 
@@ -4499,6 +4771,30 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         }
     }
 
+    #! Returns the document whose type builds this schema takes part in
+    /** The types of a document are built in type builds (see
+        @ref RestSchemaValidator::AbstractRestSchemaValidator::runTypeBuild() "AbstractRestSchemaValidator::runTypeBuild()"),
+        so that a build that fails leaves no part of its types in the caches, and the types and fields that a build of
+        a shared document caches are shared as the document is (qore#6843).
+
+        @return the owning document, or @ref nothing if it no longer exists: a schema can outlive its document
+        through a type that refers to it, and then builds its types as before, which is only possible from the
+        types it has already cached
+
+        @since Swagger 2.6
+    */
+    *RestSchemaValidator::AbstractRestSchemaValidator getTypeBuildSchema() {
+        # the document is held through a weak reference, which does not exist once the document is deleted
+        return exists swagger ? swagger : NOTHING;
+    }
+
+    #! Returns @ref True once the document of this schema object has been destroyed
+    /** @see @ref RestSchemaValidator::AbstractRestSchemaObject::isTypeBuildSchemaDestroyed() "AbstractRestSchemaObject::isTypeBuildSchemaDestroyed()"
+    */
+    bool isTypeBuildSchemaDestroyed() {
+        return !exists swagger;
+    }
+
     #! Returns the data provider type for a given type/format/items path
     /** @throw SCHEMA-DOCUMENT-DESTROYED the document of this schema object has been destroyed; a schema object
         refers to its document weakly, so keep the document while using its schema objects (the types it has built
@@ -4512,6 +4808,20 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 "types that it has already built do not need it)", name);
         }
         return swagger.getType(path, typestr, format, arrayItems, required);
+    }
+
+    #! Copies the schema object
+    /** What the schema object guards when it is shared (the caches of its types, see getDataType()) is kept by its
+        base class, whose copy method resets it for a copy of a shared object that is not shared itself
+        (\c AbstractRestSchemaObject::copy()); code that is sandboxed or acts for sandboxed code can copy a shared
+        schema object because this class declares a copy method (qore#7667)
+
+        @param old the object copied
+
+        @since Swagger 2.6
+    */
+    copy(SchemaObject old) {
+        # no own guarded state: the caches that getDataType() guards are the base class's
     }
 
     #! Creates the type of an object, which records its read-only properties if it has any; see SwaggerHashDataType
@@ -4538,6 +4848,10 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     AbstractDataProviderType getDataType(bool required = True, *object rest) {
         if (!described_reference) {
             return AbstractRestSchemaObject::getDataType(required, rest);
+        }
+        # the defaults that a REST client gives never reach the caches of a shared schema (qore#6843)
+        if (rest && SandboxManager::isSharedObject(self)) {
+            return getRestDefaultsType(required, rest);
         }
         if (*AbstractDataProviderType t = getReplacedDataType(required)) {
             return t;

@@ -73,18 +73,55 @@ public class Http2ClientPollOperation inherits Http2ClientPollOperationBase, Htt
         @param client_pk private key matching \a client_cert (optional)
         @param ssl_ca_file a PEM file with the CA certificates to verify the server with instead of the default CAs
         @param ssl_ca_path a directory with the CA certificates to verify the server with instead of the default CAs
+        @param ssl_trust_store an in-memory trust store to verify the server with instead of the CA locations (since
+            %HttpClientIo 1.0, qoretechnologies/qore#7248)
         @param offer_http11 if @ref True, ALPN offers \c http/1.1 after \c h2, so that a TLS server without HTTP/2
         selects it (the connection then fails with \c HTTP2-ALPN-ERROR, which an automatic protocol selection falls
         back to HTTP/1.1 on) instead of refusing the handshake
+        @throw PERMISSION-DENIED the calling code is restricted from the \c NETWORK functional domain, or from
+        \c FILESYSTEM and CA certificate locations are given; checked at run time, when the object is created (see
+        @ref httpclientio_caller_domains)
     */
+
+    #! Returns the socket of the connection
+    /** The socket of a connection carries the requests of every caller of its connection manager: code that a sandbox
+        restricts (@ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()") gets it as the
+        connection gives it (see @ref HttpClientIo::HttpClientConnection::getSocket()
+        "HttpClientConnection::getSocket()"): only for a connection of its own (qore#7544)
+
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and the connection gives it no socket
+    */
+    Socket getSocket() {
+        if (SandboxManager::isRestricted()) {
+            *HttpClientConnection conn = connection_ref;
+            if (!conn) {
+                throw "PERMISSION-DENIED", "code that a sandbox restricts cannot take the socket of an HTTP client "
+                    "poll operation that has no connection";
+            }
+            return conn.getSocket();
+        }
+        return Http2ClientPollOperationBase::getSocket();
+    }
+
+    #! Returns the socket of the connection for the code of this module (qore#7544)
+    /** @param access the token of the module's code (not exported)
+
+        @throw PERMISSION-DENIED \a access is not the module's token
+    */
+    final Socket getSocketFor(object access) {
+        HttpClientIoSocketAccess::check(access);
+        return Http2ClientPollOperationBase::getSocket();
+    }
+
     constructor(hash<auto> url_info, timeout connect_timeout = DefaultConnectTimeout, *LoggerInterface logger,
             *int ssl_verify_mode, bool accept_all_certs = False,
             *hash<auto> proxy_info, HttpClientConnection connection,
             *SSLCertificate client_cert, *SSLPrivateKey client_pk, *string ssl_ca_file, *string ssl_ca_path,
+            *SSLTrustStore ssl_trust_store,
             bool offer_http11 = False) :
             Http2ClientPollOperationBase(
                 Http2ClientPollOperation::createAndConfigureSocket(url_info, ssl_verify_mode,
-                    accept_all_certs, client_cert, client_pk, ssl_ca_file, ssl_ca_path, offer_http11),
+                    accept_all_certs, client_cert, client_pk, ssl_ca_file, ssl_ca_path, ssl_trust_store, offer_http11),
                 Http2ClientPollOperation::computeConnectTarget(url_info, proxy_info),
                 url_info.host, url_info.port,
                 url_info.protocol == "https",
@@ -175,7 +212,7 @@ public class Http2ClientPollOperation inherits Http2ClientPollOperationBase, Htt
         # Cancel at the nghttp2 level; the RST_STREAM enqueue is safe from any thread, including
         # a continuePoll worker delivering events, so a failure here is a real error worth
         # reporting rather than something to swallow silently
-        Socket sock = self.getSocket();
+        Socket sock = Http2ClientPollOperationBase::getSocket();
         try {
             sock.cancelHttp2Stream(stream_id);
         } catch (hash<ExceptionInfo> ex) {
@@ -189,9 +226,11 @@ public class Http2ClientPollOperation inherits Http2ClientPollOperationBase, Htt
     #! Internal: creates and configures a TCP socket for HTTP/2
     private static Socket createAndConfigureSocket(hash<auto> url_info, *int ssl_verify_mode,
             bool accept_all_certs, *SSLCertificate client_cert, *SSLPrivateKey client_pk, *string ssl_ca_file,
-            *string ssl_ca_path, bool offer_http11) {
-        Socket sock();
+            *string ssl_ca_path, *SSLTrustStore ssl_trust_store, bool offer_http11) {
+        # the caller check of the operation, which this method runs first (qore#6981)
+        HttpClientCallerExemption::check(ssl_ca_file, ssl_ca_path);
         bool ssl_required = url_info.protocol == "https";
+        Socket sock = ssl_required ? http_client_tls_socket(url_info, client_cert, client_pk) : new Socket();
         if (ssl_required) {
             if (exists ssl_verify_mode) {
                 sock.setSslVerifyMode(ssl_verify_mode);
@@ -199,14 +238,12 @@ public class Http2ClientPollOperation inherits Http2ClientPollOperationBase, Htt
             if (accept_all_certs) {
                 sock.acceptAllCertificates(True);
             }
-            if (client_cert) {
-                sock.setCertificate(client_cert);
-            }
-            if (client_pk) {
-                sock.setPrivateKey(client_pk);
-            }
             if (ssl_ca_file || ssl_ca_path) {
                 sock.setSslCaLocations(ssl_ca_file, ssl_ca_path);
+            }
+            # an in-memory trust store, which takes precedence over the CA locations (qoretechnologies/qore#7248)
+            if (ssl_trust_store) {
+                sock.setSslTrustStore(ssl_trust_store);
             }
             # with an automatic protocol selection, a server without HTTP/2 can select http/1.1; offered h2 alone, a
             # strict server refuses the TLS handshake (no_application_protocol), which gave no HTTP/1.1 fallback

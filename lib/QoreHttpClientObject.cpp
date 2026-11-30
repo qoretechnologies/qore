@@ -80,7 +80,11 @@
 #include "qore/intern/SseEventFramer.h"
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/HttpClientDrainDebug.h"
+#include "qore/intern/QoreHttpManagerSysEnvOps.h"
+#include "qore/intern/QoreIoClassesOps.h"
+#include "qore/intern/QoreMiscMembersOps.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <cctype>
@@ -193,7 +197,7 @@ static std::optional<std::string> get_string_header_value(ExceptionSink* xsink, 
     return std::string(str->c_str());
 }
 
-const char* QoreHttpClientObject::getHttpStatusMessage(int code) {
+const char* qore_http_client_object_ops::getHttpStatusMessage(int code) {
     switch (code) {
         // 1xx: Informational
         case 100: return "Continue";
@@ -403,9 +407,8 @@ static void convert_response_body_limit_error(int64 max_size, ExceptionSink* xsi
     if (!*xsink) {
         return;
     }
-    QoreValue err = xsink->getExceptionErr();
-    if (err.getType() != NT_STRING
-            || strcmp(err.get<const QoreStringNode>()->c_str(), "DECOMPRESSION-LIMIT-EXCEEDED")) {
+    // the error code can be an inline short string, which has no node (issue #7038)
+    if (QoreStringDataHelper(xsink->getExceptionErr()) != "DECOMPRESSION-LIMIT-EXCEEDED") {
         return;
     }
     xsink->clear();
@@ -1074,7 +1077,7 @@ static QoreHashNode* toLegacyPollApiOutputShape(const QoreHashNode* src, const S
             rh->setKeyValue("status_message", sm.refSelf(), xsink);
         } else if (!sc.isNullOrNothing()) {
             rh->setKeyValue("status_message",
-                new QoreStringNode(QoreHttpClientObject::getHttpStatusMessage(
+                new QoreStringNode(qore_http_client_object_ops::getHttpStatusMessage(
                     (int)sc.getAsBigInt())), xsink);
         }
         QoreValue hv = src->getKeyValue("http_version");
@@ -1151,7 +1154,7 @@ static QoreHashNode* toLegacyPollApiOutputShape(const QoreHashNode* src, const S
             sm_str = sm_storage.c_str();
         }
         if (!sm_str[0]) {
-            sm_str = QoreHttpClientObject::getHttpStatusMessage(
+            sm_str = qore_http_client_object_ops::getHttpStatusMessage(
                 (int)sc.getAsBigInt());
         }
         const char* ver = "HTTP/1.1";
@@ -1256,6 +1259,44 @@ struct qore_httpclient_priv {
 
     con_info connection, proxy_connection;
 
+    // Only HTTP handshakes at the configured origins receive these objects. In particular, the raw Socket
+    // methods inherited by HTTPClient must never inherit them as reusable socket credentials.
+    SimpleRefHolder<QoreSSLCertificate> owned_cert;
+    SimpleRefHolder<QoreSSLPrivateKey> owned_key;
+    std::unique_ptr<const con_info> owned_origin;
+    std::vector<con_info> additional_credential_origins;
+
+    DLLLOCAL QoreSSLCertificate* httpCertificate() {
+        return msock->opaque_cert ? *owned_cert : msock->cert;
+    }
+
+    DLLLOCAL QoreSSLPrivateKey* httpKey() {
+        return msock->opaque_key ? *owned_key : msock->pk;
+    }
+
+    DLLLOCAL int checkCredentialOrigin(const con_info& target, const char* scheme, ExceptionSink* xsink) const {
+        if (!owned_origin) {
+            return 0;
+        }
+        if (target.has_url() && scheme && !strcasecmp(scheme, target.ssl ? "https" : "http")) {
+            if (is_same_origin(*owned_origin, target)) {
+                return 0;
+            }
+            size_t checked = 0;
+            for (const auto& origin : additional_credential_origins) {
+                if (!(++checked % 100) && qore_check_cancel(xsink, "checking TLS credential origins")) {
+                    return -1;
+                }
+                if (is_same_origin(origin, target)) {
+                    return 0;
+                }
+            }
+        }
+        xsink->raiseException("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR",
+            "TLS client credentials are restricted to the configured origins");
+        return -1;
+    }
+
     // issue #3978: default output encoding
     const QoreEncoding* enc = nullptr;
 
@@ -1278,11 +1319,19 @@ struct qore_httpclient_priv {
         encoding_passthru = false,
         // if URLs are pre-encoded
         pre_encoded_urls = false,
-        // HTTP/2 is currently active on the connection
-        http2_active = false,
         // h2c upgrade is pending (for HTTP2_MODE_H2C_UPGRADE)
         h2c_upgrade_pending = false
         ;
+
+    // HTTP/2 is currently active on the connection
+    // Atomic: set after each request of the connection manager path, which runs without priv->m in the threads that
+    // call sendUrl() on one client at once, and read from public isHttp2Active() without locking (qore#7720)
+    std::atomic<bool> http2_active{false};
+
+    // The protocol of the response of the last request that selected its own target (sendUrl()), which
+    // getHttpVersion() reports: 0 if the last request was the client's own (the protocol flags then report it), 1 for
+    // HTTP/1.x, 2 for HTTP/2, 3 for HTTP/3; cleared wherever the client's own protocol state is set (qore#7720)
+    std::atomic<int> last_url_protocol{0};
 
     // HTTP/2 mode (HTTP2_MODE_DISABLED, HTTP2_MODE_AUTO, HTTP2_MODE_REQUIRED, HTTP2_MODE_H2C_*)
     // Atomic: may be read from send_internal without priv->m while set
@@ -1310,9 +1359,19 @@ struct qore_httpclient_priv {
         return q_get_monotonic_us() / 1000000;
     }
 
+    //! the connection managers that the client has replaced and retired, kept until their connections have closed
+    //! (qore#7741); protected by retired_lock
+    std::vector<std::shared_ptr<HttpClientConnectionManagerBase>> retired_mgrs;
+    std::mutex retired_lock;
+    //! the number of retired managers, read without the lock to skip reaping when there are none
+    std::atomic<size_t> retired_count{0};
+
     // Alt-Svc cache: "host:port" → {quic_port, expiry}
-    // Thread safety: protected by msock->m (held on all access paths)
-    std::unordered_map<std::string, AltSvcEntry> alt_svc_cache;
+    // Thread safety: protected by alt_svc_lock, a leaf lock: the requests of the connection manager path read and
+    // update it without msock->m, from all the threads that send requests on the client at once (qore#7720)
+    // (an ordered map: its keys need no hash, qore#7750)
+    std::map<std::string, AltSvcEntry> alt_svc_cache;
+    std::mutex alt_svc_lock;
 
     // Current HTTP/2 stream ID (for WebSocket over HTTP/2)
     int32_t h2_stream_id = 0;
@@ -1337,6 +1396,7 @@ struct qore_httpclient_priv {
         }
         h2_stream_id = 0;
         http2_active = false;
+        last_url_protocol = 0;
     }
 
     //! Sets the active HTTP/2 stream ID of the client
@@ -1481,7 +1541,7 @@ struct qore_httpclient_priv {
         @param retried true if the request has already been repeated
     */
     DLLLOCAL static bool canRepeatOnNewConnection(const char* meth, bool conn_reused, bool retried) {
-        return conn_reused && !retried && HttpClientConnectionManagerBase::isIdempotentMethod(meth);
+        return conn_reused && !retried && qore_http_manager_ops::isIdempotentMethod(meth);
     }
 
     //! Returns the Proxy-Authorization value for the connection manager, or an empty string if not needed
@@ -1534,13 +1594,94 @@ struct qore_httpclient_priv {
         }
     }
 
-    //! Detaches the connection manager and optionally closes its connections; must not be called with priv->m held
-    DLLLOCAL void dropConnMgr(bool close_old) {
-        std::shared_ptr<HttpClientConnectionManagerBase> old_mgr = detachConnMgr();
-        if (close_old) {
-            closeDetachedConnMgr(old_mgr);
+    //! Retires a connection manager that the client has replaced, so that the requests in progress on it complete
+    /** It is kept until its connections have closed; the managers retired before are released when theirs have
+        (qore#7741).  Must not be called with priv->m held, nor on the async I/O thread.
+    */
+    DLLLOCAL void retireConnMgr(std::shared_ptr<HttpClientConnectionManagerBase> old_mgr) {
+        if (old_mgr) {
+            qore_http_manager_ops(old_mgr.get()).retire();
+            std::lock_guard<std::mutex> lk(retired_lock);
+            retired_mgrs.push_back(std::move(old_mgr));
+            retired_count.store(retired_mgrs.size(), std::memory_order_release);
+        }
+        reapRetiredConnMgrs();
+    }
+
+    //! Releases the retired managers whose connections have closed (qore#7741)
+    /** They stay in the list while they are reaped, so that a disconnect meanwhile closes them; must not be called
+        with priv->m held, nor on the async I/O thread
+    */
+    DLLLOCAL void reapRetiredConnMgrs() {
+        if (!retired_count.load(std::memory_order_acquire)) {
+            return;
+        }
+        std::vector<std::shared_ptr<HttpClientConnectionManagerBase>> retired;
+        {
+            std::lock_guard<std::mutex> lk(retired_lock);
+            retired = retired_mgrs;
+        }
+        std::vector<HttpClientConnectionManagerBase*> done;
+        for (auto& mgr : retired) {
+            if (qore_http_manager_ops(mgr.get()).reapRetired()) {
+                done.push_back(mgr.get());
+            }
+        }
+        if (!done.empty()) {
+            std::lock_guard<std::mutex> lk(retired_lock);
+            for (auto i = retired_mgrs.begin(); i != retired_mgrs.end();) {
+                if (std::find(done.begin(), done.end(), i->get()) != done.end()) {
+                    i = retired_mgrs.erase(i);
+                } else {
+                    ++i;
+                }
+            }
+            retired_count.store(retired_mgrs.size(), std::memory_order_release);
+        }
+        // the managers released here are destroyed outside the lock, with their connections all closed
+    }
+
+    //! Closes the connection managers that the client has retired (a disconnect of the client)
+    DLLLOCAL void closeRetiredConnMgrs() {
+        std::vector<std::shared_ptr<HttpClientConnectionManagerBase>> retired;
+        {
+            std::lock_guard<std::mutex> lk(retired_lock);
+            retired.swap(retired_mgrs);
+            retired_count.store(0, std::memory_order_release);
+        }
+        for (auto& mgr : retired) {
+            closeDetachedConnMgr(mgr);
         }
     }
+
+    //! Replaces the connection manager for a change of protocol if it is still \a expected, the one that the request
+    //! that decides the change used; returns true if it was replaced (qore#7741)
+    /** The change is made as one decision with the protocol state, so that two requests that decide a change at the
+        same time make one; the old manager is retired, so that the requests of other threads in progress on it
+        complete.
+
+        @param expected the manager that the request used (nullptr if there was none)
+        @param h3 true for HTTP/3 (an upgrade), false for the HTTP/1.1 or HTTP/2 of the client (a fallback)
+    */
+    DLLLOCAL bool replaceConnMgrIf(const std::shared_ptr<HttpClientConnectionManagerBase>& expected, bool h3) {
+        std::shared_ptr<HttpClientConnectionManagerBase> old_mgr;
+        {
+            std::lock_guard<std::mutex> lk(conn_mgr_lock);
+            if (conn_mgr != expected) {
+                return false;
+            }
+            old_mgr = std::move(conn_mgr);
+            conn_mgr.reset();
+            http3_active = h3;
+            if (h3) {
+                http2_active = false;
+                last_url_protocol = 0;
+            }
+        }
+        retireConnMgr(std::move(old_mgr));
+        return true;
+    }
+
 
     //! Returns the protocol a connection manager for this client is created with
     /** The protocol follows the client's configuration, so that one manager serves every request; a target that
@@ -1611,8 +1752,9 @@ struct qore_httpclient_priv {
                         || opts.accept_all_certs != msock->socket->priv->ssl_accept_all_certs
                         || opts.ssl_ca_file != msock->socket->priv->ssl_ca_file
                         || opts.ssl_ca_path != msock->socket->priv->ssl_ca_path
-                        || opts.client_cert != msock->cert
-                        || opts.client_key != msock->pk) {
+                        || opts.ssl_trust_store != msock->socket->priv->getEffectiveTrustStore()
+                        || opts.client_cert != httpCertificate()
+                        || opts.client_key != httpKey()) {
                     old_mgr = std::move(conn_mgr);
                     conn_mgr.reset();
                 }
@@ -1636,8 +1778,9 @@ struct qore_httpclient_priv {
                 opts.accept_all_certs = msock->socket->priv->ssl_accept_all_certs;
                 opts.ssl_ca_file = msock->socket->priv->ssl_ca_file;
                 opts.ssl_ca_path = msock->socket->priv->ssl_ca_path;
-                opts.client_cert = msock->cert;
-                opts.client_key = msock->pk;
+                opts.ssl_trust_store = msock->socket->priv->getEffectiveTrustStore();
+                opts.client_cert = httpCertificate();
+                opts.client_key = httpKey();
                 // Proxy URL from the existing connection info
                 opts.proxy_url = getConnMgrProxyUrl();
                 opts.proxy_authorization = getConnMgrProxyAuthorization();
@@ -1666,14 +1809,18 @@ struct qore_httpclient_priv {
                 // uses @c opts.protocol — no per-connection variance on a
                 // given HTTPClient instance.
                 http2_active = (opts.protocol == HttpClientProtocol::H2);
+                last_url_protocol = 0;
                 http3_active = (opts.protocol == HttpClientProtocol::H3);
             }
             rv = conn_mgr;
         }
+        // a manager replaced for a change of the client's settings or protocol is retired, so that the requests of
+        // other threads in progress on it complete; the retired managers whose connections have closed are released
+        // (qore#7741)
         if (old_mgr) {
-            ExceptionSink close_xsink;
-            old_mgr->closeAll(&close_xsink);
-            close_xsink.clear();
+            retireConnMgr(std::move(old_mgr));
+        } else {
+            reapRetiredConnMgrs();
         }
         return rv;
     }
@@ -1752,7 +1899,7 @@ struct qore_httpclient_priv {
             sink_q->ref();
         }
         QoreValue sink_arg = arg.refSelf();
-        msock->socket->setEventQueue(xsink, q, arg, with_data);
+        qore_socket_ops(msock->socket).setEventQueue(xsink, q, arg, with_data);
         event_sink->set(xsink, sink_q, sink_arg, with_data);
     }
 
@@ -1889,20 +2036,28 @@ struct qore_httpclient_priv {
         if (!http_fields_at_top_level.load(std::memory_order_relaxed)) {
             h->setKeyValueIntern("http_fields_at_top_level", false);
         }
-        if (priv.cert) {
+        if (priv.cert && !priv.opaque_cert) {
             h->setKeyValueIntern("ssl_cert_data", priv.cert->getDER(nullptr));
         }
-        if (priv.pk) {
+        if (priv.pk && !priv.opaque_key) {
             h->setKeyValueIntern("ssl_key_data", priv.pk->getDER(nullptr));
         }
         if (sock.ssl_verify_mode == SSL_VERIFY_PEER) {
             h->setKeyValueIntern("ssl_verify_cert", true);
         }
-        if (!sock.ssl_ca_file.empty()) {
-            h->setKeyValueIntern("ssl_ca_file", new QoreStringNode(sock.ssl_ca_file));
+        // the CA locations as set, also when they were read under a sandbox policy (qore#7518)
+        if (!sock.getReportedCaFile().empty()) {
+            h->setKeyValueIntern("ssl_ca_file", new QoreStringNode(sock.getReportedCaFile()));
         }
-        if (!sock.ssl_ca_path.empty()) {
-            h->setKeyValueIntern("ssl_ca_path", new QoreStringNode(sock.ssl_ca_path));
+        if (!sock.getReportedCaPath().empty()) {
+            h->setKeyValueIntern("ssl_ca_path", new QoreStringNode(sock.getReportedCaPath()));
+        }
+        // the trust store object, which cannot be serialized: a client that uses one is not serialized without it
+        // (qoretechnologies/qore#7248)
+        if (sock.ssl_trust_store) {
+            sock.ssl_trust_store->ref();
+            h->setKeyValueIntern("ssl_trust_store", new QoreObject(QC_SSLTRUSTSTORE, getProgram(),
+                sock.ssl_trust_store));
         }
         if (timeout != HTTPCLIENT_DEFAULT_TIMEOUT) {
             h->setKeyValueIntern("timeout", timeout);
@@ -1990,7 +2145,7 @@ struct qore_httpclient_priv {
 
     DLLLOCAL void setNoDelay() {
         if (nodelay) {
-            if (msock->socket->setNoDelay(1)) {
+            if (qore_socket_ops(msock->socket).setNoDelay(1)) {
                 nodelay = false;
             }
         }
@@ -2044,6 +2199,7 @@ struct qore_httpclient_priv {
         // Clear the protocol-active flags — the next getConnMgr will
         // set them again for the new manager's protocol.
         http2_active = false;
+        last_url_protocol = 0;
         http3_active = false;
         return old_mgr;
     }
@@ -2243,7 +2399,7 @@ struct qore_httpclient_priv {
             return 0;
         }
 
-        if (msock->socket->setNoDelay(1)) {
+        if (qore_socket_ops(msock->socket).setNoDelay(1)) {
             return -1;
         }
 
@@ -2427,6 +2583,9 @@ struct qore_httpclient_priv {
                 return -1;
             }
         }
+        if (checkCredentialOrigin(conn, resolved.scheme.c_str(), xsink)) {
+            return -1;
+        }
         // octets that cannot appear in a request target are percent-encoded; everything else is sent as received
         target.clear();
         QoreUriReference::appendEncoded(target, resolved.getRequestTarget(), xsink);
@@ -2561,8 +2720,9 @@ struct qore_httpclient_priv {
             return -1;
         }
 
+        con_info next;
         bool port_set = false;
-        if (connection.set_url(url, port_set, xsink)) {
+        if (next.set_url(url, port_set, xsink)) {
             return -1;
         }
 
@@ -2576,19 +2736,34 @@ struct qore_httpclient_priv {
             }
 
             // set port only if it wasn't overridden in the URL
-            if (!port_set && !connection.is_unix) {
-                connection.port = get_port(i->second);
+            if (!port_set && !next.is_unix) {
+                next.port = get_port(i->second);
             }
 
             // set SSL setting from protocol default
-            connection.ssl = get_ssl(i->second);
+            next.ssl = get_ssl(i->second);
         } else {
-            connection.ssl = false;
-            if (!port_set && !connection.is_unix) {
-                connection.port = default_port;
+            next.ssl = false;
+            if (!port_set && !next.is_unix) {
+                next.port = default_port;
             }
         }
 
+        if (checkCredentialOrigin(next, tmp ? tmp->c_str() : nullptr, xsink)) {
+            return -1;
+        }
+        // The original URL of connection-owned credentials is an HTTP(S) URL. Constructor protocol overrides
+        // must not reinterpret its scheme or implicit port when establishing the binding.
+        if (!owned_origin && (owned_cert || owned_key)) {
+            bool https = tmp && !strcasecmp(tmp->c_str(), "https");
+            if (!tmp || (!https && strcasecmp(tmp->c_str(), "http")) || https != next.ssl
+                    || (!next.is_unix && !url.getPort() && next.port != (https ? 443 : 80))) {
+                xsink->raiseException("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR",
+                    "TLS client credentials require an unambiguous HTTP or HTTPS origin");
+                return -1;
+            }
+        }
+        connection = next;
         return 0;
     }
 
@@ -3219,14 +3394,16 @@ struct qore_httpclient_priv {
     */
     DLLLOCAL std::string getBodyContentType(const QoreHashNode& ans, QoreValue ct) const {
         std::string rv;
-        if (ct.getType() == NT_STRING) {
-            rv = ct.get<const QoreStringNode>()->c_str();
+        // the values can be inline short strings, which have no node (issue #7038)
+        QoreStringDataHelper ct_str(ct);
+        if (ct_str) {
+            rv = ct_str.c_str();
         }
-        QoreValue ce = ans.getKeyValue("content-encoding");
-        if (ce.getType() != NT_STRING) {
+        QoreStringDataHelper ce(ans.getKeyValue("content-encoding"));
+        if (!ce) {
             return rv;
         }
-        const char* start = ce.get<const QoreStringNode>()->c_str();
+        const char* start = ce.c_str();
         while (*start == ' ' || *start == '\t') {
             ++start;
         }
@@ -3286,6 +3463,7 @@ struct qore_httpclient_priv {
     //! Remove Alt-Svc entry (used on QUIC disconnect for clean slate)
     DLLLOCAL void removeAltSvc(const char* host, int port) {
         std::string origin = std::string(host) + ":" + std::to_string(port);
+        std::lock_guard<std::mutex> al(alt_svc_lock);
         alt_svc_cache.erase(origin);
     }
 
@@ -3297,6 +3475,7 @@ struct qore_httpclient_priv {
     */
     DLLLOCAL void markAltSvcFailed(const char* host, int port) {
         std::string origin = std::string(host) + ":" + std::to_string(port);
+        std::lock_guard<std::mutex> al(alt_svc_lock);
         auto it = alt_svc_cache.find(origin);
         if (it != alt_svc_cache.end()) {
             // 5-minute backoff before retrying QUIC for this origin
@@ -3341,7 +3520,7 @@ struct qore_httpclient_priv {
     //! Parsed auth challenge from WWW-Authenticate / Proxy-Authenticate header
     struct AuthChallenge {
         std::string scheme;  //!< "Basic" or "Digest"
-        std::unordered_map<std::string, std::string> params;  //!< realm, nonce, qop, algorithm, etc.
+        std::map<std::string, std::string> params;  //!< realm, nonce, qop, algorithm, etc. (an ordered map, qore#7750)
     };
 
     //! Parse a WWW-Authenticate or Proxy-Authenticate header value
@@ -3579,9 +3758,10 @@ struct qore_httpclient_priv {
         // and the peer may have closed the connection after rejecting it
         {
             std::string sent;
-            QoreValue v = nh->getKeyValue(auth_hdr);
-            if (v.getType() == NT_STRING) {
-                sent = v.get<const QoreStringNode>()->c_str();
+            // the value can be an inline short string, which has no node (issue #7038)
+            QoreStringDataHelper v(nh->getKeyValue(auth_hdr));
+            if (v) {
+                sent = v.c_str();
             } else if (code == 407) {
                 // the credentials that the connection manager sends to the proxy with every request
                 sent = getConnMgrProxyAuthorization();
@@ -3649,7 +3829,7 @@ qore_httpclient_priv::pct_encoding_map_t qore_httpclient_priv::pct_encoding_map 
 };
 
 // static initialization
-void QoreHttpClientObject::static_init() {
+void qore_http_client_object_ops::static_init() {
     // setup static members of QoreHttpClientObject class
     method_map.insert(method_map_t::value_type("OPTIONS", true));
     // Historical compatibility: GET accepts a message body even though it
@@ -3676,7 +3856,7 @@ QoreHttpClientObject::~QoreHttpClientObject() {
 
 void QoreHttpClientObject::deref(ExceptionSink* xsink) {
     if (ROdereference()) {
-        cleanup(xsink);
+        qore_http_client_object_ops(this).cleanup(xsink);
         delete this;
     }
 }
@@ -3710,13 +3890,74 @@ const char* QoreHttpClientObject::getConnectionPath() const {
     return http_priv->connection.path.empty() ? getDefaultPath() : http_priv->connection.path.c_str();
 }
 
-void QoreHttpClientObject::setConnectionPath(const char* path) {
-    SafeLocker sl(priv->m);
-    if (path && path[0]) {
-        http_priv->connection.path = path;
-    } else {
-        http_priv->connection.path.clear();
+void qore_httpclient_set_owned_credentials(QoreHttpClientObject& client, QoreSSLCertificate* cert,
+        QoreSSLPrivateKey* key, const QoreListNode* origins, ExceptionSink* xsink) {
+    auto* http = qore_httpclient_priv::get(client);
+    http->owned_cert = cert;
+    http->owned_key = key;
+    http->msock->opaque_cert = cert != nullptr;
+    http->msock->opaque_key = key != nullptr;
+    if (!origins) {
+        return;
     }
+    ConstListIterator it(origins);
+    while (it.next()) {
+        if (!((it.index() + 1) % 100) && qore_check_cancel(xsink, "reading TLS credential origins")) {
+            return;
+        }
+        QoreStringDataHelper value(it.getValue());
+        if (q_check_no_nul(value.c_str(), value.size(), "credential origin", "HTTP client credentials",
+                "HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", xsink)) {
+            return;
+        }
+        QoreURL url(value.c_str());
+        const QoreString* scheme = url.getProtocol();
+        if (!url.isValid() || !url.getHost() || !scheme
+                || (strcasecmp(scheme->c_str(), "https") && strcasecmp(scheme->c_str(), "http"))) {
+            xsink->raiseException("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", "expected an absolute HTTP(S) credential origin");
+            return;
+        }
+        con_info origin;
+        bool has_port = false;
+        if (origin.set_url(url, has_port, xsink)) {
+            return;
+        }
+        if (origin.host != url.getHost()->c_str()) {
+            xsink->raiseException("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", "ambiguous credential origin host");
+            return;
+        }
+        origin.ssl = !strcasecmp(scheme->c_str(), "https");
+        if (!has_port && !origin.is_unix) {
+            origin.port = origin.ssl ? 443 : 80;
+        }
+        http->additional_credential_origins.push_back(std::move(origin));
+    }
+}
+
+void qore_httpclient_set_connection_path(QoreHttpClientObject& client, const char* path, ExceptionSink* xsink) {
+    auto* http = qore_httpclient_priv::get(client);
+    SafeLocker sl(http->msock->m);
+    if (http->owned_origin && path && *path) {
+        QoreUriReference ref;
+        ref.parse(path, strlen(path), xsink);
+        if (*xsink) {
+            return;
+        }
+        if (ref.has_scheme || ref.has_authority) {
+            HttpRequestTarget target;
+            QoreString url(path);
+            if (!http->resolveRequestUrlUnlocked(xsink, url, target)) {
+                http->connection.path = target.target;
+            }
+            return;
+        }
+    }
+    http->connection.path = path ? path : "";
+}
+
+void QoreHttpClientObject::setConnectionPath(const char* path) {
+    ExceptionSink xsink;
+    qore_httpclient_set_connection_path(*this, path, &xsink);
 }
 
 void QoreHttpClientObject::setDefaultPath(const char* def_path) {
@@ -3953,7 +4194,7 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
         qore_socket_private::get(*priv->socket)->setAssumedEncoding(!val->empty() ? val->c_str() : nullptr);
     }
 
-    n = opts->getKeyValue("ssl_cert_data");
+    n = priv->opaque_cert ? QoreValue() : opts->getKeyValue("ssl_cert_data");
     if (n) {
         SimpleRefHolder<QoreSSLCertificate> cert;
         if (n.getType() == NT_BINARY) {
@@ -3976,7 +4217,7 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
         assert(!priv->cert);
         priv->cert = cert.release();
     } else {
-        n = opts->getKeyValue("ssl_cert_path");
+        n = priv->opaque_cert ? QoreValue() : opts->getKeyValue("ssl_cert_path");
         if (!n.isNothing()) {
             if (n.getType() != NT_STRING) {
                 xsink->raiseException("HTTP-CLIENT-OPTION-ERROR", "expecting string filename as value for the "
@@ -3987,9 +4228,11 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
             if (q_check_path(**path, "HTTP-CLIENT-OPTION-ERROR", xsink)) {
                 return -1;
             }
-            if (runtime_check_parse_option(PO_NO_FILESYSTEM)) {
-                xsink->raiseException("ILLEGAL-FILESYSTEM-ACCESS", "cannot use the \"ssl_cert_path\" option = \"%s\" "
-                    "when sandboxing restriction PO_NO_FILESYSTEM is set", path->c_str());
+            // a method of a lent object (a capability frame, qore#7052) lends nothing here: the file is opened for
+            // the code that the object was lent to, which can be restricted (qore#7052 follow-up)
+            if (runtime_check_parse_option(PO_NO_FILESYSTEM) || qore_caller_lent_to_restricts_domain(QDOM_FILESYSTEM)) {
+                xsink->raiseException("ILLEGAL-FILESYSTEM-ACCESS", "the ssl_cert_path option requires filesystem access "
+                    "in the current Program and its caller");
                 return -1;
             }
 
@@ -4028,7 +4271,7 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
         key_password = key_password_storage.c_str();
     }
 
-    n = opts->getKeyValue("ssl_key_data");
+    n = priv->opaque_key ? QoreValue() : opts->getKeyValue("ssl_key_data");
     if (n) {
         SimpleRefHolder<QoreSSLPrivateKey> pk;
         if (n.getType() == NT_BINARY) {
@@ -4052,7 +4295,7 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
         assert(!priv->pk);
         priv->pk = pk.release();
     } else {
-        n = opts->getKeyValue("ssl_key_path");
+        n = priv->opaque_key ? QoreValue() : opts->getKeyValue("ssl_key_path");
         if (!n.isNothing()) {
             if (n.getType() != NT_STRING) {
                 xsink->raiseException("HTTP-CLIENT-OPTION-ERROR", "expecting string filename as value for the "
@@ -4063,9 +4306,11 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
             if (q_check_path(**path, "HTTP-CLIENT-OPTION-ERROR", xsink)) {
                 return -1;
             }
-            if (runtime_check_parse_option(PO_NO_FILESYSTEM)) {
-                xsink->raiseException("ILLEGAL-FILESYSTEM-ACCESS", "cannot use the \"ssl_key_path\" option = \"%s\" "
-                    "when sandboxing restriction PO_NO_FILESYSTEM is set", path->c_str());
+            // a method of a lent object (a capability frame, qore#7052) lends nothing here: the file is opened for
+            // the code that the object was lent to, which can be restricted (qore#7052 follow-up)
+            if (runtime_check_parse_option(PO_NO_FILESYSTEM) || qore_caller_lent_to_restricts_domain(QDOM_FILESYSTEM)) {
+                xsink->raiseException("ILLEGAL-FILESYSTEM-ACCESS", "the ssl_key_path option requires filesystem access "
+                    "in the current Program and its caller");
                 return -1;
             }
 
@@ -4095,7 +4340,11 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
         priv->socket->setSslVerifyMode(SSL_VERIFY_PEER);
     }
 
-    // the CA certificates that the server certificate is verified against instead of the default CAs
+    // the CA certificates that the server certificate is verified against instead of the default CAs; under a sandbox
+    // policy, they are read now, into a trust store, so that no file is read by its name when a connection is
+    // verified (qore#7518)
+    std::string policy_ca_file, policy_ca_path;
+    bool policy_ca = false;
     for (const char* key : {"ssl_ca_file", "ssl_ca_path"}) {
         n = opts->getKeyValue(key);
         if (n.isNothing()) {
@@ -4106,23 +4355,76 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
                 "options hash; got type \"%s\" instead", key, n.getTypeName());
             return -1;
         }
-        if (q_check_path(*n.get<const QoreStringNode>(), "HTTP-CLIENT-OPTION-ERROR", xsink)) {
+        // the value can be an inline short string, which has no node (issue #7038)
+        QoreStringValueHelper path_str(n);
+        if (q_check_path(**path_str, "HTTP-CLIENT-OPTION-ERROR", xsink)) {
             return -1;
         }
-        const char* path = n.get<const QoreStringNode>()->c_str();
-        if (runtime_check_parse_option(PO_NO_FILESYSTEM)) {
-            xsink->raiseException("ILLEGAL-FILESYSTEM-ACCESS", "cannot use the \"%s\" option = \"%s\" when "
-                "sandboxing restriction PO_NO_FILESYSTEM is set", key, path);
+        const char* path = path_str->c_str();
+        // as for the client certificate and key paths: the code that calls the code that creates the client counts,
+        // also through the method of a lent object (qore#7052)
+        if (runtime_check_parse_option(PO_NO_FILESYSTEM) || qore_caller_lent_to_restricts_domain(QDOM_FILESYSTEM)) {
+            xsink->raiseException("ILLEGAL-FILESYSTEM-ACCESS", "the \"%s\" option requires filesystem access in the "
+                "current Program and its caller", key);
             return -1;
         }
         QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
         if (smh && !smh->checkFilesystemAccess(path, QSEC_READ, xsink)) {
             return -1;
         }
+        if (smh) {
+            policy_ca = true;
+            (!strcmp(key, "ssl_ca_file") ? policy_ca_file : policy_ca_path) = path;
+            continue;
+        }
+        // CA locations to read by name replace any read under a sandbox policy
+        qore_socket_private::get(*priv->socket)->setSslCaTrustStore(nullptr, nullptr, nullptr);
         if (!strcmp(key, "ssl_ca_file")) {
             qore_socket_private::get(*priv->socket)->ssl_ca_file = path;
         } else {
             qore_socket_private::get(*priv->socket)->ssl_ca_path = path;
+        }
+    }
+
+    if (policy_ca) {
+        QoreSSLTrustStore* ts = QoreSSLTrustStore::fromCaLocations(
+            policy_ca_file.empty() ? nullptr : policy_ca_file.c_str(),
+            policy_ca_path.empty() ? nullptr : policy_ca_path.c_str(), xsink);
+        if (!ts) {
+            return -1;
+        }
+        // the socket takes a reference of its own; it is used when no trust store is set, and the CA locations do not
+        // imply verification
+        qore_socket_private::get(*priv->socket)->setSslCaTrustStore(ts,
+            policy_ca_file.empty() ? nullptr : policy_ca_file.c_str(),
+            policy_ca_path.empty() ? nullptr : policy_ca_path.c_str());
+        ts->deref();
+    }
+
+    // an in-memory trust store, which takes precedence over the CA locations (qoretechnologies/qore#7248)
+    n = opts->getKeyValue("ssl_trust_store");
+    if (!n.isNothing()) {
+        QoreSSLTrustStore* ts = nullptr;
+        if (n.getType() == NT_OBJECT && n.get<const QoreObject>()->getClass(CID_SSLTRUSTSTORE)) {
+            ts = reinterpret_cast<QoreSSLTrustStore*>(const_cast<QoreObject*>(n.get<const QoreObject>())
+                ->getReferencedPrivateData(CID_SSLTRUSTSTORE, xsink));
+            if (*xsink) {
+                return -1;
+            }
+        }
+        if (!ts) {
+            xsink->raiseException("HTTP-CLIENT-OPTION-ERROR", "expecting an SSLTrustStore object for the "
+                "\"ssl_trust_store\" key in the options hash; got type \"%s\" instead", n.getFullTypeName());
+            return -1;
+        }
+        // the socket takes a reference of its own
+        qore_socket_private::get(*priv->socket)->setSslTrustStore(ts);
+        ts->deref();
+        // the trust store verifies the server's certificate: it implies verification unless ssl_verify_cert is given
+        // as False, so that it is not ignored
+        QoreValue vc = opts->getKeyValue("ssl_verify_cert");
+        if (vc.isNothing() || vc.getAsBool()) {
+            priv->socket->setSslVerifyMode(SSL_VERIFY_PEER);
         }
     }
 
@@ -4194,6 +4496,13 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
         http_priv->enc = enc;
     }
 
+    if ((http_priv->owned_cert || http_priv->owned_key) && !http_priv->owned_origin) {
+        auto origin = std::make_unique<con_info>(http_priv->connection.port);
+        origin->host = http_priv->connection.host;
+        origin->is_unix = http_priv->connection.is_unix;
+        origin->ssl = http_priv->connection.ssl;
+        http_priv->owned_origin = std::move(origin);
+    }
     return 0;
 }
 
@@ -4221,11 +4530,10 @@ int QoreHttpClientObject::setURL(const char* str, ExceptionSink* xsink) {
     int rc;
     {
         SafeLocker sl(priv->m);
-        // disconnect immediately if not using a proxy
-        if (!http_priv->proxy_connection.has_url()) {
+        rc = http_priv->setUrlUnlocked(str, xsink);
+        if (!rc && !http_priv->proxy_connection.has_url()) {
             close_priv = http_priv->disconnect_unlocked_prepare_close();
         }
-        rc = http_priv->setUrlUnlocked(str, xsink);
     }
     qore_httpclient_priv::closeReferencedSocket(close_priv);
     return rc;
@@ -4404,6 +4712,17 @@ void QoreHttpClientObject::setHttp2StreamPriority(int32_t stream_id, int32_t wei
 }
 
 QoreStringNode* QoreHttpClientObject::getHttpVersion() const {
+    // the protocol of the response of a sendUrl() request that was the last request (qore#7720)
+    switch (http_priv->last_url_protocol.load()) {
+        case 3:
+            return new QoreStringNode("HTTP/3");
+        case 2:
+            return new QoreStringNode("HTTP/2");
+        case 1:
+            return new QoreStringNode(http_priv->http11 ? "HTTP/1.1" : "HTTP/1.0");
+        default:
+            break;
+    }
     if (http_priv->http3_active) {
         return new QoreStringNode("HTTP/3");
     }
@@ -4551,7 +4870,7 @@ QoreHashNode* QoreHttpClientObject::sendHttp2Connect(const char* path, const Qor
             cleanup_failed_connect();
             xsink->raiseException("HTTP2-CONNECT-ERROR",
                 "HTTP/2 connection closed before CONNECT response was received");
-            HttpClientConnectionManagerBase::replaceErrorWithPendingCancel(*xsink);
+            qore_http_manager_ops::replaceErrorWithPendingCancel(*xsink);
             return nullptr;
         }
         if (rv->getType() != NT_HASH) {
@@ -4569,7 +4888,7 @@ QoreHashNode* QoreHttpClientObject::sendHttp2Connect(const char* path, const Qor
             const char* desc_str = desc_data ? desc_data.c_str() : "HTTP/2 CONNECT request failed";
             cleanup_failed_connect();
             xsink->raiseExceptionArg(err_str, h->getKeyValue("arg").refSelf(), "%s", desc_str);
-            HttpClientConnectionManagerBase::replaceErrorWithPendingCancel(*xsink);
+            qore_http_manager_ops::replaceErrorWithPendingCancel(*xsink);
             return nullptr;
         }
 
@@ -4621,6 +4940,7 @@ QoreHashNode* QoreHttpClientObject::sendHttp2Connect(const char* path, const Qor
             http_priv->h2_connect_stream_id = stream_id;
             http_priv->h2_connect_stream_closed = false;
             http_priv->http2_active = true;
+            http_priv->last_url_protocol = 0;
             http_priv->setActiveH2StreamId(stream_id);
         }
         return out.release();
@@ -4666,17 +4986,22 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
 
     bool forced_h3 = !http_priv->http3_active.load(std::memory_order_acquire);
     std::shared_ptr<HttpClientConnectionManagerBase> existing_mgr = http_priv->getConnMgrIfPresent();
-    if (forced_h3 || (existing_mgr
-            && existing_mgr->getOptions().protocol != HttpClientProtocol::H3)) {
-        http_priv->dropConnMgr(true);
-        http_priv->http3_active = true;
-        http_priv->http2_active = false;
+    // the manager is replaced by an HTTP/3 one as one decision, and the old one is retired, so that the requests of
+    // other threads in progress on it complete; when another thread's request changes the manager meanwhile, the
+    // change is made for the manager that it made (qore#7741)
+    for (int i = 0; i < 2 && (forced_h3 || (existing_mgr
+            && existing_mgr->getOptions().protocol != HttpClientProtocol::H3)); ++i) {
+        if (http_priv->replaceConnMgrIf(existing_mgr, true)) {
+            break;
+        }
+        existing_mgr = http_priv->getConnMgrIfPresent();
     }
 
+    // the HTTP/3 manager of a forced change, once made
+    std::shared_ptr<HttpClientConnectionManagerBase> forced_mgr;
     auto restore_forced_h3 = [&]() {
         if (forced_h3) {
-            http_priv->http3_active = false;
-            http_priv->dropConnMgr(true);
+            http_priv->replaceConnMgrIf(forced_mgr ? forced_mgr : http_priv->getConnMgrIfPresent(), false);
         }
     };
 
@@ -4685,6 +5010,7 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
         restore_forced_h3();
         return nullptr;
     }
+    forced_mgr = mgr_holder;
     HttpClientConnectionManagerBase& mgr = *mgr_holder;
 
     HttpClientConnectionBase* conn = mgr.acquireConnectionForStreamingSendRef("https", this_connection.host.c_str(),
@@ -4776,7 +5102,7 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
             restore_forced_h3();
             xsink->raiseException("HTTP3-CONNECT-ERROR",
                 "HTTP/3 connection closed before CONNECT response was received");
-            HttpClientConnectionManagerBase::replaceErrorWithPendingCancel(*xsink);
+            qore_http_manager_ops::replaceErrorWithPendingCancel(*xsink);
             return nullptr;
         }
         if (rv->getType() != NT_HASH) {
@@ -4795,7 +5121,7 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
             cleanup_failed_connect();
             restore_forced_h3();
             xsink->raiseExceptionArg(err_str, h->getKeyValue("arg").refSelf(), "%s", desc_str);
-            HttpClientConnectionManagerBase::replaceErrorWithPendingCancel(*xsink);
+            qore_http_manager_ops::replaceErrorWithPendingCancel(*xsink);
             return nullptr;
         }
 
@@ -4852,6 +5178,7 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
             http_priv->h3_connect_stream_closed = false;
             http_priv->http3_active = true;
             http_priv->http2_active = false;
+            http_priv->last_url_protocol = 0;
         }
         return out.release();
     }
@@ -4944,7 +5271,7 @@ BinaryNode* QoreHttpClientObject::readHttp2StreamData(int32_t stream_id, int tim
                 const char* err_str = err_data.c_str();
                 const char* desc_str = desc_data ? desc_data.c_str() : "HTTP/2 stream read failed";
                 xsink->raiseExceptionArg(err_str, h->getKeyValue("arg").refSelf(), "%s", desc_str);
-                HttpClientConnectionManagerBase::replaceErrorWithPendingCancel(*xsink);
+                qore_http_manager_ops::replaceErrorWithPendingCancel(*xsink);
                 return nullptr;
             }
             QoreValue legacy_error = h->getKeyValue("error");
@@ -5153,7 +5480,7 @@ BinaryNode* QoreHttpClientObject::readHttp3StreamData(int64_t stream_id, int tim
                 const char* err_str = err_data.c_str();
                 const char* desc_str = desc_data ? desc_data.c_str() : "HTTP/3 stream read failed";
                 xsink->raiseExceptionArg(err_str, h->getKeyValue("arg").refSelf(), "%s", desc_str);
-                HttpClientConnectionManagerBase::replaceErrorWithPendingCancel(*xsink);
+                qore_http_manager_ops::replaceErrorWithPendingCancel(*xsink);
                 return nullptr;
             }
             QoreValue legacy_error = h->getKeyValue("error");
@@ -5222,6 +5549,8 @@ int QoreHttpClientObject::setProxyURL(const char* proxy, ExceptionSink* xsink)  
         old_mgr = http_priv->resetConnMgr();
     }
     qore_httpclient_priv::closeDetachedConnMgr(old_mgr);
+    // the managers that the client retired are closed with it (qore#7741)
+    http_priv->closeRetiredConnMgrs();
     qore_httpclient_priv::closeReferencedSocket(close_priv);
     return rc;
 }
@@ -5233,6 +5562,16 @@ QoreStringNode* QoreHttpClientObject::getProxyURL()  {
         return nullptr;
 
     return http_priv->proxy_connection.get_url();
+}
+
+QoreStringNode* QoreHttpClientObject::getProxyURL(int code)  {
+    SafeLocker sl(priv->m);
+
+    if (!http_priv->proxy_connection.has_url()) {
+        return nullptr;
+    }
+
+    return http_priv->proxy_connection.get_url(code);
 }
 
 QoreStringNode* QoreHttpClientObject::getSafeProxyURL()  {
@@ -5255,6 +5594,8 @@ void QoreHttpClientObject::clearProxyURL() {
         old_mgr = http_priv->resetConnMgr();
     }
     qore_httpclient_priv::closeDetachedConnMgr(old_mgr);
+    // the managers that the client retired are closed with it (qore#7741)
+    http_priv->closeRetiredConnMgrs();
     qore_httpclient_priv::closeReferencedSocket(close_priv);
 }
 
@@ -5290,10 +5631,22 @@ QoreStringNode* QoreHttpClientObject::getProxyPassword() const {
     return nullptr;
 }
 
+void qore_httpclient_set_secure(QoreHttpClientObject& client, bool secure, ExceptionSink* xsink) {
+    auto* http = qore_httpclient_priv::get(client);
+    SafeLocker sl(http->msock->m);
+    if (http->owned_origin && secure != http->connection.ssl) {
+        con_info target(http->connection);
+        target.ssl = secure;
+        if (http->checkCredentialOrigin(target, secure ? "https" : "http", xsink)) {
+            return;
+        }
+    }
+    http->connection.ssl = secure;
+}
+
 void QoreHttpClientObject::setSecure(bool is_secure) {
-    lock();
-    http_priv->connection.ssl = is_secure;
-    unlock();
+    ExceptionSink xsink;
+    qore_httpclient_set_secure(*this, is_secure, &xsink);
 }
 
 bool QoreHttpClientObject::isSecure() const {
@@ -5341,6 +5694,8 @@ void QoreHttpClientObject::disconnect() {
     }
     // the connections are closed after the lock is released; see qore_httpclient_priv::resetConnMgr()
     qore_httpclient_priv::closeDetachedConnMgr(old_mgr);
+    // the managers that the client retired are closed with it (qore#7741)
+    http_priv->closeRetiredConnMgrs();
     qore_httpclient_priv::closeReferencedSocket(close_priv);
 }
 
@@ -5363,6 +5718,7 @@ void qore_httpclient_priv::parseAltSvc(const char* value, const char* host, int 
         if (!strncmp(p, "clear", 5)) {
             // Clear all Alt-Svc entries for this origin
             std::string origin = std::string(host) + ":" + std::to_string(port);
+            std::lock_guard<std::mutex> al(alt_svc_lock);
             alt_svc_cache.erase(origin);
             return;
         }
@@ -5471,6 +5827,7 @@ void qore_httpclient_priv::parseAltSvc(const char* value, const char* host, int 
         // Only store h3 (not h3-29 or other draft versions)
         if (proto == "h3" && alt_port > 0) {
             std::string origin = std::string(host) + ":" + std::to_string(port);
+            std::lock_guard<std::mutex> al(alt_svc_lock);
             auto it = alt_svc_cache.find(origin);
             if (it != alt_svc_cache.end()) {
                 // Update port and expiry but preserve retry_after backoff
@@ -5485,6 +5842,7 @@ void qore_httpclient_priv::parseAltSvc(const char* value, const char* host, int 
 
 std::optional<qore_httpclient_priv::AltSvcEntry> qore_httpclient_priv::lookupAltSvc(const char* host, int port) {
     std::string origin = std::string(host) + ":" + std::to_string(port);
+    std::lock_guard<std::mutex> al(alt_svc_lock);
     auto it = alt_svc_cache.find(origin);
     if (it == alt_svc_cache.end()) {
         return std::nullopt;
@@ -5558,6 +5916,65 @@ private:
     int64_t stream_id;
 };
 
+//! Ends the connection of a streamed request that a 101 response ended (qore#7487)
+/** The request asked for a protocol upgrade with an \c Upgrade header (a 101 response to any other request fails it,
+    qore#7483), and the client operation ended its response with the 101 header, which has no content: the data that
+    follows on the connection is that of the new protocol.  HTTPClient has no way to give the connection of a streamed
+    request to its caller (a non-streamed WebSocket upgrade, whose socket the client takes over, does not get here), so
+    the connection is closed and evicted from the pool, and the next request takes a new one, as after a 101 response
+    to a request that is not streamed.
+
+    @param mgr the connection manager of the client
+    @param conn the connection of the request
+    @param channel the channel of the response
+    @param channel_kept true if the channel is kept for the reads of the body (sendAndStream()): it is closed first, so
+    that its reader is given the end of the response that the client operation delivered, or that it does not deliver
+    any more, and never the error of the connection closed here
+*/
+static void end_switched_connection(HttpClientConnectionManagerBase& mgr, HttpClientConnectionBase* conn,
+        QoreChannel* channel, bool channel_kept) {
+    assert(conn);
+    if (channel_kept) {
+        channel->close();
+    }
+    ExceptionSink close_xsink;
+    mgr.closeAndEvict(conn, &close_xsink);
+    close_xsink.clear();
+}
+
+//! Ends the connection of a streamed request with end_switched_connection() when it goes out of scope after a 101
+//! response, on every path: also when the request fails after the 101 response, such as in a receive callback
+class SwitchedConnectionGuard {
+public:
+    //! Creates the guard
+    /** @param mgr the connection manager of the client
+        @param conn the connection of the request, referenced by the caller for the lifetime of the guard
+        @param channel the channel of the response, referenced by the caller for the lifetime of the guard
+        @param code the status code of the response, which the request sets when it receives the response header
+        @param channel_kept true if the channel is kept for the reads of the body (sendAndStream())
+    */
+    DLLLOCAL SwitchedConnectionGuard(HttpClientConnectionManagerBase& mgr, HttpClientConnectionBase* conn,
+            QoreChannel* channel, const int& code, const bool& channel_kept) : mgr(mgr), conn(conn),
+            channel(channel), code(code), channel_kept(channel_kept) {
+    }
+
+    DLLLOCAL ~SwitchedConnectionGuard() {
+        if (code == 101) {
+            end_switched_connection(mgr, conn, channel, channel_kept);
+        }
+    }
+
+    DLLLOCAL SwitchedConnectionGuard(const SwitchedConnectionGuard&) = delete;
+    DLLLOCAL SwitchedConnectionGuard& operator=(const SwitchedConnectionGuard&) = delete;
+
+private:
+    HttpClientConnectionManagerBase& mgr;
+    HttpClientConnectionBase* conn;
+    QoreChannel* channel;
+    const int& code;
+    const bool& channel_kept;
+};
+
 QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink, const char* mname,
         const char* meth, const char* mpath, const QoreHashNode* headers, const QoreStringNode* msg_body,
         const void* data, unsigned size, const ResolvedCallReferenceNode* send_callback, bool getbody,
@@ -5623,6 +6040,17 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
     }
     // a streamed request body cannot be sent again for a redirect that repeats the request
     bool stream_body = send_callback || is;
+    // set once a request that an HTTP/3 connection did not deliver has been repeated on a new connection (qore#6930)
+    bool undelivered_h3_retried = false;
+    // the repetitions of a request whose manager was retired before it got a connection, and the end of its timeout
+    // (qore#7741)
+    int shutdown_repeats = 0;
+    constexpr int MaxShutdownRepeats = 3;
+    int64 request_deadline_us = timeout_ms > 0 ? q_get_monotonic_us() + (int64)timeout_ms * 1000 : 0;
+    // the timeout of the request itself, which a repetition reduces to what remains of it
+    int request_timeout_ms = timeout_ms;
+    // the manager that the last pass of the request used
+    std::shared_ptr<HttpClientConnectionManagerBase> last_mgr;
     bool has_body = stream_body || body_len;
     // the request target of a redirect; already percent-encoded
     std::string redirect_target;
@@ -5634,6 +6062,14 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
     ReferenceHolder<QoreHashNode> ans(xsink);
     // the headers of the last response with lower-case names, as received
     ReferenceHolder<QoreHashNode> resp_headers(xsink);
+    ValueHolder response_protocol(xsink);
+    auto set_response = [&](QoreHashNode* raw) {
+        // Only the manager's response metadata identifies the transport. Keep it across the
+        // redirect loop independently of the response hash exposed to the caller.
+        response_protocol = raw->getKeyValue("protocol").refSelf();
+        resp_headers = get_response_headers_ref(raw);
+        ans = transformConnMgrResponse(raw, xsink);
+    };
     int code = 0;
 
     while (true) {
@@ -5683,17 +6119,19 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         // QUIC failure the Alt-Svc cache entry is marked with a 5
         // minute backoff in mgr.request's error handling so repeated
         // requests don't keep retrying H3.
+        // a request that selects its own target (sendUrl()) changes nothing on the client: not its connection
+        // manager, nor its protocol state (qore#7720)
         bool attempted_h3_upgrade = false;
-        if (!persistent && !this_connection.is_unix && !http3_active && http3_mode != HTTP3_MODE_DISABLED
-                && this_connection.ssl) {
+        if (!request_target && !persistent && !this_connection.is_unix && !http3_active
+                && http3_mode != HTTP3_MODE_DISABLED && this_connection.ssl) {
+            // the manager that the decision is made for: another thread's request can change it meanwhile
+            std::shared_ptr<HttpClientConnectionManagerBase> cur_mgr = getConnMgrIfPresent();
             auto alt = lookupAltSvc(this_connection.host.c_str(),
                 this_connection.port);
-            if (alt.has_value()) {
-                // Drop the existing (H1/H2/NEG) conn_mgr so getConnMgr()
-                // below allocates a fresh H3 conn_mgr.
-                dropConnMgr(true);
-                http3_active = true;
-                http2_active = false;
+            // the existing (H1/H2/NEG) conn_mgr is replaced and retired, so that getConnMgr() below allocates a fresh
+            // H3 conn_mgr and the requests in progress on the old one complete; a request of another thread that
+            // made the change first makes this one use its manager (qore#7741)
+            if (alt.has_value() && replaceConnMgrIf(cur_mgr, true)) {
                 attempted_h3_upgrade = true;
             }
         }
@@ -5704,6 +6142,31 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
             return nullptr;
         }
         HttpClientConnectionManagerBase& mgr = *mgr_holder;
+        last_mgr = mgr_holder;
+        // a request that its manager refused (HTTPCLIENT-SHUTDOWN, raised only when a connection is acquired, before
+        // anything is sent) because another thread of the client replaced and retired it meanwhile is repeated on the
+        // client's current manager, within its timeout; not when the client is disconnected (qore#7741)
+        auto repeat_on_retired_mgr = [&]() -> bool {
+            if (!*xsink || shutdown_repeats >= MaxShutdownRepeats || user_disconnect_in_progress.load()
+                    || getConnMgrIfPresent() == mgr_holder) {
+                return false;
+            }
+            QoreStringValueHelper err(xsink->getExceptionErr());
+            if (strcmp(err->c_str(), "HTTPCLIENT-SHUTDOWN")) {
+                return false;
+            }
+            // the request's own timeout is what remains of it; the waits of the parts of its response keep theirs
+            if (request_deadline_us) {
+                int64 left_ms = (request_deadline_us - q_get_monotonic_us()) / 1000;
+                if (left_ms <= 0) {
+                    return false;
+                }
+                request_timeout_ms = (int)left_ms;
+            }
+            ++shutdown_repeats;
+            xsink->clear();
+            return true;
+        };
         if (!checkPersistentConnMgrConnection(this_connection, xsink)) {
             return nullptr;
         }
@@ -5729,6 +6192,9 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
             HttpClientConnectionBase* conn = mgr.acquireConnectionForStreamingSendRef(scheme,
                 this_connection.host.c_str(), this_connection.port, xsink);
             if (!conn || *xsink) {
+                if (repeat_on_retired_mgr()) {
+                    continue;
+                }
                 return nullptr;
             }
             // The acquire returns a strong ref — the I/O thread may fire onConnectionClosed
@@ -5781,6 +6247,11 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 close_channel_raw();
                 close_and_evict_if_unusable();
                 return nullptr;
+            }
+            // the rest of a request body that a 101 response arrives before is written as it is pushed below, and
+            // each write is bounded by the timeout of the request (qore#7503)
+            if (Http1ClientConnection* h1 = dynamic_cast<Http1ClientConnection*>(conn)) {
+                h1->setSwitchedSendTimeout(timeout_ms);
             }
 
             // From here the request is live on the I/O controller, and every
@@ -5947,6 +6418,8 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 bool channel_done = false;
                 bool got_headers = false;
                 bool keep_channel_open = false;
+                // a 101 response ends the request and HTTP/1.x on the connection (qore#7487)
+                SwitchedConnectionGuard switched_guard(mgr, conn, *channel, code, keep_channel_open);
                 // decodes a body that is delivered as it is received
                 StreamedBodyDecoder body_decoder;
                 // passes a body chunk to the receive callback
@@ -5985,7 +6458,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                             xsink->raiseException("HTTP-CLIENT-RECEIVE-ERROR",
                                 "connection closed before response received");
                             // a cancellation of this thread that closed the connection is reported as such
-                            HttpClientConnectionManagerBase::replaceErrorWithPendingCancel(*xsink);
+                            qore_http_manager_ops::replaceErrorWithPendingCancel(*xsink);
                         }
                         break;
                     }
@@ -6013,7 +6486,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                         xsink->raiseExceptionArg(err_str.c_str(), h->getKeyValue("arg").refSelf(), "%s",
                             desc_str.c_str());
                         // a cancellation of this thread that ended the request first is reported as such
-                        HttpClientConnectionManagerBase::replaceErrorWithPendingCancel(*xsink);
+                        qore_http_manager_ops::replaceErrorWithPendingCancel(*xsink);
                         close_and_evict_if_unusable();
                         return nullptr;
                     }
@@ -6022,8 +6495,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     QoreValue sc_val = h->getKeyValue("status_code");
                     if (!sc_val.isNullOrNothing() && !got_headers) {
                         got_headers = true;
-                        ans = transformConnMgrResponse(h, xsink);
-                        resp_headers = get_response_headers_ref(h);
+                        set_response(h);
                         if (*xsink) {
                             channel->close();
                             return nullptr;
@@ -6242,7 +6714,8 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     future_v.get<const QoreObject>());
                 future_obj->ref();
 
-                int effective_timeout = timeout_ms > 0 ? timeout_ms : timeout;
+                // the request's own timeout, which a repetition reduces to what remains of it (qore#7741)
+                int effective_timeout = request_timeout_ms > 0 ? request_timeout_ms : timeout;
                 QoreValue result = q_future_get_blocking(future_obj,
                     effective_timeout, xsink);
                 future_obj->deref(xsink);
@@ -6254,7 +6727,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     q_future_rename_timeout(xsink, "SOCKET-TIMEOUT", "HTTP request timed out");
                     // a cancellation of this thread that ended the request first (the code that it ends closes the
                     // transport) is reported as such
-                    HttpClientConnectionManagerBase::replaceErrorWithPendingCancel(*xsink);
+                    qore_http_manager_ops::replaceErrorWithPendingCancel(*xsink);
                     result.discard(xsink);
                     close_and_evict_if_unusable();
                     return nullptr;
@@ -6273,8 +6746,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 // Transform to legacy flat format
                 ReferenceHolder<QoreHashNode> raw_resp(
                     result.get<QoreHashNode>(), xsink);
-                ans = transformConnMgrResponse(*raw_resp, xsink);
-                resp_headers = get_response_headers_ref(*raw_resp);
+                set_response(*raw_resp);
                 if (*xsink) {
                     return nullptr;
                 }
@@ -6316,6 +6788,9 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
             // a request that could not be submitted because its reused connection was found closed has been
             // repeated on a new connection by the connection manager, which then reports no reused connection
             if (*xsink || stream_id < 0 || !channel_raw) {
+                if (repeat_on_retired_mgr()) {
+                    continue;
+                }
                 return nullptr;
             }
             // ReferenceHolder ensures deref on all exit paths
@@ -6324,6 +6799,9 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
             // delivery to this thread, but the connection would go on receiving the rest of the response, which
             // has no end for a stream such as a server-sent event stream, with no reader
             StreamAbandonGuard abandon_guard(mgr, *stream_conn, stream_id);
+            // a 101 response ends the request and HTTP/1.x on the connection (qore#7487)
+            const bool channel_kept = false;
+            SwitchedConnectionGuard switched_guard(mgr, *stream_conn, *channel, code, channel_kept);
             bool channel_done = false;
 
             // Channel read loop: process streaming response
@@ -6434,11 +6912,11 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     xsink->raiseExceptionArg(err_str.c_str(), h->getKeyValue("arg").refSelf(), "%s", desc_str.c_str());
                     // a cancellation of this thread that ended the request first is reported as such, and the
                     // request is not repeated
-                    if (HttpClientConnectionManagerBase::replaceErrorWithPendingCancel(*xsink)) {
+                    if (qore_http_manager_ops::replaceErrorWithPendingCancel(*xsink)) {
                         return nullptr;
                     }
                     // a reused connection closed by the peer before a response was received
-                    if (!got_headers && HttpClientConnectionManagerBase::isConnectionClosedError(*xsink)
+                    if (!got_headers && qore_http_manager_ops::isConnectionClosedError(*xsink)
                             && canRepeatOnNewConnection(meth, conn_reused, stream_retried)) {
                         xsink->clear();
                         stream_retry = true;
@@ -6452,8 +6930,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 if (!sc_val.isNullOrNothing() && !got_headers) {
                     got_headers = true;
                     // Transform to flat format for redirect/error processing
-                    ans = transformConnMgrResponse(h, xsink);
-                    resp_headers = get_response_headers_ref(h);
+                    set_response(h);
                     if (*xsink) {
                         channel->close();
                         return nullptr;
@@ -6479,9 +6956,8 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     // Determine response transfer-encoding and content-encoding
                     // for body delivery decisions
                     {
-                        std::optional<std::string> te = get_string_header_value(xsink, **ans,
-                            "transfer-encoding");
-                        if (te && strcasestr(te->c_str(), "chunked")) {
+                        // the body is chunked if the final transfer coding is chunked (RFC 9112 section 6.3)
+                        if (my_socket_priv::isHttpResponseBodyChunked(ans->getKeyValue("transfer-encoding"))) {
                             is_chunked_response = true;
                         }
                         if (*xsink) {
@@ -6795,12 +7271,19 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 msgpath, *nh, body_ptr, body_len, channel_raw, xsink, event_sink, nullptr, &stream_conn_raw);
             ReferenceHolder<HttpClientConnectionBase> stream_conn(stream_conn_raw, xsink);
             if (*xsink || stream_id < 0 || !channel_raw) {
+                if (repeat_on_retired_mgr()) {
+                    continue;
+                }
                 return nullptr;
             }
             ReferenceHolder<QoreChannel> channel(channel_raw, xsink);
             // the request is abandoned unless its channel is kept for the reads of the body (see the recv_callback
             // path above)
             StreamAbandonGuard abandon_guard(mgr, *stream_conn, stream_id);
+            // a 101 response ends the request and HTTP/1.x on the connection (qore#7487); the channel is kept for the
+            // reads of the body
+            const bool channel_kept = true;
+            SwitchedConnectionGuard switched_guard(mgr, *stream_conn, *channel, code, channel_kept);
             bool channel_done = false;
 
             // Read only headers from the channel — body stays for later reads
@@ -6822,7 +7305,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 if (!has_value) {
                     xsink->raiseException("HTTP-CLIENT-RECEIVE-ERROR",
                         "connection closed before response headers received");
-                    HttpClientConnectionManagerBase::replaceErrorWithPendingCancel(*xsink);
+                    qore_http_manager_ops::replaceErrorWithPendingCancel(*xsink);
                     return nullptr;
                 }
 
@@ -6847,15 +7330,14 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                         desc_str = desc->c_str();
                     }
                     xsink->raiseExceptionArg(err_str.c_str(), h->getKeyValue("arg").refSelf(), "%s", desc_str.c_str());
-                    HttpClientConnectionManagerBase::replaceErrorWithPendingCancel(*xsink);
+                    qore_http_manager_ops::replaceErrorWithPendingCancel(*xsink);
                     return nullptr;
                 }
 
                 // Check for response headers
                 QoreValue sc_val = h->getKeyValue("status_code");
                 if (!sc_val.isNullOrNothing()) {
-                    ans = transformConnMgrResponse(h, xsink);
-                    resp_headers = get_response_headers_ref(h);
+                    set_response(h);
                     if (*xsink) {
                         channel->close();
                         return nullptr;
@@ -6921,24 +7403,55 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
             // Non-streaming path: submit and await complete response
             ReferenceHolder<QoreHashNode> raw_resp(
                 mgr.request(meth, scheme, this_connection.host.c_str(), this_connection.port,
-                    msgpath, *nh, body_ptr, body_len, timeout_ms, xsink, event_sink),
+                    msgpath, *nh, body_ptr, body_len, request_timeout_ms, xsink, event_sink),
                 xsink);
             // HttpClientConnectionManagerBase::request() documents FUTURE-TIMEOUT for its own callers, but
             // this class documents SOCKET-TIMEOUT for a request that exceeds its "timeout" option; translate
             // at this boundary so the documented error reaches the caller
             q_future_rename_timeout(xsink, "SOCKET-TIMEOUT", "HTTP request timed out");
+            if ((!raw_resp || *xsink) && repeat_on_retired_mgr()) {
+                continue;
+            }
             if (!raw_resp || *xsink) {
+                // A request on an HTTP/3 connection whose peer did not acknowledge it before the connection was
+                // closed, or that the server reset with a stateless reset (HTTP3-STATELESS-RESET: it has no state for
+                // the connection, qore#6931)
+                // (HTTP3-PEER-UNRESPONSIVE: within the connect timeout of the request; or HTTP3-IDLE-CLOSE: by the
+                // idle timer) went to a server whose connection state is gone (ex: it restarted).  The server may
+                // still have processed it before it went away, so only an idempotent request is repeated, once, on
+                // a new connection (RFC 9110 section 9.2.2): the next pass takes the Alt-Svc upgrade again, and
+                // falls back to HTTP/1.1 or HTTP/2 if HTTP/3 fails there; another request raises the error, and the
+                // next request takes a new connection (qore#6930); not for a cancelled request, which is reported
+                if (http3_active && !attempted_h3_upgrade && !undelivered_h3_retried && *xsink
+                        && qore_http_manager_ops::isIdempotentMethod(meth)
+                        && !qore_http_manager_ops::isCancelPending()) {
+                    QoreStringValueHelper err(xsink->getExceptionErr());
+                    if (!strcmp(err->c_str(), "HTTP3-PEER-UNRESPONSIVE")
+                            || !strcmp(err->c_str(), "HTTP3-STATELESS-RESET")
+                            || !strcmp(err->c_str(), "HTTP3-IDLE-CLOSE")) {
+                        undelivered_h3_retried = true;
+                        // a request that selects its own target (sendUrl()) is repeated on a new connection of the
+                        // client's connection manager, which it leaves as it is (qore#7720); one of the client's own
+                        // replaces the manager that it used, unless another thread's request has done so (qore#7741)
+                        if (!request_target) {
+                            replaceConnMgrIf(mgr_holder, false);
+                        }
+                        xsink->clear();
+                        continue;
+                    }
+                }
                 // If this was an Alt-Svc-driven H3 upgrade attempt,
                 // mark the Alt-Svc entry with a backoff and retry
                 // over H1/H2.
                 // (not for a cancelled request: the cancellation is reported, and the Alt-Svc entry is kept)
                 if (attempted_h3_upgrade
                         && http3_mode != HTTP3_MODE_REQUIRED
-                        && !HttpClientConnectionManagerBase::isCancelPending()) {
+                        && !qore_http_manager_ops::isCancelPending()) {
                     markAltSvcFailed(this_connection.host.c_str(),
                         this_connection.port);
-                    http3_active = false;
-                    dropConnMgr(true);
+                    // the HTTP/3 manager that the upgrade made is replaced and retired, unless another thread's
+                    // request has done so (qore#7741)
+                    replaceConnMgrIf(mgr_holder, false);
                     xsink->clear();
                     continue;
                 }
@@ -6967,7 +7480,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     }
                     xsink->raiseExceptionArg(err_str.c_str(), raw_resp->getKeyValue("arg").refSelf(), "%s",
                         desc_str.c_str());
-                    HttpClientConnectionManagerBase::replaceErrorWithPendingCancel(*xsink);
+                    qore_http_manager_ops::replaceErrorWithPendingCancel(*xsink);
                     return nullptr;
                 }
                 QoreValue sc_val = raw_resp->getKeyValue("status_code");
@@ -6998,14 +7511,13 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                             "received");
                     }
                     // a cancellation of this thread that ended the request first is reported as such
-                    HttpClientConnectionManagerBase::replaceErrorWithPendingCancel(*xsink);
+                    qore_http_manager_ops::replaceErrorWithPendingCancel(*xsink);
                     return nullptr;
                 }
             }
 
             // Transform to legacy flat format
-            ans = transformConnMgrResponse(*raw_resp, xsink);
-            resp_headers = get_response_headers_ref(*raw_resp);
+            set_response(*raw_resp);
             if (*xsink) {
                 return nullptr;
             }
@@ -7152,19 +7664,24 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         return nullptr;
     }
 
-    // Refresh http2_active for NEGOTIATE clients: the first successful
-    // response reveals the actual protocol the conn_mgr selected.  Phase 6
-    // of design/conn-mgr-alpn-negotiation.md (Option β).
-    {
-        QoreValue proto = ans->getKeyValue("protocol");
-        if (proto.getType() == NT_STRING) {
-            QoreStringValueHelper proto_str(proto);
-            const char* p = proto_str->c_str();
-            if (!strcmp(p, "h2")) {
-                http2_active = true;
-            } else if (!strcmp(p, "h3")) {
-                http3_active = true;
+    // the protocol of the response: the client's own state for its own target; a request that selects its own target
+    // (sendUrl()) changes nothing on the client, and its protocol is only reported by getHttpVersion() (qore#7720)
+    if (response_protocol->getType() == NT_STRING) {
+        // the protocol can be an inline short string, which has no node (issue #7038)
+        QoreStringDataHelper protocol_str(*response_protocol);
+        const char* protocol = protocol_str.c_str();
+        if (!request_target) {
+            // only from the client's current manager: a request that completes on a manager that another thread's
+            // request replaced and retired does not undo the change (qore#7741)
+            // the response of a request of the client's own: getHttpVersion() reports the client's state
+            last_url_protocol = 0;
+            std::lock_guard<std::mutex> lk(conn_mgr_lock);
+            if (conn_mgr == last_mgr) {
+                http2_active = !strcmp(protocol, "h2");
+                http3_active = !strcmp(protocol, "h3");
             }
+        } else {
+            last_url_protocol = !strcmp(protocol, "h3") ? 3 : (!strcmp(protocol, "h2") ? 2 : 1);
         }
     }
 
@@ -7172,7 +7689,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
     // dispatch path never populates the alt_svc_cache and subsequent requests
     // do not auto-upgrade to HTTP/3, even when the server advertises h3
     // support.
-    if (http3_mode != HTTP3_MODE_DISABLED) {
+    if (!request_target && http3_mode != HTTP3_MODE_DISABLED) {
         QoreValue alt_svc_val = ans->getKeyValue("alt-svc");
         if (alt_svc_val.getType() == NT_STRING) {
             QoreStringValueHelper alt_svc(alt_svc_val);
@@ -7328,8 +7845,9 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
     opts.accept_all_certs = msock->socket->priv->ssl_accept_all_certs;
     opts.ssl_ca_file = msock->socket->priv->ssl_ca_file;
     opts.ssl_ca_path = msock->socket->priv->ssl_ca_path;
-    opts.client_cert = msock->cert;
-    opts.client_key = msock->pk;
+    opts.ssl_trust_store = msock->socket->priv->getEffectiveTrustStore();
+    opts.client_cert = httpCertificate();
+    opts.client_key = httpKey();
     opts.proxy_url = getConnMgrProxyUrl();
     opts.proxy_authorization = getConnMgrProxyAuthorization();
 
@@ -7399,7 +7917,7 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
         if (!has_value) {
             xsink->raiseException("HTTP-CLIENT-RECEIVE-ERROR",
                 "connection closed before WebSocket Upgrade response received");
-            HttpClientConnectionManagerBase::replaceErrorWithPendingCancel(*xsink);
+            qore_http_manager_ops::replaceErrorWithPendingCancel(*xsink);
             return nullptr;
         }
         if (rv->getType() != NT_HASH) {
@@ -7418,7 +7936,7 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
             const char* desc_str = desc_data ? desc_data.c_str() : "WebSocket Upgrade request failed";
             // the description is text, not a format
             xsink->raiseExceptionArg(err_str, h->getKeyValue("arg").refSelf(), "%s", desc_str);
-            HttpClientConnectionManagerBase::replaceErrorWithPendingCancel(*xsink);
+            qore_http_manager_ops::replaceErrorWithPendingCancel(*xsink);
             return nullptr;
         }
 
@@ -7500,6 +8018,9 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
         return nullptr;
     }
 
+    // the upgrade request is sent with HTTP/1.1: getHttpVersion() reports the client's own state after a request of
+    // its own, and the protocol of a request that selected its own target (qore#7720)
+    last_url_protocol = request_target ? 1 : 0;
     return ans.release();
 }
 
@@ -8362,9 +8883,15 @@ public:
                     if (proto.getType() == NT_STRING) {
                         QoreStringValueHelper proto_str(proto);
                         const char* p = proto_str->c_str();
-                        if (!strcmp(p, "h2")) {
+                        // only from the client's current manager: a request that completes on a manager that
+                        // another thread's request replaced and retired does not change the client (qore#7741)
+                        assert(request);
+                        if (!strcmp(p, "h2") && request && priv_ref->getConnMgrIfPresent() == request->mgr) {
                             priv_ref->http2_active = true;
                         }
+                        // the response of a request of the client's own: getHttpVersion() reports the client's
+                        // state (qore#7720)
+                        priv_ref->last_url_protocol = 0;
                     }
                 }
                 pv.discard(&peek_xsink);
@@ -8879,12 +9406,11 @@ public:
         // HTTP/2 and HTTP/3 carry no reason phrase; the blocking request derives the standard one from the status
         // code (see HttpClientConnectionManagerBase::request()), so the same message is reported here
         QoreValue smv = resp->getKeyValue("status_message");
+        // the message can be an inline short string, which has no node (issue #7038)
         SimpleRefHolder<QoreStringNode> derived_message(smv.getType() == NT_STRING
-            ? nullptr
-            : new QoreStringNode(QoreHttpClientObject::getHttpStatusMessage(code)));
-        const QoreStringNode* status_message = smv.getType() == NT_STRING
-            ? smv.get<const QoreStringNode>()
-            : *derived_message;
+            ? QoreStringNodeValueHelper(smv).getReferencedValue()
+            : new QoreStringNode(qore_http_client_object_ops::getHttpStatusMessage(code)));
+        const QoreStringNode* status_message = *derived_message;
         const char* msg = status_message && !status_message->empty() ? status_message->c_str() : "<no message>";
 
         SimpleRefHolder<QoreStringNode> loc(resp_headers
@@ -9502,8 +10028,8 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
             new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), poller.release()), xsink);
         if (!*xsink) {
             p->setSelf(*rv);
-            rv->setValue("sock", notifier_obj.release(), xsink);
-            rv->setValue("goal", new QoreStringNode("received"), xsink);
+            qore_poll_op_set_member(rv, "sock", notifier_obj.release(), xsink);
+            qore_poll_op_set_member(rv, "goal", new QoreStringNode("received"), xsink);
         }
         return rv.release();
     };
@@ -9759,8 +10285,8 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
         new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), poller.release()), xsink);
     if (!*xsink) {
         p->setSelf(*rv);
-        rv->setValue("sock", notifier_obj.release(), xsink);
-        rv->setValue("goal", new QoreStringNode("received"), xsink);
+        qore_poll_op_set_member(rv, "sock", notifier_obj.release(), xsink);
+        qore_poll_op_set_member(rv, "goal", new QoreStringNode("received"), xsink);
     }
     return rv.release();
 }
@@ -9813,8 +10339,8 @@ QoreObject* qore_httpclient_priv::deferredAcquireErrorPollOp(ExceptionSink& acqu
         new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), poller.release()), xsink);
     if (!*xsink) {
         p->setSelf(*rv);
-        rv->setValue("sock", notifier_obj.release(), xsink);
-        rv->setValue("goal", new QoreStringNode(goal), xsink);
+        qore_poll_op_set_member(rv, "sock", notifier_obj.release(), xsink);
+        qore_poll_op_set_member(rv, "goal", new QoreStringNode(goal), xsink);
     }
     return rv.release();
 }
@@ -9912,8 +10438,8 @@ QoreObject* qore_httpclient_priv::startPollConnectConnMgr(ExceptionSink* xsink, 
             new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), poller.release()), xsink);
         if (!*xsink) {
             p->setSelf(*rv);
-            rv->setValue("sock", notifier_obj.release(), xsink);
-            rv->setValue("goal", new QoreStringNode("connect"), xsink);
+            qore_poll_op_set_member(rv, "sock", notifier_obj.release(), xsink);
+            qore_poll_op_set_member(rv, "goal", new QoreStringNode("connect"), xsink);
         }
         return rv.release();
     }
@@ -9965,8 +10491,8 @@ QoreObject* qore_httpclient_priv::startPollConnectConnMgr(ExceptionSink* xsink, 
                 new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), poller.release()), xsink);
             if (!*xsink) {
                 p->setSelf(*rv);
-                rv->setValue("sock", n2_obj.release(), xsink);
-                rv->setValue("goal", new QoreStringNode("connect"), xsink);
+                qore_poll_op_set_member(rv, "sock", n2_obj.release(), xsink);
+                qore_poll_op_set_member(rv, "goal", new QoreStringNode("connect"), xsink);
             }
             return rv.release();
         }
@@ -10021,8 +10547,8 @@ QoreObject* qore_httpclient_priv::startPollConnectConnMgr(ExceptionSink* xsink, 
             new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), err_poller.release()), xsink);
         if (!*xsink) {
             err_p->setSelf(*err_rv);
-            err_rv->setValue("sock", err_notifier_obj.release(), xsink);
-            err_rv->setValue("goal", new QoreStringNode("connect"), xsink);
+            qore_poll_op_set_member(err_rv, "sock", err_notifier_obj.release(), xsink);
+            qore_poll_op_set_member(err_rv, "goal", new QoreStringNode("connect"), xsink);
         }
         return err_rv.release();
     }
@@ -10041,8 +10567,8 @@ QoreObject* qore_httpclient_priv::startPollConnectConnMgr(ExceptionSink* xsink, 
         new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), poller.release()), xsink);
     if (!*xsink) {
         p->setSelf(*rv);
-        rv->setValue("sock", notifier_obj.release(), xsink);
-        rv->setValue("goal", new QoreStringNode("connect"), xsink);
+        qore_poll_op_set_member(rv, "sock", notifier_obj.release(), xsink);
+        qore_poll_op_set_member(rv, "goal", new QoreStringNode("connect"), xsink);
     }
     return rv.release();
 }
@@ -10110,7 +10636,7 @@ QoreHashNode* QoreHttpClientObject::readHTTPChunkConnMgr(int timeout_ms, Excepti
         }
         xsink->raiseExceptionArg(err_str.c_str(), h->getKeyValue("arg").refSelf(), "%s", desc_str.c_str());
         // a cancellation of this thread that ended the stream first is reported as such
-        HttpClientConnectionManagerBase::replaceErrorWithPendingCancel(*xsink);
+        qore_http_manager_ops::replaceErrorWithPendingCancel(*xsink);
         return nullptr;
     }
 
@@ -10226,14 +10752,15 @@ QoreHashNode* QoreHttpClientObject::readServerSentEventConnMgr(const QoreStringN
 
         const char* ptr = nullptr;
         size_t len = 0;
+        // the body can be an inline short string, which has no node (issue #7038)
+        QoreStringDataHelper body_str(body_val);
         if (body_val.getType() == NT_BINARY) {
             const BinaryNode* bin = body_val.get<const BinaryNode>();
             ptr = static_cast<const char*>(bin->getPtr());
             len = bin->size();
-        } else if (body_val.getType() == NT_STRING) {
-            const QoreStringNode* str = body_val.get<const QoreStringNode>();
-            ptr = str->c_str();
-            len = str->size();
+        } else if (body_str) {
+            ptr = body_str.c_str();
+            len = body_str.size();
         }
         if (len) {
             SafeLocker sl(priv->m);
@@ -10633,19 +11160,21 @@ void QoreHttpClientObject::setEventQueue(ExceptionSink* xsink, Queue* q, QoreVal
     http_priv->setEventQueueUnlocked(xsink, q, arg, with_data);
 }
 
-void QoreHttpClientObject::cleanup(ExceptionSink* xsink) {
+void qore_http_client_object_ops::cleanupImpl(QoreHttpClientObject* b, ExceptionSink* xsink) {
     qore_socket_private* close_priv = nullptr;
     std::shared_ptr<HttpClientConnectionManagerBase> old_mgr;
     {
-        AutoLocker al(priv->m);
-        close_priv = http_priv->disconnect_unlocked_prepare_close();
-        old_mgr = http_priv->resetConnMgr();
-        priv->invalidate();
+        AutoLocker al(b->priv->m);
+        close_priv = b->http_priv->disconnect_unlocked_prepare_close();
+        old_mgr = b->http_priv->resetConnMgr();
+        b->priv->invalidate();
     }
     qore_httpclient_priv::closeDetachedConnMgr(old_mgr);
+    // the managers that the client retired are closed with it (qore#7741)
+    b->http_priv->closeRetiredConnMgrs();
     qore_httpclient_priv::closeReferencedSocket(close_priv);
-    http_priv->getEventSink()->clear(xsink);
-    priv->socket->cleanup(xsink);
+    b->http_priv->getEventSink()->clear(xsink);
+    b->priv->socket->cleanup(xsink);
 }
 
 void QoreHttpClientObject::lock() {

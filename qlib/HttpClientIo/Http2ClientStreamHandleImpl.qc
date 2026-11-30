@@ -77,6 +77,9 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
         #! True when the request write side remains open after startStreaming()
         bool request_body_streaming = False;
 
+        #! True once a send ended the request write side (see isRequestSideOpenLocked()); protected by @ref lock
+        bool request_end_sent = False;
+
         #! The reset of the stream by the server, as a send reported it; reported again by every later send
         *hash<ExceptionInfo> send_reset;
     }
@@ -153,17 +156,23 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
                     sprintf("stream already in use: state=%y", state);
             }
             state = HttpClientStreamState::Open;
+            submitting = True;
             streaming = True;
             request_body_streaming = body_streaming;
             data_channel = new Channel(-1);
         }
+        # the submission ends with this call, whatever its result (see cancel())
+        on_exit endSubmission();
 
         # Wait for connection to become ready if not already
         if (!conn.isReady()) {
             if (notifier) {
                 {
                     AutoLock al(lock);
-                    state = HttpClientStreamState::Pending;
+                    # a stream cancelled meanwhile stays cancelled
+                    if (state == HttpClientStreamState::Open) {
+                        state = HttpClientStreamState::Pending;
+                    }
                     streaming = False;
                     request_body_streaming = False;
                     delete data_channel;
@@ -176,7 +185,10 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
             if (!conn.waitForReady(timeout_ms: ready_wait)) {
                 {
                     AutoLock al(lock);
-                    state = HttpClientStreamState::Pending;
+                    # a stream cancelled meanwhile stays cancelled
+                    if (state == HttpClientStreamState::Open) {
+                        state = HttpClientStreamState::Pending;
+                    }
                     streaming = False;
                     request_body_streaming = False;
                     delete data_channel;
@@ -186,25 +198,45 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
             }
         }
 
+        # Re-check state after readiness wait — cancel() may have run concurrently
+        {
+            AutoLock al(lock);
+            if (state != HttpClientStreamState::Open) {
+                streaming = False;
+                request_body_streaming = False;
+                delete data_channel;
+                releaseReservationIfHeld();
+                throw "HTTPCLIENT-CANCELLED", "stream was cancelled during connection setup";
+            }
+        }
+
         log(LoggerLevel::DEBUG, "starting streaming request: %s %s", method, path);
 
+        bool cancelled;
         try {
-            stream_id = h2conn.submitRequestStreaming(method, path, headers, body,
-                data_channel, body_streaming, notifier, sse_install_eligible);
+            cancelled = recordSubmittedStream(h2conn.submitRequestStreaming(method, path, headers, body,
+                data_channel, body_streaming, notifier, sse_install_eligible));
             @assert(stream_id >= 0);
             releaseReservationIfHeld();
         } catch (hash<ExceptionInfo> ex) {
             {
                 AutoLock al(lock);
-                state = HttpClientStreamState::Pending;
+                # a stream cancelled meanwhile stays cancelled
+                if (state == HttpClientStreamState::Open) {
+                    state = HttpClientStreamState::Pending;
+                }
                 streaming = False;
                 request_body_streaming = False;
                 delete data_channel;
             }
+            releaseReservationIfHeld();
             if (notifier) {
                 checkSubmissionRefused(ex);
             }
             rethrow;
+        }
+        if (cancelled) {
+            throwCancelledOnSubmission();
         }
 
         return stream_id;
@@ -224,8 +256,11 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
                     sprintf("stream already in use: state=%y", state);
             }
             state = HttpClientStreamState::Open;
+            submitting = True;
             streaming = True;
         }
+        # the submission ends with this call, whatever its result (see cancel())
+        on_exit endSubmission();
 
         Queue queue();
 
@@ -235,7 +270,10 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
             if (!conn.waitForReady(timeout_ms: ready_wait)) {
                 {
                     AutoLock al(lock);
-                    state = HttpClientStreamState::Pending;
+                    # a stream cancelled meanwhile stays cancelled
+                    if (state == HttpClientStreamState::Open) {
+                        state = HttpClientStreamState::Pending;
+                    }
                     streaming = False;
                 }
                 # the reservation is released; the connection keeps connecting for other waiters (#6429, #6430)
@@ -243,19 +281,37 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
             }
         }
 
+        # Re-check state after readiness wait — cancel() may have run concurrently
+        {
+            AutoLock al(lock);
+            if (state != HttpClientStreamState::Open) {
+                streaming = False;
+                releaseReservationIfHeld();
+                throw "HTTPCLIENT-CANCELLED", "stream was cancelled during connection setup";
+            }
+        }
+
         log(LoggerLevel::DEBUG, "starting SSE streaming request: %s %s", method, path);
 
+        bool cancelled;
         try {
-            stream_id = h2conn.submitRequestSse(method, path, headers, body, queue, notifier);
+            cancelled = recordSubmittedStream(h2conn.submitRequestSse(method, path, headers, body, queue, notifier));
             @assert(stream_id >= 0);
             releaseReservationIfHeld();
         } catch (hash<ExceptionInfo> ex) {
             {
                 AutoLock al(lock);
-                state = HttpClientStreamState::Pending;
+                # a stream cancelled meanwhile stays cancelled
+                if (state == HttpClientStreamState::Open) {
+                    state = HttpClientStreamState::Pending;
+                }
                 streaming = False;
             }
+            releaseReservationIfHeld();
             rethrow;
+        }
+        if (cancelled) {
+            throwCancelledOnSubmission();
         }
 
         return queue;
@@ -452,7 +508,14 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
             }
             sid = stream_id;
         }
-        return h2conn.getSocket().waitForHttp2StreamFlushed(sid, timeout_ms) == 1 ? 1 : 0;
+        return HttpClientIoSocketAccess::socketOf(h2conn.getPollOperation()).waitForHttp2StreamFlushed(sid, timeout_ms) == 1 ? 1 : 0;
+    }
+
+    #! True while the request write side of a streamed request is open: it was not ended by a send (qore#7443)
+    /** @note the caller must hold @ref lock
+    */
+    private bool isRequestSideOpenLocked() {
+        return request_body_streaming && !request_end_sent;
     }
 
     #! Sends data on a streaming connection
@@ -519,6 +582,11 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
                     "cannot send data: request write side is closed";
             }
             sid = stream_id;
+        }
+        # a send that ends the request write side ends it (see isRequestSideOpenLocked())
+        on_success if (end_stream) {
+            AutoLock al(lock);
+            request_end_sent = True;
         }
 
         # Check connection state (lock-free atomic read) AFTER the stream-level
@@ -617,12 +685,13 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
 
         @param msg_queue Queue that will receive typed frame hashes
         @param initial_body optional body bytes already consumed by the caller
+        @param max_message_size maximum incoming message size in bytes (0 uses the 16 MiB default)
 
         @throw HTTPCLIENT-STATE-ERROR if the stream is not in streaming mode
         @throw HTTPCLIENT-STREAM-CLOSED if the stream is already closed
 
     */
-    installFrameState(Queue msg_queue, *data initial_body) {
+    installFrameState(Queue msg_queue, *data initial_body, int max_message_size = 0) {
         int sid;
         *data install_body = initial_body;
         bool restore_pending_body = False;
@@ -650,7 +719,7 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
         }
 
         try {
-            h2conn.installFrameState(sid, msg_queue, install_body);
+            h2conn.installFrameState(sid, msg_queue, install_body, max_message_size);
         } catch (hash<ExceptionInfo> ex) {
             AutoLock al(lock);
             if (restore_pending_body && !exists pending_body) {
@@ -665,6 +734,18 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
     /** @see HttpClientStreamHandle::installSseState() for full documentation
     */
     installSseState(Queue queue, *EventNotifier notifier, *data initial_body) {
+        installQueueStateIntern(queue, notifier, initial_body, False);
+    }
+
+    #! Installs a decoder of the AWS binary event stream on an existing streaming request
+    /** @see HttpClientStreamHandle::installEventStreamState() for full documentation
+    */
+    installEventStreamState(Queue queue, *EventNotifier notifier, *data initial_body) {
+        installQueueStateIntern(queue, notifier, initial_body, True);
+    }
+
+    #! Installs the SSE parser or the decoder of the AWS binary event stream (qore#7247)
+    private installQueueStateIntern(Queue queue, *EventNotifier notifier, *data initial_body, bool event_stream) {
         int sid;
         *data install_body = initial_body;
         bool restore_pending_body = False;
@@ -692,7 +773,11 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
         }
 
         try {
-            h2conn.installSseState(sid, queue, notifier, install_body);
+            if (event_stream) {
+                h2conn.installEventStreamState(sid, queue, notifier, install_body);
+            } else {
+                h2conn.installSseState(sid, queue, notifier, install_body);
+            }
         } catch (hash<ExceptionInfo> ex) {
             AutoLock al(lock);
             if (restore_pending_body && !exists pending_body) {

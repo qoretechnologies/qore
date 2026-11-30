@@ -29,6 +29,14 @@
     send buffer) is the deterministic signal that the server can take no more data.  It does not mean that the client
     has received any of it: the server sends the data asynchronously, so the client's receipt is waited for with
     dbg_http_stream_credit_wait_deferred() in debug builds (see fillStream()).
+
+    Network emulation: the HTTP/3 cases are not meant to pass on a path with netem jitter that is large compared with
+    the RTT (for example "delay 2ms 2ms" on loopback) or with netem "reorder" (which sends a packet without the delay,
+    so it overtakes every packet in flight).  There ngtcp2 declares most packets lost, its retransmissions arrive with
+    the originals, and the receiver's glitch rate limiter (ngtcp2's denial-of-service protection; burst 10000, 330
+    per second) closes the connection with ERR_INTERNAL (rv=-228).  ngtcp2's defaults are kept: on WAN-like paths
+    (RTT 20-100 ms, 0.1-1% loss, jitter of 1-2% of the delay) the limiter was never exhausted (8 runs each, 2026-11).
+    Those runs do not fit the test's time budget at WAN RTTs, as its transfers are sized for loopback.
 */
 
 %modern
@@ -44,6 +52,9 @@
 %requires ServerSentEventHandler
 %requires HttpClientIo
 %requires HttpClientStreamingIo
+# AwsEventStream is an AWS module: credentials are removed unless live calls are enabled
+%requires ../../LiveProviderTest.qm
+%requires AwsEventStream
 %requires WebSocketUtil
 
 %exec-class ClientReceiveCreditTest
@@ -357,6 +368,9 @@ class ClientReceiveCreditTest inherits QUnit::Test {
             addTestCase(proto + ": events larger than the stream window arrive", \testLargeEvents(), proto);
             addTestCase(proto + ": an event in progress waits for the unconsumed event before it",
                 \testItemBehindUnconsumed(), (proto, "sse"));
+            # the AWS binary event stream (qore#7247)
+            addTestCase(proto + ": an AWS event-stream frame in progress waits for the unconsumed frame before it",
+                \testItemBehindUnconsumed(), (proto, "aws"));
             # the messages that this case needs with the production HTTP/3 window exceed the decoder's maximum
             # message size (16 MiB), so it runs on HTTP/2 only
             if (proto == "h2") {
@@ -370,6 +384,7 @@ class ClientReceiveCreditTest inherits QUnit::Test {
         }
         addTestCase("h2: HTTPClient streaming (receive callback) gets every byte", \testHttpClientRecvCallback());
         addTestCase("h2: a stream whose buffered data was all sent is drained, not gone", \testH2DrainedStreamLive());
+        addTestCase("h2: a window update whose TLS write waits for a read is sent", \testH2WindowUpdateWaitsForRead());
         set_return_value(main());
     }
 
@@ -474,6 +489,7 @@ class ClientReceiveCreditTest inherits QUnit::Test {
         hash<auto> fill = fillStream(proto, w);
         int taken = fill.taken;
         # the client holds the data it received without granting its stream credit, at most the stream's window
+        # debug-builtin-guard: fillStream() gives "before" only with library debugging
         if (*hash<auto> before = fill.before) {
             hash<auto> stats = call_function("dbg_http_stream_credit_stats");
             int outstanding = (stats.deferred - before.deferred) - (stats.credited - before.credited);
@@ -576,6 +592,59 @@ class ClientReceiveCreditTest inherits QUnit::Test {
         assertEq(0, r.wait(), "the reader ended");
         assertNothing(r.err);
         assertEq(written + ChunkSize, r.bytes, "every byte arrives");
+    }
+
+    #! A stream WINDOW_UPDATE whose TLS write waits for a TLS read is sent once the read is done (issue #8058)
+    /** A TLS write made while a TLS read is incomplete (a partial TLS record) waits for the socket to be readable.  The
+        client's pass made its write first and then its read, and waited only for the socket to be readable: the
+        update stayed in the session while the server, which had sent the whole window, sent nothing more
+    */
+    testH2WindowUpdateWaitsForRead() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the TLS write is held only with dbg_http2_client_tls_write_waits_read()");
+        }
+        HttpClientIo::HttpClientConnectionManager mgr = getMgr("h2");
+        on_exit delete mgr;
+        HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(getUrl());
+        on_exit stream.cancel();
+        Queue q = stream.startSseStreaming("GET", "/", {"Accept": "text/event-stream"});
+        Writer w(handler.streams.get(HangGuard));
+        hash<auto> before = call_function("dbg_http_stream_credit_stats");
+        # the events are more than the stream's window: the last one needs the window update
+        int events = 64;
+        string payload = strmul("u", 1 + H2Window / events);
+        Counter written(1);
+        *hash<ExceptionInfo> write_err;
+        background sub () {
+            on_exit written.dec();
+            try {
+                foreach int i in (xrange(events)) {
+                    w.writeAll(sprintf("id: %d\ndata: %s\n\n", i, payload));
+                }
+                w.end();
+            } catch (hash<ExceptionInfo> ex) {
+                write_err = ex;
+            }
+        }();
+        # the client holds the whole window, so the server can send no more until the client's window update
+        assertGt(-1, call_function("dbg_http_stream_credit_wait_deferred", before.deferred + H2Window, HangGuard),
+            "the client receives the stream's window");
+        # the client's next TLS write, that of the window update granted as the events are taken, waits for a read
+        call_function("dbg_http2_client_tls_write_waits_read", 1);
+        on_exit call_function("dbg_http2_client_tls_write_waits_read", 0);
+        int n = 0;
+        while (True) {
+            auto e = q.get(HangGuard);
+            if (!e || e.hasKey("err")) {
+                break;
+            }
+            assertEq(string(n), e.id);
+            ++n;
+        }
+        assertEq(0, call_function("dbg_http2_client_tls_write_waits_read", 0), "the window update's write waited");
+        assertEq(events, n, "the event Queue gets every event");
+        assertEq(0, written.waitForZero(HangGuard));
+        assertNothing(write_err, "the server wrote every event");
     }
 
     testOneStreamNotRead(string proto) {
@@ -779,6 +848,8 @@ class ClientReceiveCreditTest inherits QUnit::Test {
         Queue q();
         if (fmt == "sse") {
             s.stream.installSseState(q);
+        } else if (fmt == "aws") {
+            s.stream.installEventStreamState(q);
         } else {
             s.stream.installFrameState(q);
         }
@@ -802,10 +873,23 @@ class ClientReceiveCreditTest inherits QUnit::Test {
             return bytes;
         };
 
+        # an AWS event-stream frame is encoded whole (its CRCs cover it), and written in pieces
+        code write_bytes = int sub (binary b) {
+            for (int off = 0; off < b.size(); off += piece) {
+                w.writeAll(b.substr(off, piece));
+            }
+            return b.size();
+        };
+
         # item 0: twice the window, complete
         int size0 = 2 * window;
         int bytes0 = 0;
-        if (fmt == "sse") {
+        # item 1 as a frame: its first part is written now, its rest once item 0 is taken
+        binary frame1;
+        int frame1_first;
+        if (fmt == "aws") {
+            bytes0 = write_bytes(AwsEventStreamEncoder::encode({":event-type": "a"}, binary(strmul("a", size0))));
+        } else if (fmt == "sse") {
             w.writeAll("id: 0\ndata: ");
             bytes0 = 12 + write_item("a", size0, True, True);
             w.writeAll("\n\n");
@@ -817,11 +901,18 @@ class ClientReceiveCreditTest inherits QUnit::Test {
         # credit for it
         int size1 = window / 2;
         int bytes1 = 0;
-        if (fmt == "sse") {
-            w.writeAll("id: 1\ndata: ");
-            bytes1 = 12;
+        if (fmt == "aws") {
+            frame1 = AwsEventStreamEncoder::encode({":event-type": "b"}, binary(strmul("b", size1 + 2 * window)));
+            # the prelude, the headers and the first size1 bytes of the payload
+            frame1_first = frame1.size() - 2 * window - 4;
+            bytes1 = write_bytes(frame1.substr(0, frame1_first));
+        } else {
+            if (fmt == "sse") {
+                w.writeAll("id: 1\ndata: ");
+                bytes1 = 12;
+            }
+            bytes1 += write_item("b", size1, True, False);
         }
-        bytes1 += write_item("b", size1, True, False);
         # the client has received item 0 and the first part of item 1 except its last piece, which the window may not
         # admit (the window is announced in steps of half its size)
         assertGt(-1, call_function("dbg_http_stream_credit_wait_deferred", before.deferred + bytes0 + bytes1 - piece,
@@ -834,13 +925,17 @@ class ClientReceiveCreditTest inherits QUnit::Test {
         # item 0 is taken: the data of item 1 that waited is credited, and item 1 completes, although its rest is
         # larger than the window
         auto e0 = q.get(HangGuard);
-        assertEq(size0, e0.data.size(), "item 0 arrives whole");
+        assertEq(size0, fmt == "aws" ? e0.payload.size() : e0.data.size(), "item 0 arrives whole");
         Counter done(1);
         *hash<ExceptionInfo> write_err;
         background sub () {
             on_exit done.dec();
             try {
-                write_item("b", 2 * window, False, True);
+                if (fmt == "aws") {
+                    write_bytes(frame1.substr(frame1_first));
+                } else {
+                    write_item("b", 2 * window, False, True);
+                }
                 if (fmt == "sse") {
                     w.writeAll("\n\n");
                 }
@@ -851,10 +946,13 @@ class ClientReceiveCreditTest inherits QUnit::Test {
         auto e1 = q.get(HangGuard);
         if (fmt == "sse") {
             assertEq("1", e1.id, "item 1 is the second event");
+        } else if (fmt == "aws") {
+            assertEq("b", e1.headers.":event-type", "item 1 is the second frame");
         } else {
             assertEq("binary", e1.type, "item 1 is a binary message");
         }
-        assertEq(size1 + 2 * window, e1.data.size(), "item 1 arrives whole once item 0 is taken");
+        assertEq(size1 + 2 * window, fmt == "aws" ? e1.payload.size() : e1.data.size(),
+            "item 1 arrives whole once item 0 is taken");
         assertEq(0, done.waitForZero(HangGuard));
         assertNothing(write_err);
     }

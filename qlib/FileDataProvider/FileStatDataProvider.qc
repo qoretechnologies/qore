@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore FileDataProvider module definition
 
-/** FileStatDataProvider.qc Copyright 2023 - 2024 Qore Technologies, s.r.o.
+/** FileStatDataProvider.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -75,19 +75,30 @@ public class FileStatDataProvider inherits FileDataProviderBase {
         @throw STAT-ERROR if the path cannot be read
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string path = normalize_dir(req.path, root);
-        if (root.val() && lock) {
+        # the paths are the caller's input (qore#7806)
+        checkCallerFileAccess();
+        string path = req.path;
+        if (isConfined()) {
+            # normalizes the path; an error names the path as the caller gave it (qore#7927)
             checkPath(\path);
+        } else {
+            path = normalize_dir(path, getRootDir());
         }
-        # += to ensure that "rv" stays "hash<auto>"
-        hash<auto> rv += (req.symlink ? hlstat(path) : hstat(path));
-
-        if (!rv) {
-            throw "STAT-ERROR", sprintf("%s: cannot stat(): %s", path, strerror()), errno();
-        }
+        # += to ensure that "rv" stays "hash<auto>"; the path must be under the root directory, also if it changes
+        # after it was checked (qore#7821)
+        hash<auto> rv += runConfined(hash<auto> sub () {
+            *hash<auto> h = req.symlink ? hlstat(path) : hstat(path);
+            if (!h) {
+                throw "STAT-ERROR", sprintf("%s: cannot stat(): %s", path, strerror()), errno();
+            }
+            return h;
+        });
+        # code restricted from external information gets the path relative to the root directory (qore#7954)
+        string rpath = getResponsePath(path);
         rv += {
-            "name": basename(path),
-            "filepath": path,
+            # the name of the root directory itself is not given either
+            "name": rpath == "." ? "." : basename(rpath),
+            "filepath": rpath,
         };
         return rv;
     }

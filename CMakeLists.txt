@@ -81,6 +81,20 @@ if (SINGLE_COMPILATION_UNIT_CHUNKS GREATER 1 AND NOT SINGLE_COMPILATION_UNIT)
     message(WARNING "SINGLE_COMPILATION_UNIT_CHUNKS=${SINGLE_COMPILATION_UNIT_CHUNKS} is ignored because SINGLE_COMPILATION_UNIT is OFF")
 endif ()
 
+# qore#7780: the single compilation unit of a debug build needs about 16 GB of memory to compile; split, each part
+# needs about 9 GB, and the parts compile one after the other, so that a parallel build needs no more
+option(SINGLE_COMPILATION_UNIT_SPLIT
+       "With SINGLE_COMPILATION_UNIT and one chunk: compile libqore as two units, the interpreter's call path and the rest, one after the other, which halves the memory of the compile (see cmake/QoreScuChunks.cmake)"
+       OFF)
+if (SINGLE_COMPILATION_UNIT_SPLIT AND (NOT SINGLE_COMPILATION_UNIT OR SINGLE_COMPILATION_UNIT_CHUNKS GREATER 1))
+    message(WARNING "SINGLE_COMPILATION_UNIT_SPLIT is ignored without SINGLE_COMPILATION_UNIT or with SINGLE_COMPILATION_UNIT_CHUNKS > 1")
+    set(SINGLE_COMPILATION_UNIT_SPLIT OFF)
+endif ()
+
+option(QORE_COMPILE_RACE_GUARD
+       "Compile libqore through tools/compile-race-guard.py, so that a source edited while its object compiles (minutes for a single compilation unit) is compiled again by the next build (see design/compile-race-guard.md)"
+       ON)
+
 option(ENABLE_ALLOC_TRACKING
        "Enable malloc/free interposer for memory leak tracking (adds overhead to all allocations; debug only)"
        OFF)
@@ -93,14 +107,15 @@ option(QORE_BUILD_AOT_MODULES
        "Build AOT-compiled .qmod artifacts alongside each user module via qcc"
        ON)
 set(QORE_AOT_MODULE_OPT_LEVEL "3" CACHE STRING "Optimization level (0-3) for AOT user modules")
+# qcc -g for the AOT user modules (qore#7676): debug support that costs performance, so never on by default, in any
+# build type
+option(QORE_QMOD_DEBUGGING
+       "Compile the AOT user modules with debugging (qcc -g): their calls report entry and exit to any debugger"
+       OFF)
 
 option(QORE_REQUIRE_SYSTEM_DEPENDENCIES
        "Require installed dependencies instead of downloading and bundling fallback sources"
        OFF)
-
-option(QORE_BUILD_WITH_EXTERNAL_MODULES
-       "Allow installed Qore modules to provide optional features in build outputs"
-       ON)
 
 option(QORE_STACK_USAGE_REPORT
        "Compile libqore with -fstack-usage for tools/check-stack-usage.py (frame sizes of the per-call path)"
@@ -178,21 +193,13 @@ foreach(mod_dir ${QORE_BINARY_MODULE_SOURCE_DIRS})
         list(APPEND QORE_BINARY_MODULE_DIRS "${CMAKE_BINARY_DIR}/modules/${mod_name}")
     endif ()
 endforeach ()
-if (WIN32 OR MSYS OR MINGW)
-    set(QORE_MODULE_DIR_FOR_DOCS "${CMAKE_SOURCE_DIR}/qlib")
-    list(APPEND QORE_MODULE_DIR_FOR_DOCS ${QORE_BINARY_MODULE_DIRS})
-    string(REPLACE ";" "\\;" QORE_MODULE_DIR_FOR_DOCS "${QORE_MODULE_DIR_FOR_DOCS}")
-else (WIN32 OR MSYS OR MINGW)
-    set(QORE_MODULE_DIR_FOR_DOCS "${CMAKE_SOURCE_DIR}/qlib")
-    list(APPEND QORE_MODULE_DIR_FOR_DOCS ${QORE_BINARY_MODULE_DIRS})
-    string(REPLACE ";" ":" QORE_MODULE_DIR_FOR_DOCS "${QORE_MODULE_DIR_FOR_DOCS}")
-endif (WIN32 OR MSYS OR MINGW)
 set(QORE_QDX_COMMAND ${QORE_INTERPRETER} ${QORE_QDX_EXECUTABLE})
 set(QORE_QJAR_COMMAND ${QORE_INTERPRETER} ${QORE_QJAR_EXECUTABLE})
 # simulate QoreConfig
 
 include("${CMAKE_SOURCE_DIR}/cmake/QoreMacros.cmake")
 include("${CMAKE_SOURCE_DIR}/cmake/QoreMacrosIntern.cmake")
+include("${CMAKE_SOURCE_DIR}/cmake/QoreCompileRaceGuard.cmake")
 set(CMAKE_MODULE_PATH ${CMAKE_SOURCE_DIR}/cmake)
 
 # The third-party source archives that the build may download, with their pinned versions and SHA-256 checksums, are
@@ -230,6 +237,9 @@ else (WIN32 OR MSYS or MINGW)
     set(USER_MODULE_VER_DIR ${USER_MODULE_DIR}${VERSION})
 endif (WIN32 OR MSYS OR MINGW)
 
+include(cmake/QoreExternalModuleDirs.cmake)
+qore_build_module_path(QORE_MODULE_DIR_FOR_DOCS "${CMAKE_SOURCE_DIR}/qlib" ${QORE_BINARY_MODULE_DIRS})
+
 # Install directory for native Qore i18n catalogs.
 #
 # This must be defined here, with the other install directories, because it is consumed far
@@ -243,6 +253,19 @@ endif (WIN32 OR MSYS OR MINGW)
 set(QORE_CATALOG_DIR ${CMAKE_INSTALL_FULL_DATADIR}/qore/i18n CACHE PATH
     "Install directory for native Qore i18n catalogs")
 
+# The install destinations of the modules and catalogs, relative to the install prefix where the absolute directories
+# above are below the configured prefix, so that "cmake --install --prefix <dir>" relocates the installation; a
+# directory configured outside the prefix stays absolute (qore#7849).  The absolute directories stay the paths compiled
+# into the library and written to QoreConfig.cmake: a relocated installation runs with QORE_MODULE_DIR and QORE_LIBDIR.
+include(${CMAKE_SOURCE_DIR}/cmake/QoreInstallRelativeDir.cmake)
+qore_install_relative_dir(QORE_INSTALL_MODULE_DIR "${MODULE_DIR}")
+qore_install_relative_dir(QORE_INSTALL_MODULE_VER_DIR "${MODULE_VER_DIR}")
+qore_install_relative_dir(QORE_INSTALL_USER_MODULE_VER_DIR "${USER_MODULE_VER_DIR}")
+qore_install_relative_dir(QORE_CATALOG_INSTALL_DIR "${QORE_CATALOG_DIR}")
+# the install directory of the binary modules of the source tree (the macros of QoreMacros.cmake); an external module
+# gets the absolute one from QoreConfig.cmake
+set(QORE_MODULES_DIR "${QORE_INSTALL_MODULE_DIR}")
+
 get_module_api_versions()
 
 set(LIBQORE_QPP_SRC
@@ -255,6 +278,8 @@ set(LIBQORE_QPP_SRC
     lib/QC_AutoWriteLock.qpp
     lib/QC_Condition.qpp
     lib/QC_Counter.qpp
+    lib/QC_LazySharedValue.qpp
+    lib/QC_LazySharedMap.qpp
     lib/QC_Channel.qpp
     lib/QC_ChannelIterator.qpp
     lib/QC_Future.qpp
@@ -331,6 +356,7 @@ set(LIBQORE_QPP_SRC
     lib/QC_QoreParseOptions.qpp
     lib/QC_SSLCertificate.qpp
     lib/QC_SSLPrivateKey.qpp
+    lib/QC_SSLTrustStore.qpp
     lib/QC_ThreadPool.qpp
     lib/QC_StreamBase.qpp
     lib/QC_InputStream.qpp
@@ -357,8 +383,10 @@ set(LIBQORE_QPP_SRC
     lib/QC_StdoutOutputStream.qpp
     lib/QC_StderrOutputStream.qpp
     lib/QC_Serializable.qpp
+    lib/QC_SandboxSerializable.qpp
     lib/QC_AbstractPollableIoObject.qpp
     lib/QC_AbstractPollableIoObjectBase.qpp
+    lib/QC_SendRateMonitor.qpp
     lib/QC_AbstractPollOperation.qpp
     lib/QC_SocketPollOperationBase.qpp
     lib/QC_SocketPollOperation.qpp
@@ -1000,6 +1028,35 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     endif()
 endif()
 
+# The thread-local variables of libqore are accessed through TLS descriptors on x86_64 Linux (issue #7006).  libqore
+# is a shared library that is also loaded with dlopen() (the Python module loads it so), so it cannot use the
+# initial-exec TLS model; with the general-dynamic model of -fPIC, every access of a thread-local variable called
+# __tls_get_addr(), about 5% of the instructions of code that runs mostly in the library (AOT-compiled modules).  A
+# TLS descriptor (-mtls-dialect=gnu2, the default on aarch64) resolves to a few instructions when the library's TLS
+# block is in the static TLS area, as it is when the library is linked, and keeps working when it is loaded with
+# dlopen().  glibc and musl support them on x86_64; only Linux is enabled, as the other ELF systems (FreeBSD and the
+# like) are not tested with them.  It is a target option, not part of CMAKE_CXX_FLAGS, so it does not change the AOT
+# identity (qcc-format-config.txt).  It is decided here, before the jemalloc build below, which is compiled with it
+# too: jemalloc's thread-specific data (je_tsd_tls), accessed by every malloc() and free(), is linked into libqore,
+# and would otherwise keep the general-dynamic model.  get_qore_library_info() reports it (TlsDescriptors).  The LLVM
+# libraries linked into libqore are taken as the distribution built them; a general-dynamic thread-local variable in
+# them would keep an R_X86_64_DTPMOD64 relocation in libqore, which qore/misc/tls-descriptors.qtest reports.
+option(QORE_TLS_DESCRIPTORS "access libqore's thread-local variables through TLS descriptors on x86_64 Linux" ON)
+set(QORE_TLS_DESCRIPTORS_USED FALSE)
+if (QORE_TLS_DESCRIPTORS AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang"
+        AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+    include(CheckCXXCompilerFlag)
+    check_cxx_compiler_flag(-mtls-dialect=gnu2 QORE_HAVE_TLS_DIALECT_GNU2)
+    if (QORE_HAVE_TLS_DIALECT_GNU2)
+        set(QORE_TLS_DESCRIPTORS_USED TRUE)
+    endif()
+endif()
+if (QORE_TLS_DESCRIPTORS_USED)
+    set(QORE_LIB_TLS_DESCRIPTORS_VALUE 1)
+else()
+    set(QORE_LIB_TLS_DESCRIPTORS_VALUE 0)
+endif()
+
 set(QORE_JEMALLOC_LIBRARY)
 if (QORE_MUSL AND NOT QORE_DISABLE_JEMALLOC)
     if (QORE_REQUIRE_SYSTEM_DEPENDENCIES)
@@ -1040,6 +1097,12 @@ if (QORE_MUSL AND NOT QORE_DISABLE_JEMALLOC)
     set(QORE_JEMALLOC_URL "" CACHE STRING
         "Local path or URL of the pinned jemalloc source archive, instead of the mirror or upstream source")
     qore_third_party_source_args(jemalloc _qore_jemalloc_source OVERRIDE "${QORE_JEMALLOC_URL}")
+    # jemalloc's thread-specific data is accessed as libqore's own thread-local variables are (QORE_TLS_DESCRIPTORS
+    # above); EXTRA_CFLAGS is appended to jemalloc's own flags (CFLAGS would replace its optimization flags)
+    set(_qore_jemalloc_extra_cflags)
+    if (QORE_TLS_DESCRIPTORS_USED)
+        set(_qore_jemalloc_extra_cflags "EXTRA_CFLAGS=-mtls-dialect=gnu2")
+    endif()
     ExternalProject_Add(jemalloc_ext
         ${_qore_jemalloc_source}
         ${QORE_FETCHCONTENT_URL_OPTIONS}
@@ -1053,6 +1116,7 @@ if (QORE_MUSL AND NOT QORE_DISABLE_JEMALLOC)
             --disable-shared
             --enable-static
             "CC=${CMAKE_C_COMPILER}"
+            ${_qore_jemalloc_extra_cflags}
         BUILD_COMMAND ${CMAKE_COMMAND} -E env $(MAKE) build_lib_static
         INSTALL_COMMAND ${CMAKE_COMMAND} -E env $(MAKE) install_lib_static install_include
         BUILD_BYPRODUCTS ${QORE_JEMALLOC_STATIC_LIBRARY}
@@ -1389,10 +1453,13 @@ if (NOT QUIC_FOUND_SYSTEM)
     set(ENABLE_OPENSSL ON CACHE BOOL "" FORCE)
     set(ENABLE_GNUTLS OFF CACHE BOOL "" FORCE)
     qore_third_party_source_args(ngtcp2 _qore_ngtcp2_source)
+    # Only the ossl backend is used; the quictls and LibreSSL backends that ENABLE_OPENSSL also covers are reported
+    # as status messages rather than warnings (see cmake/PatchNgtcp2OpenSslForkNotices.cmake)
     FetchContent_Declare(ngtcp2
         ${_qore_ngtcp2_source}
         ${QORE_FETCHCONTENT_URL_OPTIONS}
         PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/cmake/PatchFetchContentCheckTarget.cmake
+            COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/cmake/PatchNgtcp2OpenSslForkNotices.cmake
         ${QORE_FETCHCONTENT_EXCLUDE_FROM_ALL}
     )
     FetchContent_MakeAvailable(ngtcp2)
@@ -1522,10 +1589,8 @@ if (DEFINED ENV{QORE_DOC_DEFINES})
         set(QORE_DOC_DEFINES "${_QORE_DOC_DEFINES_ENV}")
     endif ()
 endif ()
-set(QORE_DOCS_ENV QORE_MODULE_DIR=${QORE_MODULE_DIR_FOR_DOCS} QORE_DOC_DEFINES=${QORE_DOC_DEFINES})
-if (NOT QORE_BUILD_WITH_EXTERNAL_MODULES)
-    list(APPEND QORE_DOCS_ENV "QORE_MODULE_DIR_ONLY=1")
-endif()
+set(QORE_DOCS_ENV "QORE_MODULE_DIR=${QORE_MODULE_DIR_FOR_DOCS}" "QORE_MODULE_DIR_ONLY=1"
+    "QORE_DOC_DEFINES=${QORE_DOC_DEFINES}")
 
 check_cxx_source_compiles("#include <sys/stat.h>
 int main() {
@@ -1678,14 +1743,21 @@ option(QORE_DOX_TABLE_STRICT "treat malformed documentation tables as errors" ON
 # Allocation tracking adds ql_alloc_tracking.qpp when -DENABLE_ALLOC_TRACKING=ON.
 # (The corresponding AllocTracking.cpp and QORE_HAVE_ALLOC_TRACKING define are set
 # later — see the matching if-block in this file.)
+# The functional domains of the builtins of every configuration are covered by the AOT runtime identity (qore#7508); the
+# optional sources are left out of it, so that the identity does not depend on the configuration: a module that calls
+# their builtins records their domains itself, and a build without them cannot run it.
+set(_qore_builtin_domain_qpp_src ${LIBQORE_QPP_SRC} ${PSEUDO_QPP_SRC})
 if (ENABLE_ALLOC_TRACKING AND Backtrace_FOUND)
     set(LIBQORE_QPP_SRC ${LIBQORE_QPP_SRC} lib/ql_alloc_tracking.qpp)
 endif ()
 
-qore_wrap_qpp_value(LIBQORE_QPP_CPP_SRC DOXLIST QPP_DOX_SRC METALIST QPP_META_SRC ${LIBQORE_QPP_SRC})
-qore_wrap_qpp_value(PSEUDO_QPP_CPP_SRC DOXLIST QPP_DOX_SRC METALIST QPP_META_SRC ${PSEUDO_QPP_SRC})
+qore_wrap_qpp_value(LIBQORE_QPP_CPP_SRC DOXLIST QPP_DOX_SRC METALIST QPP_META_SRC APILIST QPP_API_SRC
+    ${LIBQORE_QPP_SRC})
+qore_wrap_qpp_value(PSEUDO_QPP_CPP_SRC DOXLIST QPP_DOX_SRC METALIST QPP_META_SRC APILIST QPP_API_SRC
+    ${PSEUDO_QPP_SRC})
 
-add_custom_target(QPP_GENERATED_FILES DEPENDS ${LIBQORE_QPP_CPP_SRC} ${PSEUDO_QPP_CPP_SRC})
+# the API metadata files too, which qore-builtin-api-identity reads after this target (qore#7183)
+add_custom_target(QPP_GENERATED_FILES DEPENDS ${LIBQORE_QPP_CPP_SRC} ${PSEUDO_QPP_CPP_SRC} ${QPP_API_SRC})
 
 # install qpp metadata files into per-module subdirectory
 install(FILES ${QPP_META_SRC}
@@ -1865,6 +1937,7 @@ set(LIBQORE_CPP_SRC
     lib/SystemEnvironment.cpp
     lib/QoreForkHandlers.cpp
     lib/QoreCounter.cpp
+    lib/QoreLazyShared.cpp
     lib/QoreFuture.cpp
     lib/ReferenceArgumentHelper.cpp
     lib/ReferenceHelper.cpp
@@ -1882,6 +1955,8 @@ set(LIBQORE_CPP_SRC
     lib/QoreIRAnalysis.cpp
     lib/QoreIRLowering.cpp
     lib/QoreIRToLLVM.cpp
+    lib/QoreIRToLLVMOwnedEntries.cpp
+    lib/QoreAOTStringRuntime.cpp
     lib/QoreIRFrameCheck.cpp
     lib/QoreIRVerifier.cpp
     lib/QoreIRTakeOver.cpp
@@ -1903,6 +1978,7 @@ set(LIBQORE_CPP_SRC
     lib/QoreCastOperatorNode.cpp
     lib/QoreUnaryMinusOperatorNode.cpp
     lib/QoreUnaryPlusOperatorNode.cpp
+    lib/QoreReadReferenceOperatorNode.cpp
     lib/QoreLogicalNotOperatorNode.cpp
     lib/QoreDotEvalOperatorNode.cpp
     lib/QoreLogicalEqualsOperatorNode.cpp
@@ -2229,6 +2305,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_SOURCE_DIR}/lib/SystemEnvironment.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreForkHandlers.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreCounter.cpp\"
+#include \"${CMAKE_SOURCE_DIR}/lib/QoreLazyShared.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreFuture.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/ReferenceArgumentHelper.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/ReferenceHelper.cpp\"
@@ -2244,6 +2321,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreKeysOperatorNode.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreUnaryMinusOperatorNode.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreUnaryPlusOperatorNode.cpp\"
+#include \"${CMAKE_SOURCE_DIR}/lib/QoreReadReferenceOperatorNode.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreLogicalNotOperatorNode.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreDotEvalOperatorNode.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreLogicalEqualsOperatorNode.cpp\"
@@ -2418,6 +2496,8 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_BINARY_DIR}/QC_Channel.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_ChannelIterator.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_Counter.cpp\"
+#include \"${CMAKE_BINARY_DIR}/QC_LazySharedValue.cpp\"
+#include \"${CMAKE_BINARY_DIR}/QC_LazySharedMap.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_Future.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_FutureImpl.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_Promise.cpp\"
@@ -2426,6 +2506,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_BINARY_DIR}/QC_WaitGroup.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_SSLCertificate.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_SSLPrivateKey.cpp\"
+#include \"${CMAKE_BINARY_DIR}/QC_SSLTrustStore.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_HTTPClient.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_AutoLock.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_ThreadCapabilityScope.cpp\"
@@ -2463,8 +2544,10 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_BINARY_DIR}/QC_StdoutOutputStream.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_StderrOutputStream.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_Serializable.cpp\"
+#include \"${CMAKE_BINARY_DIR}/QC_SandboxSerializable.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_AbstractPollableIoObject.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_AbstractPollableIoObjectBase.cpp\"
+#include \"${CMAKE_BINARY_DIR}/QC_SendRateMonitor.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_AbstractPollOperation.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_SocketPollOperationBase.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_SocketPollOperation.cpp\"
@@ -2573,8 +2656,25 @@ if (SINGLE_COMPILATION_UNIT)
         qore_scu_split_chunks("${_scu_content}" ${SINGLE_COMPILATION_UNIT_CHUNKS}
             ${CMAKE_SOURCE_DIR}/cmake/scu-chunk-costs.txt
             ${CMAKE_CURRENT_BINARY_DIR}/lib/single-compilation-unit-chunk LIBQORE_SCU_SRC LIBQORE_SCU_ISOLATED_SRC)
-        # a stale single wrapper from an earlier configure must not be picked up by anything
-        file(REMOVE ${CMAKE_CURRENT_BINARY_DIR}/lib/single-compilation-unit.cpp)
+        # a stale single wrapper or split from an earlier configure must not be picked up by anything
+        file(GLOB _scu_old ${CMAKE_CURRENT_BINARY_DIR}/lib/single-compilation-unit.cpp
+            ${CMAKE_CURRENT_BINARY_DIR}/lib/single-compilation-unit-call-path.cpp*
+            ${CMAKE_CURRENT_BINARY_DIR}/lib/single-compilation-unit-rest.cpp*)
+        if (_scu_old)
+            file(REMOVE ${_scu_old})
+        endif ()
+    elseif (SINGLE_COMPILATION_UNIT_SPLIT)
+        # the interpreter's call path and the rest, compiled one after the other (see below and
+        # cmake/QoreScuChunks.cmake)
+        include(cmake/QoreScuChunks.cmake)
+        qore_scu_split_call_path("${_scu_content}" ${CMAKE_CURRENT_BINARY_DIR}/lib/single-compilation-unit-
+            LIBQORE_SCU_SRC)
+        # the single wrapper and the chunks of an earlier configure must not be picked up by anything
+        file(GLOB _scu_old ${CMAKE_CURRENT_BINARY_DIR}/lib/single-compilation-unit.cpp
+            ${CMAKE_CURRENT_BINARY_DIR}/lib/single-compilation-unit-chunk*)
+        if (_scu_old)
+            file(REMOVE ${_scu_old})
+        endif ()
     else ()
         file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/lib/single-compilation-unit.cpp.in
             "${_scu_content}")
@@ -2583,8 +2683,10 @@ if (SINGLE_COMPILATION_UNIT)
             ${CMAKE_CURRENT_BINARY_DIR}/lib/single-compilation-unit.cpp
             COPYONLY)
         set(LIBQORE_SCU_SRC ${CMAKE_CURRENT_BINARY_DIR}/lib/single-compilation-unit.cpp)
-        # chunk files of an earlier chunked configure of this build directory are not used any more
-        file(GLOB _scu_old_chunks ${CMAKE_CURRENT_BINARY_DIR}/lib/single-compilation-unit-chunk*)
+        # chunk and split files of an earlier configure of this build directory are not used any more
+        file(GLOB _scu_old_chunks ${CMAKE_CURRENT_BINARY_DIR}/lib/single-compilation-unit-chunk*
+            ${CMAKE_CURRENT_BINARY_DIR}/lib/single-compilation-unit-call-path.cpp*
+            ${CMAKE_CURRENT_BINARY_DIR}/lib/single-compilation-unit-rest.cpp*)
         if (_scu_old_chunks)
             file(REMOVE ${_scu_old_chunks})
         endif ()
@@ -2602,9 +2704,16 @@ if (SINGLE_COMPILATION_UNIT)
     # - QoreIRTakeOver.cpp, QoreClassGivenArgs.cpp, JITRuntimeTakeOver.cpp: the analysis of the parameters that take
     #   their arguments over, and the calls with the arguments given to them of the code that a member holds and of
     #   the callees that the JIT runtime finds at run time (issue #5958), for the same reason
+    # - QoreIRToLLVMOwnedEntries.cpp: the copies of the AOT fast entries that take their arguments over (issue
+    #   #6105), compiled with hidden visibility (below), so that the LLVM templates that it instantiates are not
+    #   exported
+    # - QoreAOTStringRuntime.cpp: the AOT calls of the canonical <string>::split() and trim() builtins without an
+    #   argument list (issue #5578); in the SCU, it would change how the compiler inlines the call helpers that it
+    #   shares with the other calls, and so their code
     set(LIBQORE_EXTRA_SRC lib/qore-main.cpp lib/qore_git_revision.cpp lib/qore_aot_runtime_identity.cpp
         lib/JITRuntimeGivenArgs.cpp lib/QoreIRInterpreterGivenArgs.cpp lib/QoreIRTakeOver.cpp
-        lib/QoreClassGivenArgs.cpp lib/JITRuntimeTakeOver.cpp)
+        lib/QoreClassGivenArgs.cpp lib/JITRuntimeTakeOver.cpp lib/QoreIRToLLVMOwnedEntries.cpp
+        lib/QoreAOTStringRuntime.cpp)
     if (SINGLE_COMPILATION_UNIT_CHUNKS GREATER 1)
         # sources that cannot share a translation unit with the LLVM users (see cmake/QoreScuChunks.cmake)
         list(APPEND LIBQORE_EXTRA_SRC ${LIBQORE_SCU_ISOLATED_SRC})
@@ -2636,16 +2745,32 @@ if (SINGLE_COMPILATION_UNIT)
         list(REMOVE_DUPLICATES _scu_object_deps)
         set_source_files_properties(${_scu_file} PROPERTIES OBJECT_DEPENDS "${_scu_object_deps}")
     endforeach ()
+    if (SINGLE_COMPILATION_UNIT_SPLIT)
+        # the rest compiles after the call path, never at the same time (qore#7780)
+        list(GET LIBQORE_SCU_SRC 0 _scu_call_path)
+        list(GET LIBQORE_SCU_SRC 1 _scu_rest)
+        qore_scu_compile_after(libqore ${_scu_call_path} ${_scu_rest})
+    endif ()
 
     add_library(libqore SHARED ${LIBQORE_SCU_SRC} ${LIBQORE_EXTRA_SRC} ${LIBQORE_SOURCE_HEADERS})
 else (SINGLE_COMPILATION_UNIT)
     add_library(libqore SHARED ${LIBQORE_QPP_CPP_SRC} ${LIBQORE_CPP_SRC} ${LIBQORE_ASM_SRC} ${LIBQORE_SOURCE_HEADERS})
 endif (SINGLE_COMPILATION_UNIT)
+# an edit made while a libqore object compiles must not be lost (issue #6951)
+qore_compile_race_guard(libqore)
+# the copies of the AOT fast entries that take their arguments over (issue #6105): the LLVM templates that the copy
+# instantiates are not exported from libqore
+if (NOT MSVC)
+    set_source_files_properties(${CMAKE_SOURCE_DIR}/lib/QoreIRToLLVMOwnedEntries.cpp
+        PROPERTIES COMPILE_OPTIONS "-fvisibility=hidden;-fvisibility-inlines-hidden")
+endif ()
 
 add_dependencies(QPP_GENERATED_FILES qpp)
 add_dependencies(libqore QPP_GENERATED_FILES BISON_GENERATED_FILES FLEX_GENERATED_FILES UpdateGitRevision qore-aot-runtime-identity CHECK_GRAMMAR_CONFLICTS)
 
 target_compile_definitions(libqore PUBLIC _QORE_LIB_INTERN HAVE_UNIX_CONFIG_H)
+# defined only when libqore itself is compiled, not for the code that uses it (see DLLEXPORT_BOUND, #7006)
+target_compile_definitions(libqore PRIVATE QORE_BUILDING_LIBQORE)
 if (APPLE)
     # Required to expose IPV6_PKTINFO and struct in6_pktinfo in <netinet/in.h>
     # on macOS/Darwin.  Must be a global define so it takes effect before the
@@ -2775,8 +2900,10 @@ string(CONCAT _QORE_AOT_CONFIG_BASE
 )
 qore_generate_aot_link_config("${CMAKE_BINARY_DIR}/aot-link.conf" "${_QORE_AOT_CONFIG_BASE}"
     "${_QORE_AOT_DYN_LIBS}" "${_QORE_AOT_STATIC_LIBS}")
-install(FILES "${CMAKE_BINARY_DIR}/aot-link.conf"
-        DESTINATION "${CMAKE_INSTALL_FULL_LIBDIR}/qore")
+# installed by a script that names the library directory of the install-time prefix in the file (qore#7849)
+install(CODE "set(QORE_AOT_LINK_CONF_SOURCE \"${CMAKE_BINARY_DIR}/aot-link.conf\")
+set(QORE_AOT_LINK_CONF_LIBDIR \"${CMAKE_INSTALL_LIBDIR}\")")
+install(SCRIPT cmake/QoreInstallAOTLinkConfig.cmake)
 
 if (WIN32 OR MINGW OR MSYS)
     target_link_libraries(libqore ${WINSOCKET_LIBRARIES})
@@ -2796,6 +2923,41 @@ endif (APPLE)
 if (ADDRESS_SANITIZER)
     target_compile_options(libqore PRIVATE -fno-omit-frame-pointer -fsanitize=address)
     target_link_options(libqore PRIVATE -fno-omit-frame-pointer -fsanitize=address)
+endif()
+
+# the TLS descriptors of libqore's own code (QORE_TLS_DESCRIPTORS_USED, decided before the jemalloc build above)
+if (QORE_TLS_DESCRIPTORS_USED)
+    target_compile_options(libqore PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:-mtls-dialect=gnu2>)
+endif()
+
+# libqore's own calls of its exported functions bind to its own definitions (qore#7936).  A function of a shared
+# library with default visibility can be replaced by another definition at run time (symbol interposition), so every
+# call that libqore makes to one of its own exported out-of-line functions went through the PLT: thousands of calls
+# (QoreValue constructors, AbstractQoreNode::deref(), QoreValue::discard(), getProgram(), ...).  -Bsymbolic-functions
+# makes the linker bind them to libqore's own definitions, so that they are direct calls; a function of libqore can
+# then no longer be interposed for libqore's own callers (other code still calls the exported definitions).  The
+# compiler still treats the functions as interposable, so it inlines none of them: -fno-semantic-interposition, which
+# would let it, is not used, as the inlining makes the frame of QoreIRInterpreter::execute() grow by about 770 bytes
+# (GCC 15, x86_64), which every level of a recursion of IR code pays (tools/stack-usage-budgets.txt).  A target link
+# option, not part of CMAKE_CXX_FLAGS, so it does not change the AOT identity.  ELF only: on Mach-O, the static linker
+# binds a library's references to its own symbols already (unless it is linked with -interposable), and Windows
+# exports differently; see design/libqore-symbol-binding.md
+OPTION(QORE_DISABLE_SYMBOLIC_FUNCTIONS "let libqore's own calls of its exported functions be interposed" OFF)
+if (NOT QORE_DISABLE_SYMBOLIC_FUNCTIONS AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
+        AND (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID MATCHES "Clang"))
+    set(CMAKE_REQUIRED_LINK_OPTIONS -shared -Wl,-Bsymbolic-functions)
+    check_cxx_source_compiles("int qore_symbolic_check() { return 0; }" QORE_HAVE_BSYMBOLIC_FUNCTIONS)
+    unset(CMAKE_REQUIRED_LINK_OPTIONS)
+    # not with jemalloc linked in (musl, see above): libqore exports its malloc() and free(), and when it is loaded with
+    # dlopen() the process keeps musl's allocator, which libqore's own calls must use too, so that memory that one
+    # allocates and the other frees (strdup(), realpath()) stays in one allocator; -Bsymbolic-functions would bind
+    # libqore's calls to its own jemalloc
+    set(_qore_bsymbolic_used 0)
+    if (QORE_HAVE_BSYMBOLIC_FUNCTIONS AND NOT QORE_JEMALLOC_LIBRARY)
+        target_link_options(libqore PRIVATE -Wl,-Bsymbolic-functions)
+        set(_qore_bsymbolic_used 1)
+    endif()
+    message(STATUS "libqore symbol binding: -Bsymbolic-functions: ${_qore_bsymbolic_used}")
 endif()
 
 # warnings about code that nothing uses: libqore and qcc were compiled without any warning flag, so static functions
@@ -2927,10 +3089,34 @@ add_executable(qore-hash-lookup-test examples/test/qore/misc/hash_lookup.cpp)
 target_include_directories(qore-hash-lookup-test PRIVATE
     ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(qore-hash-lookup-test PRIVATE libqore)
+add_executable(qore-keyed-hash-test examples/test/qore/misc/keyed_hash.cpp)
+target_include_directories(qore-keyed-hash-test PRIVATE
+    ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(qore-keyed-hash-test PRIVATE libqore)
 add_executable(qore-aot-dot-target-test examples/test/ir/aot_dot_target.cpp)
 target_include_directories(qore-aot-dot-target-test PRIVATE
     ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(qore-aot-dot-target-test PRIVATE libqore)
+add_executable(qore-user-signature-link-test examples/test/ir/user_signature_link.cpp)
+target_include_directories(qore-user-signature-link-test PRIVATE
+    ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(qore-user-signature-link-test PRIVATE libqore)
+add_executable(qore-dl-error-test examples/test/qore/misc/dl-error/dl_error_one_line.cpp)
+target_include_directories(qore-dl-error-test PRIVATE
+    ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
+# qore#8039: a binary module that the dynamic loader cannot load, as the library that it needs is in a directory that
+# the loader does not search (no run path, not next to the module, not in the library path of the tests); see
+# examples/test/qore/misc/dl-error/dl-error-one-line.qtest.  Neither is installed
+add_library(qore-dl-error-dep SHARED examples/test/qore/misc/dl-error/dl_error_dep.cpp)
+set_target_properties(qore-dl-error-dep PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/dl-error-test-dep
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/dl-error-test-dep)
+add_library(qore-dl-error-probe MODULE examples/test/qore/misc/dl-error/dl_error_probe_module.cpp)
+target_link_libraries(qore-dl-error-probe PRIVATE qore-dl-error-dep)
+set_target_properties(qore-dl-error-probe PROPERTIES
+    PREFIX "" OUTPUT_NAME QoreDlErrorProbe SUFFIX ".qmod"
+    SKIP_BUILD_RPATH TRUE
+    LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/dl-error-test)
 add_executable(qore-aot-ir-instruction-test examples/test/ir/aot_ir_instruction_validation.cpp)
 target_include_directories(qore-aot-ir-instruction-test PRIVATE
     ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
@@ -3007,6 +3193,11 @@ target_include_directories(qore-utf16-validation-test PRIVATE
     ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include ${OPENSSL_INCLUDE_DIR} ${ICONV_INCLUDE_DIR})
 # the test calls the validation of IconvHelper, which is inline
 target_link_libraries(qore-utf16-validation-test PRIVATE libqore ${ICONV_LIBRARY})
+# the character functions of the multi-byte encodings against the platform's iconv (qore#6796)
+add_executable(qore-multibyte-iconv-parity-test examples/test/qore/strings/multibyte_iconv_parity.cpp)
+target_include_directories(qore-multibyte-iconv-parity-test PRIVATE
+    ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include ${ICONV_INCLUDE_DIR})
+target_link_libraries(qore-multibyte-iconv-parity-test PRIVATE libqore ${ICONV_LIBRARY})
 # the keep-alive interval policy of QUIC connections is header-only, so the test needs no library
 add_executable(qore-quic-keep-alive-test examples/test/qore/misc/quic_keep_alive.cpp)
 target_include_directories(qore-quic-keep-alive-test PRIVATE
@@ -3055,6 +3246,7 @@ add_executable(qore-ir-phase0-smoke EXCLUDE_FROM_ALL
     examples/test/ir/phase0_metadata_smoke.cpp
     ${QORE_IR_PHASE0_SMOKE_RUNTIME_SRC})
 add_dependencies(qore-ir-phase0-smoke QPP_GENERATED_FILES BISON_GENERATED_FILES FLEX_GENERATED_FILES UpdateGitRevision qore-aot-runtime-identity)
+qore_compile_race_guard(qore-ir-phase0-smoke)
 target_compile_definitions(qore-ir-phase0-smoke PRIVATE
     _QORE_LIB_INTERN
     HAVE_UNIX_CONFIG_H
@@ -3241,6 +3433,13 @@ set_target_properties(qcc PROPERTIES INSTALL_RPATH ${CMAKE_INSTALL_FULL_LIBDIR})
 # .cpp files, but this custom command does not inherit compiler depfile
 # scanning from the libqore/qcc compilation rules.
 set(_qcc_format_sources
+    # the values of the functional domains and parse restrictions (QDOM_*, PO_*, and the extended options above bit 63
+    # with the positive and free option masks in QoreParseOptions.cpp) and how the domains map to the restrictions: an
+    # AOT module records the domains that its code uses, the domains its header declares, the parse options of its
+    # header and of its module commands and the restrictions of its dependencies as these bits, which the loader
+    # compares with the restrictions of the Program loading it (qore#7526)
+    ${CMAKE_SOURCE_DIR}/include/qore/Restrictions.h
+    ${CMAKE_SOURCE_DIR}/lib/QoreParseOptions.cpp
     # Lexical compatibility semantics change AST/native runtime boundaries without changing the AOT layout.
     ${CMAKE_SOURCE_DIR}/include/qore/intern/LexicalSemanticPolicy.h
     ${CMAKE_SOURCE_DIR}/include/qore/intern/ParseNode.h
@@ -3277,6 +3476,11 @@ set(_qcc_format_sources
     ${CMAKE_SOURCE_DIR}/include/qore/intern/Function.h
     ${CMAKE_SOURCE_DIR}/include/qore/intern/LocalVar.h
     ${CMAKE_SOURCE_DIR}/lib/Function.cpp
+    # the class signature hashes (qore_class_private::initializeIntern(), do_sig(), do_variant_sig(),
+    # SignatureHash) and class paths (QoreClass::getNamespacePath()) that CLASSES records and type paths store; a
+    # change in how they are computed would leave a module's classes incompatible with, or wrongly compatible with,
+    # those that the runtime computes (qore#7397)
+    ${CMAKE_SOURCE_DIR}/lib/QoreClass.cpp
     ${CMAKE_SOURCE_DIR}/lib/QoreAOT.cpp
     ${CMAKE_SOURCE_DIR}/lib/QoreAOTBinary.cpp
     ${CMAKE_SOURCE_DIR}/lib/QoreAOTExprHandlers.cpp
@@ -3297,6 +3501,7 @@ set(_qcc_format_sources
     ${CMAKE_SOURCE_DIR}/lib/QoreIRExprRegistry.cpp
     ${CMAKE_SOURCE_DIR}/lib/QoreIRLowering.cpp
     ${CMAKE_SOURCE_DIR}/lib/QoreIRToLLVM.cpp
+    ${CMAKE_SOURCE_DIR}/lib/QoreIRToLLVMOwnedEntries.cpp
     ${CMAKE_SOURCE_DIR}/lib/QoreIRFrameCheck.cpp
     ${CMAKE_SOURCE_DIR}/lib/QoreIRVerifier.cpp
     # the analysis of the parameters that take their arguments over, compiled from QoreIRVerifier.cpp
@@ -3330,8 +3535,20 @@ set(_qcc_format_sources
 #   QoreAOTBatchMemory the memory admission of batch codegen workers: it decides
 #                      how many objects are compiled at once, never what they
 #                      contain (the objects are the same with any worker count).
+#   QoreAOTMethodDispatchReclaim
+#                      when the run-time method dispatch cache that AOT code's
+#                      by-name calls use frees the entries it replaced
+#                      (qore#7459): libqore's own run-time state; qcc emits
+#                      calls to the same runtime functions either way.
+#   QoreAOTStringRuntime
+#                      the runtime functions that AOT code calls for the
+#                      canonical <string>::split() and trim() calls: it runs
+#                      the calls and emits nothing; their declarations, which
+#                      generated code calls, are in JITRuntime.h.
 set(_qcc_format_excluded_sources
+    ${CMAKE_SOURCE_DIR}/lib/QoreAOTStringRuntime.cpp
     ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreAOTBatchMemory.h
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreAOTMethodDispatchReclaim.h
     ${CMAKE_SOURCE_DIR}/lib/QoreAOTBatchMemory.cpp
     ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreIRInterpreter.h
     ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreIRPointerSlot.h
@@ -3416,6 +3633,21 @@ foreach(_qcc_format_source IN LISTS _qcc_format_sources)
     file(RELATIVE_PATH _qcc_format_source_label "${CMAKE_SOURCE_DIR}" "${_qcc_format_source}")
     string(APPEND _qcc_format_sources_labels_content "${_qcc_format_source_label}\n")
 endforeach()
+# The functional domains of the builtins (qore#7508): an AOT module records the domains that its code used when it was
+# compiled, and loading it into a restricted Program checks that record, so the identity covers the domains of the
+# builtins that the qpp-generated sources declare, and a module compiled before a builtin gained a domain is refused
+# (see cmake/QoreWriteBuiltinDomainTable.cmake).  The table is written by qcc-format-version, before the fingerprint.
+set(_qore_builtin_domain_sources ${CMAKE_BINARY_DIR}/qore-builtin-domain-sources.txt)
+set(_qore_builtin_domain_table ${CMAKE_BINARY_DIR}/qore-builtin-domains.txt)
+set(_qore_builtin_domain_sources_content "")
+foreach(_qore_builtin_domain_qpp IN LISTS _qore_builtin_domain_qpp_src)
+    # the source that qore_wrap_qpp_value() generates for it
+    get_filename_component(_qore_builtin_domain_name "${_qore_builtin_domain_qpp}" NAME_WE)
+    string(APPEND _qore_builtin_domain_sources_content "${CMAKE_BINARY_DIR}/${_qore_builtin_domain_name}.cpp\n")
+endforeach()
+QORE_WRITE_IF_CHANGED("${_qore_builtin_domain_sources}" "${_qore_builtin_domain_sources_content}")
+string(APPEND _qcc_format_sources_manifest_content "${_qore_builtin_domain_table}\n")
+string(APPEND _qcc_format_sources_labels_content "@builtin-domains\n")
 string(APPEND _qcc_format_sources_manifest_content "${_qcc_format_config}\n")
 string(APPEND _qcc_format_sources_labels_content "@build-config\n")
 QORE_WRITE_IF_CHANGED("${_qcc_format_sources_labels}" "${_qcc_format_sources_labels_content}")
@@ -3446,10 +3678,53 @@ qore_aot_runtime_identity_targets(
     STAMP ${QCC_FORMAT_STAMP}
     INPUT_LIST ${_qcc_format_sources_manifest}
     INPUT_LABELS ${_qcc_format_sources_labels}
-    HEADER ${QORE_AOT_RUNTIME_IDENTITY_HEADER})
+    HEADER ${QORE_AOT_RUNTIME_IDENTITY_HEADER}
+    DOMAIN_SOURCES ${_qore_builtin_domain_sources}
+    DOMAIN_TABLE ${_qore_builtin_domain_table})
+# the table is read from the qpp-generated sources
+add_dependencies(qcc-format-version QPP_GENERATED_FILES)
 add_dependencies(qcc qcc-format-version)
+
+# The builtin API identity of libqore: a digest of the API metadata of its qpp files (qpp --api-metadata: the
+# metadata of its builtin classes, functions, constants, hashdecls and enums without documentation), which qcc records
+# in every AOT module it compiles; the module loader takes a module recorded with another identity for out of date
+# and loads its source instead, or refuses it, as its code can have builtin metadata built in, such as the functional
+# domains that a class inherits from a builtin base class (see cmake/QoreWriteBuiltinApiIdentity.cmake and
+# design/aot-object-files-and-module-artifacts.md "AOT Module Builtin API Identity", qore#7183).  As for the AOT
+# runtime identity, the header is only rewritten when the identity changes, by a target that runs in every build;
+# only a change to the API metadata changes it, so every qmod, which depends on the header, is rebuilt only then.
+set(QORE_BUILTIN_API_IDENTITY_HEADER ${CMAKE_BINARY_DIR}/include/qore/intern/qore_builtin_api_identity.h)
+set(_qore_builtin_api_files ${CMAKE_BINARY_DIR}/qore-builtin-api-files.txt)
+string(REPLACE ";" "\n" _qore_builtin_api_files_content "${QPP_API_SRC}")
+string(APPEND _qore_builtin_api_files_content "\n")
+if (EXISTS "${_qore_builtin_api_files}")
+    file(READ "${_qore_builtin_api_files}" _qore_builtin_api_files_old)
+else()
+    set(_qore_builtin_api_files_old "")
+endif()
+if (NOT _qore_builtin_api_files_old STREQUAL _qore_builtin_api_files_content)
+    file(WRITE "${_qore_builtin_api_files}" "${_qore_builtin_api_files_content}")
+endif()
+# it runs in every build, and touches a stamp after the script, from which run_tests.sh tells whether the build has a
+# change of the script (qore#7902)
+add_custom_target(qore-builtin-api-identity
+    COMMAND ${CMAKE_COMMAND}
+        -DINPUT_LIST=${_qore_builtin_api_files}
+        -DOUTPUT=${QORE_BUILTIN_API_IDENTITY_HEADER}
+        -P ${CMAKE_SOURCE_DIR}/cmake/QoreWriteBuiltinApiIdentity.cmake
+    COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_BINARY_DIR}/CMakeFiles/qore-builtin-api-identity.stamp
+    BYPRODUCTS ${QORE_BUILTIN_API_IDENTITY_HEADER} ${CMAKE_BINARY_DIR}/CMakeFiles/qore-builtin-api-identity.stamp
+    COMMENT "Checking the builtin API identity"
+    VERBATIM
+)
+# the API metadata files are written by the qpp commands of QPP_GENERATED_FILES; the target names none of them in its
+# DEPENDS, as the Makefile generators would give it its own copy of the qpp rules, which could run at the same time as
+# those of QPP_GENERATED_FILES or before qpp is built
+add_dependencies(qore-builtin-api-identity QPP_GENERATED_FILES)
+add_dependencies(qore-aot-runtime-identity qore-builtin-api-identity)
+add_dependencies(qcc qore-builtin-api-identity)
 set_source_files_properties(${CMAKE_SOURCE_DIR}/lib/qore_aot_runtime_identity.cpp
-    PROPERTIES OBJECT_DEPENDS ${QORE_AOT_RUNTIME_IDENTITY_HEADER})
+    PROPERTIES OBJECT_DEPENDS "${QORE_AOT_RUNTIME_IDENTITY_HEADER};${QORE_BUILTIN_API_IDENTITY_HEADER}")
 
 set(QCC_FORMAT_SOURCE_QMOD_CLEAN_STAMP ${CMAKE_BINARY_DIR}/qcc-format-source-qmod-clean.stamp)
 add_custom_command(
@@ -3512,35 +3787,35 @@ qore_dist(${VERSION})
 
 # prepare installation targets
 install(PROGRAMS ${QORE_BIN_FILES}
-        DESTINATION ${CMAKE_INSTALL_FULL_BINDIR}
+        DESTINATION ${CMAKE_INSTALL_BINDIR}
         COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP})
 
 install(TARGETS qore qcc qpp libqore
-        RUNTIME DESTINATION ${CMAKE_INSTALL_FULL_BINDIR}
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
             COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP}
-        LIBRARY DESTINATION ${CMAKE_INSTALL_FULL_LIBDIR}
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
             COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP}
-        ARCHIVE DESTINATION ${CMAKE_INSTALL_FULL_LIBDIR}
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
             COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP})
 install(FILES ${QCC_FORMAT_STAMP}
-        DESTINATION ${CMAKE_INSTALL_FULL_BINDIR}
+        DESTINATION ${CMAKE_INSTALL_BINDIR}
         COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP})
 #install(TARGETS qore qpp qr libqore
-#        RUNTIME DESTINATION ${CMAKE_INSTALL_FULL_BINDIR}
-#        LIBRARY DESTINATION ${CMAKE_INSTALL_FULL_LIBDIR})
-install(FILES ${CMAKE_BINARY_DIR}/cmake/install/QoreConfig.cmake ${CMAKE_BINARY_DIR}/cmake/QoreConfigVersion.cmake cmake/QoreMacros.cmake cmake/QoreOptionalModuleStamp.cmake cmake/QoreQmodSourceCheck.cmake cmake/QoreWriteContentDigest.cmake cmake/QoreWriteQccRuntimeStamp.cmake cmake/QoreWriteSourceContentDigests.cmake cmake/QoreReconcileCatalogInstall.cmake cmake/QoreRemoveStaleModuleApiFiles.cmake
-        DESTINATION ${CMAKE_INSTALL_FULL_LIBDIR}/cmake/Qore
+#        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+#        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+install(FILES ${CMAKE_BINARY_DIR}/cmake/install/QoreConfig.cmake ${CMAKE_BINARY_DIR}/cmake/QoreConfigVersion.cmake cmake/QoreMacros.cmake cmake/QoreEnsureDepfile.cmake cmake/QoreOptionalModuleStamp.cmake cmake/QoreQmodSourceCheck.cmake cmake/QoreWriteContentDigest.cmake cmake/QoreWriteQccRuntimeStamp.cmake cmake/QoreWriteSourceContentDigests.cmake cmake/QoreReconcileCatalogInstall.cmake cmake/QoreRemoveStaleModuleApiFiles.cmake
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Qore
         COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP})
 install(PROGRAMS tools/qore-qo-incremental tools/qore-qo-source-order
     tools/qore-qo-source-parse-defines tools/qore-qo-batch-bootstrap
     tools/qore-qo-incremental-plan tools/qore-qo-prune tools/qore-qo-lock
-        DESTINATION ${CMAKE_INSTALL_FULL_LIBDIR}/cmake/Qore
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Qore
         COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP})
 install(FILES ${CMAKE_BINARY_DIR}/qore.pc
-        DESTINATION ${CMAKE_INSTALL_FULL_LIBDIR}/pkgconfig
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig
         COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP})
 install(DIRECTORY include/qore
-        DESTINATION ${CMAKE_INSTALL_FULL_INCLUDEDIR}
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
         COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP}
         PATTERN intern EXCLUDE
         PATTERN minitest.hpp EXCLUDE
@@ -3549,11 +3824,11 @@ install(DIRECTORY include/qore
         PATTERN slist_include.h EXCLUDE
         PATTERN qore-version.h EXCLUDE)
 install(FILES ${CMAKE_BINARY_DIR}/include/qore/qore-version.h
-        DESTINATION ${CMAKE_INSTALL_FULL_INCLUDEDIR}/qore
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/qore
         COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP})
 file(GLOB QORE_MAN_PAGES man/*.1)
 install(FILES ${QORE_MAN_PAGES}
-        DESTINATION ${CMAKE_INSTALL_FULL_MANDIR}/man1
+        DESTINATION ${CMAKE_INSTALL_MANDIR}/man1
         COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP})
 install(FILES
             doxygen/Doxyfile.in
@@ -3567,7 +3842,7 @@ install(FILES
             doxygen/Qore-Q.ico
             doxygen/header_template.html
             doxygen/footer_template.html
-        DESTINATION ${CMAKE_INSTALL_FULL_DATADIR}/qore
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/qore
         COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP})
 
 # prepare documentation targets
@@ -3576,7 +3851,7 @@ if (DOXYGEN_FOUND)
     # External module documentation needs the language reference index, without
     # installing the complete HTML documentation. It exists after building docs.
     install(FILES ${CMAKE_BINARY_DIR}/qore.tag
-            DESTINATION ${CMAKE_INSTALL_FULL_DATADIR}/qore
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/qore
             OPTIONAL COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP})
     # documentation
     configure_file(${CMAKE_SOURCE_DIR}/doxygen/footer_template.html ${CMAKE_BINARY_DIR}/doxygen/footer_template.html @ONLY)
@@ -3613,6 +3888,7 @@ if (DOXYGEN_FOUND)
     # run by the check-module-release-notes CI job, so it is optional here when Python is not available
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if (Python3_Interpreter_FOUND)
+        set(QORE_DOC_PRUNE_SEARCH ${Python3_EXECUTABLE} -I "${CMAKE_SOURCE_DIR}/doxygen/prune-module-search.py")
         add_custom_target(check-release-notes
             COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/doxygen/check-release-notes.py
                 ${CMAKE_SOURCE_DIR}/doxygen/lang/900_release_notes.dox.tmpl
@@ -3772,8 +4048,9 @@ endif()
 # HACK: we need to simulate QORE_USER_MODULES_DIR as the versioned one
 #       for qore core qlib modules.
 # NOTE: anything below will be installed into versioned dirs!
-set(QORE_USER_MODULES_DIR ${USER_MODULE_VER_DIR})
-set(QORE_AOT_MODULES_DIR ${MODULE_VER_DIR})
+# relative to the install prefix (qore#7849)
+set(QORE_USER_MODULES_DIR ${QORE_INSTALL_USER_MODULE_VER_DIR})
+set(QORE_AOT_MODULES_DIR ${QORE_INSTALL_MODULE_VER_DIR})
 # modules must go after docs target - it's depending on it
 
 # qlib modules + their documentation
@@ -3794,55 +4071,8 @@ set(QORE_QM_METADATA_SUBDIR core-qlib)
 # the build directories of the in-tree binary modules, which QORE_BINARY_MODULE_QORE() records as the modules are
 # declared above, so that a new module is on the module path of the metadata extraction without a list to keep in sync
 get_property(QORE_QM_METADATA_MODULE_DIRS GLOBAL PROPERTY QORE_INTREE_BINARY_MODULE_DIRS)
-string(REPLACE ";" ":" QORE_QM_METADATA_MODULE_DIRS_STR "${QORE_QM_METADATA_MODULE_DIRS}")
-set(QORE_BUILD_EXTERNAL_MODULE_DIRS)
-if (QORE_BUILD_WITH_EXTERNAL_MODULES)
-    set(QORE_BUILD_EXTERNAL_MODULE_DIRS
-        ${CMAKE_INSTALL_FULL_DATADIR}/qore-modules
-        ${CMAKE_INSTALL_FULL_LIBDIR}/qore-modules
-        /usr/local/share/qore-modules
-        /usr/local/lib/qore-modules
-        /usr/share/qore-modules
-        /usr/lib/qore-modules)
-    if(CMAKE_LIBRARY_ARCHITECTURE)
-        list(APPEND QORE_BUILD_EXTERNAL_MODULE_DIRS
-            /usr/local/lib/${CMAKE_LIBRARY_ARCHITECTURE}/qore-modules
-            /usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}/qore-modules)
-    endif()
-    if(APPLE)
-        list(APPEND QORE_BUILD_EXTERNAL_MODULE_DIRS
-            /opt/local/share/qore-modules
-            /opt/local/lib/qore-modules
-            /opt/homebrew/share/qore-modules
-            /opt/homebrew/lib/qore-modules)
-    endif()
-    list(REMOVE_DUPLICATES QORE_BUILD_EXTERNAL_MODULE_DIRS)
-endif()
-string(REPLACE ";" ":" QORE_BUILD_EXTERNAL_MODULE_DIRS_STR "${QORE_BUILD_EXTERNAL_MODULE_DIRS}")
-# The directories of the installed (external) modules that the qlib qmods are compiled against: run_tests.sh appends
-# them to QORE_MODULE_DIR, so that the tests find the modules that the qmods of this build require.  Otherwise a qmod
-# compiled against a module installed outside this build's prefix cannot load it at test time and falls back to its
-# source (BINARY-MODULE-SOURCE-FALLBACK).  Empty when QORE_BUILD_WITH_EXTERNAL_MODULES is OFF.
-file(WRITE ${CMAKE_BINARY_DIR}/qore-external-module-dirs.txt.in "${QORE_BUILD_EXTERNAL_MODULE_DIRS_STR}\n")
-configure_file(
-    ${CMAKE_BINARY_DIR}/qore-external-module-dirs.txt.in
-    ${CMAKE_BINARY_DIR}/qore-external-module-dirs.txt
-    COPYONLY)
-set(QORE_BUILD_MODULE_DIRS_STR
-    "${QORE_QM_METADATA_MODULE_DIRS_STR}:${CMAKE_SOURCE_DIR}/qlib")
-if (QORE_BUILD_EXTERNAL_MODULE_DIRS_STR)
-    string(APPEND QORE_BUILD_MODULE_DIRS_STR ":${QORE_BUILD_EXTERNAL_MODULE_DIRS_STR}")
-endif()
-set(QORE_QM_METADATA_ENV
-    "QORE_MODULE_DIR=${QORE_BUILD_MODULE_DIRS_STR}"
-    "QORE_INCLUDE_DIR="
-    "LD_LIBRARY_PATH=${CMAKE_BINARY_DIR}")
-if (NOT QORE_BUILD_WITH_EXTERNAL_MODULES)
-    # QORE_MODULE_DIR normally augments the runtime's installed search paths.
-    # Package builds must also omit those defaults: a successful %try-module
-    # becomes a hard dependency of the resulting AOT artifact.
-    list(APPEND QORE_QM_METADATA_ENV "QORE_MODULE_DIR_ONLY=1")
-endif()
+qore_build_module_env(QORE_QM_METADATA_ENV ${QORE_QM_METADATA_MODULE_DIRS} "${CMAKE_SOURCE_DIR}/qlib")
+list(APPEND QORE_QM_METADATA_ENV "QORE_INCLUDE_DIR=" "LD_LIBRARY_PATH=${CMAKE_BINARY_DIR}")
 # every in-tree binary module (QORE_BINARY_MODULE_QORE()) installs its qmod with the qore-bootstrap component, so the
 # qore-bootstrap target builds each of them; the list is recorded as the modules are declared above, so a new module
 # cannot be left out (a module missing from a list kept by hand failed only at install time: "file INSTALL cannot find
@@ -3874,16 +4104,17 @@ find_program(_qore_exe NAMES qore HINTS ${CMAKE_INSTALL_FULL_BINDIR})
 # when the probe set actually changes.
 set(_qore_aot_probe_modules xml uuid msgpack process imagemagick sysconf oracle)
 set(_qore_aot_probe_content "")
-if(NOT QORE_BUILD_WITH_EXTERNAL_MODULES)
+if(NOT QORE_BUILD_EXTERNAL_MODULE_DIRS)
     foreach(_pm ${_qore_aot_probe_modules})
         string(APPEND _qore_aot_probe_content "${_pm}=disabled\n")
     endforeach()
 elseif(_qore_exe)
+    qore_build_module_env(_qore_probe_env)
     foreach(_pm ${_qore_aot_probe_modules})
         # The probe searches the external module directories that the AOT compile searches (QORE_QM_METADATA_ENV)
         # and not those of the environment cmake runs in, so that it records the modules the qmods are compiled with.
         execute_process(
-            COMMAND ${CMAKE_COMMAND} -E env "QORE_MODULE_DIR=${QORE_BUILD_EXTERNAL_MODULE_DIRS_STR}"
+            COMMAND ${CMAKE_COMMAND} -E env ${_qore_probe_env}
                 ${_qore_exe} -l ${_pm} -ne
                 "printf(\"%d.%d\", get_module_hash().${_pm}.api_major, get_module_hash().${_pm}.api_minor);"
             RESULT_VARIABLE _pm_rc
@@ -4553,12 +4784,16 @@ add_custom_target(install-qore-qlib-aot
 get_property(_qore_source_qmod_link_targets GLOBAL PROPERTY QORE_SOURCE_QMOD_LINK_TARGETS)
 if (QORE_BUILD_AOT_MODULES AND QORE_AOT_LINK_SOURCE_MODULES
         AND _qore_source_qmod_link_targets)
+    # it touches a stamp after the script, from which run_tests.sh tells whether the build has a change of the script
+    # (qore#7902)
     add_custom_target(qore-ensure-source-qmod-symlinks ALL
         COMMAND ${CMAKE_COMMAND}
             -DQORE_SOURCE_QLIB_DIR=${CMAKE_SOURCE_DIR}/qlib
             -DQORE_BUILD_QMOD_DIR=${CMAKE_BINARY_DIR}/qlib-qmod
             -DQORE_QCC_FORMAT_STAMP=${QCC_FORMAT_STAMP}
             -P ${CMAKE_SOURCE_DIR}/cmake/EnsureSourceQmodSymlinks.cmake
+        COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_BINARY_DIR}/CMakeFiles/qore-ensure-source-qmod-symlinks.stamp
+        BYPRODUCTS ${CMAKE_BINARY_DIR}/CMakeFiles/qore-ensure-source-qmod-symlinks.stamp
         COMMENT "Ensuring in-tree source qmod symlinks"
         VERBATIM)
     add_dependencies(qore-ensure-source-qmod-symlinks ${_qore_source_qmod_link_targets})

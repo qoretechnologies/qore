@@ -35,6 +35,7 @@
 
 #define _QORE_DS_PRIVATE_H
 
+#include "qore/intern/QoreDsConnectionName.h"
 #include "qore/intern/qore_dbi_private.h"
 #include "qore/intern/QoreSQLStatement.h"
 #include "qore/intern/DatasourceStatementHelper.h"
@@ -59,7 +60,8 @@ class QoreSandboxManager;
 /** @return 0 if allowed, -1 if denied (an exception is raised)
 */
 DLLLOCAL int qore_socket_check_unix_sandbox_rules(QoreSandboxManager& sm, const char* path, bool bind,
-        ExceptionSink* xsink);
+        ExceptionSink* xsink,
+        const char* canon = nullptr);
 #endif
 
 //! the sandboxes that restrict a connection, each once, with a reference to each (qore#5747)
@@ -104,7 +106,8 @@ typedef std::vector<std::pair<std::string, const QoreTypeInfo*>> qore_dbi_typed_
     The same record is kept for the code that chose the connection of a datasource (qore#6142): its creators and the
     setter of each connection value (the user name, password, database name, host name and port); a driver reads them
     with Datasource::getConnectChoosers() and Datasource::addOptionChooser().  For that, it also records whether the
-    code could use uncontrolled APIs (allowsUncontrolledApis()).
+    code could use uncontrolled APIs (allowsUncontrolledApis()), and the functional domains that the code that it acted
+    for was restricted from (getCallerDomainRestrictions(), qore#7910).
 
     The object is immutable after construction, so it is shared by the copies of a datasource and by the connections
     of a pool, also across threads.
@@ -119,12 +122,20 @@ public:
         policy manager
     */
     DLLLOCAL qore_ds_option_setter();
-
     DLLLOCAL ~qore_ds_option_setter();
 
     //! returns the restrictions of the code that set the option
     DLLLOCAL const QoreModuleCommandRestrictions& getRestrictions() const {
         return restrictions;
+    }
+
+    //! returns the functional domains that the code that the setter acted for was restricted from (qore#7910)
+    /** qore_get_caller_restricted_domains() when the record was made: unlike getRestrictions(), which gives library
+        module code no parse options, the restrictions of the code that library code acts for, so that a datasource
+        that a library module creates from a value that a restricted caller gives is judged by the caller's domains
+    */
+    DLLLOCAL const QoreParseOptions& getCallerDomainRestrictions() const {
+        return caller_domains;
     }
 
     //! returns a new reference to the filesystem policy manager of the code that set the option, or nullptr
@@ -150,7 +161,8 @@ public:
     DLLLOCAL bool isEquivalent(const qore_ds_option_setter& o) const {
         return this == &o || (policy == o.policy && allows_uncontrolled == o.allows_uncontrolled
             && restrictions.isSandboxed() == o.restrictions.isSandboxed()
-            && restrictions.getParseOptions() == o.restrictions.getParseOptions());
+            && restrictions.getParseOptions() == o.restrictions.getParseOptions()
+            && caller_domains == o.caller_domains);
     }
 
     //! returns a record of the code running on the current thread
@@ -164,6 +176,8 @@ public:
 private:
     //! the restrictions of the code that set the option
     const QoreModuleCommandRestrictions restrictions;
+    //! the functional domains that the code that the setter acted for was restricted from (qore#7910)
+    const QoreParseOptions caller_domains;
     //! qore_sandbox_allows_uncontrolled_apis() with the \c Policy purpose of the code when the record was made
     /** Declared before \c policy: \c policy is a raw reference that only the destructor releases, which does not run
         if a later member initializer throws, so no initializer that can fail follows it
@@ -171,6 +185,27 @@ private:
     const bool allows_uncontrolled;
     //! the policy manager (referenced) of the code that set the option, or nullptr if no sandbox policy governed it
     QoreSandboxManager* const policy;
+};
+
+//! The functional domains that the records made on this thread have while it is set (qore#7910)
+/** Set by DatasourceCreatorSnapshot::newDatasource() while it creates a datasource from its configuration: every record
+    of the code that chose the connection that the creation makes (the creator, the setters of the connection values
+    and of the options) has the domains of the snapshot, which are those of the code that created the snapshot, instead
+    of those of the running code; its restrictions, sandbox and policy manager are the running code's
+*/
+DLLLOCAL extern thread_local const QoreParseOptions* qore_ds_caller_domains_override;
+
+//! Sets qore_ds_caller_domains_override for its lifetime, restoring the previous value when destroyed
+class QoreDatasourceCallerDomainsHelper {
+public:
+    DLLLOCAL explicit QoreDatasourceCallerDomainsHelper(const QoreParseOptions& domains);
+    DLLLOCAL ~QoreDatasourceCallerDomainsHelper();
+
+    QoreDatasourceCallerDomainsHelper(const QoreDatasourceCallerDomainsHelper&) = delete;
+    QoreDatasourceCallerDomainsHelper& operator=(const QoreDatasourceCallerDomainsHelper&) = delete;
+
+private:
+    const QoreParseOptions* old;
 };
 
 //! a record of the code that chose a part of the connection of a datasource; see qore_ds_option_setter
@@ -453,6 +488,9 @@ struct qore_ds_private : public QoreDbiForkObject {
 
     Datasource* ds;
 
+    //! the name of the connection that the datasource was created for, set once (qore#7016)
+    QoreDsConnectionName connection_name;
+
     // written only by the thread that holds the connection (the transaction lock of a Datasource, or the connection
     // of a DatasourcePool), and read by other threads as a snapshot (Datasource::isInTransaction(), the destruction
     // of a pool), so it is atomic; relaxed ordering is enough, as the holder always reads its own last write
@@ -619,7 +657,7 @@ struct qore_ds_private : public QoreDbiForkObject {
     */
     DLLLOCAL qore_ds_private(const qore_ds_private& old, Datasource* n_ds, DatasourceStatementHelper* dsh,
             qore_ds_copy_snapshot&& snap) :
-            ds(n_ds), autocommit(old.getAutoCommit()), dsl(old.dsl),
+            ds(n_ds), connection_name(old.connection_name), autocommit(old.getAutoCommit()), dsl(old.dsl),
             pending(m, std::move(snap.pending), std::move(snap.creators)),
             opt(snap.opts.releaseOptions()),
             opt_setters(std::move(snap.opts.getSetters())),
@@ -764,6 +802,17 @@ struct qore_ds_private : public QoreDbiForkObject {
         QoreDsLock al(m, QoreDsLock::Leaf);
         qore_ds_pending_params::ConstView v(pending, al);
         return v.get().*field;
+    }
+
+    //! returns copies of the pending host name and port, read together in one leaf critical section on \c m
+    /** So that a description of the datasource never pairs a host with the port of another (qore#6988); see
+        getPendingValues()
+    */
+    DLLLOCAL void getPendingHostPort(std::string& host, int& port) const {
+        QoreDsLock al(m, QoreDsLock::Leaf);
+        qore_ds_pending_params::ConstView v(pending, al);
+        host = v.get().hostname;
+        port = v.get().port;
     }
 
     //! returns the pending port; see getPendingValues()
@@ -974,7 +1023,7 @@ struct qore_ds_private : public QoreDbiForkObject {
     /** Everything that can fail is allocated here, so that keeping a value that the driver accepted cannot fail: the
         connection has the value from the moment that the driver accepts it, and it must then be kept with its setter
     */
-    struct OptionCommitPrep {
+    struct DLLLOCAL OptionCommitPrep {
         //! the record of the setter if the option has none yet
         qore_ds_option_setter_map_t::node_type node;
         //! the member of the option in \c opt, created for it if the option had no value; nullptr until prepared

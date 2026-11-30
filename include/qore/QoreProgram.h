@@ -570,6 +570,7 @@ public:
     //! sets the parse options and adds Qore-language exception information if an error occurs
     /**
         @param po the parse options to add to the parse option mask
+        @throw PROGRAM-OPTION-ERROR the mask contains a system-owned option
         @param xsink if an error occurs, the Qore-language exception information will be added here
     */
     DLLEXPORT void setParseOptions(const QoreParseOptions& po, ExceptionSink* xsink);
@@ -577,13 +578,15 @@ public:
     //! turns off the parse options given in the passed mask and adds Qore-language exception information if an error occurs
     /**
         @param po the parse options to subtract from the parse option mask
+        @throw PROGRAM-OPTION-ERROR the mask contains a system-owned option
         @param xsink if an error occurs, the Qore-language exception information will be added here
     */
     DLLEXPORT void disableParseOptions(const QoreParseOptions& po, ExceptionSink* xsink);
 
     //! replaces the parse options in the program with those given by the argument; adds Qore-language exception information if an error occurs
     /** An exception will be raised if the calling program does not have PO_NO_CHILD_PO_RESTRICTIONS set
-        @param po the parse options to add to the parse option mask
+        @param po the replacement parse option mask
+        @throw PROGRAM-OPTION-ERROR the replacement would change a system-owned option
         @param xsink if an error occurs, the Qore-language exception information will be added here
     */
     DLLEXPORT void replaceParseOptions(const QoreParseOptions& po, ExceptionSink* xsink);
@@ -630,6 +633,11 @@ public:
     /** @param var the variable name to return (do not include the "$" symbol)
         @param found returns true if the variable exists, false if not
         @return the value of the global variable given; if a non-zero pointer is returned, the caller owns the reference count returned
+
+        The process-information variables (\c Qore::ARGV, \c Qore::QORE_ARGV and \c Qore::ENV) are external
+        information: if the code that calls the library is restricted from it (see qore_caller_restricts_domain())
+        and this Program is not, they are returned as they are in a Program restricted from external information:
+        empty (since %Qore 3.0)
     */
     DLLEXPORT QoreValue getGlobalVariableValue(const char* var, bool &found) const;
 
@@ -637,8 +645,34 @@ public:
     /** @param var the variable name to return (do not include the "$" symbol)
         @param found returns true if the variable exists, false if not
         @return the value of the global variable given; if a non-zero pointer is returned, the caller owns the reference count returned
+
+        The process-information variables (\c Qore::ARGV, \c Qore::QORE_ARGV and \c Qore::ENV) are external
+        information: if the code that calls the library is restricted from it (see qore_caller_restricts_domain())
+        and this Program is not, they are returned as they are in a Program restricted from external information:
+        empty (since %Qore 3.0)
     */
     DLLEXPORT QoreValue getGlobalVariableVal(const char* var, bool &found) const;
+
+    //! returns true if the calling code may not be given the value of the global variable of this Program
+    /** For code that reads the value of a variable that it found in the Program by other means than
+        getGlobalVariableValue(), which applies this check itself: the process-information variables
+        (\c Qore::ARGV, \c Qore::QORE_ARGV and \c Qore::ENV) are external information, so code that is restricted
+        from it (see qore_caller_restricts_domain()) gets them as they are in a Program restricted from external
+        information, unless this Program is restricted from it itself (and its variables were emptied).
+
+        @warning call it before switching to the Program's context (QoreExternalProgramContextHelper): the calling
+        code that decides is found on the current thread's call stack, and once the thread runs in this Program, it is
+        this Program's, so the function would give the value to any caller
+
+        @param var the global variable of this Program (see findGlobalVar())
+        @param rv set to the value that the calling code gets instead (with a reference that the caller owns) if the
+        function returns true
+
+        @return true if the calling code may not be given the value of the variable; it gets \a rv instead
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT bool withholdGlobalVarValue(const QoreExternalGlobalVar* var, QoreValue& rv) const;
 
     // retrieves the time zone setting for the program
     DLLEXPORT const AbstractQoreZoneInfo *currentTZ() const;
@@ -731,6 +765,11 @@ public:
 
     //! retrieves a hash of global variables and their values
     /** @return a hash of global variable information; keys are namespace-justified global variable names, values are the values
+
+        The process-information variables (\c Qore::ARGV, \c Qore::QORE_ARGV and \c Qore::ENV) are external
+        information: if the code that calls the library is restricted from it (see qore_caller_restricts_domain())
+        and this Program is not, their values are as they are in a Program restricted from external information:
+        empty (since %Qore 3.0)
 
         @since %Qore 0.8.13
     */
@@ -928,6 +967,11 @@ public:
 
         @note the data of a thread is freed when the family's root is destroyed even if the thread is still alive, so
         the data of a thread that has left every Program of the family does not outlive the family
+
+        @note when the thread-local data is released (Qore::delete_all_thread_data(), the end of a task of a thread
+        pool), the values that the destructors run by the release save with Qore::save_thread_data() are freed while
+        nothing can be saved, so that the release ends; changes made through this hash are not refused, so a module
+        must not save thread-local data here from code that runs when thread-local data is released
     */
     DLLEXPORT QoreHashNode* getThreadData();
 
@@ -1157,6 +1201,11 @@ private:
 
 //! safely manages QoreProgram objects; note the the destructor will block until all background threads in the qore library terminate and until the current QoreProgram terminates
 /** not useful in embedded code due to the fact that the destructor blocks until all background threads in the entire qore library terminate
+
+    The destructor waits for the threads of the library without a bound, and for the foreign threads (see
+    q_register_foreign_thread()) that run in the Program at most 10 seconds, as exit() waits for the threads that are
+    ending; a foreign thread that is still in the Program then is not interrupted, and the Program is left as it is to
+    it until the process ends (since %Qore 3.0: qore#6904)
  */
 class QoreProgramHelper {
 private:
@@ -1441,6 +1490,11 @@ public:
     //! Calls doDeref(ExceptionSink*) with a local ExceptionSink, whose exception is reported as an unhandled exception
     DLLEXPORT void doDeref() final;
 };
+
+//! the Qore library provides AbstractQoreProgramExternalDataEx, whose callbacks report errors in an ExceptionSink
+/** @since %Qore 3.0
+*/
+#define _QORE_HAS_PROGRAM_EXTERNAL_DATA_EX 1
 
 typedef std::list<AbstractStatement*> AbstractStatementList_t;
 typedef std::list<int> TidList_t;

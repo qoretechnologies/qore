@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore FileDataProvider module definition
 
-/** FileListDataProvider.qc Copyright 2023 - 2024 Qore Technologies, s.r.o.
+/** FileListDataProvider.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -70,12 +70,28 @@ public class FileListDataProvider inherits FileDataProviderBase {
         @throw LIST-ERROR if the path cannot be read
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        if (root.val() && lock) {
+        # the paths are the caller's input (qore#7806)
+        checkCallerFileAccess();
+        if (isConfined()) {
             checkPath(\req.path);
         }
-        Dir dir();
-        dir.chdir(req.path);
-        return dir.listFileInfo();
+        # the directory listed must be under the root directory, also if the path changes after it was checked
+        # (qore#7821)
+        list<hash<DirStatInfo>> rv = runConfined(list<hash<DirStatInfo>> sub () {
+            Dir dir();
+            dir.chdir(req.path);
+            return dir.listFileInfo();
+        });
+        # code restricted from external information gets the targets of symbolic links without the root directory's
+        # host path (qore#7954)
+        if (hidesRoot()) {
+            for (int i = 0, int e = rv.size(); i < e; ++i) {
+                if (exists rv[i].link) {
+                    rv[i].link = getResponseLinkTarget(req.path, rv[i].name, rv[i].link);
+                }
+            }
+        }
+        return rv;
     }
 
     #! Returns the description of a successful request message, if any

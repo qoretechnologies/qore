@@ -1,0 +1,498 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Blocks built from records that do not all have the same fields on the write and processing paths (qore#7933):
+# bulk creates and upserts, the bulk inserter, results combined across blocks, record lists submitted to a pipeline
+# as one value, and a block of records with no fields in a bulk read stream
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires DataProvider
+%requires QUnit
+%requires Mapper
+
+%exec-class RaggedBulkWritesTest
+
+#! An iterator over a fixed list of records, using the default bulk adapter
+class RaggedListIterator inherits DataProvider::AbstractDataProviderRecordIterator {
+    private {
+        list<auto> records;
+        int pos = -1;
+    }
+
+    constructor(list<auto> records) {
+        self.records = records;
+    }
+
+    private bool nextImpl() {
+        return ++pos < records.size();
+    }
+
+    bool valid() {
+        return pos >= 0 && pos < records.size();
+    }
+
+    hash<auto> getValue() {
+        if (!valid()) {
+            throw "INVALID-ITERATOR", "the iterator is not pointing at a valid element";
+        }
+        return records[pos];
+    }
+
+    *hash<string, DataProvider::AbstractDataField> getRecordType() {
+    }
+}
+
+#! The last processor of a pipeline: keeps what it is given
+class RaggedSink inherits DataProvider::AbstractDataProcessor {
+    public {
+        list<auto> results = ();
+    }
+
+    private submitImpl(code enqueue, auto data) {
+        push results, data;
+    }
+
+    private bool supportsBulkApiImpl() {
+        return True;
+    }
+}
+
+#! A provider without bulk create that writes each record and gives the record written, with fields of its own
+class RaggedWriteProvider inherits DataProvider::AbstractDataProvider {
+    public {
+        list<hash<auto>> written = ();
+        list<hash<auto>> upserted = ();
+        #! extra fields of the record written, by the value of its "id" field
+        hash<auto> extra = {};
+    }
+
+    private {
+        const ProviderInfo = <DataProviderInfo>{
+            "type": "RaggedWriteProvider",
+            "supports_create": True,
+            "supports_upsert": True,
+        };
+    }
+
+    string getName() {
+        return "ragged-write";
+    }
+
+    private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
+        push written, rec;
+        return rec + extra{rec.id};
+    }
+
+    private string upsertRecordImpl(hash<auto> rec, *hash<auto> upsert_options) {
+        push upserted, rec;
+        return UpsertResultInserted;
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return ProviderInfo;
+    }
+}
+
+
+class RaggedBulkWritesTest inherits QUnit::Test {
+    public {
+        #! the records of the original report: the field is missing last
+        const MissingLast = (
+            {"line_no": 1, "amount": 765.0},
+            {"line_no": 2, "amount": 35.0},
+            {"line_no": 3},
+        );
+
+        #! the field is missing first
+        const MissingFirst = (
+            {"line_no": 1},
+            {"line_no": 2, "amount": 35.0},
+            {"line_no": 3, "amount": 7.5},
+        );
+
+        #! the field is missing in the middle
+        const MissingMiddle = (
+            {"line_no": 1, "amount": 765.0},
+            {"line_no": 2},
+            {"line_no": 3, "amount": 7.5},
+        );
+
+        #! a field that only one record has
+        const OnlyOne = (
+            {"line_no": 1},
+            {"line_no": 2, "note": "two"},
+            {"line_no": 3},
+        );
+
+        #! several fields missing in several records, a list value and a field given no value
+        const Mixed = (
+            {"line_no": 1, "amount": 1.5, "tags": ("a", "b")},
+            {"note": "second", "line_no": 2},
+            {"line_no": 3, "amount": NOTHING},
+            {"line_no": 4, "amount": 4.5, "note": "fourth"},
+            {"line_no": 5},
+        );
+
+
+        #! records with different fields and no list values, as single records queued one at a time
+        const NoLists = (
+            {"line_no": 1, "amount": 1.5},
+            {"note": "second", "line_no": 2},
+            {"line_no": 3, "amount": NOTHING},
+            {"line_no": 4, "amount": 4.5, "note": "fourth"},
+            {"line_no": 5},
+        );
+
+        const Sets = {
+            "missing last": MissingLast,
+            "missing first": MissingFirst,
+            "missing in the middle": MissingMiddle,
+            "only one record has the field": OnlyOne,
+            "mixed": Mixed,
+        };
+
+        const SingleRecordSets = Sets - "mixed" + {"mixed": NoLists};
+
+        const BlockSizes = (1, 2, 3, 100);
+    }
+
+    constructor() : Test("RaggedBulkWritesTest", "1.0", \ARGV) {
+        addTestCase("aligned conversion of records with different fields", \alignedConversionTest());
+        addTestCase("a block of records with no fields does not end a bulk read", \emptyRecordsTest());
+        addTestCase("appending blocks with different fields", \appendBlocksTest());
+        addTestCase("bulk creates from records with different fields", \bulkCreateTest());
+        addTestCase("bulk upserts from records with different fields", \bulkUpsertTest());
+        addTestCase("the bulk inserter buffers records with different fields", \bulkInserterTest());
+        addTestCase("a list of records with different fields submitted to a pipeline", \pipelineListTest());
+        set_return_value(main());
+    }
+
+    #! Returns the fields of the record that have a value
+    private static hash<auto> present(hash<auto> rec) {
+        return map {$1.key: $1.value}, rec.pairIterator(), exists $1.value;
+    }
+
+    #! Returns the fields with a value of each record
+    private static list<hash<auto>> presentAll(list<auto> l) {
+        list<hash<auto>> rv = ();
+        foreach hash<auto> rec in (l) {
+            push rv, RaggedBulkWritesTest::present(rec);
+        }
+        return rv;
+    }
+
+    #! Returns the line numbers of the records
+    private static list<auto> lineNumbers(list<hash<auto>> l) {
+        list<auto> rv = ();
+        foreach hash<auto> rec in (l) {
+            push rv, rec.line_no;
+        }
+        return rv;
+    }
+
+    #! Returns the records of the given value: a hash-of-lists block, a list of records or a record
+    private static list<hash<auto>> toRecords(auto data) {
+        if (data.typeCode() == NT_LIST) {
+            list<hash<auto>> rv = ();
+            map rv += RaggedBulkWritesTest::toRecords($1), data;
+            return rv;
+        }
+        if (AbstractDataProcessor::detectShape(data) == DataProviderShape::HashOfLists) {
+            return cast<list<hash<auto>>>(AbstractDataProcessor::hashListToRecords(data));
+        }
+        return (data,);
+    }
+
+    #! Checks that the block has one value for each record in each column, and the value of the record there
+    private checkBlock(hash<auto> block, list<auto> records, string label) {
+        list<string> fields = ();
+        foreach hash<auto> rec in (records) {
+            foreach string key in (keys rec) {
+                if (!inlist(key, fields)) {
+                    push fields, key;
+                }
+            }
+        }
+        assertEq(fields, keys block, label + ": the fields of the block");
+        foreach string key in (fields) {
+            assertEq(NT_LIST, block{key}.typeCode(), sprintf("%s: %y is a column", label, key));
+            assertEq(records.size(), block{key}.size(), sprintf("%s: %y has one value for each record", label, key));
+            for (int row = 0; row < records.size(); ++row) {
+                assertEq(records[row]{key}, block{key}[row], sprintf("%s: %y of record %d", label, key, row + 1));
+            }
+        }
+        assertEq(records.size(), AbstractDataProcessor::shapeRecordCount(block), label + ": the shape check");
+    }
+
+    #! Returns the blocks of the bulk reader
+    private static list<hash<auto>> readBlocks(AbstractDataProviderBulkRecordInterface bulk) {
+        list<hash<auto>> blocks = ();
+        while (*hash<auto> block = bulk.getValue()) {
+            push blocks, block;
+        }
+        return blocks;
+    }
+
+    #! Checks the blocks of a bulk reader of the given records
+    private checkBlocks(list<hash<auto>> blocks, list<auto> records, int block_size, string label) {
+        int expected_blocks = records.size() / block_size + (records.size() % block_size ? 1 : 0);
+        assertEq(expected_blocks, blocks.size(), label + ": the number of blocks");
+        for (int i = 0; i < blocks.size(); ++i) {
+            list<auto> part = records[(i * block_size)..((i + 1) * block_size - 1)];
+            checkBlock(blocks[i], part, sprintf("%s: block %d", label, i + 1));
+        }
+    }
+
+    alignedConversionTest() {
+        foreach hash<auto> set in (Sets.pairIterator()) {
+            checkBlock(AbstractDataProcessor::alignedRecordsToHashList(set.value), set.value, set.key);
+        }
+        # each value is one cell, a list value and a value that is no value as well
+        assertEq({"a": ((1, 2), NOTHING), "b": (NOTHING, "x")},
+            AbstractDataProcessor::alignedRecordsToHashList(({"a": (1, 2)}, {"a": NOTHING, "b": "x"})));
+        assertEq({}, AbstractDataProcessor::alignedRecordsToHashList(()));
+        assertThrows("PROCESSOR-SHAPE-ERROR", "record 2/2 is type \"integer\"",
+            \AbstractDataProcessor::alignedRecordsToHashList(), (({"a": 1}, 1),));
+        # records with different fields are still refused where they must all have the same fields
+        assertThrows("PROCESSOR-SHAPE-ERROR", "record 3/3 has a different field set",
+            \AbstractDataProcessor::recordsToHashList(), (MissingLast,));
+    }
+
+    emptyRecordsTest() {
+        # records that are all empty have no column to give them: getValue() gives no hash-of-lists block, and
+        # getShapedValue() gives them as a list of empty hashes (qore#7980)
+        foreach int block_size in (BlockSizes) {
+            DefaultBulkRecordInterface bulk(block_size, new RaggedListIterator(({}, {}, {})));
+            assertNothing(bulk.getValue(), sprintf("block size %d", block_size));
+            assertEq(3, bulk.getRecordCount(), sprintf("block size %d", block_size));
+        }
+        assertEq({}, AbstractDataProcessor::alignedRecordsToHashList(({}, {}, {})));
+
+        # empty records with a record with a field in the same block are rows with no value, in a block of any size;
+        # a block of empty records does not end the stream
+        list<auto> records = ({}, {}, {"a": 1}, {}, {"a": 2});
+        foreach int block_size in (BlockSizes) {
+            list<hash<auto>> blocks = readBlocks(new DefaultBulkRecordInterface(block_size,
+                new RaggedListIterator(records)));
+            list<hash<auto>> read = toRecords(blocks);
+            string label = sprintf("block size %d", block_size);
+            list<auto> values = map $1.a, read, exists $1.a;
+            assertEq((1, 2), values, label + ": every record with a field is read");
+            foreach hash<auto> block in (blocks) {
+                assertEq(block.a.size(), AbstractDataProcessor::shapeRecordCount(block), label);
+            }
+        }
+        # with a block size of 2, the first block has only empty records, which getValue() cannot give as a hash of
+        # lists, and getShapedValue() gives as a list of empty hashes (qore#7980)
+        list<hash<auto>> blocks = readBlocks(new DefaultBulkRecordInterface(2, new RaggedListIterator(records)));
+        assertEq(({"a": (1, NOTHING)}, {"a": (2,)}), blocks);
+        DefaultBulkRecordInterface bulk(2, new RaggedListIterator(records));
+        assertEq(({}, {}), bulk.getShapedValue());
+        assertEq({"a": (1, NOTHING)}, bulk.getShapedValue());
+        assertEq({"a": (2,)}, bulk.getShapedValue());
+        assertNothing(bulk.getShapedValue());
+    }
+
+    appendBlocksTest() {
+        # blocks with different fields: a field only one block has has no value in the rows of the other
+        assertEq({"a": (1, NOTHING, NOTHING), "b": (NOTHING, 2, NOTHING), "c": (NOTHING, NOTHING, 3)},
+            AbstractDataProcessor::appendHashListBlock({"a": (1, NOTHING), "b": (NOTHING, 2)}, {"c": (3,)}));
+        # a scalar value is the value of each record of its block; a block with no list column is one record
+        assertEq({"a": (1, 2, 3, 4), "t": ("x", "x", NOTHING, "y")},
+            AbstractDataProcessor::appendHashListBlock({"a": (1, 2), "t": "x"},
+                AbstractDataProcessor::appendHashListBlock({"a": (3,)}, {"a": 4, "t": "y"})));
+        # a list value of a record is one value
+        assertEq({"a": (1, (2, 3))}, AbstractDataProcessor::appendHashListBlock({"a": (1,)}, {"a": ((2, 3),)}));
+        assertEq({"a": (1,)}, AbstractDataProcessor::appendHashListBlock({"a": (1,)}, NOTHING));
+        assertEq({"a": (1,)}, AbstractDataProcessor::appendHashListBlock(NOTHING, {"a": (1,)}));
+        # a block with columns of different lengths is refused
+        assertThrows("PROCESSOR-SHAPE-ERROR", "field \"b\" has 1 values",
+            \AbstractDataProcessor::appendHashListBlock(), ({"a": (1,)}, {"a": (1, 2), "b": (1,)}));
+    }
+
+    bulkCreateTest() {
+        # a list of records with different fields is aligned: a field that a record does not have is NOTHING in its
+        # row (qore#7980)
+        foreach hash<auto> set in (Sets.pairIterator()) {
+            RaggedWriteProvider prov();
+            *hash<auto> rv = prov.createRecordsBulk(set.value);
+            hash<auto> block = AbstractDataProcessor::alignedRecordsToHashList(set.value);
+            assertEq(AbstractDataProcessor::hashListToRecords(block), prov.written, set.key);
+            checkBlock(rv, AbstractDataProcessor::hashListToRecords(block), set.key + ": data written");
+        }
+        # a value that is not a hash is refused before any record is written
+        {
+            RaggedWriteProvider prov();
+            assertThrows("CREATE-RECORD-ERROR", "Each record must be a hash", \prov.createRecordsBulk(),
+                ((MissingLast[0], 1),));
+            assertEq((), prov.written);
+        }
+
+        # each value is one cell of its column: a list value and a field with no value as well
+        {
+            RaggedWriteProvider prov();
+            list<hash<auto>> recs = ({"id": 1, "tags": ("a", "b"), "note": NOTHING}, {"id": 2, "tags": (),
+                "note": "n"});
+            *hash<auto> rv = prov.createRecordsBulk(recs);
+            assertEq(recs, prov.written);
+            assertEq({"id": (1, 2), "tags": (("a", "b"), ()), "note": (NOTHING, "n")}, rv);
+        }
+
+        # the records written by a provider without bulk create may have different fields
+        {
+            RaggedWriteProvider prov();
+            prov.extra = {"1": {"created": "c1"}, "3": {"seq": (1, 2)}};
+            *hash<auto> rv = prov.createRecordsBulk({"id": (1, 2, 3)});
+            assertEq(({"id": 1}, {"id": 2}, {"id": 3}), prov.written);
+            assertEq({"id": (1, 2, 3), "created": ("c1", NOTHING, NOTHING), "seq": (NOTHING, NOTHING, (1, 2))}, rv);
+            assertEq(3, AbstractDataProcessor::shapeRecordCount(rv));
+        }
+
+        # the blocks of a stream may have different fields; the data written has one value for each record
+        foreach hash<auto> set in (Sets.pairIterator()) {
+            foreach int block_size in (BlockSizes) {
+                string label = sprintf("%s, block size %d", set.key, block_size);
+                RaggedWriteProvider prov();
+                *hash<auto> rv = prov.createRecordsBulk(new DefaultBulkRecordInterface(block_size,
+                    new RaggedListIterator(set.value)));
+                assertEq(presentAll(set.value), presentAll(prov.written), label + ": written");
+                checkBlock(rv, set.value, label + ": data written");
+            }
+        }
+    }
+
+    bulkUpsertTest() {
+        # a list of records with different fields is aligned (qore#7980)
+        RaggedWriteProvider prov();
+        assertEq((UpsertResultInserted, UpsertResultInserted, UpsertResultInserted),
+            prov.upsertRecordsBulk(MissingLast));
+        assertEq(({"line_no": 1, "amount": 765.0}, {"line_no": 2, "amount": 35.0}, {"line_no": 3, "amount": NOTHING}),
+            prov.upserted);
+        # a value that is not a hash is refused before any record is written
+        prov = new RaggedWriteProvider();
+        assertThrows("UPSERT-RECORD-ERROR", "Each record to upsert must be a hash", \prov.upsertRecordsBulk(),
+            ((MissingLast[0], "x"),));
+        assertEq((), prov.upserted);
+        prov = new RaggedWriteProvider();
+
+        list<hash<auto>> recs = ({"id": 1, "tags": ("a", "b"), "note": NOTHING}, {"id": 2, "tags": (), "note": "n"});
+        assertEq((UpsertResultInserted, UpsertResultInserted), prov.upsertRecordsBulk(recs));
+        assertEq(recs, prov.upserted);
+
+        # the blocks of a stream may have different fields
+        prov = new RaggedWriteProvider();
+        assertEq(5, prov.upsertRecordsBulk(new DefaultBulkRecordInterface(2, new RaggedListIterator(Mixed))).size());
+        assertEq(presentAll(Mixed), presentAll(prov.upserted));
+    }
+
+    bulkInserterTest() {
+        foreach hash<auto> set in (SingleRecordSets.pairIterator()) {
+            foreach int block_size in (BlockSizes) {
+                string label = sprintf("%s, block size %d", set.key, block_size);
+                # one record at a time
+                {
+                    RaggedWriteProvider prov();
+                    AbstractDataProviderBulkOperation op = prov.getBulkInserter(block_size);
+                    map op.queueData($1), set.value;
+                    op.flush();
+                    assertEq(presentAll(set.value), presentAll(prov.written), label + ": records");
+                    assertEq(set.value.size(), op.getRecordCount(), label + ": record count");
+                }
+                # a list of records
+                {
+                    RaggedWriteProvider prov();
+                    AbstractDataProviderBulkOperation op = prov.getBulkInserter(block_size);
+                    op.queueData(cast<list<hash<auto>>>(set.value));
+                    op.flush();
+                    assertEq(presentAll(set.value), presentAll(prov.written), label + ": list");
+                }
+                # the blocks of a bulk reader, whose fields differ from block to block
+                {
+                    RaggedWriteProvider prov();
+                    AbstractDataProviderBulkOperation op = prov.getBulkInserter(block_size);
+                    DefaultBulkRecordInterface bulk(2, new RaggedListIterator(set.value));
+                    while (*hash<auto> block = bulk.getValue()) {
+                        op.queueData(block);
+                    }
+                    op.flush();
+                    assertEq(presentAll(set.value), presentAll(prov.written), label + ": blocks");
+                }
+            }
+        }
+
+        # a field with no value and a list value are one value each of a single record
+        RaggedWriteProvider prov();
+        AbstractDataProviderBulkOperation op = prov.getBulkInserter(10);
+        op.queueData({"id": 1, "note": NOTHING});
+        op.queueData({"id": 2, "note": "n"});
+        op.flush();
+        assertEq(({"id": 1, "note": NOTHING}, {"id": 2, "note": "n"}), prov.written);
+
+        # a block with columns of different lengths is refused
+        op = prov.getBulkInserter(10);
+        assertThrows("PROCESSOR-SHAPE-ERROR", "field \"note\" has 1 values", \op.queueData(),
+            ({"id": (1, 2), "note": ("x",)},));
+    }
+
+    #! Returns the records that the pipeline gives for the records, submitted as one list or one at a time
+    private list<hash<auto>> runPipeline(code make_processor, list<auto> records, bool as_list) {
+        RaggedSink sink();
+        DataProviderPipeline pipeline();
+        pipeline.append(make_processor());
+        pipeline.append(sink);
+        if (as_list) {
+            pipeline.submit(records);
+        } else {
+            map pipeline.submit($1), records;
+        }
+        pipeline.waitDone();
+        return toRecords(sink.results);
+    }
+
+    pipelineListTest() {
+        hash<string, code> processors = {
+            "filter on exists": AbstractDataProcessor sub () {
+                return new QoreFilterRecordsProcessor({"dpql_where": "exists @amount"});
+            },
+            "select fields": AbstractDataProcessor sub () {
+                return new QoreSelectFieldsProcessor({"fields": "line_no,note"});
+            },
+            "remove fields": AbstractDataProcessor sub () {
+                return new QoreRemoveFieldsProcessor({"fields": "amount"});
+            },
+            "set fields": AbstractDataProcessor sub () {
+                return new QoreSetFieldsProcessor({"fields": {"source": "list"}});
+            },
+            "search and replace": AbstractDataProcessor sub () {
+                return new QoreSearchReplaceProcessor({"field": "note", "search": "o", "replace": "0"});
+            },
+            "record limit": AbstractDataProcessor sub () {
+                return new QoreRecordLimitProcessor({"limit": 2});
+            },
+            "mapper": AbstractDataProcessor sub () {
+                return new Mapper({"n": "line_no", "a": "amount"});
+            },
+        };
+        foreach hash<auto> set in (Sets.pairIterator()) {
+            foreach hash<auto> proc in (processors.pairIterator()) {
+                string label = sprintf("%s, %s", set.key, proc.key);
+                list<hash<auto>> by_rows = presentAll(runPipeline(proc.value, set.value, False));
+                assertEq(by_rows, presentAll(runPipeline(proc.value, set.value, True)), label);
+            }
+        }
+        # what the filter keeps from the list
+        assertEq((1, 2), lineNumbers(runPipeline(processors."filter on exists", MissingLast, True)));
+
+        # the record count of a list of records with different fields
+        assertEq(3, AbstractDataProcessor::shapeRecordCount(MissingLast));
+        assertEq(3, AbstractDataProcessor::validateShapeRecordCount(OnlyOne, DataProviderShape::RowRecords));
+
+        # a list of records converted to a block
+        list<auto> converted = AbstractDataProcessor::convertShape(MissingLast, DataProviderShape::RowRecords,
+            DataProviderShape::HashOfLists);
+        assertEq(({"line_no": (1, 2, 3), "amount": (765.0, 35.0, NOTHING)},), converted);
+    }
+}

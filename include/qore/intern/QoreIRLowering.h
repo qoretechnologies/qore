@@ -161,6 +161,12 @@ public:
         //! the statement that declares the handler, whose parse options its code runs with, in top-level code whose
         //! statements have different options; nullptr otherwise (see QoreIRLowering::top_level_code_parse_options)
         const AbstractStatement* code_po_statement = nullptr;
+        //! where the handler's own locals are released when an exception leaves the handler: the statement that
+        //! encloses the block that declares the handler, or nullptr for the root block of the function (the caller's
+        //! statement), as in the AST interpreter, which runs the handler when the block ends (qore#6831)
+        const QoreProgramLocation* owner_unwind_loc = nullptr;
+        //! false if the locals of the block that declares the handler have no release location (see owner_unwind_loc)
+        bool owner_unwind_mapped = true;
     };
 
     explicit QoreIRLowering(QoreIRBuilder& builder, QoreParseContext* parse_context = nullptr,
@@ -275,6 +281,10 @@ public:
     QoreIRValue lowerLogicalComparison(const QoreValue& expr, std::string& error);
     QoreIRValue lowerUnaryPlus(const QoreValue& expr, std::string& error);
     QoreIRValue lowerUnaryMinus(const QoreValue& expr, std::string& error);
+    //! Lowers a read through a reference element (QoreReadReferenceOperatorNode) as ReadReferenceThrough (qore#6662)
+    QoreIRValue lowerReadReference(const QoreValue& expr, std::string& error);
+    //! Returns the sequence of a list of selectors read through if it can be a reference element (qore#6662)
+    QoreIRValue readSelectorSequenceThrough(const QoreValue& seq_expr, QoreIRValue seq, const QoreProgramLocation* loc);
     QoreIRValue lowerRange(const QoreValue& expr, std::string& error);
     QoreIRValue lowerSquareBracketsRange(const QoreValue& expr, std::string& error);
     QoreIRValue lowerSquareBrackets(const QoreValue& expr, std::string& error);
@@ -467,6 +477,14 @@ public:
     QoreIRValue lowerNullCoalescing(const QoreValue& expr, std::string& error);
     QoreIRValue lowerValueCoalescing(const QoreValue& expr, std::string& error);
     QoreIRValue lowerQuestionMark(const QoreValue& expr, std::string& error);
+    //! lowers the source of a weak assignment that is a ?: or ?? operator choosing a source that is made unique
+    //! (qore_weak_assignment_source_chooses(), qore#7342): the chosen operand is made unique if it is such a source,
+    //! and lowered as an expression otherwise
+    QoreIRValue lowerWeakSource(const QoreValue& expr, const QoreProgramLocation* loc, std::string& error);
+    //! lowers the unique step of a source of a weak assignment that is made unique
+    //! (qore_weak_assignment_source_made_unique()) and gives its value: the value that the step read for a source that
+    //! another thread can assign (a global, a closure variable, a class static, a path), or the variable read again
+    QoreIRValue lowerWeakUniqueSource(const QoreValue& expr, const QoreProgramLocation* loc, std::string& error);
     //! Lowers a typed hash or list construction whose initializer is lowered as the operand \a init
     /** @param type_only a NewComplexHashNode or NewComplexListNode of the type without an initializer */
     QoreIRValue lowerNewComplexFromOperand(QoreIROpcode opcode, const QoreValue& type_only, QoreIRValue init,
@@ -596,8 +614,6 @@ private:
     QoreIRValue lowerStreamingFused(const QoreStreamingOperatorNode* op, const QoreValue& base_source,
         const std::vector<LazyPipelineStage>& source_stages, std::string& error);
     QoreIRValue lowerListNode(const QoreValue& expr, std::string& error);
-    bool guardVarLValue(const QoreValue& exp, std::string& error, bool allow_maybe_nothing = false);
-    bool guardLValueBase(const QoreValue& exp, std::string& error, bool allow_maybe_nothing = false);
     QoreIRValue tryEmitLValuePathOp(QoreIROpcode opcode, const QoreValue& lvalue,
         const QoreIRValue* rhs, const QoreProgramLocation* loc, std::string& error,
         AssignmentMode mode, LVCompoundOp compound_op = LVCompoundOp::AddAssign,
@@ -607,6 +623,16 @@ private:
     bool getAnalysis(const QoreValue& expr, QoreParseAnalysis& analysis) const;
     bool isNeverNothingInt(const QoreParseAnalysis& analysis) const;
     bool isNeverNothingFloat(const QoreParseAnalysis& analysis) const;
+    /** Returns true if the value of the right operand of += on a float local is a float, an int or a bool whatever
+        the code executed (see design/qore-ir-spec.md, "Native float accumulation"): QoreValue::getAsFloat() then
+        converts it exactly as the AST operator converts the operand it adds (qore_plus_equals_float_operand(); the
+        two differ only for a char, which such a value never is), so a float add (AddAssignFloat) gives the AST
+        result.  The proof is the builder's facts of the lowered value (exactly float, int or bool, assigned and never
+        NOTHING: a constant, a typed arithmetic, comparison or conversion result, a read of a variable of that type
+        known to be assigned), or the call of a user function or static method of the same Program whose variant is
+        fixed at parse time and returns float, which the variant enforces on its return in every execution mode.
+    */
+    bool isExactFloatAddOperand(const QoreValue& expr, QoreIRValue value) const;
     bool analysisIndicatesInt(const QoreParseAnalysis& analysis) const;
     bool analysisIndicatesFloat(const QoreParseAnalysis& analysis) const;
     bool analysisIndicatesDate(const QoreParseAnalysis& analysis) const;
@@ -747,15 +773,17 @@ private:
     QoreIRValue emitListKeyCompoundOp(const VarRefNode* container_var, const QoreValue& index_expr,
         QoreIROpcode arith_op, const QoreIRValue& right,
         const QoreValue& full_expr, const QoreProgramLocation* loc, std::string& error);
+    //! the store fast paths of an assignment; with \a needs_result, the store gives the value stored as its result,
+    //! which is returned as the value of the assignment (qore#7589); otherwise \a value is returned
     QoreIRValue emitHashKeyDirectStore(const VarRefNode* container_var, const std::string& key_name,
         const QoreValue& key_expr, const QoreIRValue& value,
-        const QoreValue& full_expr, const QoreProgramLocation* loc, std::string& error);
+        const QoreValue& full_expr, const QoreProgramLocation* loc, std::string& error, bool needs_result);
     QoreIRValue emitHashKeyDynamicStore(const VarRefNode* container_var, const QoreValue& key_expr,
         const QoreIRValue& value, const QoreValue& full_expr,
-        const QoreProgramLocation* loc, std::string& error);
+        const QoreProgramLocation* loc, std::string& error, bool needs_result);
     QoreIRValue emitListIndexDirectStore(const VarRefNode* container_var, const QoreValue& index_expr,
         const QoreIRValue& value, const QoreValue& full_expr,
-        const QoreProgramLocation* loc, std::string& error);
+        const QoreProgramLocation* loc, std::string& error, bool needs_result);
     QoreIRValue lowerConditionValue(const QoreValue& cond, std::string& error);
     bool tryEmitFusedBranchIfLtLocalInt(const QoreValue& cond,
         QoreIRBasicBlock* true_target, QoreIRBasicBlock* false_target);
@@ -869,6 +897,17 @@ private:
         encloses the block whose cleanup entry is there
     */
     LoopJumpTarget findLoopJumpTarget(bool is_break, size_t max_cleanup_depth = SIZE_MAX) const;
+    //! Returns true if a loop or switch statement pushed at \a cleanup_depth was left by an exit that lowers the
+    //! handler whose code is being lowered inline (qore#6905)
+    /** A HandlerBarrier entry protects the Scope entry of the block whose handler is lowered inline at an exit (its
+        handler_start is the depth just above that entry): the loops and switch statements in that block, pushed above
+        the protected entry and below the barrier, belong to the blocks that the exit has already left, and the code of
+        the handler cannot break or continue them.  A loop that encloses the block of the handler is pushed at the
+        depth of the protected entry or below and stays a target.  Only the paths of a debugger's flow requests ask
+        for such a target (getScopeFlowPaths()): a break or a continue statement outside a loop or switch statement
+        in the handler does not parse.
+    */
+    bool flowTargetLeftByHandlerExit(size_t cleanup_depth) const;
     //! Lowers the jump of a break or a continue statement to \a jt at the current lowering position
     /** Emits the cleanups of the blocks that the jump leaves (emitBlockCleanups()), the restore of $# for a break out
         of a foreach loop and the branch to the target; the code of a debugger's break or continue request at a step
@@ -933,14 +972,54 @@ private:
     /** The request becomes that of the block, as with the AST interpreter (StatementBlock::execIntern()): its path is
         the code of a return statement without a value or of a break or a continue statement placed after the block,
         whose handlers have run: the cleanups of the entries below the scope's and the jump.  The paths are lowered
-        once for each scope (scope_exit_flow_paths).  Only for code with step events, and not in the code of a handler
-        lowered inline.
+        once for each scope (scope_exit_flow_paths).  Only for code with step events.  A scope in the body of a
+        handler lowered inline (the code of a debugger's request there runs the handlers of the blocks of the body out
+        of line) takes the paths of a request made after the block in that body: those of a loop or switch statement
+        of the body, or the end of the handler (getScopeFlowPaths() with the handler, qore#7008).
     */
     bool setScopeExitFlowTargets(QoreIRScopeExitInstruction* se, size_t scope_entry, std::string& error);
+    //! Gives the ScopeExit \a se past the inline cap outside the cleanups of a return statement, whose handlers can
+    //! hand a value over (its result), the paths of setScopeExitFlowTargets(): a request in its handlers replaces the
+    //! value that one of them handed over before it, which the entry of each path releases (qore#7008); in the code
+    //! of a debugger's request, and at the normal end of a block in the body of a handler lowered inline, where a loop
+    //! or a switch statement of the function can take the request of its handlers (qore#7625)
+    bool setHandOverScopeExitFlowTargets(QoreIRScopeExitInstruction* se, size_t scope_entry,
+            const QoreProgramLocation* loc, std::string& error);
+    //! Gives the ScopeExit \a se past the inline cap whose handlers' values replace the value of a return (its
+    //! operands, QoreIRScopeExitInstruction::hand_over_return), or one in the cleanups of a return statement that
+    //! replaces the value of the return (replacesPendingReturn()) that runs the handlers of the scope of a handler
+    //! whose body has the return (the protected scope of emitBlockCleanups()), the paths of the request that the last
+    //! handler it runs ends with (qore#7531), in code with the paths of the requests
+    /** A request that goes on with the return (a return request, or a break or a continue that ends the function,
+        qore#6949) goes on after the ScopeExit as the code does: in the cleanups of a return statement (\a
+        handed_over_return nullptr), the return takes what the handlers handed over or its own value; elsewhere, the
+        return of the value handed over (\a handed_over_return, see lowerHandedOverReturn()) if one was, else the path
+        of a request made after the block (setScopeExitFlowTargets()).  Another request abandons the return: the entry
+        of its path releases what the handlers handed over and, in the cleanups of a return statement, the return's
+        own value (pending_return), as a request abandons the return of a handler lowered inline (qore#7022), before the
+        path of a request made after the block, which goes on with the return that the replaced one resumes.  Leaves
+        the builder in the code after the ScopeExit.
+    */
+    bool setReplacingScopeExitFlowTargets(QoreIRScopeExitInstruction* se, size_t scope_entry,
+            QoreIRBasicBlock* handed_over_return, const QoreProgramLocation* loc, std::string& error);
     //! Returns the shared paths of the requests after the handlers of the scope whose entry is
     //! cleanup_stack[\a scope_entry] (scope_exit_flow_paths), lowering them the first time; nullptr with \a error
     //! set on failure
-    const DebugFlowSegment* getScopeFlowPaths(size_t scope_entry, std::string& error);
+    /** @param hf_index SIZE_MAX, or the index in inline_handler_flow_stack of the handler lowered inline whose body
+        has the scope: the paths are those of a request made after the block in that body
+        (lowerInlineHandlerRequestPaths(), inline_scope_exit_flow_paths, qore#7008)
+    */
+    const DebugFlowSegment* getScopeFlowPaths(size_t scope_entry, std::string& error, size_t hf_index = SIZE_MAX);
+    //! Lowers the paths of a debugger's requests at the current lowering position in the body of the handler at
+    //! \a hf_index of inline_handler_flow_stack (see setInlineHandlerFlowTargets()) into \a paths (return, break,
+    //! continue); false with \a error set on failure
+    /** @param own_segment the cache of the paths, or nullptr for the segment of the handler's entry
+        (InlineHandlerFlow::segment)
+        @param max_cleanup_depth only a loop or switch statement pushed at this cleanup depth or below takes a break
+        or a continue (see findLoopJumpTarget())
+    */
+    bool lowerInlineHandlerRequestPaths(size_t hf_index, DebugFlowSegment* own_segment, size_t max_cleanup_depth,
+            const QoreProgramLocation* loc, QoreIRBasicBlock* (&paths)[3], std::string& error);
     //! Gives the step event \a dbg of a statement of the body of a handler lowered inline the paths of a debugger's
     //! requests: those of the loops and switch statements of the body, or the end of the handler
     //! (InlineHandlerFlow)
@@ -948,6 +1027,10 @@ private:
             std::string& error);
     //! the paths of the ScopeExit instructions of each scope (setScopeExitFlowTargets())
     std::unordered_map<uint32_t, DebugFlowSegment> scope_exit_flow_paths;
+    //! the paths of the ScopeExit instructions of each scope in the body of a handler lowered inline, which go on in
+    //! that handler (getScopeFlowPaths() with a handler, qore#7008); the paths of the same scope in
+    //! scope_exit_flow_paths are those of the scope's last handler lowered inline (getInlineHandlerFlowEndAt())
+    std::unordered_map<uint32_t, DebugFlowSegment> inline_scope_exit_flow_paths;
     //! The end of the body of a handler being lowered inline in the code of an exit, where a debugger's request at a
     //! step event of the body that no loop or switch statement of the body takes goes (#6201)
     /** The request ends the handler, as with the AST interpreter, where the block of the handler returns it to the
@@ -960,12 +1043,40 @@ private:
         size_t cleanup_depth = 0;
         size_t temp_depth = 0;
         size_t flow_depth = 0;
-        //! the scope whose handler it is, and the index of its entry in cleanup_stack, for the last handler run
+        //! the scope whose handler it is, and the index of its entry in cleanup_stack (for every handler with a scope;
+        //! the last handler run takes the scope's paths)
         uint32_t scope_id = 0;
         size_t scope_entry = SIZE_MAX;
         bool last = false;
-        //! for a handler that is not the last: the code of the exit after the handler
+        //! for a handler that is not the last: the code of the exit after the handler; also for the last handler of
+        //! the cleanups of a return statement, for a request that ends the function (see return_walk)
         QoreIRBasicBlock* join = nullptr;
+        //! true if the exit that runs the handler is the block cleanups of a return statement (return_walk): a
+        //! request in the handler that the scope's paths would end with a return of the function (a return request,
+        //! or a break or a continue that no loop or switch statement takes) goes on with that return, which returns
+        //! its value, as the AST interpreter ends the handler and goes on with the return (qore#6949)
+        bool return_walk = false;
+        //! try_depth where the body starts: a return request in a try statement of the body, or of the body of a
+        //! handler around it below this one, ends that try statement, whose return value (none) replaces the value of
+        //! the return that runs the handler, as in the AST interpreter (TryStatement::execImpl(), qore#6949)
+        int try_depth = 0;
+        //! the exception target of the handler's code (lowerHandlerAtExit()): an exception raised on the code of a request
+        //! that ends the body (the release of a return that the request abandons, qore#7022) goes there before the code
+        //! after the handler drops the handlers still registered (ScopeTrim), so that they run with it (bug 380)
+        QoreIRBasicBlock* exception_target = nullptr;
+        //! try_depth at the handler's scope: try_depth less the try statements that the exit running the handler left
+        //! (an exit from a try statement in the scope's block); a request that goes on in the handler around it passes
+        //! a try statement of that handler's body only if this differs from that handler's try_depth (qore#6949)
+        int scope_try_depth = 0;
+        //! for the last handler: the code of each request after the handler for a request made in a try statement of
+        //! the body (see try_depth), which the scope's paths end
+        QoreIRBasicBlock* request_end_try[3] = {};
+        //! for the last handler: the code of a break or a continue that goes on as a request of the handler around it
+        //! (lowerInlineHandlerOuterRequest()), which they share when that handler's code of both is the same
+        //! (propagated_outer_end)
+        QoreIRBasicBlock* propagated_end = nullptr;
+        //! the code of the handler around it that propagated_end ends with
+        QoreIRBasicBlock* propagated_outer_end = nullptr;
         //! for the last handler: the code of each request after the handler (RC_RETURN, RC_BREAK, RC_CONTINUE)
         QoreIRBasicBlock* request_end[3] = {};
         //! the paths of the requests that the step events of the body with the same lowering state share, as the
@@ -977,7 +1088,40 @@ private:
     std::vector<InlineHandlerFlow> inline_handler_flow_stack;
     //! Returns the block after the body of the innermost handler being lowered inline for the request \a rc
     //! (InlineHandlerFlow), creating it if needed; nullptr with \a error set on failure
-    QoreIRBasicBlock* getInlineHandlerFlowEnd(int rc, std::string& error);
+    QoreIRBasicBlock* getInlineHandlerFlowEnd(int rc, std::string& error, bool in_try = false);
+    //! Returns the block after the body of the handler at \a hf_index of inline_handler_flow_stack for the request
+    //! \a rc (see getInlineHandlerFlowEnd())
+    /** @param in_try true for a request made in a try statement of the handler's body (see InlineHandlerFlow::try_depth)
+    */
+    QoreIRBasicBlock* getInlineHandlerFlowEndAt(size_t hf_index, int rc, std::string& error, bool in_try = false);
+    //! Returns true if the handler at \a hf_index of inline_handler_flow_stack runs in the cleanups of a return
+    //! statement: its own exit is one (InlineHandlerFlow::return_walk), or it is a handler of a block of the body of a
+    //! handler that does, at any depth (qore#6949)
+    /** @param return_request true for a return request, which a try statement of a handler's body between them ends
+        with the try statement's own value (InlineHandlerFlow::try_depth)
+    */
+    bool inlineHandlerInReturnWalk(size_t hf_index, bool return_request) const;
+    //! Returns the code of the request \a rc in the handler at \a hf_index of inline_handler_flow_stack that goes on as
+    //! a request of the handler at \a outer_index, whose body has its scope (inlineHandlerOuterBody()): the cleanups
+    //! of the blocks of that body from where the handler's body starts, then that handler's code of the request
+    //! (getInlineHandlerFlowEndAt()); nullptr with \a error set on failure (qore#6949, qore#7040)
+    QoreIRBasicBlock* lowerInlineHandlerOuterRequest(size_t hf_index, size_t outer_index, int rc, std::string& error);
+    //! Returns the code of a return request in the handler at \a hf_index of inline_handler_flow_stack, which is not
+    //! the last of its exit: the handlers of the scope that have not run run, as the normal end of a handler keeps a
+    //! return (StatementBlock::execIntern()), then the return goes on; nullptr with \a error set on failure (qore#6999)
+    /** @param in_try true for a request made in a try statement of the handler's body, which ends the try statement
+        with its own value (see InlineHandlerFlow::try_depth)
+    */
+    QoreIRBasicBlock* lowerNonLastHandlerReturnRequest(size_t hf_index, bool in_try, std::string& error);
+    //! Returns true if a break (\a rc RC_BREAK) or a continue request that ends the body of the handler at \a hf_index
+    //! of inline_handler_flow_stack ends the function: the handler is the last of its exit, and no loop or switch
+    //! statement around its block takes the request, nor does the code of the handlers around it that the request goes
+    //! on in (getInlineHandlerFlowEndAt(), qore#7040)
+    bool inlineHandlerRequestEndsFunction(size_t hf_index, int rc) const;
+    //! Returns the index in inline_handler_flow_stack of the handler around the one at \a hf_index whose body (its top
+    //! block or a block in it) has that handler's scope: the innermost one whose body starts at or below the scope's
+    //! entry, or SIZE_MAX if none does (qore#6949)
+    size_t inlineHandlerOuterBody(size_t hf_index) const;
     //! Lowers a return statement without a value at the current lowering position: the cleanups of every block and
     //! the return (\a debug_flow: for the path of a debugger's return request, see lowerLoopJump())
     bool lowerReturnWithoutValue(std::string& error, bool debug_flow = false);
@@ -1124,6 +1268,21 @@ private:
     uint32_t block_counter = 0;
     uint32_t scope_counter = 0;  //!< Counter for generating unique scope IDs within a function
     int statement_block_depth = 0;  //!< Nesting depth for debug block markers
+    //! the release locations of the locals of the blocks being lowered, innermost last: whether the locals of the block
+    //! are mapped (QoreIRFunction::local_unwind_locations) and the statement that they are released at (nullptr: the
+    //! caller's statement), for the handlers that the blocks declare (qore#6831)
+    std::vector<std::pair<bool, const QoreProgramLocation*>> block_unwind_locs;
+    //! set in the lowering of a handler: its root block's locals are released at handler_root_unwind_loc (see
+    //! InlineHandler::owner_unwind_loc), not at the caller's statement of the handler's frame (qore#6831)
+    bool handler_root_unwind_set = false;
+    bool handler_root_unwind_mapped = true;
+    const QoreProgramLocation* handler_root_unwind_loc = nullptr;
+    //! the body of a handler that lowerHandlerAtExit() lowers inline next: its locals are released where those of the
+    //! handler's root block are when it runs as a function of its own (InlineHandler::owner_unwind_loc), not at the
+    //! statement of the exit that runs it (qore#6831); consumed by the next lowerStatementBlock()
+    const StatementBlock* inline_handler_unwind_block = nullptr;
+    bool inline_handler_unwind_mapped = true;
+    const QoreProgramLocation* inline_handler_unwind_loc = nullptr;
     //! True if the root block that this lowering lowers is the body of a handler (on_exit, on_error, on_success)
     /** The body of a handler has the block event of the debugger, as in the AST interpreter, which makes one for the
         block of each handler that it runs: a handler lowered inline is a nested block, which has it, while the body of
@@ -1281,12 +1440,13 @@ private:
     */
     DLLLOCAL bool expressionReadsReleasedObjectLocal(const QoreValue& expr) const;
 
-    //! Returns true if the cleanups of a return statement release the local and then release or run something else
-    //! that can see when the local's object is destroyed
-    /** The local is one of a block that the return leaves, or the variable of a catch block that it leaves; what
-        is released after it is a local declared before it in its block that can be or hold an object, or a cleanup of
-        an enclosing block (an object local, a catch variable, a handler, a foreach).  A temporary of the statement
-        that keeps the local's object is observable only then.
+    //! Returns true if the cleanups of a return statement release the local, which can be or hold an object whose
+    //! destructor sees when and where the object is destroyed
+    /** The local is one of a block that the return leaves, or the variable of a catch block that it leaves.  A
+        temporary of the statement that keeps the local's object (the value that a method call is made on) makes the
+        destructor run after the local is released, at the return statement, so the object is destroyed after the
+        locals declared before it (qore#6309) and in the location of the return instead of the one of the cleanup of
+        the local's block, as the AST interpreter, which releases the temporaries first, destroys it (qore#7481).
     */
     DLLLOCAL bool localReleaseObservedByReturn(const LocalVar* lv) const;
 
@@ -1315,6 +1475,17 @@ private:
         lowered; \a next is set to the exception target that the block continues to.
     */
     DLLLOCAL QoreIRBasicBlock* beginForeachElementExceptionRestore(QoreIRBasicBlock*& next, std::string& error);
+
+    //! Pushes the cleanup entry of a value foreach statement that restores the enclosing element (\a old_element,
+    //! the result of the PushImplicitElement before the loop; none if the loop does not set it) on a return from its
+    //! body (BlockCleanupEntry::ForeachElement; qore#7379)
+    /** The entry is pushed before the loop's other entries, so that a return restores the element after their
+        releases, and with the exception stack outside the loop's element exception blocks (\a exception_depth, whose
+        top is \a outer_target), so that the code that the return lowers after the restoration does not restore it
+        again (see BlockCleanupEntry::exception_depth)
+    */
+    DLLLOCAL void pushForeachElementCleanup(QoreIRValue old_element, size_t exception_depth,
+            QoreIRBasicBlock* outer_target, const QoreProgramLocation* loc);
 
     //! Emits the block of beginForeachElementExceptionRestore(): it restores the implicit element that the loop set
     //! (\a old_element, the result of its PushImplicitElement) and continues to \a next with the exception, so that
@@ -1368,6 +1539,16 @@ private:
     void pushBlockCleanup(BlockCleanupEntry entry);
     //! Push a break / continue target, recording the number of temp scopes open where it is pushed
     void pushFlowTarget(FlowTarget target);
+    //! In the debug IR of the body of a handler compiled as a function of its own, emits the release of what the
+    //! handler run has handed over (QoreIROpcode::HandlerAbandonReturn) on the path of a debugger's break or continue
+    //! request (\a rc) that abandons the return of the block that the request leaves, where that block decides it
+    //! (qore#7625)
+    /** @param taken true if the function takes the request (a loop or a switch statement of the body): the return is
+        abandoned; false if the request leaves the function: the run of the handler decides
+        (qore_handler_abandon_return())
+    */
+    void emitHandlerAbandonReturn(int rc, bool taken, const QoreProgramLocation* loc,
+        QoreIRBasicBlock* exception_target);
     std::vector<QoreIRBasicBlock*> exception_stack;
     //! Scope stack depth at each exception handler's entry point.
     //! Parallel to exception_stack — records scope_stack.size() when each handler was pushed.
@@ -1563,6 +1744,13 @@ private:
     };
     //! Set while the expression of a background helper is lowered, null otherwise
     BackgroundHelperLowering* bg_helper = nullptr;
+
+    //! Returns the index of the helper parameter that is the callee of a background expression (qore#7087)
+    /** See QoreIRBackgroundInstruction::helper_callee; \a params are the helper's parameters: the local variables of
+        the starting code, then those of \a state
+    */
+    DLLLOCAL static int backgroundHelperCallee(const QoreValue& expr, const std::vector<LocalVar*>& params,
+        const BackgroundHelperLowering& state);
 
     //! The number of background helpers lowered by this lowering and the lowerings nested in it
     unsigned bg_helper_count_own = 0;

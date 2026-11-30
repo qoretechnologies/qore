@@ -32,11 +32,13 @@
 #include <qore/Qore.h>
 
 #include <algorithm>
+#include <unordered_set>
 
 #include "qore/intern/ParserSupport.h"
 #include "qore/intern/QoreRegexBase.h"
 #include "qore/intern/ssl_constants.h"
 #include "qore/intern/QoreClassIntern.h"
+#include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/QoreSignal.h"
 #include "qore/intern/QoreNamespaceIntern.h"
 #include "qore/intern/StaticClassVarRefNode.h"
@@ -54,6 +56,7 @@
 #include "qore/intern/QC_LoggerInterfaceBase.h"
 #include "qore/intern/QC_AsyncIoController.h"
 #include "qore/intern/QC_SSLCertificate.h"
+#include "qore/intern/QC_SSLTrustStore.h"
 #include "qore/intern/QC_SSLPrivateKey.h"
 #include "qore/intern/QC_ProgramControl.h"
 #include "qore/intern/QC_Program.h"
@@ -72,7 +75,9 @@
 #include "qore/intern/QC_TimeZone.h"
 #include "qore/intern/QC_TreeMap.h"
 #include "qore/intern/QC_Serializable.h"
+#include "qore/intern/QC_SandboxSerializable.h"
 #include "qore/intern/QC_AbstractPollableIoObjectBase.h"
+#include "qore/intern/QC_SendRateMonitor.h"
 #include "qore/intern/QoreRuntimeDiagnostic.h"
 #include "qore/intern/QC_SocketPollOperationBase.h"
 #include "qore/intern/QC_SocketPollOperation.h"
@@ -117,6 +122,7 @@ DLLLOCAL void init_alloc_tracking_functions(QoreNamespace& ns);
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 
 namespace {
@@ -261,6 +267,8 @@ StaticSystemNamespace* staticSystemNamespace;
 
 // the structured information of runtime errors that match a language trap; see QoreRuntimeDiagnostic.h
 const TypedHashDecl* hashdeclRuntimeDiagnosticInfo = nullptr;
+const TypedHashDecl* hashdeclImmediateCallerInfo = nullptr;
+const TypedHashDecl* hashdeclSandboxTimeZonePathInfo = nullptr;
 
 const TypedHashDecl* hashdeclStatInfo,
     * hashdeclDirStatInfo,
@@ -290,6 +298,7 @@ const TypedHashDecl* hashdeclStatInfo,
     * hashdeclHttpContentTypeInfo,
     * hashdeclModuleParseOptionMaskInfo,
     * hashdeclFtpResponseInfo,
+    * hashdeclFtpEntryInfo,
     * hashdeclExtraPollFdInfo,
     * hashdeclSocketPollInfo,
     * hashdeclDatagramInfo,
@@ -453,10 +462,58 @@ void QoreNamespace::setClassHandler(q_ns_class_handler_t class_handler) {
     priv->setClassHandler(class_handler);
 }
 
+//! A marking event of a declaration that a binary module adds to a namespace that a Program owns (qore#7540)
+/** Started when it is made (qore_root_ns_private::beginRuntimeMarking()); the declaration is marked before it is
+    published, and complete() completes the event once it is: if that does not happen (an allocation failed), the
+    event stays pending, and the next one on the root namespace completes it
+*/
+class RuntimeMarkingHelper {
+public:
+    //! the types of the declarations marked
+    type_vec_t marked_types;
+    //! the declarations marked, which reference the binary module declarations that they name at once (qore#7649)
+    std::vector<QoreTypeOwner*> marked_owners;
+
+    DLLLOCAL RuntimeMarkingHelper(qore_ns_private& ns) : rns(ns.ownedByProgram() ? ns.getRoot() : nullptr) {
+        if (rns) {
+            full = rns->beginRuntimeMarking();
+            start = rns->runtimeVariantCount();
+        }
+    }
+
+    //! Returns true if the namespace is owned by a Program
+    DLLLOCAL explicit operator bool() const {
+        return rns;
+    }
+
+    //! Completes the event
+    DLLLOCAL void complete() {
+        if (rns) {
+            // as in markProgramLocal(): a declaration of a Program references the binary module declarations that it
+            // names from its first batch, which a declaration marked now has only at its Program's teardown, possibly
+            // after the module is deleted, and the declarations of other Programs that it names; taken before the rest
+            // of the event (qore#7540, qore#7649, qore#7680)
+            rns->takeRuntimeRefs(marked_owners);
+            rns->completeRuntimeMarking(marked_types, start, full);
+        }
+    }
+
+private:
+    qore_root_ns_private* rns;
+    bool full = false;
+    size_t start = 0;
+};
+
 void QoreNamespace::addSystemHashDecl(TypedHashDecl* hd) {
     qore_root_ns_private::OptionalRuntimeNamespaceWriteGuard runtime_ns_guard(priv->getRoot());
     // set sys and pub flags
     typed_hash_decl_private::get(*hd)->setSystemPublic();
+    // a hashdecl added to a namespace that a Program owns is owned by that Program (qore#7540); it is marked before it
+    // is published, and the marking event is completed after (RuntimeMarkingHelper)
+    RuntimeMarkingHelper rmh(*priv);
+    if (rmh) {
+        typed_hash_decl_private::get(*hd)->setProgramLocal(rmh.marked_types, rmh.marked_owners);
+    }
     typed_hash_decl_private::get(*hd)->setNamespace(priv);
 #ifdef DEBUG
     if (priv->hashDeclList.add(hd))
@@ -466,6 +523,14 @@ void QoreNamespace::addSystemHashDecl(TypedHashDecl* hd) {
     }
 #else
     priv->hashDeclList.add(hd);
+#endif
+    rmh.complete();
+#ifdef DEBUG
+    // a declaration of a namespace that no Program owns takes no reference to a mortal declaration that it names
+    // (qore#7680)
+    if (!rmh && priv->getRoot() && qore_runtime_mortal_decls_exist()) {
+        qore_dbg_check_unowned_names(&typed_hash_decl_private::get(*hd)->type_owner);
+    }
 #endif
 
     // see if namespace is attached to the root
@@ -486,6 +551,11 @@ void QoreNamespace::addSystemEnum(QoreEnumDecl* enumdecl) {
         enum_priv->setSystemPublic();
     }
     enum_priv->setNamespace(priv);
+    // an enum added to a namespace that a Program owns is owned by that Program (qore#7540)
+    RuntimeMarkingHelper rmh(*priv);
+    if (rmh) {
+        enum_priv->setProgramLocal(rmh.marked_types, rmh.marked_owners);
+    }
 
 #ifdef DEBUG
     if (priv->enumList.add(enumdecl)) {
@@ -496,6 +566,7 @@ void QoreNamespace::addSystemEnum(QoreEnumDecl* enumdecl) {
 #else
     priv->enumList.add(enumdecl);
 #endif
+    rmh.complete();
 
     bool new_ns = false;
     qore_ns_private* enum_ns_priv = nullptr;
@@ -532,11 +603,17 @@ void QoreNamespace::addSystemClass(QoreClass* oc) {
     qore_root_ns_private::OptionalRuntimeNamespaceWriteGuard runtime_ns_guard(priv->getRoot());
 
     oc->setSystem();
+    // a class added to a namespace that a Program owns is owned by that Program (qore#7540): it is marked before it is
+    // published, and the marking event is completed after
+    RuntimeMarkingHelper rmh(*priv);
     if (qore_class_private::get(*oc)->setNamespaceConditional(priv)) {
         // generate builtin class signature
         std::string path;
         priv->getPath(path);
         qore_class_private::get(*oc)->finalizeBuiltin(path.c_str());
+        if (rmh) {
+            qore_class_private::get(*oc)->setProgramLocal(rmh.marked_types, rmh.marked_owners);
+        }
     } else {
         assert(qore_class_private::get(*oc)->initialized);
     }
@@ -549,6 +626,14 @@ void QoreNamespace::addSystemClass(QoreClass* oc) {
     }
 #else
     priv->classList.add(oc);
+#endif
+    rmh.complete();
+#ifdef DEBUG
+    // a declaration of a namespace that no Program owns takes no reference to a mortal declaration that it names: it
+    // would keep it until library cleanup; a module must add it to the Program's own namespace (qore#7680)
+    if (!rmh && priv->getRoot() && qore_runtime_mortal_decls_exist()) {
+        qore_dbg_check_unowned_names(&qore_class_private::get(*oc)->type_owner);
+    }
 #endif
     // code in other threads can reach the class from now on, or when the module being initialized returns from its
     // initialization (issue #6422)
@@ -598,6 +683,83 @@ qore_ns_private::~qore_ns_private() {
     for (auto& i : typedefMap) {
         delete i.second;
     }
+}
+
+//! Collects the mortal declarations of the namespace tree \a old that its copy \a copy (nullptr if the namespace was
+//! not copied) does not have (qore#7607)
+static void collect_left_out_decls(const qore_ns_private& old, const qore_ns_private* copy,
+        std::vector<const QoreClass*>& classes, std::vector<const TypedHashDecl*>& hashdecls,
+        std::vector<const QoreEnumDecl*>& enums) {
+    {
+        ConstClassListIterator cli(old.classList);
+        while (cli.next()) {
+            const QoreClass* qc = cli.get();
+            if (!qore_class_private::get(*const_cast<QoreClass*>(qc))->type_owner.isTypeOwnerSystem()
+                && (!copy || !copy->classList.find(cli.getName()))) {
+                classes.push_back(qc);
+            }
+        }
+    }
+    {
+        ConstHashDeclListIterator hli(old.hashDeclList);
+        while (hli.next()) {
+            const TypedHashDecl* hd = hli.get();
+            if (!typed_hash_decl_private::get(*hd)->type_owner.isTypeOwnerSystem()
+                && (!copy || !copy->hashDeclList.find(hli.getName()))) {
+                hashdecls.push_back(hd);
+            }
+        }
+    }
+    {
+        ConstEnumListIterator eli(old.enumList);
+        while (eli.next()) {
+            const QoreEnumDecl* ed = eli.get();
+            // a copy of an enum keeps its original only if it is a binary module's (unlike that of a class or a
+            // hashdecl), so the parent's enum is kept also when it is copied
+            if (!qore_enum_decl_private::get(*ed)->type_owner.isTypeOwnerSystem()) {
+                enums.push_back(ed);
+            }
+        }
+    }
+    for (const auto& i : old.nsl.nsmap) {
+        const qore_ns_private* csub = nullptr;
+        if (copy) {
+            auto ci = copy->nsl.nsmap.find(i.first);
+            if (ci != copy->nsl.nsmap.end()) {
+                csub = qore_ns_private::get(*ci->second);
+            }
+        }
+        collect_left_out_decls(*qore_ns_private::get(*i.second), csub, classes, hashdecls, enums);
+    }
+    // the namespaces that a run-time merge kept are copied whole with the namespace that keeps them (qore#7530)
+    if (!copy) {
+        for (const QoreNamespace* rns : old.retained_ns) {
+            collect_left_out_decls(*qore_ns_private::get(*rns), nullptr, classes, hashdecls, enums);
+        }
+    }
+}
+
+void qore_root_ns_private::refLeftOutDecls(const qore_root_ns_private& src) {
+    assert(!left_out_decl_refs);
+    // a Program created without a parent copies the static system namespace, whose declarations are not mortal
+    if (!src.pgm) {
+        return;
+    }
+    std::vector<const QoreClass*> classes;
+    std::vector<const TypedHashDecl*> hashdecls;
+    std::vector<const QoreEnumDecl*> enums;
+    collect_left_out_decls(src, this, classes, hashdecls, enums);
+    // the declarations that the parent keeps for what it inherited, which this Program inherits too; they are not in
+    // the parent's namespaces, so they are distinct from those collected above
+    if (src.left_out_decl_refs) {
+        src.left_out_decl_refs->getDecls(classes, hashdecls, enums);
+    }
+    if (classes.empty() && hashdecls.empty() && enums.empty()) {
+        return;
+    }
+    std::unique_ptr<QoreTypeDeclRefs> refs(new QoreTypeDeclRefs);
+    refs->addMortalDecls(classes, hashdecls, enums);
+    left_out_decl_refs = std::move(refs);
 }
 
 QoreProgram* qore_ns_private::getProgram() const {
@@ -821,8 +983,350 @@ void qore_ns_private::addModuleNamespace(qore_ns_private* nns, QoreModuleContext
     holder.release();
 }
 
+BuiltinFunctionVariantBase::~BuiltinFunctionVariantBase() {
+    delete mortal_decl_refs;
+}
+
+void BuiltinFunctionVariantBase::refMortalDecls() {
+    if (mortal_decl_refs) {
+        // the references already taken are kept; a declaration is referenced once
+        mortal_decl_refs->addMortal(signature.getReturnTypeInfo());
+        for (unsigned i = 0, e = signature.numParams(); i < e; ++i) {
+            mortal_decl_refs->addMortal(signature.getParamTypeInfo(i));
+        }
+        return;
+    }
+    std::unique_ptr<QoreTypeDeclRefs> refs(new QoreTypeDeclRefs);
+    refs->addMortal(signature.getReturnTypeInfo());
+    for (unsigned i = 0, e = signature.numParams(); i < e; ++i) {
+        refs->addMortal(signature.getParamTypeInfo(i));
+    }
+    // installed only when complete, and only if the signature names a mortal declaration
+    if (!refs->empty()) {
+        mortal_decl_refs = refs.release();
+    }
+}
+
+//! Returns the builtin function variant base of a variant, or nullptr
+static BuiltinFunctionVariantBase* get_builtin_variant_base(const AbstractQoreFunctionVariant* v) {
+    if (v->getCallType() != CT_BUILTIN) {
+        return nullptr;
+    }
+    return dynamic_cast<BuiltinFunctionVariantBase*>(const_cast<AbstractQoreFunctionVariant*>(v));
+}
+
+void qore_root_ns_private::addRuntimeVariant(AbstractQoreFunctionVariant* v) {
+    if (runtime_variant_set.count(v)) {
+        return;
+    }
+    // grows geometrically: a reservation of one more element copied the vector for each variant added (qore#7608)
+    runtime_variants.push_back(v);
+    try {
+        runtime_variant_set.insert(v);
+    } catch (...) {
+        // the variant is not recorded
+        runtime_variants.pop_back();
+        throw;
+    }
+    v->ref();
+
+    // the variant is indexed by the declarations that it names that can still be marked (qore#7608)
+    if (unmarked_index_incomplete) {
+        return;
+    }
+    BuiltinFunctionVariantBase* bv = get_builtin_variant_base(v);
+    if (!bv) {
+        return;
+    }
+    try {
+        type_vec_t types;
+        QoreTypeDeclRefs::getUnmarkedDeclTypes(bv->signature.getReturnTypeInfo(), types);
+        for (unsigned i = 0, e = bv->signature.numParams(); i < e; ++i) {
+            QoreTypeDeclRefs::getUnmarkedDeclTypes(bv->signature.getParamTypeInfo(i), types);
+        }
+        for (const QoreTypeInfo* t : types) {
+            std::vector<AbstractQoreFunctionVariant*>& vl = unmarked_decl_variants[t];
+            // a declaration named twice by the variant is indexed once
+            if (vl.empty() || vl.back() != v) {
+                vl.push_back(v);
+            }
+        }
+    } catch (...) {
+        // the index is an optimization: every marking event refreshes every variant from now on, and the caller
+        // refreshes the variant as for any other
+        unmarked_index_incomplete = true;
+    }
+}
+
+#ifdef DEBUG
+//! the number of variants whose references a marking event refreshed (qore#7608)
+static std::atomic<int64> dbg_runtime_variant_refreshes{0};
+
+int64 qore_dbg_runtime_variant_refreshes() {
+    return dbg_runtime_variant_refreshes.load(std::memory_order_relaxed);
+}
+#endif
+
+//! Makes a variant of qore_root_ns_private::runtime_variants reference the mortal declarations that it names
+static void refresh_runtime_variant(AbstractQoreFunctionVariant* v) {
+    if (BuiltinFunctionVariantBase* bv = get_builtin_variant_base(v)) {
+#ifdef DEBUG
+        dbg_runtime_variant_refreshes.fetch_add(1, std::memory_order_relaxed);
+#endif
+        bv->refMortalDecls();
+    }
+}
+
+void qore_root_ns_private::refRuntimeVariantDecls(size_t start) {
+    for (size_t i = start, e = runtime_variants.size(); i < e; ++i) {
+        refresh_runtime_variant(runtime_variants[i]);
+    }
+}
+
+#ifdef DEBUG
+//! makes the next completion of a marking event fail after the upgrade, as an allocation failure would
+static std::atomic<bool> dbg_fail_runtime_refresh{false};
+
+void qore_dbg_fail_next_runtime_refresh() {
+    dbg_fail_runtime_refresh.store(true, std::memory_order_relaxed);
+}
+#endif
+
+void qore_root_ns_private::takeRuntimeRefs(const std::vector<QoreTypeOwner*>& owners) {
+    if (owners.empty()) {
+        return;
+    }
+    // a builtin declaration became mortal: from now on, a builtin variant of a namespace that no Program owns can name
+    // one (qore#7680)
+    qore_set_runtime_mortal_decls_exist();
+    if (qore_type_owner_take_runtime_refs(owners, this)) {
+        return;
+    }
+    // recorded without an allocation; the completion of the marking event retries them, and if that fails, the next
+    // one (retryPendingRuntimeRefs())
+    addPendingRuntimeRefs(owners);
+}
+
+namespace {
+//! Releases the references of the declarations that getTypeOwnerCachedDecls() returned, also if an exception is thrown
+class QoreCachedDeclRefs {
+public:
+    std::vector<QoreTypeOwner*> owners;
+
+    QoreCachedDeclRefs() = default;
+    QoreCachedDeclRefs(const QoreCachedDeclRefs&) = delete;
+    QoreCachedDeclRefs& operator=(const QoreCachedDeclRefs&) = delete;
+
+    ~QoreCachedDeclRefs() {
+        for (QoreTypeOwner* o : owners) {
+            o->derefTypeOwner();
+        }
+    }
+};
+}
+
+void qore_root_ns_private::retryPendingRuntimeRefs() {
+    size_t count = pending_runtime_refs.load(std::memory_order_acquire);
+    if (!count) {
+        return;
+    }
+    std::vector<QoreTypeOwner*> all;
+    getTypeOwners(all);
+    // the instances of the generic hashdecls, which are in their caches, not in the namespaces
+    QoreCachedDeclRefs cached;
+    for (size_t i = 0, e = all.size(); i < e; ++i) {
+        all[i]->getTypeOwnerCachedDecls(cached.owners);
+    }
+    std::vector<QoreTypeOwner*> pending;
+    qore_type_owner_get_refs_pending(all, pending);
+    qore_type_owner_get_refs_pending(cached.owners, pending);
+    if (!qore_type_owner_take_runtime_refs(pending, this)) {
+        throw std::bad_alloc();
+    }
+    // a declaration not found was freed with a namespace whose attach failed; one recorded since is kept
+    pending_runtime_refs.fetch_sub(count, std::memory_order_acq_rel);
+}
+
+void qore_root_ns_private::completeRuntimeMarking(const type_vec_t& marked_types, size_t start, bool full) {
+    // the references that an earlier event could not take (qore#7680)
+    retryPendingRuntimeRefs();
+    bool all = full || !marked_types.empty();
+    if (all) {
+        qore_upgrade_program_local_derived_types(marked_types, full);
+    }
+#ifdef DEBUG
+    if (dbg_fail_runtime_refresh.exchange(false, std::memory_order_relaxed)) {
+        throw std::bad_alloc();
+    }
+#endif
+    if (full || unmarked_index_incomplete) {
+        refRuntimeVariantDecls(0);
+    } else {
+        // the variants added by the event, and those added before that name a declaration that it marked; a variant
+        // that names no declaration marked now references what it named when it was refreshed last (qore#7608)
+        refRuntimeVariantDecls(start);
+        for (const QoreTypeInfo* t : marked_types) {
+            auto i = unmarked_decl_variants.find(t);
+            if (i == unmarked_decl_variants.end()) {
+                continue;
+            }
+            for (AbstractQoreFunctionVariant* v : i->second) {
+                refresh_runtime_variant(v);
+            }
+        }
+        // the declarations marked are mortal now: they are not marked again
+        for (const QoreTypeInfo* t : marked_types) {
+            unmarked_decl_variants.erase(t);
+        }
+    }
+    runtime_refresh_pending = false;
+}
+
+void qore_root_ns_private::releaseRuntimeVariants() {
+    for (AbstractQoreFunctionVariant* v : runtime_variants) {
+        v->deref();
+    }
+    runtime_variants.clear();
+    runtime_variant_set.clear();
+    unmarked_decl_variants.clear();
+}
+
+//! Returns true if the function has a variant with the parameter types of \a v, which QoreFunction::addBuiltinVariant()
+//! frees as a duplicate (qore#7588)
+static bool function_has_signature(const QoreFunction& f, const AbstractQoreFunctionVariant& v) {
+    const AbstractFunctionSignature* sig = const_cast<AbstractQoreFunctionVariant&>(v).getSignature();
+    QoreFunctionIterator fi(f);
+    while (fi.next()) {
+        const AbstractFunctionSignature* vs = const_cast<AbstractQoreFunctionVariant*>(fi.getVariant())->getSignature();
+        unsigned tp = vs->numParams();
+        if (tp != sig->numParams()) {
+            continue;
+        }
+        bool different = false;
+        for (unsigned pi = 0; pi < tp; ++pi) {
+            if (vs->getParamTypeInfo(pi) != sig->getParamTypeInfo(pi)) {
+                different = true;
+                break;
+            }
+        }
+        if (!different) {
+            return true;
+        }
+    }
+    return false;
+}
+
+//! Returns true if the function has the variant
+static bool function_has_variant(const QoreFunction& f, const AbstractQoreFunctionVariant* v) {
+    QoreFunctionIterator fi(f);
+    while (fi.next()) {
+        if (fi.getVariant() == v) {
+            return true;
+        }
+    }
+    return false;
+}
+
+//! Visits a namespace tree with the namespaces kept by qore_ns_private::runtimeAssimilate() (qore#7530, qore#7540)
+template <typename F>
+static void visit_namespace_tree(qore_ns_private& tree, F visit) {
+    QorePrivateNamespaceIterator qpni(&tree);
+    while (qpni.next()) {
+        qore_ns_private* ns = qpni.get();
+        visit(*ns);
+        for (QoreNamespace* rns : ns->retained_ns) {
+            visit_namespace_tree(*qore_ns_private::get(*rns), visit);
+        }
+    }
+}
+
+//! Adds the builtin variants of the functions of a namespace that were not added to a namespace that no Program owns
+//! to the runtime variants of the root namespace (qore_root_ns_private::runtime_variants; qore#7540)
+static void add_runtime_function_variants(qore_ns_private& ns, qore_root_ns_private& rns) {
+    for (auto& i : ns.func_list) {
+        // a function shared with a namespace that no Program owns has no variant of the Program
+        if (i.second->isSharedUnowned()) {
+            continue;
+        }
+        QoreFunctionIterator fi(*i.second->getFunction());
+        while (fi.next()) {
+            BuiltinFunctionVariantBase* bv = get_builtin_variant_base(fi.getVariant());
+            if (bv && !bv->isSharedOrigin()) {
+                rns.addRuntimeVariant(const_cast<AbstractQoreFunctionVariant*>(fi.getVariant()));
+            }
+        }
+    }
+}
+
+bool qore_ns_private::ownedByProgram() const {
+    if (module_owned) {
+        return false;
+    }
+    // a namespace of a module, or one attached to the static system namespace, has no Program
+    for (const qore_ns_private* n = this; n; n = n->parent) {
+        if (n->module_owned) {
+            return false;
+        }
+    }
+    return getProgram() != nullptr;
+}
+
+void qore_ns_private::markProgramLocal(qore_ns_private& tree) const {
+    if (tree.module_owned || !ownedByProgram()) {
+        return;
+    }
+    qore_root_ns_private* rns = const_cast<qore_root_ns_private*>(getRoot());
+    assert(rns);
+    // an event that does not complete (an allocation failed) is completed by the next one
+    bool full = rns->beginRuntimeMarking();
+    type_vec_t marked_types;
+    // the declarations marked, which take their references to the module declarations that they name now
+    std::vector<QoreTypeOwner*> marked_owners;
+    size_t old_variants = rns->runtime_variants.size();
+    visit_namespace_tree(tree, [&](qore_ns_private& ns) {
+        {
+            ClassListIterator cli(ns.classList);
+            while (cli.next()) {
+                qore_class_private* cp = qore_class_private::get(*cli.get());
+                // a copy of the class of a module shares its private data, whose namespace is the module's
+                if (cp->ns == &ns) {
+                    cp->setProgramLocal(marked_types, marked_owners);
+                }
+            }
+        }
+        {
+            HashDeclListIterator hli(ns.hashDeclList);
+            while (hli.next()) {
+                typed_hash_decl_private::get(*hli.get())->setProgramLocal(marked_types, marked_owners);
+            }
+        }
+        {
+            EnumListIterator eli(ns.enumList);
+            while (eli.next()) {
+                qore_enum_decl_private::get(*eli.get())->setProgramLocal(marked_types, marked_owners);
+            }
+        }
+        // the variants of the functions of the tree that the Program owns
+        add_runtime_function_variants(ns, *rns);
+    });
+    // the parameterized class types that the module made from the declarations before they were marked are upgraded,
+    // and every variant of the Program references the mortal declarations that it names, also a variant added before a
+    // declaration that it names was marked; when no declaration was marked, only the variants added now can name one
+    // that they do not reference yet
+    // a declaration of a Program references the binary module declarations that it names from its first batch, which
+    // a declaration marked now has only at its Program's teardown, possibly after the module is deleted (qore#7540);
+    // taken before the rest of the event, which can fail and is then completed by the next one; the declarations of
+    // other Programs that they name are referenced with them (qore#7680)
+    rns->takeRuntimeRefs(marked_owners);
+    rns->completeRuntimeMarking(marked_types, old_variants, full);
+}
+
 void qore_ns_private::addCommitNamespaceIntern(qore_ns_private* nns) {
     assert(!classList.find(nns->name.c_str()));
+
+    // the declarations of a tree that a binary module adds to a Program's namespace are owned by that Program: they are
+    // marked before the tree is published (qore#7540)
+    markProgramLocal(*nns);
 
     nns = nsl.runtimeAdd(nns->ns, this);
 
@@ -870,6 +1374,14 @@ void qore_ns_private::addBuiltinModuleVariant(const char* fname, AbstractQoreFun
         QoreModuleContext& qmc) {
     SimpleRefHolder<AbstractQoreFunctionVariant> vh(v);
 
+    // a variant for a namespace that no Program owns is checked when it is added, as addBuiltinVariantIntern() does
+    // when it is committed, so that the module that adds it gets the exception (qore#7680)
+    if (qore_runtime_mortal_decls_exist() && !ownedByProgram() && (getRoot() || module_owned)) {
+        if (BuiltinFunctionVariantBase* bv = get_builtin_variant_base(v)) {
+            checkSharedVariant(fname, *bv);
+        }
+    }
+
     FunctionEntry* fe = func_list.findNode(fname);
 
     if (fe)
@@ -886,19 +1398,87 @@ void qore_ns_private::addBuiltinVariant(const char* fname, AbstractQoreFunctionV
         addBuiltinVariantIntern(fname, v);
 }
 
+void qore_ns_private::checkSharedVariant(const char* fname, const BuiltinFunctionVariantBase& bv) const {
+    std::string name;
+    bool found = QoreTypeDeclRefs::getMortalDeclName(bv.signature.getReturnTypeInfo(), name);
+    for (unsigned i = 0, e = bv.signature.numParams(); !found && i < e; ++i) {
+        found = QoreTypeDeclRefs::getMortalDeclName(bv.signature.getParamTypeInfo(i), name);
+    }
+    if (!found) {
+        return;
+    }
+#ifdef DEBUG
+    qore_dbg_count_refused_shared_variant();
+#endif
+    std::string path;
+    getPath(path);
+    throw QoreStandardException("RUNTIME-DECLARATION-ERROR", "cannot add a variant of builtin function %s::%s() "
+        "that names '%s', a declaration that a binary module added to a Program at run time, to a namespace that no "
+        "Program owns: the declaration is freed with its Program; add the "
+        "variant to that Program's own namespace", path.c_str(), fname, name.c_str());
+}
+
 void qore_ns_private::addBuiltinVariantIntern(const char* fname, AbstractQoreFunctionVariant* v) {
     SimpleRefHolder<AbstractQoreFunctionVariant> vh(v);
 
     FunctionEntry* fe = func_list.findNode(fname);
 
-    if (fe) {
-        fe->getFunction()->addBuiltinVariant(vh.release());
-        return;
+    // a variant added to a function of a namespace that a Program owns, which the namespace shares with a namespace
+    // that no Program owns (its copy of the static system namespace or of a module's), is the Program's: the entry
+    // gets its own copy of the function first (copy on write), as adding it to the shared function would add it to
+    // every namespace that shares it and keep what it names in the static namespace (qore#7588)
+    // the same applies to a function that the namespace shares with a child Program's or a parent Program's; a
+    // variant with the signature of one that the function has, which the function frees, gets no copy
+    bool owned = ownedByProgram();
+    if (fe && owned && fe->sharesFunction() && !function_has_signature(*fe->getFunction(), *v)) {
+        // the copy takes every variant of the function and keeps it injected if it is; replaceFunction() does not throw
+        QoreFunction* f = fe->getFunction();
+        fe->replaceFunction(new QoreFunction(*f, QoreParseOptions(), true, f->injected()));
     }
 
-    QoreFunction* u = new QoreFunction(fname);
-    u->addBuiltinVariant(vh.release());
-    fe = func_list.add(u, this);
+    // a variant added to a namespace that a Program owns references the mortal declarations that it names, also those
+    // marked later (qore#7540); one added to a namespace that no Program owns is shared by the Programs: it must not
+    // name a mortal declaration, which it would have to keep until library cleanup or until its module is deleted, as
+    // any Program can call it; it is refused (qore#7680)
+    BuiltinFunctionVariantBase* bv = get_builtin_variant_base(v);
+    bool runtime_variant = false;
+    if (bv) {
+        if (owned) {
+            runtime_variant = !bv->isSharedOrigin();
+        } else if (getRoot() || module_owned) {
+            bv->setSharedOrigin();
+            // before the variant is added, so that nothing is changed; no builtin declaration can be mortal before one
+            // was marked
+            if (qore_runtime_mortal_decls_exist()) {
+                checkSharedVariant(fname, *bv);
+            }
+        }
+    }
+
+    // the function frees a variant whose signature it already has (QoreFunction::addBuiltinVariant()): a reference of
+    // our own keeps it while we find out whether the function kept it
+    SimpleRefHolder<AbstractQoreFunctionVariant> keep(runtime_variant ? v->ref() : nullptr);
+
+    bool new_function = !fe;
+    if (fe) {
+        fe->getFunction()->addBuiltinVariant(vh.release());
+    } else {
+        QoreFunction* u = new QoreFunction(fname);
+        u->addBuiltinVariant(vh.release());
+        fe = func_list.add(u, this);
+    }
+
+    if (runtime_variant && function_has_variant(*fe->getFunction(), v)) {
+        qore_root_ns_private* rns = getRoot();
+        rns->addRuntimeVariant(v);
+        bv->refMortalDecls();
+        // a marking event that did not complete is completed now
+        rns->completePendingRuntimeMarking();
+    }
+
+    if (!new_function) {
+        return;
+    }
 
     // add to root function map if attached
     qore_root_ns_private* rns = getRoot();
@@ -1232,6 +1812,8 @@ void QoreNamespace::addConstant(const char* cname, QoreValue val) {
 }
 
 void QoreNamespace::addConstant(const char* cname, QoreValue val, const QoreTypeInfo* typeInfo) {
+    // an object of a builtin constant is shared by every Program: no code can change its members (qore#6749)
+    qore_object_mark_process_constant(val);
     // see if namespace is attached to the root
     qore_root_ns_private* rns = priv->getRoot();
     qore_root_ns_private::OptionalRuntimeNamespaceWriteGuard runtime_ns_guard(rns);
@@ -1244,14 +1826,14 @@ void QoreNamespace::addConstant(const char* cname, QoreValue val, const QoreType
 }
 
 void qore_ns_add_runtime_constant(QoreNamespace& ns, const char* ns_path, const char* name, QoreValue value,
-        QoreValue compiled_define) {
+        QoreValue compiled_define, int64 domain) {
     ns.addConstant(name, value);
     ConstantEntry* ce = qore_ns_private::get(ns)->constant.findEntry(name);
     assert(ce);
     std::string path(ns_path);
     path += "::";
     path += name;
-    ce->setRuntimeDependent(std::move(path), compiled_define);
+    ce->setRuntimeDependent(std::move(path), compiled_define, domain);
 }
 
 QoreNamespace* QoreNamespace::findCreateNamespacePath(const char* nspath) {
@@ -1275,8 +1857,27 @@ QoreClass* qore_ns_private::runtimeImportClass(ExceptionSink* xsink, const QoreC
         return nullptr;
     }
 
+    // allocated before the copy is made, so that the references of the copy below are taken without an allocation
+    // that could fail after it is published
+    std::vector<QoreTypeOwner*> owners;
+    owners.reserve(1);
     QoreClass* nc = qore_class_private::makeImportClass(*c, spgm, new_name, inject, injectedClass, this, set_pub);
+    qore_class_private* npriv = qore_class_private::get(*nc);
+    // the copy keeps its source if it is a builtin class that a binary module added to another Program (qore#7680)
+    {
+        const qore_class_private* opriv = qore_class_private::get(*c);
+        qore_root_ns_private* rns = getRoot();
+        npriv->refMortalImportSource(*opriv, !opriv->ns || !rns || opriv->ns->getRoot() != rns);
+    }
     classList.add(nc);
+    // the import copy of a builtin class is mortal (qore#7540): it references the binary module declarations and the
+    // declarations of other Programs that it names now, not at its Program's teardown (qore#7680)
+    if (!npriv->type_owner.isTypeOwnerSystem() && npriv->sys) {
+        if (qore_root_ns_private* rns = getRoot()) {
+            owners.push_back(&npriv->type_owner);
+            rns->takeRuntimeRefs(owners);
+        }
+    }
 
     // If the host opted in to re-export this import (or the source was already
     // marked re-export, e.g. for a transitive inheritance copy), tag the new
@@ -1467,7 +2068,13 @@ void QoreNamespace::addBuiltinVariant(const char* name, q_func_t f, int64 code_f
     qore_root_ns_private::OptionalRuntimeNamespaceWriteGuard runtime_ns_guard(priv->getRoot());
     va_list args;
     va_start(args, num_params);
-    priv->addBuiltinVariant<q_func_t, BuiltinFunctionValueVariant>(name, f, code_flags, functional_domain, returnTypeInfo, num_params, args);
+    // a variant that is refused throws (qore#7680)
+    try {
+        priv->addBuiltinVariant<q_func_t, BuiltinFunctionValueVariant>(name, f, code_flags, functional_domain, returnTypeInfo, num_params, args);
+    } catch (...) {
+        va_end(args);
+        throw;
+    }
     va_end(args);
 }
 
@@ -1476,8 +2083,14 @@ void QoreNamespace::addBuiltinVariant(void* ptr, const char* name, q_external_fu
     qore_root_ns_private::OptionalRuntimeNamespaceWriteGuard runtime_ns_guard(priv->getRoot());
     va_list args;
     va_start(args, num_params);
-    priv->addBuiltinVariant<q_external_func_t, BuiltinFunctionExternalVariant>(ptr, name, f, code_flags,
-        functional_domain, returnTypeInfo, num_params, args);
+    // a variant that is refused throws (qore#7680)
+    try {
+        priv->addBuiltinVariant<q_external_func_t, BuiltinFunctionExternalVariant>(ptr, name, f, code_flags,
+            functional_domain, returnTypeInfo, num_params, args);
+    } catch (...) {
+        va_end(args);
+        throw;
+    }
     va_end(args);
 }
 
@@ -1570,6 +2183,42 @@ QoreNamespace* RootQoreNamespace::rootGetQoreNamespace() const {
 
 extern void preinitBreakpointClass();
 
+//! Marks the classes, hashdecls (with the concrete declarations that they have made) and enums of a namespace of
+//! the static system namespace and of its subnamespaces
+/** The declarations of the static system namespace (Qore::) are freed with it, after every Program, while every
+    other builtin declaration is a binary module's, whose namespace can be freed before a Program that names it
+    (QoreTypeOwner::isTypeOwnerModule()); a binary module can create builtin declarations at any time (module-jni and
+    module-python create classes when they are first needed), so they are told apart by ownership, not by the module
+    context of their creation.  Called once the namespace has been built, before any other thread exists; the
+    concrete declarations of its generic hashdecls made while it was built (such as KeyValueInfo<auto>) are marked
+    with their generic, and those made afterwards copy the flag (qore#7533)
+*/
+static void mark_static_system_namespace_decls(QoreNamespace& ns) {
+    qore_ns_private* nspriv = qore_ns_private::get(ns);
+    {
+        ClassListIterator i(nspriv->classList);
+        while (i.next()) {
+            qore_class_private::setNotModuleDecl(*i.get());
+        }
+    }
+    {
+        HashDeclListIterator i(nspriv->hashDeclList);
+        while (i.next()) {
+            // and the concrete declarations already made (qore#7533)
+            typed_hash_decl_private::get(*i.get())->setNotModuleDecl();
+        }
+    }
+    {
+        EnumListIterator i(nspriv->enumList);
+        while (i.next()) {
+            qore_enum_decl_private::get(*i.get())->setNotModuleDecl();
+        }
+    }
+    for (auto& i : nspriv->nsl.nsmap) {
+        mark_static_system_namespace_decls(*i.second);
+    }
+}
+
 // sets up the root namespace
 StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root_ns_private(this)) {
     // every write to a root namespace holds its runtime namespace write lock; no other thread exists yet, so it is
@@ -1612,6 +2261,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     hashdeclHttpContentTypeInfo = init_hashdecl_HttpContentTypeInfo(qns);
     hashdeclModuleParseOptionMaskInfo = init_hashdecl_ModuleParseOptionMaskInfo(qns);
     hashdeclFtpResponseInfo = init_hashdecl_FtpResponseInfo(qns);
+    hashdeclFtpEntryInfo = init_hashdecl_FtpEntryInfo(qns);
     preinitAbstractPollableIoObjectClass();
     hashdeclExtraPollFdInfo = init_hashdecl_ExtraPollFdInfo(qns);
     hashdeclSocketPollInfo = init_hashdecl_SocketPollInfo(qns);
@@ -1627,6 +2277,8 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     hashdeclFilesystemSecurityConfigInfo = init_hashdecl_FilesystemSecurityConfigInfo(qns);
     hashdeclNetworkSecurityConfigInfo = init_hashdecl_NetworkSecurityConfigInfo(qns);
     hashdeclSandboxConfigInfo = init_hashdecl_SandboxConfigInfo(qns);
+    hashdeclImmediateCallerInfo = init_hashdecl_ImmediateCallerInfo(qns);
+    hashdeclSandboxTimeZonePathInfo = init_hashdecl_SandboxTimeZonePathInfo(qns);
 
     enumHTTP2Mode = init_enum_HTTP2Mode(qns);
     enumHTTP3Mode = init_enum_HTTP3Mode(qns);
@@ -1681,12 +2333,14 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     // add system object types
     qns.addSystemClass(initTimeZoneClass(qns));
     qns.addSystemClass(initSSLCertificateClass(qns));
+    qns.addSystemClass(initSSLTrustStoreClass(qns));
     qns.addSystemClass(initSSLPrivateKeyClass(qns));
     // FastCell and HttpFastRoutes must be before Socket, which takes HttpFastRoutes in Socket::setHttpFastRoutes()
     qns.addSystemClass(initFastCellClass(qns));
     qns.addSystemClass(initFastResponseSlotClass(qns));
     qns.addSystemClass(initHttpFastRoutesClass(qns));
     qns.addSystemClass(initSocketClass(qns));
+    qns.addSystemClass(initSendRateMonitorClass(qns));
     qns.addSystemClass(initEventNotifierClass(qns));
     // EventPollInfo/TimerEventInfo must be initialized before initEventLoopClass which uses them
     // EventPollInfo references AbstractPollableIoObject; must be after initSocketClass
@@ -1751,9 +2405,11 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
 
     qns.addSystemClass(initLoggerInterfaceBaseClass(qns));  // must be before AsyncIoController and logger_bin module
     qns.addSystemClass(initAsyncIoControllerClass(qns));
+    // to resolve circular dependencies: Program/Expression class, and SandboxManager, whose callGoverned() takes a
+    // Program
+    preinitProgramClass();
     qns.addSystemClass(initSandboxManagerClass(qns));  // must be before Program class
     qns.addSystemClass(initParseOptionsClass(qns));  // must be before Program class
-    preinitProgramClass();  // to resolve circular dependency Program/Expression class
     qns.addSystemClass(initExpressionClass(qns));
     preinitBreakpointClass();  // to resolve circular dependency Program/Breakpoint class
     qns.addSystemClass(initProgramControlClass(qns));
@@ -1817,6 +2473,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     qns.addSystemClass(initScannerClass(qns));
     qns.addSystemClass(initTreeMapClass(qns));
     qns.addSystemClass(initSerializableClass(qns));
+    qns.addSystemClass(initSandboxSerializableClass(qns));
 
     // add ChannelIterator + Channel to Thread namespace now that AbstractIterator is available
     // preinit Channel first so QC_CHANNEL is available for ChannelIterator's constructor parameter
@@ -1844,6 +2501,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     sqlns->addSystemClass(initAbstractSQLStatementClass(*sqlns));
     sqlns->addSystemClass(initAbstractDatasourceClass(*sqlns));
     sqlns->addSystemClass(initDatasourceClass(*sqlns));
+    sqlns->addSystemClass(initDatasourceCreatorSnapshotClass(*sqlns));
     sqlns->addSystemClass(initDatasourcePoolClass(*sqlns));
     sqlns->addSystemClass(initSQLStatementClass(*sqlns));
     sqlns->addSystemClass(initSqlMutationDeclarationClass(*sqlns));
@@ -1897,6 +2555,9 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
 #endif
 
     qore_ns_private::addNamespace(*this, rpriv->qoreNS);
+
+    // last: the declarations of the static system namespace are not binary module declarations (qore#7533)
+    mark_static_system_namespace_decls(*this);
 }
 
 StaticSystemNamespace::~StaticSystemNamespace() {
@@ -2194,19 +2855,42 @@ QoreClass* qore_root_ns_private::parseFindClassWithMember(const char* cname,
 
 static void get_parent_classes_with_name(const qore_class_private& qc, const char* cname,
         std::vector<QoreClass*>& parents, std::vector<const qore_class_private*>& seen) {
-    if (!qc.scl || std::find(seen.begin(), seen.end(), &qc) != seen.end()) {
-        return;
+    // a walk with a stack of its own, in the order of the recursion that it replaces (depth-first, each class entered
+    // once), as the depth of a hierarchy could exhaust the thread's stack (qore#7539)
+    std::unordered_set<const qore_class_private*> seen_set(seen.begin(), seen.end());
+    auto enter = [&](const qore_class_private& c) -> bool {
+        if (!c.scl || !seen_set.insert(&c).second) {
+            return false;
+        }
+        seen.push_back(&c);
+        return true;
+    };
+    struct Frame {
+        const BCList* list;
+        size_t next;
+    };
+    std::vector<Frame> stack;
+    if (enter(qc)) {
+        stack.push_back({qc.scl, 0});
     }
-    seen.push_back(&qc);
-    for (auto& i : *qc.scl) {
-        QoreClass* pc = i->sclass;
+    while (!stack.empty()) {
+        Frame& f = stack.back();
+        if (f.next >= f.list->size()) {
+            stack.pop_back();
+            continue;
+        }
+        QoreClass* pc = (*f.list)[f.next++]->sclass;
         if (!pc) {
             continue;
         }
         if (!strcmp(pc->getName(), cname) && std::find(parents.begin(), parents.end(), pc) == parents.end()) {
             parents.push_back(pc);
         }
-        get_parent_classes_with_name(*qore_class_private::get(*pc), cname, parents, seen);
+        const qore_class_private& pcp = *qore_class_private::get(*pc);
+        // f is not used after this: the vector can be reallocated
+        if (enter(pcp)) {
+            stack.push_back({pcp.scl, 0});
+        }
     }
 }
 
@@ -3308,6 +3992,22 @@ void qore_root_ns_private::parseCheckHashDeclShadowedByQore(const QoreProgramLoc
     }
 }
 
+void qore_root_ns_private::parseCheckTypedefShadowedByQore(const QoreProgramLocation* loc, const char* name,
+        const qore_ns_private* declaring_ns) {
+    const qore_ns_private* qore_ns = getQore();
+    if (!qore_ns || isUnderQoreNamespace(declaring_ns, qore_ns)) {
+        return;
+    }
+    const qore_ns_private* qns = nullptr;
+    if (parseFindQoreTypedefIntern(name, &qns)) {
+        // The declaration enabled this warning, even if a later directive disabled it.
+        ParseWarnOptions opts = qore_program_private::getParseWarnOptions(getProgram());
+        opts.warn_mask |= QP_WARN_LANGUAGE_TRAPS;
+        ParseWarnHelper wh(opts);
+        parseWarnShadowedByQoreSymbol(loc, "typedef", name, declaring_ns, qns);
+    }
+}
+
 void qore_root_ns_private::parseCheckGlobalVarShadowedByQore(const QoreProgramLocation* loc, const char* vname,
         const qore_ns_private* declaring_ns) {
     if (!parseShadowWarningEnabled(declaring_ns)) {
@@ -3521,6 +4221,9 @@ void qore_ns_private::clearConstants(QoreListNode& l) {
     classList.clearConstants(l);
 
     nsl.clearConstants(l);
+    for (QoreNamespace* rns : retained_ns) {
+        rns->priv->clearConstants(l);
+    }
 
     // clear properties
     AutoLocker al(kvlck);
@@ -3539,6 +4242,9 @@ void qore_ns_private::clearData(ExceptionSink* xsink) {
     classList.clear(xsink, getProgram());
 
     nsl.clearData(xsink);
+    for (QoreNamespace* rns : retained_ns) {
+        rns->priv->clearData(xsink);
+    }
 }
 
 /*
@@ -3560,6 +4266,9 @@ void qore_ns_private::deleteClearData(ExceptionSink* xsink) {
 void qore_ns_private::setVarsReleased() {
     classList.setVarsReleased();
     nsl.setVarsReleased();
+    for (QoreNamespace* rns : retained_ns) {
+        rns->priv->setVarsReleased();
+    }
 }
 
 void qore_ns_private::deleteData(ExceptionSink* xsink) {
@@ -3574,6 +4283,9 @@ void qore_ns_private::deleteData(ExceptionSink* xsink) {
 
     // repeat for all subnamespaces
     nsl.deleteData(xsink);
+    for (QoreNamespace* rns : retained_ns) {
+        rns->priv->deleteData(xsink);
+    }
 }
 
 int qore_ns_private::checkGlobalVarDecl(Var* v, const NamedScope& vname) {
@@ -3678,6 +4390,11 @@ int qore_root_ns_private::parseInit() {
         err = -1;
     }
     qore_ns_private::parseResolveAbstract();
+
+    // the calls of methods that resolving the abstract methods can create are bound now (qore#7411)
+    if (parseRunDeferredMethodBinds() && !err) {
+        err = -1;
+    }
 
     parseCheckDeferredAbstractNew();
 
@@ -3860,6 +4577,10 @@ int qore_ns_private::parseInitTypedefs() {
         typedef_map_t::iterator i = typedefMap.find(tdname);
         if (i == typedefMap.end()) {
             continue;
+        }
+        if (i->second->check_shadow) {
+            i->second->check_shadow = false;
+            getRootNS()->rpriv->parseCheckTypedefShadowedByQore(i->second->loc, tdname.c_str(), this);
         }
         int terr = 0;
         i->second->parseResolve(tdname.c_str(), terr);
@@ -4216,6 +4937,11 @@ TypedefEntry* qore_ns_private::parseAddTypedef(const QoreProgramLocation* loc, c
     entry->parse_ns = this;
     typedefMap[tdname] = entry;
     pending_typedef_names.push_back(tdname);
+    if (!imported) {
+        if (RootQoreNamespace* root = getRootNS()) {
+            entry->check_shadow = root->rpriv->parseShadowWarningEnabled(this);
+        }
+    }
     return entry;
 }
 
@@ -4244,6 +4970,14 @@ const QoreTypeInfo* TypedefEntry::parseResolve(const char* name, int& err) {
             flag = false;
         }
     } resolving_guard(resolving);
+    // the typedef names only what the names in its type refer to where it is declared, also when it is first used in
+    // generic code: the type parameters of the generic function, closure, hashdecl or class being parsed are not
+    // visible, and the type is cached for every later use (qore#7136)
+    DeclarationTypeParamScopeHelper type_param_scope;
+    std::optional<QoreParseClassHelper> class_scope;
+    if (qore_ns_private* decl_ns = parse_ns ? parse_ns : parse_get_ns()) {
+        class_scope.emplace(nullptr, decl_ns);
+    }
     const QoreTypeInfo* rv;
     if (parse_ns) {
         // a name in the type refers to what it refers to in the namespace that declares the typedef
@@ -5224,7 +5958,7 @@ void qore_ns_private::parseAssimilate(QoreNamespace* ans) {
 
 void qore_ns_private::runtimeAssimilate(QoreNamespace* ans) {
     //printd(5, "qore_ns_private::runtimeAssimilate() this: %p '%s' pub: %d imported: %d ans->pub: %d ans->imported: %d\n", this, name.c_str(), pub, imported, ans->priv->pub, ans->priv->imported);
-    // delete source namespace on exit
+    // the source namespace is deleted on exit, unless declarations that conflict are left in it (see retained_ns)
     std::unique_ptr<QoreNamespace> ns_ptr(ans);
 
     qore_ns_private* pns = ans->priv;
@@ -5234,17 +5968,19 @@ void qore_ns_private::runtimeAssimilate(QoreNamespace* ans) {
     // assimilate constants
     constant.assimilate(pns->constant);
 
+    // the merges of a namespace that is added at run time, which is not a parse: a declaration that the namespace
+    // has, or that conflicts with one, is not added, and no parse error is raised (qore#7530)
     // assimilate classes
-    classList.assimilate(pns->classList, *this);
+    classList.runtimeAssimilate(pns->classList, *this);
 
     // assimilate hashdecls
-    hashDeclList.assimilate(pns->hashDeclList, *this);
+    hashDeclList.runtimeAssimilate(pns->hashDeclList, *this);
 
-    // assimilate pending functions
-    func_list.assimilate(pns->func_list, this);
+    // assimilate functions
+    func_list.runtimeAssimilate(pns->func_list, this);
 
     // assimilate enums
-    enumList.assimilate(pns->enumList, *this);
+    enumList.runtimeAssimilate(pns->enumList, *this);
 
     // assimilate typedefs (runtime - with conflict checking)
     for (auto& i : pns->typedefMap) {
@@ -5275,13 +6011,24 @@ void qore_ns_private::runtimeAssimilate(QoreNamespace* ans) {
     }
     pns->typedefMap.clear();
 
-    if (pns->class_handler) {
-        assert(!class_handler);
+    // a class handler that the namespace has is kept
+    if (pns->class_handler && !class_handler) {
         class_handler = pns->class_handler;
+        pns->class_handler = nullptr;
     }
 
     // assimilate target namespace list
     nsl.runtimeAssimilate(pns->nsl, this);
+
+    // the declarations that conflicted are kept with this namespace, as the declarations that were added can use
+    // their types (qore#7530)
+    if (!pns->isEmpty()) {
+        // this namespace owns it now: its parent namespace, if it was a subnamespace of a namespace that was added, is
+        // deleted after the merge
+        pns->parent = this;
+        retained_ns.push_back(ns_ptr.get());
+        ns_ptr.release();
+    }
 }
 
 QoreClass* qore_ns_private::parseFindLocalClass(const char* cname) {
@@ -5827,30 +6574,40 @@ const QoreNamespace& QoreNamespaceConstIterator::get() const {
     return *priv->get()->ns;
 }
 
+//! returns the namespaces of a namespace map in the order in which they were declared (issue #7171)
+std::vector<QoreNamespace*> qore_namespaces_in_declaration_order(const nsmap_t& m) {
+    return qore_decl_ordered<nsmap_t, QoreNamespace*>(m, [](const QoreNamespace* n) {
+        return qore_ns_private::get(*n)->decl_seq;
+    });
+}
+
 class qore_namespace_namespace_iterator {
 public:
-    DLLLOCAL qore_namespace_namespace_iterator(const qore_ns_private* ns) :
-        ns(ns), i(ns->nsl.nsmap.end()) {
+    DLLLOCAL qore_namespace_namespace_iterator(const qore_ns_private* ns)
+            : v(qore_namespaces_in_declaration_order(ns->nsl.nsmap)) {
     }
 
     DLLLOCAL bool next() {
-        if (i == ns->nsl.nsmap.end()) {
-            i = ns->nsl.nsmap.begin();
-        } else {
+        if (!started) {
+            started = true;
+            i = 0;
+        } else if (i < v.size()) {
             ++i;
         }
-        return (i != ns->nsl.nsmap.end());
+        return i < v.size();
     }
 
     const QoreNamespace& get() const {
-        assert(i != ns->nsl.nsmap.end());
-        assert(i->second);
-        return *i->second;
+        assert(started && i < v.size());
+        assert(v[i]);
+        return *v[i];
     }
 
 private:
-    const qore_ns_private* ns;
-    nsmap_t::const_iterator i;
+    //! the namespaces in the order of their declaration
+    std::vector<QoreNamespace*> v;
+    size_t i = 0;
+    bool started = false;
 };
 
 QoreNamespaceNamespaceIterator::QoreNamespaceNamespaceIterator(const QoreNamespace& ns) : priv(new qore_namespace_namespace_iterator(qore_ns_private::get(ns))) {
@@ -5870,28 +6627,31 @@ const QoreNamespace& QoreNamespaceNamespaceIterator::get() const {
 
 class qore_namespace_function_iterator {
 public:
-    DLLLOCAL qore_namespace_function_iterator(const qore_ns_private* ns) :
-        ns(ns), i(ns->func_list.end()) {
+    DLLLOCAL qore_namespace_function_iterator(const qore_ns_private* ns)
+            : v(ns->func_list.getEntriesInDeclarationOrder()) {
     }
 
     DLLLOCAL bool next() {
-        if (i == ns->func_list.end()) {
-            i = ns->func_list.begin();
-        } else {
+        if (!started) {
+            started = true;
+            i = 0;
+        } else if (i < v.size()) {
             ++i;
         }
-        return (i != ns->func_list.end());
+        return i < v.size();
     }
 
     const QoreExternalFunction& get() const {
-        assert(i != ns->func_list.end());
-        assert(i->second->getFunction());
-        return *reinterpret_cast<const QoreExternalFunction*>(i->second->getFunction());
+        assert(started && i < v.size());
+        assert(v[i]->getFunction());
+        return *reinterpret_cast<const QoreExternalFunction*>(v[i]->getFunction());
     }
 
 private:
-    const qore_ns_private* ns;
-    fl_map_t::const_iterator i;
+    //! the function entries in the order of their declaration (issue #7171)
+    std::vector<FunctionEntry*> v;
+    size_t i = 0;
+    bool started = false;
 };
 
 QoreNamespaceFunctionIterator::QoreNamespaceFunctionIterator(const QoreNamespace& ns) : priv(new qore_namespace_function_iterator(qore_ns_private::get(ns))) {
@@ -6102,5 +6862,10 @@ void qore_ns_private::getTypeOwners(std::vector<QoreTypeOwner*>& owners) {
     }
     for (auto& i : nsl.nsmap) {
         qore_ns_private::get(*i.second)->getTypeOwners(owners);
+    }
+    // the namespaces that a run-time merge kept are freed with this one, and the declarations that a binary module
+    // added to the Program in them are mortal (qore#7530, qore#7540)
+    for (QoreNamespace* rns : retained_ns) {
+        qore_ns_private::get(*rns)->getTypeOwners(owners);
     }
 }

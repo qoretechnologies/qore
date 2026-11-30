@@ -58,8 +58,10 @@ class QoreIoUring;
 #include <vector>
 
 #include "qore/intern/WebSocketCloseRecord.h"
+#include "qore/intern/SendRateWindow.h"
 
 // Forward declarations
+class SocketRecvSomePollState;
 struct qore_socket_private;
 
 //! HTTP/2 stream state
@@ -78,9 +80,19 @@ enum class Http2StreamType {
     Sse             //!< Server-Sent Events stream
 };
 
+//! The maximum number of HTTP/2 error messages logged for a connection (qore#7770)
+constexpr unsigned QORE_H2_MAX_ERROR_FRAME_LOGS = 16;
+
 //! HTTP/2 stream information
 struct Http2StreamInfo {
     int32_t stream_id = 0;
+    //! true once the dispatch of a server CONNECT stream has returned (cleanupStream()); the tunnel is still served
+    //! while the stream is open, so the stream's data is still received: its record is released once the stream has
+    //! closed and its received data has been taken (qore#7770)
+    bool tunnel_released = false;
+    //! true once the server's poll operation has ended the consumer of a CONNECT tunnel (its Queue or frame state):
+    //! the data received on the tunnel then is discarded, as nothing takes it (qore#7770)
+    bool tunnel_unconsumed = false;
     Http2StreamState state = Http2StreamState::Idle;
     Http2StreamType stream_type = Http2StreamType::Normal;
 
@@ -103,6 +115,13 @@ struct Http2StreamInfo {
 
     //! True when receiving trailer headers (after initial headers + body)
     bool receiving_trailers = false;
+
+    //! The size of the header list received so far in the current header block (RFC 9113 section 6.5.2: the length
+    //! of each name and value plus 32 bytes) (qore#6867)
+    size_t header_list_size = 0;
+
+    //! True if the header list received exceeded the maximum header size of the socket and the stream was rejected
+    bool header_list_too_large = false;
 
     // Body data
     std::vector<char> body;
@@ -160,6 +179,9 @@ struct Http2StreamInfo {
     */
     bool rst_submitted = false;
     bool marked_complete = false;  //!< True if already added to completed_streams (prevents duplicates)
+    //! server: true once a response has been submitted on the stream; trailers are refused before it, as they would
+    //! be a header block without :status (qoretechnologies/qore#7212)
+    bool response_submitted = false;
     bool dispatched = false;       //!< True after headers-only dispatch (stream stays in map for DATA accumulation)
     bool headers_end_stream = false; //!< True if END_STREAM was on the initial HEADERS frame (no body expected)
     //! True if a fast route answered the request on the I/O thread (see Http2Session::serveFastRoute()): the stream is
@@ -378,6 +400,21 @@ public:
     //! Submit a RST_STREAM frame to cancel a stream
     DLLLOCAL int submitRstStream(int32_t stream_id, uint32_t error_code, ExceptionSink* xsink);
 
+    //! Releases the send state of a stream that the application has reset, before its RST_STREAM is sent
+    /** Called after submitRstStream() by Socket::resetHttp2Stream(), whose reset is only queued until the I/O thread
+        next writes the session's frames: nghttp2 keeps the stream until then, and onStreamCloseCallback() released
+        its buffered data only then.  The data not yet sent, the stream's pong, send limit and progress count are
+        released at once, and until nghttp2 closes the stream, the stream counts as gone: streamTakenBytes() and
+        waitForStreamDrain() return -1, streamSendFlushed() 0, sendStreamData() raises an exception as on a closed
+        stream, and the stream's data provider defers (qore#7532).  Nothing is done if nghttp2 has no such stream.
+        The other resets (client cancels, resetFailedInputStream()) do not call it: their stream's state is released
+        when nghttp2 closes the stream.
+
+        @param stream_id the stream
+        @param error_code the error code of the RST_STREAM, reported by a send on the stream
+    */
+    DLLLOCAL void releaseResetStream(int32_t stream_id, uint32_t error_code);
+
     //! Submit a GOAWAY frame for graceful shutdown
     DLLLOCAL int submitGoaway(uint32_t error_code, const char* opaque_data = nullptr,
         size_t len = 0, ExceptionSink* xsink = nullptr);
@@ -410,6 +447,18 @@ public:
 
     //! Returns true if a drain was started and the session has no open streams and nothing left to write
     DLLLOCAL bool isDrainComplete() const;
+
+    //! Returns true if the session wants to neither read nor write and has nothing left to send
+    /** nghttp2 wants neither once it has sent the GOAWAY of a connection error (RFC 9113 section 5.4.1), or once a
+        GOAWAY has been sent or received and no stream is active; the connection is closed then
+    */
+    DLLLOCAL bool isSessionDone() const;
+
+    //! Returns the error code of the GOAWAY frame of a connection error that the session sent, or -1 if it sent none
+    DLLLOCAL int64_t getGoawayErrorSent() const {
+        std::lock_guard<std::recursive_mutex> lg(m);
+        return goaway_error_sent;
+    }
 
     //! Returns true if startDrain() was called; lock-free, so that the paths that end a stream pay for the
     //! completion check only while draining
@@ -543,7 +592,7 @@ public:
     DLLLOCAL WebSocketCloseRecordRef getWebSocketCloseRecord(int32_t stream_id, bool create = false);
 
     //! Takes the records of the close frames of the session's WebSocket streams, when the socket releases it
-    DLLLOCAL std::unordered_map<int32_t, WebSocketCloseRecordRef> takeWebSocketCloseRecords();
+    DLLLOCAL std::map<int32_t, WebSocketCloseRecordRef> takeWebSocketCloseRecords();
 
     //! Sets the limit of the data of a stream that is buffered for sending (for example an SSE response stream)
     /** Without a limit, a send returns 1 (buffer full) once more than the default limit (@ref MAX_STREAM_BUFFER)
@@ -637,9 +686,10 @@ public:
     //! Receive and process data
     /** @param timeout_ms Timeout in milliseconds (-1 for infinite)
         @param xsink Exception sink for error reporting
+        @param poll_events returns the transport readiness mask on a wait, zero on progress
         @return 0 on success/timeout (data may have been received), 1 if connection was closed by peer, -1 on error
     */
-    DLLLOCAL int receiveData(int timeout_ms, ExceptionSink* xsink);
+    DLLLOCAL int receiveData(int timeout_ms, ExceptionSink* xsink, int* poll_events = nullptr);
 
     //! Returns true if there is pending request/response body data for stream_id
     DLLLOCAL bool hasPendingBodyData(int32_t stream_id) const;
@@ -729,6 +779,19 @@ public:
         notifyStreamDrain();
     }
 
+#ifdef DEBUG
+    //! Resumes the streams deferred while dbg_http2_hold_stream_data() held them
+    /** A deferred stream is otherwise resumed only by its next send, which a connection that has stopped sending never
+        makes: its data and its end stayed unsent, and the peer's close waited for its timeout
+    */
+    DLLLOCAL static void dbgResumeHeldStreams();
+
+    //! Returns true if dbg_http2_hold_stream_reset() holds the RST_STREAM of a stream of this session
+    /** That is a stream with an RST_STREAM submitted by submitRstStream() that nghttp2 has not sent yet
+    */
+    DLLLOCAL bool dbgStreamResetHeld() const;
+#endif
+
     //! Returns true once @ref markClosed has been called.
     DLLLOCAL bool isSessionClosed() const {
         return session_closed_.load(std::memory_order_acquire);
@@ -752,6 +815,16 @@ public:
         @since %Qore 3.0
     */
     DLLLOCAL bool isStreamRemoteClosed(int32_t stream_id) const;
+
+    //! Returns True if this endpoint has not ended its side of the stream (it has not sent END_STREAM or RST_STREAM)
+    /** A client stream whose response ended while its request side is still open (an extended CONNECT tunnel or a
+        streamed request that the server answered whole) stays half-closed until the client ends it: it then counts
+        against the peer's limit of concurrent streams for the life of the connection (qore#7443)
+
+        @param stream_id the stream to check
+        @return True if the stream exists and its local side is open
+    */
+    DLLLOCAL bool isStreamLocalOpen(int32_t stream_id) const;
 
     //! Returns True if the request body received on the stream exceeded the maximum request body size
     /** @param stream_id the stream to check
@@ -793,6 +866,15 @@ public:
         finished; see QoreSocketObject::dbgGetStreamRecordCounts()
     */
     DLLLOCAL QoreHashNode* dbgGetStreamRecordCounts() const;
+
+    //! Debug-only: holds the session's writes to the socket, as when its client stops reading (qore#7653)
+    /** The output stays in the send buffer, which the session reports as nothing to write, so that its operation
+        waits for other events; tests use it to keep the end of a response in the send buffer.  A release does not
+        wake the session's operation: the held output is written with its next event
+    */
+    DLLLOCAL void dbgHoldWrites(bool hold) {
+        dbg_hold_writes.store(hold, std::memory_order_release);
+    }
 #endif
 
     //! Drains the stream IDs reset by the peer since the last call (one-shot)
@@ -869,6 +951,12 @@ public:
         @param stream_id the HTTP/2 stream ID
     */
     DLLLOCAL void releaseStreamBodyConsumer(int32_t stream_id);
+
+    //! Called by the server's poll operation when it has ended the consumer of a CONNECT tunnel (qore#7770)
+    /** The data of the tunnel that no consumer takes is discarded, now and when it arrives later, and the record of
+        the tunnel is removed once its dispatch has returned and it is closed; a no-op for other streams
+    */
+    DLLLOCAL void releaseTunnelConsumer(int32_t stream_id);
 
     //! Marks a stream as streaming for subsequent data delivery
     /** Used by client multiplex to mark a CONNECT stream as streaming after
@@ -1032,7 +1120,22 @@ public:
     /** This is separate from wantWrite() because nghttp2_session_want_write()
         only accounts for data inside nghttp2's internal buffers, not our send_buffer.
     */
-    DLLLOCAL bool hasPendingData() const { return send_offset < send_buffer.size(); }
+    DLLLOCAL bool hasPendingData() const {
+#ifdef DEBUG
+        // held output waits for no event (dbgHoldWrites())
+        if (dbg_hold_writes.load(std::memory_order_acquire)) {
+            return false;
+        }
+#endif
+        return send_offset < send_buffer.size();
+    }
+
+    //! Returns true if nghttp2 has frames to produce and no earlier output waits for the socket
+    /** Output in the send buffer that the socket refused can only progress once the socket becomes writable, which
+        the operations wait for (@ref SOCK_POLLOUT); only new frames are work that a pass can do at once
+        (qoretechnologies/qore#7641)
+    */
+    DLLLOCAL bool wantWriteNow() const;
 
     //! Returns true if any stream has outgoing DATA still to be sent
     //! (queued in @c pending_body_data or waiting on a registered
@@ -1097,6 +1200,10 @@ public:
     //! Get remote peer settings
     DLLLOCAL Http2Settings getRemoteSettings() const { return remote_settings; }
 
+    //! Returns the maximum size of the header list of a received header block: the maximum header size of the socket
+    //! (see Socket::setMaxHeaderSize(); qore#6867)
+    DLLLOCAL uint32_t getMaxHeaderListSize() const;
+
     //! Get the underlying nghttp2 session handle
     DLLLOCAL nghttp2_session* getSession() const { return session; }
 
@@ -1114,6 +1221,20 @@ private:
         size_t length, int flags, void* user_data);
     static int onFrameRecvCallback(nghttp2_session* session,
         const nghttp2_frame* frame, void* user_data);
+    //! Logs an HTTP/2 error frame that the session sent or received (RST_STREAM, GOAWAY) at warning level
+    /** Frames with the error codes NO_ERROR and CANCEL are not logged (qore#7770); called with the mutex held
+    */
+    DLLLOCAL void logErrorFrame(const nghttp2_frame* frame, bool sent) const;
+
+    //! Returns true if another HTTP/2 error message may be logged for the connection; called with the mutex held
+    /** At most @ref QORE_H2_MAX_ERROR_FRAME_LOGS messages are logged for a connection; when the limit is reached, a
+        last message says that further ones are not logged
+    */
+    DLLLOCAL bool takeErrorLogSlot() const;
+
+    //! Returns the address and port of the peer, for log messages
+    DLLLOCAL std::string getPeerDesc() const;
+
     static int onFrameSendCallback(nghttp2_session* session,
         const nghttp2_frame* frame, void* user_data);
     static int onDataChunkRecvCallback(nghttp2_session* session, uint8_t flags,
@@ -1172,6 +1293,7 @@ private:
     std::string scheme;  //!< "https" for h2, "http" for h2c
 
     // Stream management (unordered_map: O(1) lookup by stream_id, no ordered iteration needed)
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int32_t, std::unique_ptr<Http2StreamInfo>> streams;
     std::queue<std::unique_ptr<Http2StreamInfo>> completed_streams;
 
@@ -1187,6 +1309,10 @@ private:
     // Send buffer
     std::vector<char> send_buffer;
     size_t send_offset = 0;
+    //! An incomplete SSL write is retried with its original data and length.
+    size_t tls_awaiting_drain = 0;
+    // The I/O thread owns this read across retries, including its TLS buffer.
+    std::unique_ptr<SocketRecvSomePollState> io_read;
     //! The absolute position in the outgoing byte stream of send_buffer[0]; advanced when consumed data is removed
     uint64_t send_buffer_base = 0;
 
@@ -1201,6 +1327,7 @@ private:
     };
 
     //! Watched responses by stream ID; accessed under m
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int32_t, ResponseSendWatch> response_send_watches;
 
     //! Watched streams whose END_STREAM frame was serialized in the current sendPendingData() collection pass
@@ -1227,6 +1354,13 @@ private:
     // GOAWAY state
     bool goaway_received = false;
     bool goaway_sent = false;
+    //! the error code of the GOAWAY frame of a connection error that the session sent, or -1 if it sent none
+    int64_t goaway_error_sent = -1;
+    //! the number of HTTP/2 error messages logged for the connection (see takeErrorLogSlot()); changed with m held
+    mutable unsigned error_frames_logged = 0;
+    //! true once a GOAWAY frame was sent or received: before it, nghttp2 always wants to read, so isSessionDone()
+    //! reads only this flag
+    std::atomic<bool> goaway_exchanged{false};
     //! true once startDrain() was called; set under m, read without it by isDraining()
     std::atomic<bool> draining{false};
     int32_t last_stream_id = 0;
@@ -1243,26 +1377,40 @@ private:
                    reinterpret_cast<const uint8_t*>(src) + len),
               end_stream(end_stream) {}
     };
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int32_t, BodyData> pending_body_data;
 
     //! Per-stream limits of the data buffered for sending, set with setStreamSendLimit(); erased with the stream
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int32_t, size_t> stream_send_limits;
     //! the length of the data that a stream's own limit refused last (none once data was taken again): the stream is
     //! drained when that data fits (waitForStreamDrain(); issue #6907)
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int32_t, size_t> stream_refused_len;
+    //! the bytes of each stream's buffered data that nghttp2 has taken so far (never decreases; erased with the
+    //! stream): the progress that a sender waiting for the buffer to drain measures (issue #6968)
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
+    std::unordered_map<int32_t, uint64_t> stream_taken_total;
+    //! the bytes that the connection has taken on all its streams, which never decreases (qore#7280)
+    uint64_t conn_taken_total = 0;
     //! Client: the stream credit deferred until the application consumes the data, per stream (issue #5820)
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int32_t, size_t> deferred_stream_credit;
 
     //! The latest pong of a stream whose send buffer was full, buffered when the buffer falls under its limit;
     //! erased with the stream (issue #5900)
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int32_t, std::vector<uint8_t>> pending_pongs;
 
     //! The streams whose close frame was buffered past the send limit (once per stream); erased with the stream
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_set<int32_t> close_frame_streams;
 
     //! The records of the close frames of the WebSocket streams (getWebSocketCloseRecord()), kept for the
     //! session's life, as a stream context can be created after its stream ended (#6077)
-    std::unordered_map<int32_t, WebSocketCloseRecordRef> ws_close_records;
+    // an ordered map: it keeps a record of each WebSocket stream of the session, whose stream IDs the peer chooses
+    // (qore#7750)
+    std::map<int32_t, WebSocketCloseRecordRef> ws_close_records;
 
     //! Returns true if the stream's send buffer, with \a pending bytes buffered, takes \a len more bytes
     /** The condition with which sendStreamData() admits data: with the stream's own limit (setStreamSendLimit()),
@@ -1282,7 +1430,22 @@ private:
         so a long-lived session does not keep one for every stream the peer
         reset.  Mirrors @ref QuicSession::peer_reset_streams_.
     */
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int32_t, uint32_t> peer_reset_streams;
+
+    //! the streams that the application has reset whose RST_STREAM nghttp2 has not sent yet: stream ID -> error code
+    /** Their send state was released by releaseResetStream(); an entry is removed when nghttp2 closes the stream
+        (onStreamCloseCallback()) (qore#7532)
+    */
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
+    std::unordered_map<int32_t, uint32_t> app_reset_unsent_streams;
+
+#ifdef DEBUG
+    //! the streams with an RST_STREAM submitted by submitRstStream() that nghttp2 has not closed yet
+    /** For dbg_http2_hold_stream_reset(), which holds the RST_STREAM of such a stream (qore#7532)
+    */
+    std::unordered_set<int32_t> dbg_rst_unsent_streams;
+#endif
 
     //! Returns true if the stream ID was used on this connection and the stream is no longer open
     /** Stream IDs are allocated in increasing order, so a stream that is not live and whose ID is not above the
@@ -1316,11 +1479,43 @@ private:
         //! Error from nghttp2_submit_trailer() failure in data provider callback
         int trailer_submit_error = 0;
     };
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int32_t, std::unique_ptr<DataProviderContext>> pending_data_providers;
 
     DLLLOCAL static ssize_t dataProviderReadCallback(nghttp2_session* session, int32_t stream_id,
         uint8_t* buf, size_t length, uint32_t* data_flags, nghttp2_data_source* source,
         void* user_data);
+
+    //! Provides the data of a stream's DATA frames; dataProviderReadCallback() applies the stream's body rule to it
+    DLLLOCAL static ssize_t dataProviderReadCallbackIntern(nghttp2_session* session, int32_t stream_id,
+        uint8_t* buf, size_t length, uint32_t* data_flags, nghttp2_data_source* source,
+        void* user_data);
+
+    //! The body rule of a streamed server response (qore#7212; see QoreHttpResponseBodyRule)
+    struct StreamedResponseRule {
+        //! a response without content (to HEAD, or with status 204 or 304): its data is not sent
+        bool no_body = false;
+        //! the declared length of the content, -1 if not declared
+        int64_t content_length = -1;
+        //! the bytes of content provided so far
+        uint64_t provided = 0;
+    };
+    //! The body rules of the streamed responses, by stream; erased when the stream closes
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
+    std::unordered_map<int32_t, StreamedResponseRule> streamed_response_rules;
+
+    //! Checks a server response's header block against the body rules; returns -1 with an exception if it is refused
+    /** The caller holds the lock
+
+        @param stream_id the stream of the response
+        @param status_code the status of the response
+        @param nva the response's header block, with :status first
+        @param body_len the length of the complete body, or -1 for a body that is streamed
+        @param rule the rule, for the caller to apply
+        @param xsink for the exception
+    */
+    DLLLOCAL int checkResponseLocked(int32_t stream_id, int status_code, const std::vector<nghttp2_nv>& nva,
+        int64 body_len, QoreHttpResponseBodyRule& rule, ExceptionSink* xsink);
 
     //! Info about an InputStream being streamed on an HTTP/2 response
     /** @since %Qore 3.0
@@ -1343,6 +1538,12 @@ private:
         std::unique_ptr<char[]> pending_iouring_buf;
         //! Length of data in pending_iouring_buf
         size_t pending_iouring_len = 0;
+        //! true while the InputStream itself has no data ready (a non-blocking read would block): the body then waits
+        //! for its source, not for the client (qore#7280)
+        bool source_waiting = false;
+        //! A chunk read on the other paths that the stream's send limit refused, sent before anything more is read
+        //! (qore#7460)
+        SimpleRefHolder<BinaryNode> retained_chunk;
         //! Declared Content-Length from response headers (-1 if not declared)
         //! and cumulative bytes sent.  Used to detect short-stream bugs (the
         //! InputStream EOFs before the declared byte count) so the server
@@ -1376,7 +1577,124 @@ private:
             }
         }
     };
+    DLLLOCAL void processStreamInputStream(int32_t stream_id, StreamInputStreamInfo& info, ExceptionSink* xsink);
+    DLLLOCAL void resetFailedInputStream(int32_t stream_id, StreamInputStreamInfo& info, ExceptionSink& error,
+        ExceptionSink* xsink);
+
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int32_t, StreamInputStreamInfo> stream_input_streams_;
+
+    //! the minimum send rate of the connection's pumped bodies, across its streams (qore#7280)
+    SendRateWindow pump_send_rate;
+    //! the no-progress bound of a pumped body in milliseconds
+    int64_t pump_stall_ms = 30 * 60 * 1000;
+    //! true once the bounds of the pumped bodies have been set
+    bool pump_bound_set = false;
+    //! true once the minimum rate of the connection has been set, by its bounds or by a check of a handler thread
+    bool pump_rate_set = false;
+    //! the streams whose sends on handler threads wait for the client, which the connection's minimum rate covers
+    std::unordered_set<int32_t> send_rate_waiters;
+    //! the streams whose sends on handler threads waited when the connection was found below its minimum rate, and
+    //! which have not been told yet
+    std::unordered_set<int32_t> send_rate_ended;
+    //! the bodies that a check of a handler thread found below the connection's minimum rate, which the I/O thread
+    //! ends (ending one can end the connection)
+    std::vector<int32_t> rate_ended_bodies;
+#ifdef DEBUG
+    //! Debug-only: true while the session's writes to the socket are held (dbgHoldWrites())
+    std::atomic<bool> dbg_hold_writes{false};
+#endif
+
+    //! A response body that the bounds charge to its client until the client has taken it (qore#7653)
+    struct BoundBody {
+        //! the body's progress when it last advanced and the time of it on the monotonic clock in ms (0: not seen
+        //! waiting yet): the bytes of the stream that nghttp2 has taken, or once the body's END_STREAM frame has been
+        //! serialized, the bytes that the connection has written to the socket (bound_written)
+        uint64_t bound_progress = 0;
+        int64_t bound_progress_ms = 0;
+        bool bound_written = false;
+        //! true once the frame that ends the body (its END_STREAM, or the RST_STREAM of a reset) has been serialized;
+        //! end_pos is then set by sendPendingData()
+        bool end_serialized = false;
+        //! true once the body's stream has been reset before its END_STREAM frame was serialized: it stays bounded on
+        //! the connection's writes until the RST_STREAM frame has been written
+        bool reset_pending = false;
+        bool end_pos_set = false;
+        //! the absolute position in the outgoing byte stream after the END_STREAM frame
+        uint64_t end_pos = 0;
+    };
+    //! the response bodies charged to their clients by stream ID, registered while the bounds are set; a body is
+    //! removed when its END_STREAM frame has been written to the socket, when its stream is reset or closes without
+    //! it, and when a bound ends it (qore#7653)
+    std::unordered_map<int32_t, BoundBody> bound_bodies;
+    //! the body bytes that the client has taken from the connection, which never decreases: the bytes that nghttp2
+    //! has taken less those still unwritten in the send buffer (qore#7653)
+    uint64_t conn_client_taken = 0;
+
+    //! Sets the minimum rate of the connection once; the caller holds the lock
+    DLLLOCAL void setSendRateUnlocked(int64_t min_rate, int64_t window_ms);
+
+    //! Updates the count of the body bytes that the client has taken; the caller holds the lock (qore#7653)
+    DLLLOCAL void refreshClientTakenUnlocked();
+
+    //! Returns true if a send of a handler thread other than @p except, or a bounded body, waits for the client
+    DLLLOCAL bool isConnectionWaitingUnlocked(int32_t except) const;
+
+    //! Updates the connection's minimum rate; the caller holds the lock
+    /** When the connection is below the rate while a body waits, every waiting bounded body is added to
+        @p ended_bodies, for the I/O thread to end, every waiting send of a handler thread is recorded in
+        send_rate_ended, and a new measurement starts
+
+        @param now_ms the time of the update
+        @param ended_bodies the bounded bodies that a verdict ends
+        @param leaving a waiting send that ends its wait with this update, or -1: the time until now is charged as
+        waiting time for it, and the time from now on only if another body waits
+
+        @return true if the connection was found below the rate
+    */
+    DLLLOCAL bool updateSendRateUnlocked(int64_t now_ms, std::vector<int32_t>& ended_bodies, int32_t leaving = -1);
+
+    //! Ends the wait of a send of a handler thread whose stream closes or is reset; the caller holds the lock
+    /** The state of the connection's measurement is recorded without a verdict (which is not reached inside an
+        nghttp2 callback): the low credit of a connection that was below the rate is found by the next check
+    */
+    DLLLOCAL void endSendRateWaitUnlocked(int32_t stream_id);
+
+    //! Registers a response body for the bounds if they are set (qore#7653)
+    DLLLOCAL void addBoundBody(int32_t stream_id);
+    //! Removes a body from the bounds (qore#7653)
+    DLLLOCAL void eraseBoundBody(int32_t stream_id);
+
+    //! Records the end of the connection's wait for its client if no body or send waits any more (qorus#1335)
+    /** The send rate of the connection is told that the wait has ended, so that the time until the next wait is not
+        charged; called with the session's mutex held
+    */
+    DLLLOCAL void endSendRateWaitIfIdleUnlocked();
+    //! Marks a bounded body whose stream is reset: unless its END_STREAM frame has been serialized, it stays bounded
+    //! until its RST_STREAM frame has been written (qore#7653)
+    DLLLOCAL void resetBoundBody(int32_t stream_id);
+    //! Removes the bodies whose END_STREAM frame has been written to the socket; called under m (qore#7653)
+    DLLLOCAL void updateBoundBodiesWritten();
+    //! Sets has_active_input_streams_ for the pumped and the bounded bodies; called under m
+    DLLLOCAL void updateActiveInputStreams();
+    //! Ends a body that a bound ended (qore#7653)
+    /** A body whose END_STREAM frame has not been serialized has its stream reset and its buffered data released; it
+        stays bounded until the RST_STREAM frame has been written.  The frame that ends a body whose END_STREAM or
+        RST_STREAM frame has been serialized is in the connection's send buffer, which only ending the connection
+        frees: an HTTP2-SEND-BOUND-ERROR exception is raised, which ends the connection's operation; so it is when the
+        RST_STREAM frame cannot be submitted, as the body's data is not released without it
+    */
+    DLLLOCAL void endBoundBody(int32_t stream_id, const char* reason, ExceptionSink* xsink);
+
+    //! Checks the bounds of the response bodies; the bodies of a client below them are ended (qore#7280, qore#7653)
+    DLLLOCAL void checkInputStreamSendBound(ExceptionSink* xsink);
+
+    //! Returns true if a bounded body waits for its client (qore#7653)
+    /** A body whose source sends on waits for its client unless its source has no data ready; a body whose data is
+        all buffered or sent (its source ended, or a buffered body) waits for its client until its END_STREAM frame
+        has been written to the socket
+    */
+    DLLLOCAL bool isBoundBodyWaiting(int32_t stream_id) const;
 
     //! Atomic flag for lock-free hasActiveStreamInputStreams() checks in the I/O hot path
     std::atomic<bool> has_active_input_streams_{false};
@@ -1417,6 +1735,47 @@ public:
         return has_active_input_streams_.load(std::memory_order_acquire);
     }
 
+    //! Sets the bounds of the response bodies that the I/O thread sends from InputStreams (qore#7280)
+    /** @param min_rate the minimum rate in bytes per second at which the connection's client must take the data of
+        all its streams together while one of them waits for it; 0 disables the check
+        @param window_ms the window of the minimum rate in milliseconds
+        @param stall_ms the time in milliseconds after which a body that the client takes nothing of is ended
+
+        The bounds of a connection are set once; later calls are ignored.  They replace a minimum rate that a
+        checkStreamSendRate() set on the connection without them, with a new measurement.
+    */
+    DLLLOCAL void setInputStreamSendBound(int64_t min_rate, int64_t window_ms, int64_t stall_ms);
+
+    //! Checks the connection's minimum rate for a send on a handler thread that waits for the client (qore#7280)
+    /** The connection's rate is measured across all its streams while one of them waits for the client, the bodies
+        that the I/O thread pumps and the sends of handler threads alike, so that many streams that share a fast
+        connection are not ended because each takes only a share of it.
+
+        @param stream_id the stream of the send
+        @param waiting true while the send waits for the client; false once it is done, which ends its wait
+        @param min_rate the minimum rate in bytes per second, if the connection's rate is not set yet
+        @param window_ms the window of the minimum rate in milliseconds, if the connection's rate is not set yet
+        @param verdict set to true if this call found the connection below the rate, which ends the other waiting
+        bodies as well: the caller must then wake the I/O thread, so that their RST_STREAM frames are sent
+
+        @return true if the connection was found below the minimum rate while the send waited: the send must end
+    */
+    DLLLOCAL bool checkStreamSendRate(int32_t stream_id, bool waiting, int64_t min_rate, int64_t window_ms,
+        bool& verdict);
+
+    //! Returns the time in milliseconds after which the bounds of the pumped bodies must be checked, or -1
+    /** A connection with a body waiting for its client is checked without a socket event (qore#7280)
+    */
+    DLLLOCAL int getInputStreamPollTimeoutMs() const;
+
+    //! Returns true if a pass of processStreamInputStreams() can make progress without a socket event (qore#7435)
+    /** A stream whose send buffer is full waits for the peer's credit, which arrives as a frame (a read event); one
+        whose InputStream is a monitored descriptor, or which has an io_uring read in flight, waits for that.  Asking
+        to be woken for writability for such streams only made the connection's operation run again and again while
+        the socket was writable.
+    */
+    DLLLOCAL bool needsInputStreamPass() const;
+
     //! Process one chunk from each active InputStream (called by I/O thread)
     /** @since %Qore 3.0
     */
@@ -1444,6 +1803,11 @@ public:
     //! Returns 0 if the stream has no data buffered to be sent (all of it was handed to the transport, or the stream
     //! is gone), 1 otherwise; waiters are woken by notifyStreamDrain() when data is handed over or the stream closes
     DLLLOCAL int streamSendFlushed(int32_t stream_id);
+
+    //! Returns the bytes of the stream's buffered data that nghttp2 has taken so far (never decreases)
+    /** @return the byte count, or -1 if the session is closed or nghttp2 no longer has the stream
+    */
+    DLLLOCAL int64_t streamTakenBytes(int32_t stream_id);
 
     //! Wake controller poll operations waiting for stream drain
     /** Called by dataProviderReadCallback, onStreamCloseCallback and sendPendingData with the session mutex m held,

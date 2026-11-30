@@ -32,9 +32,10 @@ public class AzureOpenAiAudioManifest {
             <RestSchemaActionInfo>{
                 "action": "create-transcription",
                 "method": "POST",
+                "mutates_state": False,
                 "path": "/deployments/{deployment-id}/audio/transcriptions",
                 "operation_id": "Transcriptions_Create",
-                "display_name": "Create Transcription",
+                "display_name": "Create transcription",
                 "short_desc": "Transcribes audio into the input language",
                 "desc": "Convert a recording into searchable text in its original language. Use a Whisper deployment for subtitles or word and segment timestamps. GPT transcription deployments support `json` output. Choose `verbose_json` when requesting timestamps.",
                 "groups": ("Audio",),
@@ -51,9 +52,10 @@ public class AzureOpenAiAudioManifest {
             <RestSchemaActionInfo>{
                 "action": "create-translation",
                 "method": "POST",
+                "mutates_state": False,
                 "path": "/deployments/{deployment-id}/audio/translations",
                 "operation_id": "Translations_Create",
-                "display_name": "Create Translation",
+                "display_name": "Create translation",
                 "short_desc": "Translate spoken audio into English",
                 "desc": "Translate a spoken recording into English text or subtitles. Select a Whisper deployment and keep the filename extension when uploading the audio. Use `json` for text in an object, `text` for plain text, or `srt` and `vtt` for subtitles.",
                 "groups": ("Audio",),

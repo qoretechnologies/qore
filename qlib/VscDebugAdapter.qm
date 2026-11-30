@@ -110,6 +110,8 @@ module VscDebugAdapter {
       \c false, and an attached program ends with \c terminateDebuggee \c true; the \c restart request ends a
       launched program and launches it again, or attaches an attached program again; integers are shown in
       hexadecimal with the \c hex option of the \c format argument of requests
+    - @ref VscDebugAdapter::VscDebugLogger "VscDebugLogger" raises \c PERMISSION-DENIED for a log file given by code
+      restricted from the file system (<a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     - the "Exceptions by code" exception filter stops at the exceptions with the codes of its condition
     - step-in targets: the \c stepInTargets request gives the calls of the current statement, and \c stepIn with a
       \c targetId steps into the chosen call
@@ -195,9 +197,18 @@ public class VscDebugLogger inherits Logger {
         bool m_logging = True;
     }
 
+    #! Creates the logger
+    /** @param filename the file to log to, created if it does not exist; no file is used if not given
+        @param appendToLog if @ref False "False", the file is truncated
+
+        @throw PERMISSION-DENIED a file is given and the calling code is restricted from the file system (see
+        @ref sandbox_caller_domains, <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
+    */
     constructor(*string filename, bool appendToLog) {
         setLevel("INFO");
         if (filename.val()) {
+            # the file is the caller's (qore#6980)
+            check_caller_file_access(sprintf("the log file %y", filename));
             VscLoggerAppender appender(self, "vsc-file-appender", filename);
             addAppender(appender);
 

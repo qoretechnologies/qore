@@ -26,6 +26,7 @@
 */
 
 #include "qore/Qore.h"
+#include "qore/intern/qore_keyed_hash.h"
 
 #include "ml_serialization.h"
 #include "QC_AbstractMLModel.h"
@@ -271,7 +272,75 @@ const TypedHashDecl* hashdeclMLCapabilities;
 // Forward declarations for function init (generated from ql_ml.qpp)
 DLLLOCAL void init_ml_functions(QoreNamespace& ns);
 
+#if defined(DEBUG) && defined(HAVE_ONNXRUNTIME)
+// debug builds: records a failure of an automatically selected provider as a model's failure records it
+static QoreValue f_ml_dbg_onnx_record_auto_provider_failure(const QoreListNode* args, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreStringValueHelper provider(args->retrieveEntry(0));
+    return qore_ml_onnx_record_auto_provider_failure(provider->c_str());
+}
+
+// debug builds: returns true if a failure of the provider is recorded for all models
+static QoreValue f_ml_dbg_onnx_auto_provider_disabled(const QoreListNode* args, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreStringValueHelper provider(args->retrieveEntry(0));
+    return qore_ml_onnx_auto_provider_disabled(provider->c_str());
+}
+
+// debug builds: forgets the recorded failures
+static QoreValue f_ml_dbg_onnx_clear_auto_provider_failures(const QoreListNode* args, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_ml_onnx_clear_auto_provider_failures();
+    return QoreValue();
+}
+
+// debug builds: records a session that the provider created, as a model's success records it
+static QoreValue f_ml_dbg_onnx_record_auto_provider_success(const QoreListNode* args, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreStringValueHelper provider(args->retrieveEntry(0));
+    return qore_ml_onnx_record_auto_provider_success(provider->c_str());
+}
+
+// debug builds: makes the delays of the recorded failures pass at once
+static QoreValue f_ml_dbg_onnx_expire_auto_provider_failures(const QoreListNode* args, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_ml_onnx_expire_auto_provider_failures();
+    return QoreValue();
+}
+
+// debug builds: returns the record of a provider
+static QoreValue f_ml_dbg_onnx_auto_provider_failure_info(const QoreListNode* args, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreStringValueHelper provider(args->retrieveEntry(0));
+    return qore_ml_onnx_auto_provider_failure_info(provider->c_str(), xsink);
+}
+#endif
+
+#ifdef DEBUG
+// debug builds: arms a hold point of the tests of the state locks (qore#7893)
+static QoreValue f_ml_dbg_state_hold_arm(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreStringValueHelper point(args->retrieveEntry(0));
+    mlDbgHoldArm(std::string(point->c_str(), point->size()));
+    return QoreValue();
+}
+
+// debug builds: waits until a thread is held at the armed point; false if the hold was released first
+static QoreValue f_ml_dbg_state_hold_wait(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return mlDbgHoldWait();
+}
+
+// debug builds: releases the held thread and returns whether a thread was held and a reader waited for a lock
+static QoreValue f_ml_dbg_state_hold_release(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return mlDbgHoldRelease();
+}
+#endif
+
 static void ml_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
+    // the hash tables of the module that are keyed by data use the keyed hash of the process; its key is created
+    // here, where a failure is reported, so that constructing such a table later cannot fail (qore#7750)
+    if (qore_intern_hash_process_key_check(&xsink)) {
+        return;
+    }
     if (qore_ml_onnx_register_fork_handlers(&xsink)) {
         return;
     }
@@ -432,6 +501,30 @@ static void ml_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
 
     // Add namespace-level functions
     init_ml_functions(MLNS);
+#ifdef DEBUG
+    // debug builds: the hold points of the tests of the state locks of the models and validators (qore#7893)
+    MLNS.addBuiltinVariant("ml_dbg_state_hold_arm", f_ml_dbg_state_hold_arm, QCF_NO_FLAGS, QDOM_PROCESS,
+        nothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "point");
+    MLNS.addBuiltinVariant("ml_dbg_state_hold_wait", f_ml_dbg_state_hold_wait, QCF_NO_FLAGS, QDOM_PROCESS,
+        boolTypeInfo);
+    MLNS.addBuiltinVariant("ml_dbg_state_hold_release", f_ml_dbg_state_hold_release, QCF_NO_FLAGS, QDOM_PROCESS,
+        hashTypeInfo);
+#endif
+#if defined(DEBUG) && defined(HAVE_ONNXRUNTIME)
+    // debug builds: the record of the failed automatic ONNX Runtime providers, for tests (qore#7672)
+    MLNS.addBuiltinVariant("ml_dbg_onnx_record_auto_provider_failure", f_ml_dbg_onnx_record_auto_provider_failure,
+        QCF_NO_FLAGS, QDOM_DEFAULT, boolTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "provider");
+    MLNS.addBuiltinVariant("ml_dbg_onnx_auto_provider_disabled", f_ml_dbg_onnx_auto_provider_disabled,
+        QCF_NO_FLAGS, QDOM_DEFAULT, boolTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "provider");
+    MLNS.addBuiltinVariant("ml_dbg_onnx_clear_auto_provider_failures", f_ml_dbg_onnx_clear_auto_provider_failures,
+        QCF_NO_FLAGS, QDOM_PROCESS, nothingTypeInfo);
+    MLNS.addBuiltinVariant("ml_dbg_onnx_record_auto_provider_success", f_ml_dbg_onnx_record_auto_provider_success,
+        QCF_NO_FLAGS, QDOM_DEFAULT, boolTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "provider");
+    MLNS.addBuiltinVariant("ml_dbg_onnx_expire_auto_provider_failures", f_ml_dbg_onnx_expire_auto_provider_failures,
+        QCF_NO_FLAGS, QDOM_PROCESS, nothingTypeInfo);
+    MLNS.addBuiltinVariant("ml_dbg_onnx_auto_provider_failure_info", f_ml_dbg_onnx_auto_provider_failure_info,
+        QCF_NO_FLAGS, QDOM_DEFAULT, autoHashOrNothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "provider");
+#endif
 
     // Register algorithm deserializers for model persistence
     MLSerialization::registerAlgorithm("KMeans", [](const uint8_t* data, size_t len,

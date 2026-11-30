@@ -288,6 +288,31 @@ if (laq.isFull()) {
     @tableofcontents
 
     @section logger_v1_1 v1.1
+    - the constructors of the file appenders (@ref Logger::AbstractLoggerAppenderFileRotate
+      "AbstractLoggerAppenderFileRotate", @ref Logger::LoggerAppenderFileRotate "LoggerAppenderFileRotate",
+      @ref Logger::LoggerAppenderFileRing "LoggerAppenderFileRing" and
+      @ref Logger::LoggerAppenderFileArchive "LoggerAppenderFileArchive") are in the
+      @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from the file system cannot create
+      them (<a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
+    - the archive event of @ref Logger::LoggerAppenderFileArchive "LoggerAppenderFileArchive" moves the file only to
+      a name that @ref Logger::LoggerAppenderFileArchive::archive() "archive()" computed (\c LOGGER-ERROR), so the
+      code that an appender is lent to cannot move its file elsewhere
+      (<a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
+    - the \c %%E{VAR} field of the file names of the file appenders gives no value of the host's environment for an
+      appender that code restricted from external information created (see @ref sandbox_ambient_host_data)
+    - code that is sandboxed or acts for sandboxed code can change the logger of a
+      @ref Logger::LoggerWrapper "LoggerWrapper", and the level of that logger, only if its sandbox created the object
+      (@ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()",
+      @ref Logger::LoggerWrapper::setLevel() "setLevel()", \c incLevel() and \c decLevel(); see
+      @ref sandbox_object_ownership; <a href="https://github.com/qoretechnologies/qore/issues/6842">issue 6842</a>)
+    - the logging and level methods of @ref Logger::LoggerWrapper "LoggerWrapper" get the logger with the new private
+      \c getInternalLogger(), which a subclass whose public \c getLogger() refuses callers overrides
+      (<a href="https://github.com/qoretechnologies/qore/issues/7034">issue 7034</a>)
+    - @ref Logger::LoggerWrapper::logPreformatted() "LoggerWrapper::logPreformatted()" logs a message as it is, with no
+      formatting (<a href="https://github.com/qoretechnologies/qore/issues/3420">issue 3420</a>)
+    - @ref Logger::LoggerWrapper::assertLog() "LoggerWrapper::assertLog()" logs the message at the \c ERROR level when
+      the assertion fails, as \c Logger::assertLog() does, instead of raising \c METHOD-DOES-NOT-EXIST
+      (<a href="https://github.com/qoretechnologies/qore/issues/7190">issue 7190</a>)
     - can be loaded first by code without terminal I/O (@ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO"):
       @ref Logger::StdoutAppender "StdoutAppender" writes with @ref Qore::stdout "stdout", which needs terminal I/O only
       when it is written (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
@@ -1982,6 +2007,11 @@ public class LoggerAppenderNull inherits LoggerAppender {
 /**
     Qore streams are not designed to accept input from multiple threads simultaneously, so writing must be serialized and processed
     in a dedicated thread
+
+    Nothing is written for code that is restricted from terminal I/O, also when the appender belongs to other code,
+    if its stream is a @ref Qore::StdoutOutputStream "StdoutOutputStream" or a
+    @ref Qore::StderrOutputStream "StderrOutputStream"; a stream that wraps one of them refuses the write (see
+    @ref Qore::SandboxManager::isTerminalIoAllowed() "SandboxManager::isTerminalIoAllowed()").
 */
 public class LoggerAppenderStream inherits LoggerAppenderWithLayout {
     private:internal {
@@ -2022,6 +2052,14 @@ public class LoggerAppenderStream inherits LoggerAppenderWithLayout {
                 throw "LOGGER-ERROR", "Cannot reopen stream";
             }
         } else {
+            # a stream to the terminal writes nothing for code that is restricted from terminal I/O, or that library
+            # code serves for it (qore#7140); its stream would refuse the write
+            if (type == EVENT_LOG && !SandboxManager::isTerminalIoAllowed()) {
+                OutputStream os = writer.getOutputStream();
+                if (os instanceof StdoutOutputStream || os instanceof StderrOutputStream) {
+                    return;
+                }
+            }
             if (assignThread) {
                 writer.getOutputStream().reassignThread();
             }
@@ -2045,7 +2083,9 @@ public class LoggerAppenderStream inherits LoggerAppenderWithLayout {
 #! Implements appender writing to a stdout file
 /**
     No multi-threading protection is implemented in the class; the @ref Qore::stdout "stdout" instance is reused.
-    Unavailable when @ref Qore::PO_NO_TERMINAL_IO parse option is applied.
+    Unavailable when @ref Qore::PO_NO_TERMINAL_IO parse option is applied; nothing is written for code that is
+    restricted from terminal I/O, also when the appender belongs to other code (see
+    @ref Qore::SandboxManager::isTerminalIoAllowed() "SandboxManager::isTerminalIoAllowed()").
 */
 public class LoggerAppenderStdOut inherits LoggerAppenderWithLayout {
     #! Creates the object
@@ -2064,7 +2104,11 @@ public class LoggerAppenderStdOut inherits LoggerAppenderWithLayout {
     public processEventImpl(int type, auto params) {
         switch (type) {
             case EVENT_LOG:
-                stdout.print(params);
+                # nothing is written for code that is restricted from terminal I/O, or that library code serves
+                # for it (qore#7140)
+                if (SandboxManager::isTerminalIoAllowed()) {
+                    stdout.print(params);
+                }
                 break;
         }
     }
@@ -2073,7 +2117,9 @@ public class LoggerAppenderStdOut inherits LoggerAppenderWithLayout {
 #! Implements appender writing to a stderr file
 /**
     No multi-threading protection is implemented in the class; the @ref Qore::stderr "stderr" instance is reused.
-    Unavailable when @ref Qore::PO_NO_TERMINAL_IO parse option is applied.
+    Unavailable when @ref Qore::PO_NO_TERMINAL_IO parse option is applied; nothing is written for code that is
+    restricted from terminal I/O, also when the appender belongs to other code (see
+    @ref Qore::SandboxManager::isTerminalIoAllowed() "SandboxManager::isTerminalIoAllowed()").
 */
 public class LoggerAppenderStdErr inherits LoggerAppenderWithLayout {
     #! Creates the object
@@ -2092,7 +2138,11 @@ public class LoggerAppenderStdErr inherits LoggerAppenderWithLayout {
     public processEventImpl(int type, auto params) {
         switch (type) {
             case EVENT_LOG:
-                stderr.print(params);
+                # nothing is written for code that is restricted from terminal I/O, or that library code serves
+                # for it (qore#7140)
+                if (SandboxManager::isTerminalIoAllowed()) {
+                    stderr.print(params);
+                }
                 break;
         }
     }
@@ -2110,7 +2160,13 @@ public class AbstractLoggerAppenderFileRotate inherits public LoggerAppenderFile
         const int DEFAULT_ROTATION_COUNT = 10;
     }
 
-    constructor(*string name, LoggerLayout layout, *string encoding)
+    #! Creates the appender
+    /** @note The constructor is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted
+        from the file system cannot create the object; an object that unrestricted code created works for the
+        code that it is lent to (see @ref sandbox_caller_domains,
+        <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
+    */
+    constructor(*string name, LoggerLayout layout, *string encoding) [dom=FILESYSTEM]
             : LoggerAppenderFile(name, layout, "", encoding) {}
 
     #! Pushes a rotate event
@@ -2161,6 +2217,9 @@ public class LoggerAppenderFileRotate inherits public AbstractLoggerAppenderFile
 
     private:internal {
         int count;
+        #! True if the code that created the appender could read the host's environment itself (qore#6844): the
+        #! \c %%E{VAR} field gives the values of the environment only then, wherever the file name is formatted
+        bool env_allowed = SandboxManager::callerMayReadExternalInfo();
     }
 
     #! Creates the object
@@ -2178,7 +2237,7 @@ public class LoggerAppenderFileRotate inherits public AbstractLoggerAppenderFile
         |\c %%s|Used to output the OS directory separator, i.e. <tt>\\</tt> or <tt>/</tt>
         |\c %%c|Used to output the appender name
         |\c %%C|Used to output the appender class name
-        |\c %%E|Used to output the environment variable with name given by option, e.g. \c "%E{HOME}"
+        |\c %%E|Used to output the environment variable with name given by option, e.g. \c "%E{HOME}"; empty if code restricted from external information created the appender (see @ref sandbox_ambient_host_data)
         |\c %%|The literal percent sign. \c "%%" will print a \c "%" sign
 
         The following table explains the characters used in @ref Qore::Logger::LoggerPattern "LoggerPattern" for archive parameter only
@@ -2192,11 +2251,16 @@ public class LoggerAppenderFileRotate inherits public AbstractLoggerAppenderFile
 
         For example, the archive pattern \c "%p%f.%i" rotates log file \c "/var/run/log/MyLogger.log" to:
         \c "/var/run/log/MyLogger.log.1" \c "/var/run/log/MyLogger.log.2" \c "/var/run/log/MyLogger.log.3".
+
+        @note The constructor is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted
+            from the file system cannot create the object; an object that unrestricted code created works for the
+            code that it is lent to (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     constructor(*string name, LoggerLayout layout, string filename, int count = DEFAULT_ROTATION_COUNT,
-            string archive = DEFAULT_ARCHIVE_PATTERN, *string encoding)
+            string archive = DEFAULT_ARCHIVE_PATTERN, *string encoding) [dom=FILESYSTEM]
             : AbstractLoggerAppenderFileRotate(name, layout, encoding), LoggerPattern(filename) {
-        fileName = format(NOTHING);  # no dynamic vars as timestamp
+        setFileName(format(NOTHING));  # no dynamic vars as timestamp
         self.count = count;
         setPattern(archive);
     }
@@ -2219,7 +2283,7 @@ public class LoggerAppenderFileRotate inherits public AbstractLoggerAppenderFile
                 res = getName();
                 break;
             case "E":
-                res = ENV{option};
+                res = env_allowed ? ENV{option} : "";
                 break;
             case "s":
                 res = DirSep;
@@ -2259,7 +2323,7 @@ public class LoggerAppenderFileRotate inherits public AbstractLoggerAppenderFile
     public processEventImpl(int type, auto params) {
         switch (type) {
             case EVENT_ROTATE:
-                if (count > 0 && is_file(fileName)) {
+                if (count > 0 && is_file(getFileName())) {
                     list<string> fn = ();
                     int i = 0;
                     while (True) {
@@ -2282,11 +2346,10 @@ public class LoggerAppenderFileRotate inherits public AbstractLoggerAppenderFile
                         writeLifecycleMarker("rotated", sprintf("-> %s", fn[0]));
                     }
                     # issue #4842: rotate atomically
-                    File f(encoding);
                     # first rename old file
-                    rename(fileName, fn[0]);
+                    rename(getFileName(), fn[0]);
                     # reopen file atomically
-                    file.open2(fileName, O_CREAT | O_APPEND | O_WRONLY | O_TRUNC);
+                    getFile().open2(getFileName(), O_CREAT | O_APPEND | O_WRONLY | O_TRUNC);
                     if (lifecycleMarkersEnabled()) {
                         writeLifecycleMarker("rotated", sprintf("<- %s", fn[0]));
                     }
@@ -2298,7 +2361,7 @@ public class LoggerAppenderFileRotate inherits public AbstractLoggerAppenderFile
                     writeLifecycleMarker("reopening", NOTHING);
                 }
                 # reopen file atomically
-                file.open2(fileName, O_CREAT | O_APPEND | O_WRONLY | O_TRUNC);
+                getFile().open2(getFileName(), O_CREAT | O_APPEND | O_WRONLY | O_TRUNC);
                 if (lifecycleMarkersEnabled()) {
                     writeLifecycleMarker("reopened", NOTHING);
                 }
@@ -2315,7 +2378,7 @@ public class LoggerAppenderFileRotate inherits public AbstractLoggerAppenderFile
     */
     public string getArchiveFileName(int idx) {
         return format({
-            "filename": fileName,
+            "filename": getFileName(),
             "count": count,
             "index": idx,
         });
@@ -2341,6 +2404,9 @@ public class LoggerAppenderFileRing inherits public AbstractLoggerAppenderFileRo
 
     private:internal {
         hash<auto> patternData;
+        #! True if the code that created the appender could read the host's environment itself (qore#6844): the
+        #! \c %%E{VAR} field gives the values of the environment only then, wherever the file name is formatted
+        bool env_allowed = SandboxManager::callerMayReadExternalInfo();
     }
 
     #! Creates the object
@@ -2364,14 +2430,20 @@ public class LoggerAppenderFileRing inherits public AbstractLoggerAppenderFileRo
 
         For example, the pattern \c "/var/run/log/%c.log.%i{%03d}" creates the following file names:
         \c "/var/run/log/MyLogger.log.000", \c "/var/run/log/MyLogger.log.001" etc.
+
+        @note The constructor is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted
+            from the file system cannot create the object; an object that unrestricted code created works for the
+            code that it is lent to (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     constructor(*string name, LoggerLayout layout, string pattern, int count = DEFAULT_ROTATION_COUNT,
-            *string encoding): AbstractLoggerAppenderFileRotate(name, layout, encoding), LoggerPattern(pattern) {
+            *string encoding) [dom=FILESYSTEM]
+            : AbstractLoggerAppenderFileRotate(name, layout, encoding), LoggerPattern(pattern) {
         # set a provisional filename, to be updated when file is opened
         patternData.timestamp = now_us();
         patternData.count = count;
         patternData.index = 0;
-        fileName = format(patternData);
+        setFileName(format(patternData));
     }
 
     #! Returns a string for a format field for a pattern-based filename
@@ -2405,7 +2477,7 @@ public class LoggerAppenderFileRing inherits public AbstractLoggerAppenderFileRo
                 }
                 break;
             case "E":
-                res = ENV{option};
+                res = env_allowed ? ENV{option} : "";
                 break;
         }
         return res;
@@ -2438,13 +2510,13 @@ public class LoggerAppenderFileRing inherits public AbstractLoggerAppenderFileRo
                     }
                 }
                 patternData.index = last_idx;
-                fileName = format(patternData);
+                setFileName(format(patternData));
                 LoggerAppenderFile::processEventImpl(type, params);
                 break;
             case EVENT_ROTATE:
                 if (patternData.count > 0) {
                     # issue #4842: rotate atomically
-                    string old_fn = fileName;
+                    string old_fn = getFileName();
                     patternData.index = (patternData.index + 1) % patternData.count;
                     patternData.timestamp = now_us();
                     string new_fn = format(patternData);
@@ -2452,9 +2524,9 @@ public class LoggerAppenderFileRing inherits public AbstractLoggerAppenderFileRo
                         # written via the still-open fd to old_fn; fileName member is still old_fn
                         writeLifecycleMarker("rotated", sprintf("-> %s", new_fn));
                     }
-                    fileName = new_fn;
+                    setFileName(new_fn);
                     # create new file and reopen atomically
-                    file.open2(fileName, O_CREAT | O_APPEND | O_WRONLY | O_TRUNC);
+                    getFile().open2(getFileName(), O_CREAT | O_APPEND | O_WRONLY | O_TRUNC);
                     if (lifecycleMarkersEnabled()) {
                         writeLifecycleMarker("rotated", sprintf("<- %s", old_fn));
                     }
@@ -2506,6 +2578,19 @@ public class LoggerAppenderFileArchive inherits public LoggerAppenderFile, priva
         const string DEFAULT_ARCHIVE_PATTERN = "%p%f.%d";
     }
 
+    private:internal {
+        #! True if the code that created the appender could read the host's environment itself (qore#6844): the
+        #! \c %%E{VAR} field gives the values of the environment only then, wherever the file name is formatted
+        bool env_allowed = SandboxManager::callerMayReadExternalInfo();
+
+        #! The archive file names that archive() computed and whose archive events are pending (qore#6980): the
+        #! archive event moves the file only to such a name, as its parameter may come from the code that the
+        #! appender is lent to
+        transient hash<string, int> pending_archives = {};
+        #! Guards pending_archives; the events of a queue run in another thread
+        transient Mutex pending_lock();
+    }
+
     #! Creates the object
     /**
         @param name the name of the appender
@@ -2520,7 +2605,7 @@ public class LoggerAppenderFileArchive inherits public LoggerAppenderFile, priva
         |\c %%s|Used to output the OS directory separator, i.e. <tt>\\</tt> or <tt>/</tt>
         |\c %%c|Used to output the appender name
         |\c %%C|Used to output the appender class name
-        |\c %%E|Used to output the environment variable with name given by option, e.g. \c "%E{HOME}"
+        |\c %%E|Used to output the environment variable with name given by option, e.g. \c "%E{HOME}"; empty if code restricted from external information created the appender (see @ref sandbox_ambient_host_data)
         |\c %%|The literal percent sign. \c "%%" will print a \c "%" sign
 
         The following table explains the characters used in @ref Qore::Logger::LoggerPattern "LoggerPattern" for archive parameter only
@@ -2534,10 +2619,16 @@ public class LoggerAppenderFileArchive inherits public LoggerAppenderFile, priva
 
         For example, the archive pattern \c "%p/archive/%d/%f" archives log file \c "/var/run/log/MyLogger.log" to:
         \c "/var/run/log/archive/20180120102030/MyLogger.log".
+
+        @note The constructor is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted
+            from the file system cannot create the object; an object that unrestricted code created works for the
+            code that it is lent to (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     constructor(*string name, LoggerLayout layout, string filename, string archive = DEFAULT_ARCHIVE_PATTERN,
-            *string encoding): LoggerAppenderFile(name, layout, filename, encoding), LoggerPattern(filename) {
-        fileName = format(NOTHING);  # no dynamic vars as timestamp
+            *string encoding) [dom=FILESYSTEM]
+            : LoggerAppenderFile(name, layout, filename, encoding), LoggerPattern(filename) {
+        setFileName(format(NOTHING));  # no dynamic vars as timestamp
         setPattern(archive);
     }
 
@@ -2559,7 +2650,7 @@ public class LoggerAppenderFileArchive inherits public LoggerAppenderFile, priva
                 res = getName();
                 break;
             case "E":
-                res = ENV{option};
+                res = env_allowed ? ENV{option} : "";
                 break;
             case "s":
                 res = DirSep;
@@ -2599,6 +2690,7 @@ public class LoggerAppenderFileArchive inherits public LoggerAppenderFile, priva
     public processEventImpl(int type, auto params) {
         switch (type) {
             case EVENT_ARCHIVE:
+                takeArchiveName(params);
                 mkdir_ex(dirname(params), 0777, True);
                 if (isOpen()) {
                     if (lifecycleMarkersEnabled()) {
@@ -2606,13 +2698,13 @@ public class LoggerAppenderFileArchive inherits public LoggerAppenderFile, priva
                         writeLifecycleMarker("archived", sprintf("-> %s", params));
                     }
                     # issue #4842: do not close the file here, allow it to be reopened atomically
-                    rename(fileName, params);
+                    rename(getFileName(), params);
                     LoggerAppenderFile::processEventImpl(EVENT_OPEN);
                     if (lifecycleMarkersEnabled()) {
                         writeLifecycleMarker("archived", sprintf("<- %s", params));
                     }
                 } else {
-                    rename(fileName, params);
+                    rename(getFileName(), params);
                 }
                 break;
             default:
@@ -2632,7 +2724,7 @@ public class LoggerAppenderFileArchive inherits public LoggerAppenderFile, priva
         if (afn == "") {
             throw "LOGGER-ERROR", "Empty target filename";
         }
-        if (normalize_dir(afn) == normalize_dir(fileName)) {
+        if (normalize_dir(afn) == normalize_dir(getFileName())) {
             throw "LOGGER-ERROR", "Source and target path are equal";
         }
         if (is_dir(afn)) {
@@ -2641,8 +2733,46 @@ public class LoggerAppenderFileArchive inherits public LoggerAppenderFile, priva
         if (is_file(afn)) {
             throw "LOGGER-ERROR", "Target file already exists";
         }
-        pushEvent(EVENT_ARCHIVE, afn);
+        {
+            AutoLock al(pending_lock);
+            ++pending_archives{afn};
+        }
+        bool posted;
+        try {
+            posted = pushEvent(EVENT_ARCHIVE, afn);
+        } catch (hash<ExceptionInfo> ex) {
+            # a synchronous event that failed after it consumed the name leaves nothing pending
+            dropArchiveName(afn);
+            rethrow;
+        }
+        if (!posted) {
+            # the queue did not take the event (it is full)
+            dropArchiveName(afn);
+        }
         return afn;
+    }
+
+    #! Consumes an archive file name that archive() computed (qore#6980)
+    /** @throw LOGGER-ERROR the name was not computed by archive() for a pending archive event: the parameter of an
+        archive event that was not posted by archive(), for example by the code that the appender is lent to
+    */
+    private:internal takeArchiveName(auto name) {
+        AutoLock al(pending_lock);
+        if (name.typeCode() != NT_STRING || !pending_archives{name}) {
+            throw "LOGGER-ERROR", sprintf("%y is not the file name of a pending archive event of this appender",
+                name);
+        }
+        if (!--pending_archives{name}) {
+            remove pending_archives{name};
+        }
+    }
+
+    #! Drops an archive file name of archive() whose event was not processed, if it is still pending
+    private:internal dropArchiveName(string name) {
+        AutoLock al(pending_lock);
+        if (pending_archives{name} && !--pending_archives{name}) {
+            remove pending_archives{name};
+        }
     }
 
     #! Returns the archive filename
@@ -2653,7 +2783,7 @@ public class LoggerAppenderFileArchive inherits public LoggerAppenderFile, priva
     public string getArchiveFileName() {
         return format({
             "timestamp": now_us(),
-            "filename": fileName,
+            "filename": getFileName(),
         });
     }
 }
@@ -2851,7 +2981,19 @@ public class LoggerWrapper inherits LoggerInterface {
     }
 
     #! Accepts a LoggerInterface object for logging (or clears it)
+    /** Code that is sandboxed or acts for sandboxed code may change the logger only of an object that its sandbox
+        created (see @ref Qore::SandboxManager::checkObjectOwnedByCaller() "SandboxManager::checkObjectOwnedByCaller()"),
+        so that it cannot direct the messages that other code logs through an object that it shares into a logger of
+        its own; trusted code may change the logger of any object.  Subclasses that override this method call it
+        before they pass the logger on to other objects.
+
+        @param logger the new logger, or @ref nothing "NOTHING" to clear it
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of an object that its sandbox did not create (since Logger 1.1)
+    */
     setLogger(*LoggerInterface logger) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the logger of");
         self.logger = logger;
     }
 
@@ -2863,7 +3005,7 @@ public class LoggerWrapper inherits LoggerInterface {
         then it is considered "throwable" information.
     */
     log(Qore::Logger::LoggerLevel level, string message, ...) {
-        *LoggerInterface logger = getLogger();
+        *LoggerInterface logger = getInternalLogger();
         if (logger) {
             logger.logArgs(level, message, argv);
         }
@@ -2877,7 +3019,7 @@ public class LoggerWrapper inherits LoggerInterface {
         then it is considered "throwable" information.
     */
     log(int level, string message, ...) {
-        *LoggerInterface logger = getLogger();
+        *LoggerInterface logger = getInternalLogger();
         if (logger) {
             logger.logArgs(level, message, argv);
         }
@@ -2891,7 +3033,7 @@ public class LoggerWrapper inherits LoggerInterface {
         then it is considered "throwable" information.
     */
     log(string level, string message, ...) {
-        *LoggerInterface logger = getLogger();
+        *LoggerInterface logger = getInternalLogger();
         if (logger) {
             logger.logArgs(level, message, argv);
         }
@@ -2907,7 +3049,7 @@ public class LoggerWrapper inherits LoggerInterface {
         @param args any format string arguments to the log message
     */
     logArgs(Qore::Logger::LoggerLevel level, string message, *softlist<auto> args) {
-        *LoggerInterface logger = getLogger();
+        *LoggerInterface logger = getInternalLogger();
         if (logger) {
             logger.logArgs(level, message, args);
         }
@@ -2923,7 +3065,7 @@ public class LoggerWrapper inherits LoggerInterface {
         @param args any format string arguments to the log message
     */
     logArgs(int level, string message, *softlist<auto> args) {
-        *LoggerInterface logger = getLogger();
+        *LoggerInterface logger = getInternalLogger();
         if (logger) {
             logger.logArgs(level, message, args);
         }
@@ -2939,9 +3081,54 @@ public class LoggerWrapper inherits LoggerInterface {
         @param args any format string arguments to the log message
     */
     logArgs(string level, string message, *softlist<auto> args) {
-        *LoggerInterface logger = getLogger();
+        *LoggerInterface logger = getInternalLogger();
         if (logger) {
             logger.logArgs(level, message, args);
+        }
+    }
+
+    #! Logs a message as it is with the given logging level: the message is not a format, and it has no arguments
+    /** Logging is only performed if a logger is set
+
+        @param level the logging level
+        @param message the message, which is logged as it is
+
+        @since Logger 1.1
+    */
+    logPreformatted(Qore::Logger::LoggerLevel level, string message) {
+        *LoggerInterface logger = getInternalLogger();
+        if (logger) {
+            logger.logPreformatted(level, message);
+        }
+    }
+
+    #! Logs a message as it is with the given logging level: the message is not a format, and it has no arguments
+    /** Logging is only performed if a logger is set
+
+        @param level the logging level
+        @param message the message, which is logged as it is
+
+        @since Logger 1.1
+    */
+    logPreformatted(int level, string message) {
+        *LoggerInterface logger = getInternalLogger();
+        if (logger) {
+            logger.logPreformatted(level, message);
+        }
+    }
+
+    #! Logs a message as it is with the given logging level: the message is not a format, and it has no arguments
+    /** Logging is only performed if a logger is set
+
+        @param level the logging level
+        @param message the message, which is logged as it is
+
+        @since Logger 1.1
+    */
+    logPreformatted(string level, string message) {
+        *LoggerInterface logger = getInternalLogger();
+        if (logger) {
+            logger.logPreformatted(level, message);
         }
     }
 
@@ -2950,7 +3137,7 @@ public class LoggerWrapper inherits LoggerInterface {
         @param event the event to log
     */
     logEvent(LoggerEvent event) {
-        *LoggerInterface logger = getLogger();
+        *LoggerInterface logger = getInternalLogger();
         if (logger) {
             logger.logEvent(event);
         }
@@ -2964,7 +3151,7 @@ public class LoggerWrapper inherits LoggerInterface {
         then it is considered "throwable" information.
     */
     trace(string message, ...) {
-        *LoggerInterface logger = getLogger();
+        *LoggerInterface logger = getInternalLogger();
         if (logger) {
             logger.logArgs(Qore::Logger::LoggerLevel::LevelTrace, message, argv);
         }
@@ -2978,7 +3165,7 @@ public class LoggerWrapper inherits LoggerInterface {
         then it is considered "throwable" information.
     */
     debug(string message, ...) {
-        *LoggerInterface logger = getLogger();
+        *LoggerInterface logger = getInternalLogger();
         if (logger) {
             logger.logArgs(Qore::Logger::LoggerLevel::LevelDebug, message, argv);
         }
@@ -2992,7 +3179,7 @@ public class LoggerWrapper inherits LoggerInterface {
         @ref Qore::ExceptionInfo "ExceptionInfo" typed hash, then it is considered "throwable" information.
     */
     detail(string message, ...) {
-        *LoggerInterface logger = getLogger();
+        *LoggerInterface logger = getInternalLogger();
         if (logger) {
             logger.logArgs(Qore::Logger::LoggerLevel::LevelDetail, message, argv);
         }
@@ -3006,7 +3193,7 @@ public class LoggerWrapper inherits LoggerInterface {
         then it is considered "throwable" information.
     */
     info(string message, ...) {
-        *LoggerInterface logger = getLogger();
+        *LoggerInterface logger = getInternalLogger();
         if (logger) {
             logger.logArgs(Qore::Logger::LoggerLevel::LevelInfo, message, argv);
         }
@@ -3020,7 +3207,7 @@ public class LoggerWrapper inherits LoggerInterface {
         then it is considered "throwable" information.
     */
     warn(string message, ...) {
-        *LoggerInterface logger = getLogger();
+        *LoggerInterface logger = getInternalLogger();
         if (logger) {
             logger.logArgs(Qore::Logger::LoggerLevel::LevelWarn, message, argv);
         }
@@ -3034,7 +3221,7 @@ public class LoggerWrapper inherits LoggerInterface {
         then it is considered "throwable" information.
     */
     error(string message, ...) {
-        *LoggerInterface logger = getLogger();
+        *LoggerInterface logger = getInternalLogger();
         if (logger) {
             logger.logArgs(Qore::Logger::LoggerLevel::LevelError, message, argv);
         }
@@ -3048,7 +3235,7 @@ public class LoggerWrapper inherits LoggerInterface {
         then it is considered "throwable" information.
     */
     fatal(string message, ...) {
-        *LoggerInterface logger = getLogger();
+        *LoggerInterface logger = getInternalLogger();
         if (logger) {
             logger.logArgs(Qore::Logger::LoggerLevel::LevelFatal, message, argv);
         }
@@ -3067,9 +3254,13 @@ public class LoggerWrapper inherits LoggerInterface {
         then it is considered "throwable" information.
     */
     assertLog(bool assertion, string message, ...) {
-        *LoggerInterface logger = getLogger();
+        # as Logger::assertLog(): the message is logged at the ERROR level when the assertion fails (qore#7190)
+        if (assertion) {
+            return;
+        }
+        *LoggerInterface logger = getInternalLogger();
         if (logger) {
-            logger.assertLogArgs(assertion, message, argv);
+            logger.logArgs(Qore::Logger::LoggerLevel::LevelError, message, argv);
         }
     }
 
@@ -3081,7 +3272,7 @@ public class LoggerWrapper inherits LoggerInterface {
         @param value the value of the variable
     */
     traceVar(string var_name, auto value) {
-        *LoggerInterface logger = getLogger();
+        *LoggerInterface logger = getInternalLogger();
         if (logger) {
             logger.traceVar(var_name, value);
         }
@@ -3095,7 +3286,7 @@ public class LoggerWrapper inherits LoggerInterface {
         @param value the value of the variable
     */
     debugVar(string var_name, auto value) {
-        *LoggerInterface logger = getLogger();
+        *LoggerInterface logger = getInternalLogger();
         if (logger) {
             logger.debugVar(var_name, value);
         }
@@ -3106,7 +3297,7 @@ public class LoggerWrapper inherits LoggerInterface {
         @param level the log level to check
     */
     bool isEnabledFor(LoggerLevel level) {
-        *LoggerInterface logger = getLogger();
+        *LoggerInterface logger = getInternalLogger();
         if (logger) {
             return logger.isEnabledFor(level);
         }
@@ -3118,7 +3309,7 @@ public class LoggerWrapper inherits LoggerInterface {
         @param level the log level to check
     */
     bool isEnabledFor(int level) {
-        *LoggerInterface logger = getLogger();
+        *LoggerInterface logger = getInternalLogger();
         if (logger) {
             return logger.isEnabledFor(level);
         }
@@ -3130,7 +3321,7 @@ public class LoggerWrapper inherits LoggerInterface {
         @param level the log level to check
     */
     bool isEnabledFor(string level) {
-        *LoggerInterface logger = getLogger();
+        *LoggerInterface logger = getInternalLogger();
         if (logger) {
             return logger.isEnabledFor(level);
         }
@@ -3139,7 +3330,7 @@ public class LoggerWrapper inherits LoggerInterface {
 
     #! Checks whether this Logger is enabled for the TRACE Level
     bool isTraceEnabled() {
-        *LoggerInterface logger = getLogger();
+        *LoggerInterface logger = getInternalLogger();
         if (logger) {
             return logger.isTraceEnabled();
         }
@@ -3148,7 +3339,7 @@ public class LoggerWrapper inherits LoggerInterface {
 
     #! Checks whether this Logger is enabled for the DEBUG Level
     bool isDebugEnabled() {
-        *LoggerInterface logger = getLogger();
+        *LoggerInterface logger = getInternalLogger();
         if (logger) {
             return logger.isDebugEnabled();
         }
@@ -3157,7 +3348,7 @@ public class LoggerWrapper inherits LoggerInterface {
 
     #! Checks whether this Logger is enabled for the INFO Level
     bool isInfoEnabled() {
-        *LoggerInterface logger = getLogger();
+        *LoggerInterface logger = getInternalLogger();
         if (logger) {
             return logger.isInfoEnabled();
         }
@@ -3166,7 +3357,7 @@ public class LoggerWrapper inherits LoggerInterface {
 
     #! Checks whether this Logger is enabled for the WARN Level
     bool isWarnEnabled() {
-        *LoggerInterface logger = getLogger();
+        *LoggerInterface logger = getInternalLogger();
         if (logger) {
             return logger.isWarnEnabled();
         }
@@ -3175,7 +3366,7 @@ public class LoggerWrapper inherits LoggerInterface {
 
     #! Checks whether this Logger is enabled for the ERROR Level
     bool isErrorEnabled() {
-        *LoggerInterface logger = getLogger();
+        *LoggerInterface logger = getInternalLogger();
         if (logger) {
             return logger.isErrorEnabled();
         }
@@ -3184,7 +3375,7 @@ public class LoggerWrapper inherits LoggerInterface {
 
     #! Checks whether this Logger is enabled for the FATAL Level
     bool isFatalEnabled() {
-        *LoggerInterface logger = getLogger();
+        *LoggerInterface logger = getInternalLogger();
         if (logger) {
             return logger.isFatalEnabled();
         }
@@ -3194,9 +3385,13 @@ public class LoggerWrapper inherits LoggerInterface {
     #! Sets the logging level
     /**
         @param level if nothing then inherits level from parent
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the level
+        of the logger of an object that its sandbox did not create (see setLogger(); since Logger 1.1)
     */
     setLevel(*LoggerLevel level) {
-        *LoggerInterface logger = getLogger();
+        SandboxManager::checkObjectOwnedByCaller(self, "change the logging level of");
+        *LoggerInterface logger = getInternalLogger();
         if (logger) {
             logger.setLevel(level);
         }
@@ -3205,9 +3400,13 @@ public class LoggerWrapper inherits LoggerInterface {
     #! Sets the logging level
     /**
         @param level the logging level as a string
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the level
+        of the logger of an object that its sandbox did not create (see setLogger(); since Logger 1.1)
     */
     setLevel(string level) {
-        *LoggerInterface logger = getLogger();
+        SandboxManager::checkObjectOwnedByCaller(self, "change the logging level of");
+        *LoggerInterface logger = getInternalLogger();
         if (logger) {
             logger.setLevel(level);
         }
@@ -3216,9 +3415,13 @@ public class LoggerWrapper inherits LoggerInterface {
     #! Sets the logging level
     /**
         @param level the logging level to set
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the level
+        of the logger of an object that its sandbox did not create (see setLogger(); since Logger 1.1)
     */
     setLevel(int level) {
-        *LoggerInterface logger = getLogger();
+        SandboxManager::checkObjectOwnedByCaller(self, "change the logging level of");
+        *LoggerInterface logger = getInternalLogger();
         if (logger) {
             logger.setLevel(level);
         }
@@ -3227,9 +3430,13 @@ public class LoggerWrapper inherits LoggerInterface {
     #! Decrement logger level
     /**
         @return current \c LoggerLevel
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the level
+        of the logger of an object that its sandbox did not create (see setLogger(); since Logger 1.1)
     */
     *LoggerLevel decLevel() {
-        *LoggerInterface logger = getLogger();
+        SandboxManager::checkObjectOwnedByCaller(self, "change the logging level of");
+        *LoggerInterface logger = getInternalLogger();
         if (logger) {
             return logger.decLevel();
         }
@@ -3238,9 +3445,13 @@ public class LoggerWrapper inherits LoggerInterface {
     #! Increment logger level
     /**
         @return current \c LoggerLevel
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the level
+        of the logger of an object that its sandbox did not create (see setLogger(); since Logger 1.1)
     */
     *LoggerLevel incLevel() {
-        *LoggerInterface logger = getLogger();
+        SandboxManager::checkObjectOwnedByCaller(self, "change the logging level of");
+        *LoggerInterface logger = getInternalLogger();
         if (logger) {
             return logger.incLevel();
         }
@@ -3252,7 +3463,7 @@ public class LoggerWrapper inherits LoggerInterface {
         @throw LOGGER-ERROR if cannot get effective level from hierarchy
     */
     *LoggerLevel getLevel(bool effective = True) {
-        *LoggerInterface logger = getLogger();
+        *LoggerInterface logger = getInternalLogger();
         if (logger) {
             return logger.getLevel(effective);
         }
@@ -3261,6 +3472,21 @@ public class LoggerWrapper inherits LoggerInterface {
     #! Returns the logger interface for logging
     private *LoggerInterface getLogger() {
         return self.logger;
+    }
+
+    #! Returns the logger that the logging methods of the object use
+    /** The logging methods and the level methods of the object call this method, which returns getLogger() by
+        default.  A subclass with a public getLogger() that refuses callers (such as the REST clients, which return
+        @ref nothing "NOTHING" from it to code that does not own the object) overrides this method to return its
+        logger unchecked, so that the object's own logging does not depend on the caller.
+
+        A private method: under tenant isolation, the code of a class that sandboxed code declared cannot call it on
+        an object that its sandbox did not create.
+
+        @since Logger 1.1
+    */
+    private *LoggerInterface getInternalLogger() {
+        return getLogger();
     }
 }
 
@@ -3328,8 +3554,11 @@ public class StdoutAppender inherits LoggerAppenderWithLayout {
         switch (type) {
             case EVENT_LOG:
                 # the stdout constant needs terminal I/O only when it is written, so that the module can be loaded
-                # by code without it (qore#6438)
-                stdout.print(params);
+                # by code without it (qore#6438); nothing is written for code that is restricted from terminal I/O, or
+                # that library code serves for it (qore#7140)
+                if (SandboxManager::isTerminalIoAllowed()) {
+                    stdout.print(params);
+                }
                 break;
         }
     }

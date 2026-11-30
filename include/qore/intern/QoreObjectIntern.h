@@ -48,9 +48,18 @@
 #include "qore/intern/RSection.h"
 #include "qore/intern/RSet.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
+#include "qore/intern/QoreMiscMembersOps.h"
+
+class QoreReferenceBindPairList;
 
 #define OS_OK            0
 #define OS_DELETED      -1
+//! the status of an object that the thread with TID 0 destroys
+/** q_gettid() is 0 in the signal handler thread (get_signal_thread_entry()) and in code that runs once its thread's
+    data is destroyed, which is OS_OK: such a deletion marks the object with this value instead, so that it is seen
+    being destroyed (qore_object_private::getDestroyingStatus())
+*/
+#define OS_DESTROYING_TID0 -2
 
 // object access constants
 #define QOA_OK           0
@@ -59,15 +68,11 @@
 
 class LValueHelper;
 
-class lthash {
-public:
-    DLLLOCAL bool operator()(char* s1, char* s2) const {
-        return memcmp(s1, s2, SH_SIZE) < 0;
-    }
-};
-
-// per-class internal data
-typedef std::map<char*, QoreHashNode*, lthash> cdmap_t;
+//! the private:internal members of an object, per class, keyed by the class ID of the class that declares them
+/** The class ID is the identity of the class: the copies of a class imported into other Programs share it, and a class
+    with the same name and signature as another one (whose signature hash is the same) has its own (qore#7036)
+*/
+typedef std::map<qore_classid_t, QoreHashNode*> cdmap_t;
 
 /*
   Qore internal class data is stored against the object with this data structure
@@ -212,6 +217,18 @@ class VRMutex;
 */
 DLLLOCAL void qore_scan_removed_value_objects(QoreValue v, RObject* root, ExceptionSink* xsink);
 
+//! Marks the objects in \a v as constants of the whole process, whose members no code can change (qore#6749)
+/** Called for the value of each builtin constant of the library and of binary modules (QoreNamespace::addConstant(),
+    QoreClass::addBuiltinConstant()) and for the process-wide singleton objects of the library, before the objects are
+    shared: one such object serves every Program and thread, so a member that one caller gave it would be read by
+    every other caller, also by the code of other sandboxes.  The objects in the lists and hashes of \a v are marked
+    too; only system objects (no Program owns them) are marked, as an object that a Program owns, such as one that a
+    language bridge imports as a constant of a Program, is that Program's.  Adding a member to a marked object raises
+    \c SYSTEM-OBJECT-ERROR (a class's member write gate, which owns the storage of its undeclared members, is
+    evaluated first).
+*/
+DLLLOCAL void qore_object_mark_process_constant(QoreValue v);
+
 //! Returns true if an object that a write removed from \a root needs a scan of its own after the root's (#6335)
 /** Not if it is in no recursive set, nor if the removed value holds its only reference (it is freed when the value is
     released), nor if the root's scan reached it (it is in the root's valid set).
@@ -222,11 +239,65 @@ DLLLOCAL void qore_scan_removed_value_objects(QoreValue v, RObject* root, Except
 */
 DLLLOCAL bool qore_removed_object_needs_scan(RObject* o, RObject* root);
 
+//! Returns 0 if the current code may delete the object, otherwise raises an exception and returns -1 (qore#6842)
+/** A system constant object is never deleted, by any code: refused with \c SYSTEM-OBJECT-ERROR, as with the delete
+    operator.  Sandboxed code (the code of a sandboxed Program or of a class that sandboxed code declared) at the
+    enforcement level of tenant isolation may delete only an object that its sandbox owns; refused with
+    \c SANDBOX-OBJECT-ACCESS-ERROR.  A shared object is checked before the owner rule: code that is restricted or acts
+    for restricted code cannot delete it (\c SHARED-OBJECT-ERROR, qore#6843), whoever created it; the order is system
+    object, shared object, owner.  A refused deletion leaves the object as it is.  Used by the builtin functions and
+    methods that delete an object or take it over for the calling code (also by the TAKE_HARD_QORE_VALUE_OBJ_DATA()
+    macro), which make no check of their own: the class context of the code that called the builtin code counts as
+    well as the current one (runtime_get_caller_class()).  Also declared in QoreHashNodeIntern.h
+
+    @param obj the object to delete
+    @param action the action for the error message, such as \c "delete"
+    @param xsink for the exception if the deletion is refused
+*/
+DLLLOCAL int qore_check_object_delete(const QoreObject& obj, const char* action, ExceptionSink* xsink);
+
+//! Deletes an object for the delete operator: refused for sandboxed code if its sandbox does not own it (qore#6842)
+/** Code that is restricted or acts for restricted code cannot delete a shared object (\c SHARED-OBJECT-ERROR,
+    qore#6843), checked first; then sandboxed code (the code of a sandboxed Program or of a class that sandboxed code
+    declared) can delete only an object that its sandbox owns (qore_sandbox_current_code_created()); otherwise raises
+    \c SANDBOX-OBJECT-ACCESS-ERROR.  A refused deletion leaves the object as it is.  The caller has checked for a
+    system object, which comes first, as in qore_check_object_delete()
+*/
+DLLLOCAL void qore_operator_delete_object(QoreObject* o, ExceptionSink* xsink);
+
+//! Returns true if the code that creates an object now makes the object owned by a sandbox (qore#6842)
+/** @param owner_provenance set to the provenance of the object in whose method trusted class code creates the object
+    (which the new object takes), if that object decides; not changed for sandboxed code
+*/
+DLLLOCAL bool qore_creator_is_sandbox_owner(const QoreSandboxContext*& owner_provenance);
+
+//! Returns true if the calling code may mark objects as shared by every Program of the process
+/** Code that no sandbox governs may, and so may the code of a class of a shared object in an update scope for it
+    (see SandboxManager::updateSharedObject()) as long as it does not run for sandboxed code that the scope's code
+    called; fails closed as qore_caller_is_sandboxed()
+*/
+DLLLOCAL bool qore_caller_may_share_objects();
+
 class qore_object_private : public RObject {
 public:
+    //! How a write of a non-public member is checked against the sandboxed write rule (qore#6842)
+    enum SandboxWrite : unsigned char {
+        //! the rule is checked for the write (see checkSandboxedMemberWrite())
+        SW_CHECK,
+        //! a write of a member of self (the object of the method or closure whose code writes it), which is always of
+        //! the class of the writing code or of a subclass of it and which the rule allows: not checked, so that the
+        //! write costs nothing more than before the rule existed
+        SW_SELF,
+        //! the writer was checked already (with sandboxedWriterDenied(), before the object lock was taken), and the
+        //! rule allows the write
+        SW_ALLOWED,
+        //! the writer was checked already, and the rule refuses the write
+        SW_DENIED,
+    };
+
     const QoreClass* theclass;
     const QoreTypeInfo* instantiated_type = nullptr;
-    //! OS_OK, the TID of the thread running the destructor, or OS_DELETED
+    //! OS_OK, the status of the thread running the destructor (getDestroyingStatus()), or OS_DELETED
     /** Changed under the object's write lock, but read without it where a stale value only defers a decision: by
         the dereference fast paths, and by RSet::canDelete() and the scan for the other objects of a recursive set,
         whose locks it does not hold while another thread can be deleting them.  Atomic for those reads.
@@ -239,6 +310,25 @@ public:
     QoreProgram* pgm;
     //! Immutable creation context; does not retain a Program or any Qore object
     QoreSandboxContext* sandbox_provenance = nullptr;
+    //! The sandbox context that owns the object, or nullptr if no sandbox owns it (qore#6842)
+    /** Set if sandboxed code created the object, or trusted class code directly in a method of an object that the
+        sandbox that its caller is governed by owns (the object then also takes that object's provenance): then it
+        is \c sandbox_provenance (not referenced again); or if trusted code transferred the object to the sandboxed
+        code that it served (qore_transfer_object_to_caller()): then it is the caller's context (referenced), which
+        is set once and never changed
+    */
+    std::atomic<QoreSandboxContext*> sandbox_owner{nullptr};
+    //! true if the object is a capability (qore#7052): an object of module code that the host's code created without
+    //! restrictions; a call of one of its methods that enters the Program of its code marks the context that it
+    //! enters as a grant (see ProgramThreadCountContextHelper::set() and ThreadData::CapabilityFrame); read only when
+    //! a call enters another Program, never by calls within one
+    bool capability_origin = false;
+    //! true if the object's state is lent state (qore#7983): an object of module code that code not restricted from a
+    //! domain that a host grant lends created (a lent object, an object that such an object's method creates, also of
+    //! another module's class, or one created under a host grant), or a copy of such an object; the non-public state
+    //! of a class that trusted code declared is not formatted, serialized or set by deserialization for code
+    //! restricted from such a domain (see QoreSerializationCaller::restricts()); never read by calls
+    bool lent_state = false;
     cdmap_t* cdmap = nullptr;
 
     // used for garbage collection
@@ -264,9 +354,27 @@ public:
     private_data_scan_list_t* private_data_scans = nullptr;
 
     bool system_object;
+    //! set when the object is a constant of the whole process: its members cannot be changed (qore#6749)
+    /** An object that a builtin constant of the library or of a binary module holds, and a process-wide singleton
+        object of the library, is one object for every Program and thread: a member that any code gave it would be
+        seen by all other code, also by the code of other sandboxes.  Set before the object is shared (see
+        qore_object_mark_process_constant()) and never cleared, so it is read without a lock.
+    */
+    bool process_constant = false;
     //! set when the object's destruction has started; read without the object's locks as status is
     std::atomic<bool> in_destructor;
     bool recursive_ref_found;
+    //! Set when trusted code marks the object as shared by every Program of the process; never cleared (qore#6843)
+    /** Code that a sandbox governs cannot then change the object's members or delete it, except for the code of a
+        class of the object that runs in an update scope for it (see SandboxManager::updateSharedObject()); see
+        checkSharedChange().  Set before the object is published to other Programs, and read with relaxed ordering on
+        every member write.  Declared with the other flags, in the padding before the next pointer, so that it does
+        not make the object larger: every Qore object has one, and 8 more bytes take it to the next size class of the
+        allocator (16 more bytes for each object; sizeof(qore_object_private) is 520 in an x86_64 Linux release
+        build, with or without this flag).  The flags around it are plain members, not bit-fields, so it is a memory
+        location of its own.
+    */
+    std::atomic<bool> shared_object{false};
 
     QoreObject* obj;
 
@@ -274,8 +382,8 @@ public:
     //! The weak references that the dereferences taking the count to zero may release
     /** The object's base weak reference, plus one for each reference taken when the count was zero (a destructor
         making its object reachable again, or the deletion's own reference when others released the count to zero
-        first; see takeDeleteReference()).  Each dereference that takes the count to zero once the object is being
-        destroyed releases one of them, and they must never run out: a release beyond them frees the object while
+        first; see takeCollectDeleteReference()).  Each dereference that takes the count to zero once the object is
+        being destroyed releases one of them, and they must never run out: a release beyond them frees the object while
         other weak references (the self reference of a poll operation's private data, for one) still use it.
     */
     std::atomic<int> dbg_zero_count_weak_refs{1};
@@ -296,6 +404,131 @@ public:
     //! addresses. Deferred to keep the constructor cheap (the SHA1+sprintf
     //! chain consumes stack that can push deep recursion past the stack guard).
     mutable std::atomic<QoreStringNode*> unique_hash{nullptr};
+
+
+    //! Marks the object as shared by every Program of the process; see shared_object
+    DLLLOCAL void setShared() {
+        shared_object.store(true, std::memory_order_release);
+    }
+
+    //! Returns true if the object is marked as shared by every Program of the process; see shared_object
+    DLLLOCAL bool isShared() const {
+        return shared_object.load(std::memory_order_relaxed);
+    }
+
+    //! Returns true if the calling thread is running the destructor of the object
+    DLLLOCAL bool inDestructorOfThisThread() const {
+        return status.load(std::memory_order_acquire) == getDestroyingStatus();
+    }
+
+    //! Returns the status with which the calling thread marks an object that it destroys: its TID, or
+    //! OS_DESTROYING_TID0 for TID 0 (the signal handler thread), which would be OS_OK
+    DLLLOCAL static int getDestroyingStatus() {
+        int tid = q_gettid();
+        assert(tid >= 0);
+        return tid ? tid : OS_DESTROYING_TID0;
+    }
+
+    //! Returns 0 if the running code can change (or delete) the object, or raises SHARED-OBJECT-ERROR and returns -1
+    /** Code that a sandbox governs, or that acts for sandboxed code, cannot change an object that trusted code marked
+        as shared, unless the change is made in an update scope for the object (see
+        SandboxManager::updateSharedObject()) by the code of the Program that opened it.  The decision depends on the
+        running code only, never on a class context that a caller gives (Reflection gives the class that declares a
+        member).
+
+        @param mem the member to change, or nullptr if the whole object is deleted or its members are changed together
+        @param xsink for the exception
+        @param del true if the object is deleted
+    */
+    DLLLOCAL int checkSharedChange(const char* mem, ExceptionSink* xsink, bool del = false) const {
+        if (!shared_object.load(std::memory_order_relaxed)) [[likely]] {
+            return 0;
+        }
+        return checkSharedChangeIntern(mem, xsink, del);
+    }
+
+    //! checkSharedChange() for an object marked as shared
+    DLLLOCAL QORE_INTERN_NOINLINE int checkSharedChangeIntern(const char* mem, ExceptionSink* xsink, bool del) const;
+
+    //! Runs \a update with the object writable for the code of the Program that calls it; see
+    //! SandboxManager::updateSharedObject()
+    /** @return the value that \a update returns, or no value with an exception raised
+    */
+    DLLLOCAL QoreValue runSharedUpdate(const ResolvedCallReferenceNode* update, ExceptionSink* xsink);
+
+    //! Runs the C++ \a update in an update scope for the code of the object's Program; see
+    //! qore_update_shared_object()
+    /** @return the value that \a update returns, or no value with an exception raised if the scope cannot be opened
+    */
+    DLLLOCAL QoreValue runSharedUpdateNative(q_shared_object_update_t update, void* arg, ExceptionSink* xsink);
+
+    //! Returns 0 if an update scope can be opened for the object for the code of \a scope_pgm, or raises
+    //! SHARED-OBJECT-ERROR and returns -1
+    /** The checks of runSharedUpdate() and runSharedUpdateNative() that do not concern a closure: the object is
+        shared, \a scope_pgm is a Program that no sandbox governs, and the calling code is not code that sandboxed code
+        called in an open update scope
+
+        @param scope_pgm the Program whose code changes the object in the scope, or nullptr if there is none
+        @param native true for runSharedUpdateNative(), for the message of the exception
+        @param xsink for the exception
+    */
+    DLLLOCAL int checkOpenSharedUpdateScope(const QoreProgram* scope_pgm, bool native, ExceptionSink* xsink) const;
+
+    //! Returns 0 if \a callback may run on behalf of the calling code while the object is changed, or raises
+    //! SHARED-OBJECT-ERROR and returns -1; see SandboxManager::checkSharedObjectCallback()
+    DLLLOCAL int checkSharedCallback(const ResolvedCallReferenceNode* callback, const char* what,
+            ExceptionSink* xsink) const;
+
+    //! Returns 0 if the calling code can change the object in a method, or raises SHARED-OBJECT-ERROR and returns -1
+    /** For SandboxManager::checkSharedObjectChange(): code that a sandbox governs cannot change a shared object, also
+        through the methods of its class
+
+        @param what what is changed, for the exception
+        @param xsink for the exception
+    */
+    DLLLOCAL int checkSharedMethodChange(const char* what, ExceptionSink* xsink) const;
+
+    //! Returns 0 if the calling code can change the object as its owner, or raises SHARED-OBJECT-ERROR and returns -1
+    /** For SandboxManager::checkObjectOwnedByCaller(), which checks it before the owner rule (qore#6842): decides as
+        checkSharedMethodChange() does, for a \a what phrased for an object (ex: \c "change the logger of")
+
+        @param what what the caller tried to do, for the exception
+        @param xsink for the exception
+    */
+    DLLLOCAL int checkSharedOwnerChange(const char* what, ExceptionSink* xsink) const;
+
+    //! Returns 0 if the calling code can copy the object with the copy method of \a copy_cls, or raises
+    //! SHARED-OBJECT-ERROR and returns -1 (qore#7667)
+    /** Called only for an object marked as shared, before the copy is made.  It decides as checkSharedMethodChange()
+        does (code that is sandboxed or acts for sandboxed code; fails closed), with no update-scope exemption: such
+        code can copy a shared object only if \a copy_cls or one of its base classes declares copy() in Qore code
+        (qore_class_private::hasUserCopyMethod()), as the copy is an ordinary object with copies of all members, also
+        of the private members that the classes of the object protect with SandboxManager::isSharedObject(), and a
+        copy method is where a class resets them.  Such code is also refused a copy with the copy method of another
+        class than the object's (Reflection's CopyMethod of a base class), which would not run the copy methods of
+        the object's subclasses.  The copy is never marked as shared here.
+
+        @param copy_cls the class whose copy runs
+        @param xsink for the exception
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE int checkSharedCopy(const qore_class_private& copy_cls, ExceptionSink* xsink) const;
+
+    //! Returns 0 if the calling code can serialize the object, or raises SHARED-OBJECT-ERROR and returns -1
+    //! (qore#7673)
+    /** Called only for an object marked as shared, before it is serialized.  It decides as checkSharedCopy() does
+        (code that is sandboxed or acts for sandboxed code; fails closed; no update-scope exemption): such code cannot
+        serialize a shared object, as the data would give it all of the object's members, also the private ones.
+
+        @param xsink for the exception
+        @param chain_sandboxed true if sandboxed code is in the chain of callers, as the serialization decided it
+        once (QoreSerializationCaller::chainSandboxed())
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE int checkSharedSerialize(ExceptionSink* xsink, bool chain_sandboxed) const;
+
+    //! Marks the object as shared if the calling code may share objects, or raises SHARED-OBJECT-ERROR and returns -1
+    /** see qore_caller_may_share_objects() and SandboxManager::shareObject()
+    */
+    DLLLOCAL int shareChecked(ExceptionSink* xsink);
 
     DLLLOCAL qore_object_private(QoreObject* n_obj, const QoreClass *oc, QoreProgram* p, QoreHashNode* n_data,
             const QoreTypeInfo* n_instantiated_type = nullptr);
@@ -364,17 +597,78 @@ public:
         const qore_class_private* class_ctx, SafeDerefHelper& sdh, const QoreHashNode* new_internal_data,
             LexicalSemanticPolicy policy);
 
+    //! merges \a h and \a new_internal_data with the object's lock held
+    /** @param sandbox_write how the writes of non-public members are checked against the sandboxed write rule
+        (qore#6842): the result of sandboxedWriterDenied() that the caller decided before it took the lock
+        @param bound the reference elements of the values of \a h bound before the lock was taken
+        (mergeBindReferences()), or nullptr: a value of a member whose type can bind a reference is checked with a
+        probe, and a reference element that is not in \a bound fails the merge closed with REFERENCE-BIND-ERROR, as it
+        is not bound under the lock (qore#7391)
+    */
     template <bool Lexical>
     DLLLOCAL void mergeInternImpl(ExceptionSink* xsink, const QoreHashNode* h, bool& check_recursive,
         const qore_class_private* class_ctx, SafeDerefHelper& sdh, const QoreHashNode* new_internal_data,
-            LexicalSemanticPolicy policy);
+            LexicalSemanticPolicy policy, SandboxWrite sandbox_write, const QoreReferenceBindPairList* bound = nullptr);
 
+    //! binds the reference elements of the values of \a h that the members merged into the object bind (qore#7391)
+    /** Called before the object's lock is taken: each value of a member whose type can bind a reference is checked
+        as the merge checks it, with a probe that records the references instead of binding them, and they are bound
+        then, with no lvalue lock held, and added to \a bound.  If \a vl holds a lock, nothing is bound and the merge
+        fails closed with REFERENCE-BIND-ERROR (a merge whose lvalue holds a lock and that can bind a reference is
+        made by the += operator after it has released it; see mergeMayBindReference()).  An exception that the check
+        raises is not reported here: the merge raises it.
+
+        @return -1 if an exception was raised, 0 if not
+    */
+    template <bool Lexical>
+    DLLLOCAL int mergeBindReferences(const QoreHashNode* h, const qore_class_private* class_ctx, const AutoVLock& vl,
+            QoreReferenceBindPairList& bound, ExceptionSink* xsink, LexicalSemanticPolicy policy);
+
+    //! returns true if a merge of \a src (a hash or an object) into the object can bind a reference (qore#7391)
+    /** True if a member of the object that a key of \a src names has a type that can bind a reference; the += operator
+        then merges after the lvalue that holds the object has released its lock
+    */
+    DLLLOCAL bool mergeMayBindReference(const QoreValue& src) const;
+
+    //! merges the members of the object that the current class context can use into \a hash
     DLLLOCAL void mergeDataToHash(QoreHashNode* hash, SafeDerefHelper& sdh, ExceptionSink* xsink,
             LexicalSemanticPolicy policy) const;
 
-    template <bool Lexical>
+    //! merges the members of the object that the current class context can use into \a hash when this thread holds
+    //! the object's lock for writing already (the lvalue of the merge is a member of this object; qore#7107)
+    DLLLOCAL void mergeDataToHashHeld(QoreHashNode* hash, SafeDerefHelper& sdh, ExceptionSink* xsink,
+            LexicalSemanticPolicy policy) const;
+
+    template <bool Lexical, bool Lock>
     DLLLOCAL void mergeDataToHashImpl(QoreHashNode* hash, SafeDerefHelper& sdh, ExceptionSink* xsink,
             LexicalSemanticPolicy policy) const;
+
+    template <bool Lexical>
+    DLLLOCAL void mergeDataToHashIntern(QoreHashNode* hash, SafeDerefHelper& sdh, ExceptionSink* xsink,
+            LexicalSemanticPolicy policy, const qore_class_private* class_ctx,
+            const qore_class_private* storage_ctx) const;
+
+    //! a declared member that a class context with no private access to the object's class uses on the object, and the
+    //! storage that holds its value (qore#7180)
+    struct ContextStorageMember {
+        const char* key;
+        const QoreHashNode* store;
+    };
+
+    //! returns the declared members that a class context with no private access to the object's class uses on the
+    //! object, in the order in which they were declared, with the storage of their values; the object's lock must be held
+    /** A class that is on the path of a private:internal inheritance to a member (the class that declares it, and the
+        classes between it and the class that inherits it with private:internal) uses the member on the objects of the
+        subclasses of that class, as through self, and the member's value is in the storage that the class context has
+        for it, which is not the object's data hash (issue #6800): the enumerations of the members list it as the
+        access of the member finds it.  The keys are valid as long as the object's class lives; the storages while the
+        object's lock is held.
+
+        The members are found in the internal data of the object, so an object with none has no such member, and
+        nothing is done for a class context that is not in the object's hierarchy.
+    */
+    DLLLOCAL void getContextStorageMembers(const qore_class_private* storage_ctx,
+            std::vector<ContextStorageMember>& out) const;
 
     DLLLOCAL void merge(const QoreHashNode* h, AutoVLock& vl, SafeDerefHelper& sdh, ExceptionSink* xsink);
 
@@ -401,9 +695,69 @@ public:
     DLLLOCAL int getLValue(const char* key, LValueHelper& lvh, const qore_class_private* class_ctx, bool for_remove,
             ExceptionSink* xsink);
 
+    //! As getLValue(), for a member of self: the object of the method or closure whose code writes it
+    /** \a class_ctx is the class of that code; the sandboxed write rule allows the write (see
+        checkMemberAccessGetTypeInfo()), so it is not looked at (qore#6842)
+    */
+    DLLLOCAL int getSelfLValue(const char* key, LValueHelper& lvh, const qore_class_private* class_ctx,
+            bool for_remove, ExceptionSink* xsink);
+
+    //! the implementation of getLValue() and getSelfLValue()
+    template <bool SelfWrite>
+    DLLLOCAL int getLValueImpl(const char* key, LValueHelper& lvh, const qore_class_private* class_ctx,
+            bool for_remove, ExceptionSink* xsink);
+
+    //! Raises \c SYSTEM-OBJECT-ERROR and returns -1 if the member write is refused (qore#6749)
+    /** see checkProcessConstantWrite() and checkForeignBuiltinMemberWrite(); called only where a member is created
+        (the miss path of a member write) and for merges, so that a write to a member that exists, such as a declared
+        member, costs nothing more
+
+        @param mem the member written, or nullptr for a merge
+        @param h the members merged, or nullptr for a member write
+        @param class_ctx the class context of the write
+    */
+    DLLLOCAL int checkMemberWrite(const char* mem, const QoreHashNode* h, const qore_class_private* class_ctx,
+            ExceptionSink* xsink) const {
+        // only a constant of the whole process or an object of a builtin class
+        if (!process_constant && !qore_class_private::get(*theclass)->sys) [[likely]] {
+            return 0;
+        }
+        return checkProcessConstantWrite(mem, xsink) || checkForeignBuiltinMemberWrite(mem, h, class_ctx, xsink)
+            ? -1 : 0;
+    }
+
+    //! Raises \c SYSTEM-OBJECT-ERROR and returns -1 if the object is a constant of the whole process (qore#6749)
+    /** @param mem the member written, or nullptr for a merge
+    */
+    DLLLOCAL int checkProcessConstantWrite(const char* mem, ExceptionSink* xsink) const {
+        if (!process_constant) [[likely]] {
+            return 0;
+        }
+        return raiseProcessConstantWrite(mem, xsink);
+    }
+
+    //! Raises \c SYSTEM-OBJECT-ERROR for a member write to a constant of the whole process; returns -1
+    DLLLOCAL int raiseProcessConstantWrite(const char* mem, ExceptionSink* xsink) const;
+
+    //! Raises \c SYSTEM-OBJECT-ERROR and returns -1 if sandboxed code gives a member to a foreign builtin object
+    /** The code of a sandboxed Program cannot give an object of a builtin class without a public member list,
+        which another Program or the library created, a member that the class does not declare (qore#6749): the
+        object can be shared, as one that a module keeps in a static member is, and the member would be read by other
+        callers, also by the code of other sandboxes.  The members that the class declares (the private and internal
+        members of a builtin class, which its C++ code writes) and the objects that the Program created are not
+        affected.
+
+        @param mem the member written, or nullptr for a merge
+        @param h the members merged, or nullptr for a member write
+        @param class_ctx the class context of the write
+    */
+    DLLLOCAL int checkForeignBuiltinMemberWrite(const char* mem, const QoreHashNode* h,
+            const qore_class_private* class_ctx, ExceptionSink* xsink) const;
+
     DLLLOCAL QoreStringNode* firstKey(ExceptionSink* xsink) {
-        // get the current class context
-        const qore_class_private* class_ctx = runtime_get_class();
+        // get the current class context; the public members only if the sandboxed read rule refuses the code the
+        // non-public members of the object (qore#7033)
+        const qore_class_private* class_ctx = getWholeObjectReadContext(runtime_get_class());
         if (class_ctx && !qore_class_private::runtimeCheckPrivateClassAccess(*theclass, class_ctx))
             class_ctx = nullptr;
 
@@ -415,8 +769,9 @@ public:
         }
 
         // all the members only in the object's class: another class context sees the members that it can use (issue
-        // #6760)
-        if (class_ctx == qore_class_private::get(*theclass)) {
+        // #6760); not if sandboxed code declared the class and it inherits private members of a class that trusted
+        // code declared, which it cannot use (qore#6843)
+        if (class_ctx == qore_class_private::get(*theclass) && !class_ctx->sandbox_private_members) {
             const char* str = data->getFirstKey();
             //printd(5, "qore_object_private::firstKey() got %p (%s)\n", str, str ? str : "<null>");
             return !str ? nullptr : new QoreStringNode(str);
@@ -436,8 +791,9 @@ public:
     }
 
     DLLLOCAL QoreStringNode* lastKey(ExceptionSink* xsink) {
-        // get the current class context
-        const qore_class_private* class_ctx = runtime_get_class();
+        // get the current class context; the public members only if the sandboxed read rule refuses the code the
+        // non-public members of the object (qore#7033)
+        const qore_class_private* class_ctx = getWholeObjectReadContext(runtime_get_class());
         if (class_ctx && !qore_class_private::runtimeCheckPrivateClassAccess(*theclass, class_ctx))
             class_ctx = nullptr;
 
@@ -448,8 +804,8 @@ public:
             return nullptr;
         }
 
-        // all the members only in the object's class (issue #6760)
-        if (class_ctx == qore_class_private::get(*theclass)) {
+        // all the members only in the object's class (issue #6760), as in firstKey() (qore#6843)
+        if (class_ctx == qore_class_private::get(*theclass) && !class_ctx->sandbox_private_members) {
             const char* str = data->getLastKey();
             return !str ? nullptr : new QoreStringNode(str);
         }
@@ -480,11 +836,24 @@ public:
         return theclass_priv->runtimeCheckMemberAccess(info, class_ctx) ? QOA_OK : QOA_PRIV_ERROR;
     }
 
+    //! raises OBJECT-ALREADY-DELETED and returns true if the object is deleted
+    /** takes the object's read lock unless \a vl holds the object's lock: the lvalue is then a member of the object
+        itself, whose lock this thread holds for writing
+    */
+    DLLLOCAL bool raiseIfDeleted(const AutoVLock& vl, ExceptionSink* xsink) const {
+        QoreSafeVarRWReadLocker sl(rml, qore_auto_vlock_ops(&vl).getRWL() != &rml);
+        if (status == OS_DELETED) {
+            makeAccessDeletedObjectException(xsink, theclass->getName());
+            return true;
+        }
+        return false;
+    }
+
     // must be called in the object read lock
     DLLLOCAL const QoreHashNode* getInternalData(const qore_class_private* class_ctx) const {
         if (!cdmap)
             return nullptr;
-        cdmap_t::const_iterator i = cdmap->find(class_ctx->getHash());
+        cdmap_t::const_iterator i = cdmap->find(class_ctx->classID);
         return i != cdmap->end() ? i->second : nullptr;
     }
 
@@ -492,7 +861,7 @@ public:
     DLLLOCAL QoreHashNode* getInternalData(const qore_class_private* class_ctx) {
         if (!cdmap)
             return nullptr;
-        cdmap_t::iterator i = cdmap->find(class_ctx->getHash());
+        cdmap_t::iterator i = cdmap->find(class_ctx->classID);
         return i != cdmap->end() ? i->second : nullptr;
     }
 
@@ -512,6 +881,30 @@ public:
     DLLLOCAL int checkMemberAccess(const char* mem, const qore_class_private* class_ctx,
             const qore_class_private*& member_class_ctx) const;
 
+    //! as checkMemberAccess() for the member name \a mem of \a len bytes (qore#7194)
+    DLLLOCAL int checkMemberAccess(const char* mem, size_t len, const qore_class_private* class_ctx,
+            const qore_class_private*& member_class_ctx) const;
+
+    //! returns the value of the member \a mem of \a len bytes as QoreObject::evalMember() (qore#7194)
+    DLLLOCAL QoreValue evalMember(const char* mem, size_t len, ExceptionSink* xsink);
+
+    //! returns true if evalMember() reads the member \a mem without running Qore code: the class has no
+    //! memberGate() or the member is accessible in the current class context and the object holds it, and the
+    //! member has no accessors (qore#7351)
+    /** As evalMember() decides; the object's data is read under its lock
+    */
+    DLLLOCAL bool memberReadRunsNoCode(const char* mem) const;
+
+    //! Reads a unique container from an ordinary stored member under the object lock (qore#7301).
+    DLLLOCAL bool tryReadUniqueWeakMember(const std::string& name, QoreValue& result);
+
+    //! returns the value of the member \a mem of \a obj as QoreObject::evalMember() (qore#7194)
+    /** Not inline, so that a call from the IR interpreter's dispatch loop is as small as a call of
+        QoreObject::evalMember(); \a mem is a key without a NUL character (made from a C string)
+    */
+    DLLLOCAL static QORE_INTERN_NOINLINE QoreValue evalMember(QoreObject* obj, const std::string& mem,
+            ExceptionSink* xsink);
+
     DLLLOCAL int checkMemberAccess(const char* mem, const qore_class_private* class_ctx,
             const qore_class_private*& member_class_ctx, ExceptionSink* xsink) const {
         int rc = checkMemberAccess(mem, class_ctx, member_class_ctx);
@@ -527,16 +920,47 @@ public:
         return -1;
     }
 
-    DLLLOCAL int checkMemberAccessGetTypeInfo(ExceptionSink* xsink, const char* mem,
+    //! Checks the access of a write to a member and returns its type
+    /** Used only for writes: a write of a non-public member by the code of a class that sandboxed code declared is
+        checked against the sandboxed write rule as well (qore#6842), as \a SW gives; a template that is not inlined (as
+        the function was before the rule), so that the write of a member of self (SW_SELF) has the code that it had
+        before the rule
+
+        @tparam SW how the write is checked against the sandboxed write rule; a caller that holds the object's lock
+        passes the result of sandboxedWriterDenied() (SW_ALLOWED or SW_DENIED), which it decided before it took the
+        lock, as the rule looks up the sandboxes of the thread
+
+        @param len the length of the member name \a mem in bytes (qore#7194)
+        @param declared if not null, set to true if the member is declared by the class, false if not (a member that
+        can be added to and removed from the object)
+    */
+    template <SandboxWrite SW>
+    DLLLOCAL QORE_INTERN_NOINLINE int checkMemberAccessGetTypeInfoT(ExceptionSink* xsink, const char* mem, size_t len,
             const qore_class_private* class_ctx, const qore_class_private*& member_class_ctx,
-            const QoreTypeInfo*& typeInfo) const {
+            const QoreTypeInfo*& typeInfo, bool* declared) const {
         assert(!member_class_ctx);
         const qore_class_private* theclass_priv = qore_class_private::get(*theclass);
-        const QoreMemberInfo* mi = theclass_priv->runtimeGetMemberInfo(mem, class_ctx);
+        const QoreMemberInfo* mi = theclass_priv->runtimeGetMemberInfo(mem, len, class_ctx);
+        if (declared) {
+            *declared = mi != nullptr;
+        }
         if (mi) {
             if (!theclass_priv->runtimeCheckMemberAccess(mi, class_ctx)) {
                 doPrivateException(mem, xsink);
                 return -1;
+            }
+            // the access check above refuses a non-public member without a class context
+            if (mi->access > Public && class_ctx) {
+                if constexpr (SW == SW_CHECK) {
+                    // a load and a branch while no code in the process is sandboxed
+                    if (qore_sandboxed_code_active()
+                            && checkSandboxedMemberWrite(mem, class_ctx, xsink)) {
+                        return -1;
+                    }
+                } else if constexpr (SW == SW_DENIED) {
+                    raiseSandboxedMemberWriteError(mem, class_ctx, xsink);
+                    return -1;
+                }
             }
 
             member_class_ctx = mi->getClassContext(class_ctx);
@@ -554,8 +978,189 @@ public:
         return 0;
     }
 
+    //! Checks the access of a write to a member and returns its type, with the sandboxed write rule (SW_CHECK)
+    /** @param declared if not null, set to true if the member is declared by the class, false if not (a member that
+        can be added to and removed from the object)
+    */
+    DLLLOCAL int checkMemberAccessGetTypeInfo(ExceptionSink* xsink, const char* mem,
+            const qore_class_private* class_ctx, const qore_class_private*& member_class_ctx,
+            const QoreTypeInfo*& typeInfo, bool* declared = nullptr) const {
+        return checkMemberAccessGetTypeInfoT<SW_CHECK>(xsink, mem, strlen(mem), class_ctx, member_class_ctx, typeInfo,
+            declared);
+    }
+
+    //! as above for the member name \a mem of \a len bytes (qore#7194)
+    DLLLOCAL int checkMemberAccessGetTypeInfo(ExceptionSink* xsink, const char* mem, size_t len,
+            const qore_class_private* class_ctx, const qore_class_private*& member_class_ctx,
+            const QoreTypeInfo*& typeInfo, bool* declared = nullptr) const {
+        return checkMemberAccessGetTypeInfoT<SW_CHECK>(xsink, mem, len, class_ctx, member_class_ctx, typeInfo,
+            declared);
+    }
+
+    //! Checks the access of a write to a member and returns its type, as \a sandbox_write gives
+    DLLLOCAL int checkMemberAccessGetTypeInfo(ExceptionSink* xsink, const char* mem,
+            const qore_class_private* class_ctx, const qore_class_private*& member_class_ctx,
+            const QoreTypeInfo*& typeInfo, SandboxWrite sandbox_write, bool* declared = nullptr) const {
+        size_t len = strlen(mem);
+        switch (sandbox_write) {
+            case SW_SELF:
+                return checkMemberAccessGetTypeInfoT<SW_SELF>(xsink, mem, len, class_ctx, member_class_ctx, typeInfo,
+                    declared);
+            case SW_ALLOWED:
+                return checkMemberAccessGetTypeInfoT<SW_ALLOWED>(xsink, mem, len, class_ctx, member_class_ctx,
+                    typeInfo, declared);
+            case SW_DENIED:
+                return checkMemberAccessGetTypeInfoT<SW_DENIED>(xsink, mem, len, class_ctx, member_class_ctx,
+                    typeInfo, declared);
+            default:
+                return checkMemberAccessGetTypeInfoT<SW_CHECK>(xsink, mem, len, class_ctx, member_class_ctx, typeInfo,
+                    declared);
+        }
+    }
+
+    //! Checks a write of a non-public member by the code of class \a class_ctx, which has access to it (qore#6842)
+    /** Raises \c SANDBOX-OBJECT-ACCESS-ERROR if sandboxedWriterDenied() refuses the writer; must be called without
+        the object's lock
+
+        @return 0 if the write is allowed, -1 if an exception was raised
+    */
+    DLLLOCAL int checkSandboxedMemberWrite(const char* mem, const qore_class_private* class_ctx,
+            ExceptionSink* xsink) const;
+
+    //! Returns true if the code of class \a class_ctx may not write the non-public members of the object (qore#6842)
+    /** The code of a class that sandboxed code declared (qore_class_private::isSandboxedCode()) may write a non-public
+        member of an object that is not of that class or of a subclass of it only if its sandbox created the object
+        (qore_sandbox_current_code_created()).  Looks up the sandboxes of the thread: must be called without the
+        object's lock
+
+        @param class_ctx the class of the writing code, or nullptr (no access to non-public members)
+    */
+    DLLLOCAL bool sandboxedWriterDenied(const qore_class_private* class_ctx) const {
+        return class_ctx && qore_sandboxed_code_active()
+            && sandboxedWriterDeniedIntern(*class_ctx);
+    }
+
+    //! see sandboxedWriterDenied()
+    DLLLOCAL bool sandboxedWriterDeniedIntern(const qore_class_private& class_ctx) const;
+
+    //! Raises \c SANDBOX-OBJECT-ACCESS-ERROR for a write of a non-public member that the sandboxed write rule refuses
+    DLLLOCAL void raiseSandboxedMemberWriteError(const char* mem, const qore_class_private* class_ctx,
+            ExceptionSink* xsink) const;
+
+    //! Returns true if the code of class \a class_ctx may not read the non-public members of the object (qore#7033)
+    /** The rule of writes (sandboxedWriterDenied()) applies to reads as well: the code of a class that sandboxed code
+        declared reads a non-public member of an object that is not of that class or of a subclass of it only if its
+        sandbox created the object.  Looks up the sandboxes of the thread: must be called without the object's lock
+
+        @param class_ctx the class of the reading code, or nullptr (no access to non-public members)
+    */
+    DLLLOCAL bool sandboxedReaderDenied(const qore_class_private* class_ctx) const {
+        return sandboxedWriterDenied(class_ctx);
+    }
+
+    //! Checks a read of a member by the code of class \a reader_ctx, which has access to it (qore#7033)
+    /** Raises \c SANDBOX-OBJECT-ACCESS-ERROR if the member is not public and sandboxedReaderDenied() refuses the
+        reader; a load and a branch while no code in the process is sandboxed.  Must be called without the object's
+        lock
+
+        @param mem the member
+        @param lookup_ctx the class context that the access to the member is looked up with
+        @param reader_ctx the class of the reading code
+
+        @return 0 if the read is allowed, -1 if an exception was raised
+    */
+    DLLLOCAL int checkSandboxedMemberRead(const char* mem, const qore_class_private* lookup_ctx,
+            const qore_class_private* reader_ctx, ExceptionSink* xsink) const {
+        if (!reader_ctx || !qore_sandboxed_code_active()) {
+            return 0;
+        }
+        return checkSandboxedMemberReadIntern(mem, lookup_ctx, *reader_ctx, xsink);
+    }
+
+    //! see checkSandboxedMemberRead()
+    DLLLOCAL int checkSandboxedMemberReadIntern(const char* mem, const qore_class_private* lookup_ctx,
+            const qore_class_private& reader_ctx, ExceptionSink* xsink) const;
+
+    //! Checks a call of a method with the given access on the object by the code of the current class context
+    //! (qore#7102)
+    /** The code of a class that sandboxed code declared cannot call a non-public method of an object that its sandbox
+        did not create, with the exemptions of the sandboxed write and read rules (sandboxedWriterDenied()): calling a
+        method of an object is a read or a change of its state that the method's class does not offer to every caller.
+        A call of a public method, and one while no code in the process is sandboxed, costs a compare and a load and
+        a branch; must be called before the call switches to the method's class context
+
+        @param obj the object of the call
+        @param access the access of the method variant called
+        @param mname the name of the method, for the exception
+
+        @return 0 if the call is allowed, -1 if \c SANDBOX-OBJECT-ACCESS-ERROR was raised
+    */
+    DLLLOCAL static int checkSandboxedMethodCall(const QoreObject* obj, ClassAccess access, const char* mname,
+            ExceptionSink* xsink) {
+        if (!qore_sandboxed_code_active() || access <= Public || !obj) {
+            return 0;
+        }
+        return checkSandboxedMethodCallIntern(*obj, mname, xsink);
+    }
+
+    //! see checkSandboxedMethodCall()
+    DLLLOCAL static int checkSandboxedMethodCallIntern(const QoreObject& obj, const char* mname,
+            ExceptionSink* xsink);
+
+    //! Returns the class context with which code of class \a class_ctx reads the members of the object as a whole
+    /** \a class_ctx, or nullptr (the public members only) if the sandboxed read rule refuses the code the
+        non-public members of the object (qore#7033); must be called without the object's lock
+    */
+    DLLLOCAL const qore_class_private* getWholeObjectReadContext(const qore_class_private* class_ctx) const {
+        return sandboxedReaderDenied(class_ctx) ? nullptr : class_ctx;
+    }
+
+    //! As getWholeObjectReadContext(), for a thread that holds the object's lock for writing already (qore#7033)
+    /** The sandboxes of the thread are not looked up with the object's lock held, so whether the sandbox of the reading
+        code created the object is not decided: it fails closed, and the code of a class that sandboxed code declared
+        reads the public members only of an object that is not of its class or of a subclass of it
+    */
+    DLLLOCAL const qore_class_private* getWholeObjectReadContextHeld(const qore_class_private* class_ctx) const {
+        return class_ctx && qore_sandboxed_code_active() && heldReaderDeniedIntern(*class_ctx) ? nullptr : class_ctx;
+    }
+
+    //! see getWholeObjectReadContextHeld()
+    DLLLOCAL bool heldReaderDeniedIntern(const qore_class_private& class_ctx) const;
+
+    //! Returns true if the calling code may read the non-public members of the object as a whole (qore#7033)
+    /** For the reads of the whole object that do not depend on a class context (formatting with \c %%y,
+        serialization): trusted code (an object that a sandbox owns only for that sandbox), and sandboxed code whose
+        sandbox created the object; a load and a branch while no code in the process is sandboxed.  Must be called
+        without the object's lock
+    */
+    DLLLOCAL bool callerReadsNonPublicMembers() const {
+        return !qore_sandboxed_code_active() || callerReadsNonPublicMembersIntern();
+    }
+
+    //! see callerReadsNonPublicMembers()
+    DLLLOCAL bool callerReadsNonPublicMembersIntern() const;
+
+    //! Returns a copy of the members of the object that the calling code may read as a whole (qore#7033)
+    /** As copyData(), but with the public members only if callerReadsNonPublicMembers() is false
+    */
+    DLLLOCAL QoreHashNode* copyDataForCaller(ExceptionSink* xsink, bool throw_exception = true) const;
+
+    //! Removes a member and returns its value
+    /** @param check_access false for a member of self (the object of the method or closure whose code removes it),
+        which the sandboxed write rule allows (see checkMemberAccessGetTypeInfo())
+    */
+    //! Takes a member out of the object
+    /** @param keep_system_object if true, a member that holds a system constant object is left as it is, and
+        \c SYSTEM-OBJECT-ERROR is raised (QoreObject::deleteMemberValue(); qore#6842)
+    */
     DLLLOCAL QoreValue takeMember(ExceptionSink* xsink, const char* mem, bool check_access = true,
-        bool for_delete = false, bool* exists = nullptr);
+        bool for_delete = false, bool* exists = nullptr, bool keep_system_object = false);
+
+    //! Takes the value of a member out of the object's member hash \a odata, which must be locked for writing
+    /** A declared member keeps its slot, with no value; the key of a member that the class does not declare is removed,
+        as from a hash, so that the object's keys no longer report it (qore#7179).  A missing member is not created.
+    */
+    DLLLOCAL QoreValue takeMemberValue(QoreHashNode* odata, const char* key, bool declared, bool& exists);
 
     //! Removes a mixed native/ordinary member slice after detaching its parent lvalue
     DLLLOCAL __attribute__((noinline)) void takeExternalMembers(QoreLValueGeneric& rv, LValueHelper& lvh,
@@ -567,6 +1172,26 @@ public:
 
     // Self member access can use external storage for undeclared members of proxy classes.
     DLLLOCAL QoreValue getReferencedMemberForSelf(const char* mem, ExceptionSink* xsink) const;
+
+    //! Gives a copy of \a source, which no other code has yet, the creation provenance of \a source (qore#7033)
+    DLLLOCAL void setCopyProvenance(const qore_object_private& source);
+
+    //! Returns the sandbox context that owns the object, or nullptr if no sandbox owns it (qore#6842)
+    DLLLOCAL QoreSandboxContext* getSandboxOwner() const {
+        return sandbox_owner.load(std::memory_order_acquire);
+    }
+
+    //! Marks a new object owned by a sandbox if the code that creates it makes it owned (qore#6842)
+    /** See qore_creator_is_sandbox_owner(): an object that trusted class code creates in a method of an object that
+        the sandbox owns also takes that object's provenance; called by the constructor while sandboxed code exists
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD void setCreatorOwnership();
+
+    //! the implementation of getReferencedMemberNoMethod() and getReferencedMemberForSelf()
+    /** @tparam CheckRead true to check the sandboxed read rule (qore#7033), false for a member of self
+    */
+    template <bool CheckRead>
+    DLLLOCAL QoreValue getReferencedMemberNoMethodIntern(const char* mem, ExceptionSink* xsink) const;
 
     DLLLOCAL QoreValue getReferencedMemberNoMethod(const char* mem, ExceptionSink* xsink) const;
 
@@ -613,8 +1238,8 @@ public:
     /** Lock not held on entry.
 
         @param ref_taken true if the reference that the deletion holds while the destructor runs has been taken
-        already (takeDeleteReference(), when a dereference decided to delete the object), false to take it here (an
-        explicit deletion, whose caller holds a reference of its own)
+        already (takeLastDeleteReference() or takeCollectDeleteReference(), when a dereference decided to delete the
+        object), false to take it here (an explicit deletion, whose caller holds a reference of its own)
     */
     DLLLOCAL void doDeleteIntern(ExceptionSink* xsink, bool ref_taken = false);
 
@@ -637,17 +1262,77 @@ public:
 
         @param refs_remained true if references remained when the dereference decided to delete the object
     */
-    DLLLOCAL void takeDeleteReference(bool refs_remained) {
-        // no rlck: the count is atomic, as in customRefIntern(); the object's lock is held exclusively
-        if (!references.fetch_add(1, std::memory_order_acq_rel) && refs_remained) {
+    //! takes the deletion's reference for a dereference that released the last reference, unless another thread
+    //! has taken one since
+    /** @return true if the reference was taken; false if another thread has taken a reference (through a weak
+        reference) since the count reached zero: the deletion is abandoned, as that thread's last release decides
+        again (qore#7509)
+
+        No lock: a reference taken since is held while the count is above zero, which the compare-and-swap sees; one
+        taken and released since leaves the count at zero, and its release decides as well (it finds the object
+        being destroyed, or decides itself if this dereference abandons).  The object's lock is held exclusively.
+    */
+    DLLLOCAL bool takeLastDeleteReference() {
+        int refs = 0;
+        return references.compare_exchange_strong(refs, 1, std::memory_order_acq_rel, std::memory_order_acquire);
+    }
+
+    //! takes the deletion's reference for a dereference that decided to collect the object as part of a recursive
+    //! set, unless another thread has taken a reference since the decision; lowers collect_pending
+    /** @param decided the count with which the collection was decided (RSet::canDelete())
+        @param releases RObject::locked_releases, read with that count
+
+        @return true if the reference was taken; false if another thread has taken a reference (through a weak
+        reference) since the decision: the collection is abandoned, as that thread's last release decides again
+        (qore#7509).  The count alone cannot tell: references counted at the decision can be released since, by
+        threads that reached the object through other weak references, while one is taken; but every release made
+        since is made in the locking path, which counts it (collect_pending), so the count plus the releases since the
+        decision is above \a decided exactly when a reference has been taken since.
+
+        rlck orders this with the releases of the locking path; increments take no lock, and are seen by the
+        compare-and-swap.  The object's lock is held exclusively.
+
+        @param others_referenced true if another member or a node of the set has been referenced since the decision
+        (RSetDerefHelper::referencedSinceDecision(), qore#7556): the collection is abandoned as well
+    */
+    DLLLOCAL bool takeCollectDeleteReference(int decided, unsigned releases, bool others_referenced) {
+        AutoLocker al(rlck);
+        collect_pending.fetch_sub(1, std::memory_order_relaxed);
+        if (others_referenced) {
+            return false;
+        }
+        int since = static_cast<int>(locked_releases - releases);
+        int refs = references.load(std::memory_order_acquire);
+        do {
+            if (refs + since > decided) {
+                return false;
+            }
+        } while (!references.compare_exchange_weak(refs, refs + 1, std::memory_order_acq_rel,
+            std::memory_order_acquire));
+        if (!refs) {
+            // the references that remained were released first: see dbg_zero_count_weak_refs
             tRef();
 #ifdef DEBUG
             ++dbg_zero_count_weak_refs;
 #endif
         }
+        return true;
     }
 
-    DLLLOCAL void cleanup(ExceptionSink* xsink, QoreHashNode* td, cdmap_t* cdm);
+    //! frees the private data, members and class-specific members that were detached from a deleted object
+    /** Called without the object's lock, once the object is marked deleted and the storage is detached from it with the
+        lock held
+    */
+    DLLLOCAL void cleanup(ExceptionSink* xsink, KeyList* pd, QoreHashNode* td, cdmap_t* cdm);
+
+#ifdef DEBUG
+    //! Test hook run by cleanup() once the private data of a deleted object is freed, before its members are released
+    /** Tests hold the cleanup of a deleted object here to make a call that another thread makes with the object
+        deterministic; see dbg_hold_object_cleanup().
+    */
+    typedef void (*dbg_cleanup_t)(QoreObject& obj);
+    DLLLOCAL static std::atomic<dbg_cleanup_t> dbg_cleanup_hook;
+#endif
 
     //! Invalidate an incomplete object while its owner keeps its reference alive.
     /** Clears member and native storage without calling user destructors or
@@ -681,12 +1366,13 @@ public:
     }
 
     DLLLOCAL void doPrivateException(const char* mem, ExceptionSink* xsink) const {
-        xsink->raiseException("PRIVATE-MEMBER", "'%s' is a private member of class '%s'", mem, theclass->getName());
+        xsink->raiseException("PRIVATE-MEMBER", "'%s' is a private member of class '%s'", mem,
+            qore_class_private::get(*theclass)->memberDiagnosticName());
     }
 
     DLLLOCAL void doPublicException(const char* mem, ExceptionSink* xsink) const {
         xsink->raiseException("INVALID-MEMBER", "'%s' is not a registered member of class '%s'", mem,
-            theclass->getName());
+            qore_class_private::get(*theclass)->memberDiagnosticName());
     }
 
     DLLLOCAL virtual const char* getName() const {
@@ -752,7 +1438,12 @@ public:
         return true;
     }
 
+    //! merges the members of the object that the current class context can use into \a hash
     DLLLOCAL void mergeDataToHash(QoreHashNode* hash, SafeDerefHelper& sdh, ExceptionSink* xsink) const;
+
+    //! merges the members of the object that the current class context can use into \a hash when this thread holds
+    //! the object's lock for writing already (the lvalue of the merge is a member of this object; qore#7107)
+    DLLLOCAL void mergeDataToHashHeld(QoreHashNode* hash, SafeDerefHelper& sdh, ExceptionSink* xsink) const;
 
     DLLLOCAL bool checkData(qore_classid_t key) {
         if (!privateData) {
@@ -774,8 +1465,15 @@ public:
     // add virtual IDs for private data to class list
     DLLLOCAL void addVirtualPrivateData(qore_classid_t key, AbstractPrivateData* apd);
 
+    //! removes the private data of the given class from the object and returns it; the caller owns it
+    /** Raises OBJECT-ALREADY-DELETED and returns nullptr if the object is deleted, also while its private data is freed
+    */
     DLLLOCAL AbstractPrivateData* getAndRemovePrivateData(qore_classid_t key, ExceptionSink* xsink) {
         QoreSafeVarRWWriteLocker sl(rml);
+        if (status == OS_DELETED) {
+            makeAccessDeletedObjectException(xsink, theclass->getName());
+            return nullptr;
+        }
         return privateData ? privateData->getAndRemovePtr(key) : nullptr;
     }
 
@@ -817,9 +1515,40 @@ public:
     /** private members are excluded if called outside the class, caller owns the QoreHashNode reference returned
 
         @param xsink if an error occurs, the Qore-language exception information will be added here
+        @param class_ctx class scope of the code requesting the members
         @return member data of the object
     */
-    DLLLOCAL QoreHashNode* getRuntimeMemberHash(ExceptionSink* xsink) const;
+    DLLLOCAL QoreHashNode* getRuntimeMemberHash(ExceptionSink* xsink,
+        const qore_class_private* class_ctx = runtime_get_class()) const;
+
+    //! returns the names of the members that the calling code can see, as the keys of getRuntimeMemberHash() (#7048)
+    /** raises an exception and returns nullptr if the object has been deleted
+
+        @param xsink if an error occurs, the Qore-language exception information will be added here
+        @return the names of the members, caller owns the reference returned
+    */
+    DLLLOCAL QoreListNode* getRuntimeMemberList(ExceptionSink* xsink) const;
+
+    //! returns the number of the members that the calling code can see, as the size of getRuntimeMemberHash() (#7048)
+    /** returns 0 if the object has been deleted
+
+        @return the number of the members
+    */
+    DLLLOCAL int64 getRuntimeMemberCount() const;
+
+    //! getRuntimeMemberList() for a class with non-public members or an object with internal data
+    DLLLOCAL QORE_INTERN_NOINLINE QoreListNode* getRuntimeMemberListSlow(ExceptionSink* xsink) const;
+
+    //! getRuntimeMemberCount() for a class with non-public members or an object with internal data
+    DLLLOCAL QORE_INTERN_NOINLINE int64 getRuntimeMemberCountSlow() const;
+
+    //! returns @ref true if the calling code can see a member of the object; stops at the first one (#7048)
+    DLLLOCAL bool hasRuntimeMembers() const;
+
+    //! returns the first name of getRuntimeMemberList() for the class context; the object's lock must be held
+    /** the name is valid while the lock is held
+    */
+    DLLLOCAL const char* getFirstRuntimeMemberKeyIntern(const qore_class_private* class_ctx) const;
 
     DLLLOCAL void incScanCount(int dt) {
         assert(dt);
@@ -864,7 +1593,7 @@ public:
     //! Runs the destructor and releases the object's data; see RObject::deleteOrDefer()
     DLLLOCAL virtual void deleteNow(ExceptionSink* xsink) {
         // only a dereference that decided to delete the object defers or makes its deletion, and it has taken the
-        // deletion's reference (takeDeleteReference())
+        // deletion's reference (takeLastDeleteReference(), takeCollectDeleteReference())
         doDeleteIntern(xsink, true);
     }
 
@@ -872,9 +1601,57 @@ public:
 
     //! starts a call of the method @a mname of the class @a cls on the object
     /** raises "cannot call <class>::<method>() on an object that has already been deleted" if the object has been
-        deleted (issue #5824), naming @a cls, or the object's class if there is none
+        deleted (issue #5824), naming @a cls, or the object's class if there is none; also for a method call that
+        another thread makes once the object's last reference has been released and its destructor runs, or its
+        members are deleted (qore#7509; see refusesCallLocked()): the destructor's own calls are made
+
+        @return 0 if the call was started, -1 if it was refused (an exception was raised)
     */
     DLLLOCAL int startCall(const qore_class_private* cls, const char* mname, ExceptionSink* xsink);
+
+    //! the part of startCall() for an object that is being destroyed or has been deleted: \a st is its status
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD int startCallSlow(int st, const qore_class_private* cls,
+            const char* mname, ExceptionSink* xsink);
+
+    //! returns true if a method call of the current thread on the object is refused (qore#7509)
+    /** The object has been deleted, or another thread destroys it after its last reference was released (its
+        destructor runs, or its members are deleted when the destructor has returned): a call that reached it through
+        a weak reference would use the members while they are deleted.  The destructor's own calls are not refused,
+        nor are calls while an explicit \c delete runs, which every holder of a strong reference can make (the status
+        is then the deleting thread's, but no last reference was released).  Reads the status with the object's lock
+        held, as a deletion abandoned because of a reference taken before it undoes its marking with the lock held.
+    */
+    DLLLOCAL bool refusesCallLocked() const;
+
+    //! Returns 0 if a fast call path may enter the object, -1 if it has been deleted, 1 if the call must take the
+    //! path of startCall() (the object is being destroyed by another thread, qore#7509)
+    /** For the call paths that enter an object without startCall() (the IR interpreter's inline calls, the runtime's
+        fast method calls, native method entries and AOT member method paths), which hold a reference to the object
+        while the call runs: the reference was taken before (customRefIntern(), whose increment acquires the marking of
+        a deletion that decided before it: see customDeref()), or another thread keeps the object for the call.  The
+        status is read once, and no atomic operation is added for an object that is not being destroyed.
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE static int checkFastCallEntry(const QoreObject* obj) {
+        int st = obj->priv->status.load(std::memory_order_relaxed);
+        if (st == OS_OK) [[likely]] {
+            return 0;
+        }
+        return checkFastCallEntrySlow(st);
+    }
+
+    //! the part of checkFastCallEntry() for an object that is not OS_OK
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD static int checkFastCallEntrySlow(int st);
+
+    //! takes a reference to the object for a call that runs without one if the object has been deleted
+    /** For a call of a closure created in a method: the closure keeps its object through a weak reference, and a
+        call of it runs whether or not the object has been deleted (issue #1303); the closure's code raises
+        \c OBJECT-ALREADY-DELETED where it uses the object.  The test and the reference are one step, so that a
+        deletion made meanwhile in another thread never makes the call raise (qore#7555).
+
+        @return true if a reference was taken, which the call releases (endCall()); false if the object has been
+        deleted
+    */
+    DLLLOCAL bool tryStartCall(ExceptionSink* xsink);
 
     //! checks a call of the method @a mname of the class @a cls on the current object, which takes no reference
     /** raises the error of startCall() if the object has been deleted (by the arguments of the call: the call itself
@@ -944,6 +1721,12 @@ public:
     DLLLOCAL static int getLValue(const QoreObject& obj, const char* key, LValueHelper& lvh,
             const qore_class_private* class_ctx, bool for_remove, ExceptionSink* xsink) {
         return obj.priv->getLValue(key, lvh, class_ctx, for_remove, xsink);
+    }
+
+    //! see getSelfLValue()
+    DLLLOCAL static int getSelfLValue(const QoreObject& obj, const char* key, LValueHelper& lvh,
+            const qore_class_private* class_ctx, bool for_remove, ExceptionSink* xsink) {
+        return obj.priv->getSelfLValue(key, lvh, class_ctx, for_remove, xsink);
     }
 
     //! Returns true if the object has not been deleted: QoreObject::isValid(), inline for the check of a call's target
@@ -1021,9 +1804,9 @@ private:
 
 public:
     DLLLOCAL qore_object_lock_handoff_helper(qore_object_private* n_pobj, AutoVLock& n_vl) : pobj(n_pobj), vl(n_vl) {
-        if (pobj->obj == vl.getObject()) {
-            assert(vl.getRWL() == &pobj->rml);
-            vl.clear();
+        if (pobj->obj == qore_auto_vlock_ops(vl).getObject()) {
+            assert(qore_auto_vlock_ops(vl).getRWL() == &pobj->rml);
+            qore_auto_vlock_ops(vl).clear();
             return;
         }
 
@@ -1047,7 +1830,7 @@ public:
     }
 
     DLLLOCAL void stayLocked() {
-        vl.set(pobj->obj, &pobj->rml);
+        qore_auto_vlock_ops(vl).set(pobj->obj, &pobj->rml);
         pobj = nullptr;
     }
 };

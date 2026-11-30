@@ -357,10 +357,18 @@ string how = ARGV[1];
 string arg = ARGV[2] ?? \"\";
 string attacker = ENV.PROBE_ATTACKER;
 string other = ENV.PROBE_OTHER;
-string secret = ENV.PROBE_SECRET;
+string secret = ENV.PROBE_SECRET; # live-provider-optin: a fake value that the parent test sets
 
 SandboxManager sm();
 sm.setFilesystemDefaultPolicy(False);
+# the module files that the sandboxed code loads are read with the policy of its sandbox, which must allow them
+# (qore#7518)
+if (attacker) {
+    sm.addFilesystemAllowedPath(attacker, QSEC_READ);
+}
+if (other) {
+    sm.addFilesystemAllowedPath(other, QSEC_READ);
+}
 
 string sub err(hash<ExceptionInfo> ex) {
     return sprintf(\"%s: %s\", ex.err, ex.desc);
@@ -814,8 +822,9 @@ switch (case_name) {
             hash<auto> d = dirs();
             write(d.trusted + "/DefProbe.qm", DefProbe);
             string out = run(d, "defines", how);
-            # the loader's own define does not shape the library module; the host's does
-            assertEq("defines: loader:False host:True po:False", line("defines:", out), how + ": " + out);
+            # neither the loader's own define nor the host's shapes the library module: a module's Program has its own
+            # defines only (qore#5810)
+            assertEq("defines: loader:False host:False po:False", line("defines:", out), how + ": " + out);
         }
     }
 

@@ -35,5 +35,19 @@ public class DefaultBulkUpserter inherits AbstractDataProviderBulkOperation {
     private flushImpl() {
         provider.upsertRecordsBulk(buf);
     }
+
+    #! Upserts records with no fields that were buffered when the buffer had no columns
+    /** Upserts them with
+        @ref AbstractDataProvider::upsertRecordsBulk(list<auto>, *hash<auto>) "AbstractDataProvider::upsertRecordsBulk()"
+        given a list of empty hashes, which upserts each of them as
+        @ref AbstractDataProvider::upsertRecord() "AbstractDataProvider::upsertRecord()" does
+
+        @param count the number of records with no fields to upsert
+
+        @since DataProvider 3.13
+    */
+    private flushEmptyRecordsImpl(int count) {
+        provider.upsertRecordsBulk(AbstractDataProcessor::repeatValue({}, count));
+    }
 }
 }

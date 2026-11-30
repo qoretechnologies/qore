@@ -28,11 +28,14 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_watchdog import STAND_IN_VERSION, stand_in_build  # noqa: E402
 TESTS = ROOT / "examples/test"
 
 MARKER = re.compile(r"(?m)^# test-exec-mode: (?P<kind>\S+) - (?P<why>\S.*)$")
@@ -170,16 +173,9 @@ class ExecModeMarkerTest(unittest.TestCase):
         # - AOTDumpInfoFindCallRef (#6235): its checks run qcc --dump-info in child processes
         # - AOTInstanceOfTypePath (#5976): its checks run an AOT-compiled module and the same module's source in the
         #   AST interpreter in child processes
-        # - AOTModuleDelClosure (#6015): its checks compile modules and scripts with qcc and run the interpreter and the
-        #   compiled programs in child processes
-        # - AOTNestedFind (#5974): its checks run the interpreter, qcc and the compiled programs in child processes
-        # - AOTNamedCallRefModules (M4 phase 3): its checks compile modules with qcc and run the interpreter and the
-        #   compiled programs in child processes
-        # - AOTRuntimeNamedCallReturnType: its checks run the interpreter, qcc and the compiled programs in child
-        #   processes
+        # - AOTModuleMissingDependencyFallback (#7004): its checks compile modules and run drivers that load them, in
+        #   child processes that set their own --exec-mode, and compiled with qcc
         # - GenericCacheRelease: GenericCacheRelease.qr runs in child processes that set their own --exec-mode
-        # - nested-callable-types (#6022): its script runs in child processes that set their own --exec-mode, and
-        #   compiled with qcc
         # - JitTeardownAtExit-<n> (#6390): JitTeardownAtExit.qr runs in child processes that set their own --exec-mode
         # - index-writer-filesystem (#6500): each execution mode runs in a child process of its own, which loads the
         #   modules once
@@ -189,26 +185,16 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   as a loaded module is not checked again for the next Program (#5803, #6438)
         # - qlib-restricted-callers: each case loads the modules in a restricted Program in a child process of its own
         #   (#6337)
+        # - module-domains-process-info and UtilDomains-<n> (#6954): each case loads a library module first in a
+        #   restricted Program in a child process of its own, whose Programs set their own execution modes, as a
+        #   loaded module is not loaded again for the next Program
         # - nested-module-parse: the module is loaded in a child process whose module path holds it (#5803, #5938)
         # - RestSchemaModuleLazyTypes-<n>: the modules are loaded and compared in child processes
         # - WebSocketProgramEnd: the server whose Program ends with an open connection is a child process; the
         #   WebSocket client in the test's own process only drives it
-        # - TerminalIoRestrictedLoad (#6438): the modules are loaded first in child processes that set their own
-        #   --exec-mode and in a qcc executable
-        # - callref-object-method-program and reflection-typed-hash-visibility (#5692): their probes run in child
-        #   processes that set their own --exec-mode
-        # - member-access-private-internal (#6640): its probe runs in child processes that set their own --exec-mode
-        #   and in a qcc executable
-        # - deleted-program-types (#5790): its probes, reflection.q and bounded.qr run in child processes that set
-        #   their own --exec-mode
-        # - method-reference-per-class (#6062): its probes run in child processes that set their own --exec-mode and
-        #   in qcc executables
-        # - empty-string-order (#6090): its probes run in child processes that set their own --exec-mode and in qcc
-        #   executables
+        # - thread-data-clear-reentrant (#7265): its probe runs in child processes that set their own --exec-mode
         # - AOTModuleForeignThread (#6045 follow-up): it compiles a module with qcc and runs its probes in child
         #   processes that set their own --exec-mode
-        # - foreach-enum-element-release (#6091): its probes run in child processes that set their own --exec-mode and
-        #   in qcc executables
         # - dataframe-default-encoding (#6092): its checks run in a child process whose default character encoding is
         #   ISO-8859-1
         # - dataframe-default-encoding-names (#6100): its checks run in child processes whose default character
@@ -217,100 +203,37 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   differ
         # - default-encoding-keys (#6604): its checks run in child processes whose default character encodings
         #   differ
-        # - relative-date-range (#6101): its probes run in child processes that set their own --exec-mode and in qcc
-        #   executables
-        # - ParseStackBoundary-2 (#6047): the module loads that it checks in the primary thread run in child processes
-        # - ParseStackBoundary-5 (#6420): the AOT module loads that it checks run in child processes (the fixture)
         # - parse-load-module-location (#6047): its module loads run in child processes, one for each stack size
-        # - dataframe-aot-plugin-helpers (#6130): its probes run in child processes that set their own --exec-mode,
-        #   in qcc executables and with a module compiled by qcc
-        # - relative-date-overflow (#6103) and relative-date-multiply (#6109): their probes run in child processes
-        #   that set their own --exec-mode and in qcc executables
         # - dataframe-plugin-exception-handler (#6135): its probes run in child processes that set their own
         #   --exec-mode
-        # - plugin-order-identity (#6136): its probes run in child processes that set their own --exec-mode, in qcc
-        #   executables and with a module compiled by qcc
         # - dataframe-inline-mask-subscript (#6141): its probes run in child processes that set their own --exec-mode
-        # - explicit-type-param-method-call (#5892): its probes run in child processes that set their own --exec-mode
-        #   and in qcc executables
-        # - generic-call-parse-type (#5896, #6151): its probes run in child processes that set their own --exec-mode
-        #   and in qcc executables
-        # - generic-method-hashdecl-paths (#5720, #5661): its probes run in child processes that set their own
-        #   --exec-mode, in qcc executables and in a qcc-compiled module
-        # - hashdecl-member-default-typeparam (#6240): its probes run in child processes that set their own
-        #   --exec-mode, in qcc executables and in a qcc-compiled module
-        # - hashdecl-default-closure-typeparam (#6269): its probes run in child processes that set their own
-        #   --exec-mode, in qcc executables and in a qcc-compiled module
-        # - declaration-initializer-scope (#6268): its scripts run in child processes that set their own --exec-mode
-        #   and in qcc executables
-        # - AOTInitParseOptions (#6189): its checks run in child processes that set their own --exec-mode and in qcc
-        #   executables
         # - parquet-memory-pool (#6171): its checks run in child processes without an execution mode, natively and
         #   under valgrind
-        # - float-int-conversion (#6181): its probes run in child processes that set their own --exec-mode and in qcc
-        #   executables
         # - broken-list-range-past-end (#5757): its check runs a legacy script, which only the AST interpreter runs,
         #   in a child process with --exec-mode=ast
-        # - AOTModuleInitException (#6217): its checks run in child processes of the interpreter and of qcc
-        #   executables
-        # - closure-default-self-ref (#6417, #5949): its probes run in child processes that set their own --exec-mode and
-        #   in qcc executables
-        # - deleted-object-generic-variant (#6152): its probes run in child processes that set their own --exec-mode
-        #   and in qcc executables
-        # - deleted-object-overload (#6159): its probes run in child processes that set their own --exec-mode and in
-        #   qcc executables
-        # - background-runtime-parse-options (#6208): its checks run in child processes that set their own --exec-mode
-        #   and in qcc executables
         # - deferred-callback-runtime-parse-options (#6208): its checks run in child processes that set their own
         #   execution modes
         # - thread-reaper (#6433): its checks run in child processes without an execution mode, whose native thread
         #   reapers it inspects
         # - unhandled-exception-report: its checks run in child processes without an execution mode, whose threads
         #   raise unhandled exceptions at the same time
-        # - float-conversion-edges (#6212): its probes run in child processes that set their own --exec-mode and in qcc
-        #   executables
-        # - or-nothing-container-casts (#6174, #5734): its probes run in child processes that set their own
-        #   --exec-mode, in qcc executables and in a qcc-compiled module
+        # - asyncio_callback_worker_start_failure (#7834): its checks run in child processes without an execution mode,
+        #   whose callback workers are only those they start and whose output the test checks
         # - asyncio_callback_exception_stderr (#6275): its checks run in child processes without an execution mode,
         #   whose standard output and error output it reads
         # - asyncio_poll_complete_notify (#6804): its checks run in child processes without an execution mode, whose
         #   standard output and error output it reads
-        # - AOTMemberInitNegativeOffsets (#6294): its checks run in child processes of the interpreter and of qcc
-        #   executables
         # - QUnit result-counts (#2297): the test whose results it counts runs in child processes without an
         #   execution mode
         # - JITFinalizeCancellation (#6305): its checks run in child processes that set their own --exec-mode and arm
         #   a debug hook in them
         # - JITFinalizeCancellation (#6305, #6313): its checks run in child processes that set their own --exec-mode
         #   and arm a debug hook in them
-        # - generic-static-call-type-params (#6186, #6285, #6308, #6256): its probes run in child processes that set
-        #   their own --exec-mode, in qcc executables and in a qcc-compiled module
-        # - generic-static-intermediate (#6447, #6448): its probes run in child processes that set their own
-        #   --exec-mode, in qcc executables and in a qcc-compiled module
-        # - UndefinedArithmetic-<n> (#1034): their probes run in child processes that set their own --exec-mode, in qcc
-        #   executables and in a qcc-compiled module
         # - entry-cpp-exception (#6255): its checks run in child processes that set their own --exec-mode and in qcc
         #   executables, which arm a debug hook
-        # - private-internal-redeclared-member (#6393): its probes run in child processes in the default mode and that
-        #   set their own --exec-mode, and in qcc
-        # - deleted-program-own-generic-cycle (#6419): its checks run in child processes that set their own
-        #   --exec-mode and in qcc executables
-        # - deleted-program-type-arg-holders (#6489): its checks run in child processes that set their own
-        #   --exec-mode and in qcc executables
-        # - test-interpreter-options (#6250): its checks run in child interpreters started with options of their own
-        # - frame-check-stack (#6124, #6414): its checks run a fixture that sets its own execution mode, in child
-        #   processes and in qcc executables
         # - RestSchemaImportTool (#6190): its checks run tools/rest-schema-import.qr in child processes
-        # - param-class-check-steps (#6449): its worker runs in child processes that set their own --exec-mode and in
-        #   qcc executables
         # - ir-guard-profile-types (#6421): its checks run in child processes that set their own --exec-mode
-        # - number-round-exact (#6278): its probes run in child processes that set their own --exec-mode and in qcc
-        #   executables
-        # - expression-declarations-modes (#6524): its probes run in child processes that set their own --exec-mode and
-        #   in qcc executables
         # - ModuleCleanupCancel (#6510): its checks run in child processes that set their own --exec-mode
-        # - AOTModuleDependencyRestrictions (#6406) and AOTModuleHeaderRequests (#6386): their checks run in child
-        #   processes that set their own --exec-mode and in qcc executables
         # - include-failure-diagnostics (#6509): its checks run the command line in child processes started without an
         #   execution mode
         # - DeserializationSizes (#6502): each case is deserialized in a child process started without an execution mode
@@ -319,94 +242,103 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   execution mode
         # - aot-dependency-domains (#6351): its checks load modules from source and compiled with qcc in child
         #   processes, as a module is loaded once in a process
-        # - AOTDebugCatchTables (#6733): the program runs in child processes started without an execution mode, from
-        #   source and as a qcc executable
-        # - image-ir-temp-drain (#6742): the script runs in a child process in AST mode and as a qcc executable
         # - WebSocketAsyncTextEncoding (#6619): each case runs in a child process with a default encoding of its own
         # - WebSocketHandlerRestrictedTimers (#6836, batch AO): a sandboxed restricted Program loads the modules first
         #   in child processes that set their own execution modes and in a qcc executable, as a module is loaded once
         #   in a process
         # - globalsetup-stop (#6659): the tests whose global setup stops run in child processes of its own binary
+        # - global-error-label (#6925): the test whose global setup or teardown raises an exception runs in child
+        #   processes of its own binary started without an execution mode
         # - TabularProfilerEncoding (#6663): each case runs in a child process with a default encoding of its own
+        # - QdpNoTty (#7125): its checks run qdp in child processes in a new session, without a controlling terminal
+        # - QdpAppActionOptions (#7126): its checks run qdp in child processes of its own binary
+        # - QdpListenNoTty (#7130): its checks run qdp in child processes in a new session, with stdin not a terminal
+        # - QdpInfo (#7386): its checks run qdp in child processes of its own binary
+        # - FileForegroundTty (#7387): its checks run in child processes of its own binary, on a new terminal
         # - type-name-encoding (#6814): each case runs in a child process with a default encoding of its own
         # - AOTFusedFoldVerify (#6549): its checks compile with qcc and run the module in a child process started
         #   without an execution mode
-        # - aot-standalone-format-floor (#6699, batch AM v49): its checks run qcc executables in child processes started
-        #   without an execution mode
+        # - aot-cross-module-caller-mask (#7101): its checks run in child processes that set their own --exec-mode
+        # - stdio-sandbox-change (#7670): its checks run in child interpreters that set their own --exec-mode, as the
+        #   calls can close or redirect the standard streams of the process that makes them
+        # - short-string-native-access (#7038): its probes run in child processes that set their own --exec-mode and
+        #   as qcc executables
+        # - short-string-access of the dataframe, i18n, logger_bin and tokenizer modules (#7062): their probes run in
+        #   child processes that set their own --exec-mode and as qcc executables
+        # - AOTModuleBuiltinApiIdentity (#7183): its checks compile modules and load them in child processes of its own
+        #   binary started without an execution mode
+        # - AOTGuardedMethodEntryReturnKind (#6860): its checks run qcc in child processes started without an execution
+        #   mode
+        # - HttpServerRecvGrowFailure (#7417): the server whose read fails runs in a child process of the qore
+        #   interpreter in the default mode, under a limit of its address space
+        # - HttpServerControllerCallbackError (#7698): each server whose controller callback raises runs in a child
+        #   process of the qore interpreter started without an execution mode, whose output the test checks
+        # - module-init-frames (#7289): its probes run in child processes that set their own --exec-mode, with the
+        #   modules loaded from source and compiled with qcc, as a module is initialized once in a process
+        # - type-retirement-aot-parent (#7464): its script runs in child processes without an execution mode, with the
+        #   modules loaded from source and compiled with qcc
+        # - self-held-program-module-decls-exit (#7533): its scripts run in child processes without an execution mode,
+        #   as the checks are of the exit of the process that holds the Program
+        # - sandbox-timezone-paths-library (#7566): its checks run in child interpreters without an execution mode,
+        #   started with a module directory of library code, as a module's initialization runs once in a process
+        # - ThreadPool task-cancel-callback-process (#7784): its checks run in child processes of its own binary started
+        #   without an execution mode, whose output, standard error and exit it reads
+        # - ThreadPool worker-start-failure (#8063): its checks run in child processes of its own binary started without
+        #   an execution mode, whose output, standard error and exit it reads, as the report is on the standard error
+        # - small-main-stack-startup (#7663): its checks run in child interpreters and a qcc executable without an
+        #   execution mode, under a small stack rlimit, as the checks are of the start of the process
+        # - module-hash-deps and module-deps-hash (#7796): their checks load modules from source and compiled with qcc
+        #   in child processes that set their own execution modes, as a module is loaded once in a process
+        # - qcc-require-cycles (#7808): its checks compile modules with qcc and load them from source and AOT in child
+        #   processes that set their own execution modes
         self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
-                                 "examples/test/ir/aot-standalone-format-floor/aot-standalone-format-floor.qtest",
-                                 "examples/test/ir/AOTModuleDependencyRestrictions.qtest",
-                                 "examples/test/ir/AOTModuleHeaderRequests.qtest",
+                                 "examples/test/qore/classes/ThreadPool/task-cancel-callback-process.qtest",
+                                 "examples/test/qore/classes/ThreadPool/worker-start-failure.qtest",
+                                 "examples/test/qore/misc/module-loader/qcc-require-cycles.qtest",
+                                 "examples/test/qore/misc/module-loader/module-hash-deps.qtest",
+                                 "examples/test/module-cpp-api/module-deps/module-deps-hash.qtest",
+                                 "examples/test/ir/AOTGuardedMethodEntryReturnKind.qtest",
+                                 "examples/test/qore/classes/type-retirement-aot-parent.qtest",
+                                 "examples/test/ir/AOTModuleBuiltinApiIdentity.qtest",
+                                 "examples/test/qore/security/aot-cross-module-caller-mask.qtest",
+                                 "examples/test/qore/misc/alloc-failure/alloc-failure.qtest",
                                  "examples/test/qore/misc/aot-dependency-domains/aot-dependency-domains.qtest",
                                  "examples/test/ir/AOTFusedFoldVerify.qtest",
                                  "examples/test/ir/JITFinalizeCancellation.qtest",
                                  "examples/test/ir/ir-guard-profile-types/ir-guard-profile-types.qtest",
-                                 "examples/test/ir/AOTInitParseOptions.qtest",
                                  "examples/test/ir/AOTInstanceOfTypePath.qtest",
                                  "examples/test/ir/AOTDumpInfoPendingConstants.qtest",
-                                 "examples/test/ir/AOTDebugCatchTables.qtest",
-                                 "examples/test/ir/image-ir-temp-drain/image-ir-temp-drain.qtest",
                                  "examples/test/ir/AOTDumpInfoFindCallRef.qtest",
-                                 "examples/test/ir/AOTModuleInitException.qtest",
-                                 "examples/test/ir/AOTMemberInitNegativeOffsets.qtest",
-                                 "examples/test/qore/misc/callref-object-method-program.qtest",
-                                 "examples/test/qore/classes/deleted-program-types.qtest",
-                                 "examples/test/qore/classes/deleted-program-own-generic-cycle.qtest",
-                                 "examples/test/qore/classes/deleted-program-type-arg-holders.qtest",
-                                 "examples/test/qore/classes/method-reference-per-class.qtest",
-                                 "examples/test/qore/classes/explicit-type-param-method-call.qtest",
-                                 "examples/test/qore/classes/closure-default-self-ref.qtest",
+                                 "examples/test/qore/misc/process-end-callbacks/process-end-callbacks.qtest",
                                  "examples/test/qore/classes/Serializable/DeserializationSizes.qtest",
+                                 "examples/test/qore/security/method-call-program-context.qtest",
+                                 "examples/test/qore/security/stdio-sandbox-change.qtest",
                                  "examples/test/qore/classes/FtpClient/FtpPortAcceptUnreferenced.qtest",
                                  "examples/test/qore/functions/user-functional-domains/library-registry-origin.qtest",
-                                 "examples/test/qore/classes/deleted-object-generic-variant.qtest",
-                                 "examples/test/qore/classes/deleted-object-overload.qtest",
-                                 "examples/test/qore/operators/empty-string-order.qtest",
-                                 "examples/test/qore/operators/float-int-conversion.qtest",
-                                 "examples/test/qore/operators/UndefinedArithmetic-1.qtest",
-                                 "examples/test/qore/operators/UndefinedArithmetic-2.qtest",
-                                 "examples/test/qore/operators/UndefinedArithmetic-3.qtest",
                                  "examples/test/qore/lists/broken-list-range-past-end.qtest",
                                  "examples/test/qore/threads/thread-reaper/thread-reaper.qtest",
+                                 "examples/test/qore/diagnostics/exception-report-limit.qtest",
                                  "examples/test/qore/threads/unhandled-exception-report.qtest",
-                                 "examples/test/qore/threads/frame-check-stack.qtest",
-                                 "examples/test/qore/functions/float-conversion-edges.qtest",
-                                 "examples/test/qore/functions/number-round-exact.qtest",
-                                 "examples/test/qore/classes/Program/expression-declarations-modes.qtest",
+                                 "examples/test/qore/threads/fork-child-signal-thread.qtest",
+                                 "examples/test/qore/classes/Program/self-held-program-module-decls-exit.qtest",
                                  "examples/test/qore/classes/AsyncIoController/asyncio_callback_exception_stderr.qtest",
+                                 "examples/test/qore/classes/AsyncIoController/asyncio_callback_worker_start_failure.qtest",
                                  "examples/test/qore/classes/AsyncIoController/asyncio_poll_complete_notify.qtest",
+                                 "examples/test/qore/classes/AsyncIoController/asyncio_cancel_fork.qtest",
+                                 "examples/test/qore/classes/AsyncIoController/asyncio_worker_fork.qtest",
                                  "examples/test/ir/AOTModuleForeignThread.qtest",
-                                 "examples/test/qore/misc/foreach-enum-element-release.qtest",
-                                 "examples/test/qore/functions/relative-date-range.qtest",
-                                 "examples/test/qore/parser/parse-stack-boundary/ParseStackBoundary-2.qtest",
-                                 "examples/test/qore/parser/parse-stack-boundary/ParseStackBoundary-5.qtest",
                                  "examples/test/module-cpp-api/parse-load-module-location/"
                                  "parse-load-module-location.qtest",
-                                 "examples/test/qore/operators/relative-date-overflow.qtest",
-                                 "examples/test/qore/misc/test-interpreter-options/test-interpreter-options.qtest",
-                                 "examples/test/qore/operators/relative-date-multiply.qtest",
-                                 "examples/test/qore/functions/generic-call-parse-type.qtest",
-                                 "examples/test/qore/classes/generic-method-hashdecl-paths.qtest",
-                                 "examples/test/qore/misc/hashdecl-member-default-typeparam.qtest",
-                                 "examples/test/qore/threads/background-runtime-parse-options.qtest",
+                                 "examples/test/qore/strings/short-string-native-access.qtest",
+                                 "examples/test/qore/security/sandbox-module-source-policy-library.qtest",
                                  "examples/test/qore/threads/deferred-callback-runtime-parse-options.qtest",
-                                 "examples/test/qore/misc/hashdecl-default-closure-typeparam.qtest",
-                                 "examples/test/qore/misc/declaration-initializer-scope.qtest",
-                                 "examples/test/qore/classes/or-nothing-container-casts.qtest",
-                                 "examples/test/qore/classes/generic-static-call-type-params.qtest",
-                                 "examples/test/qore/classes/generic-static-intermediate.qtest",
-                                 "examples/test/qore/classes/param-class-check-steps/param-class-check-steps.qtest",
-                                 "examples/test/qore/classes/private-internal-redeclared-member.qtest",
-                                 "examples/test/qore/misc/reflection-typed-hash-visibility.qtest",
-                                 "examples/test/qore/classes/member-access-private-internal.qtest",
-                                 "examples/test/ir/AOTModuleDelClosure.qtest",
-                                 "examples/test/ir/AOTNestedFind.qtest",
-                                 "examples/test/ir/AOTNamedCallRefModules.qtest",
-                                 "examples/test/ir/AOTRuntimeNamedCallReturnType.qtest",
-                                 "examples/test/module-cpp-api/plugin-order/plugin-order-identity.qtest",
+                                 "examples/test/qore/threads/thread-data-clear-reentrant.qtest",
+                                 "examples/test/qore/vars/timezone-spelling-casefold.qtest",
+                                 "examples/test/ir/AOTModuleMissingDependencyFallback.qtest",
                                  "examples/test/ir/GenericCacheRelease.qtest",
-                                 "examples/test/qore/parser/nested-callable-types.qtest",
+                                 "examples/test/ir/IrEnvironmentLookups.qtest",
                                  "examples/test/qore/threads/restricted-first-modules.qtest",
+                                 "examples/test/qore/security/sandbox-timezone-paths-library.qtest",
                                  "examples/test/qore/parser/include-failure-diagnostics.qtest",
                                  "examples/test/ir/jit-teardown-at-exit/JitTeardownAtExit-1.qtest",
                                  "examples/test/ir/jit-teardown-at-exit/JitTeardownAtExit-2.qtest",
@@ -417,11 +349,22 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/functions/user-functional-domains/QlibAllModulesLoad-1.qtest",
                                  "examples/test/qore/functions/user-functional-domains/QlibAllModulesLoad-2.qtest",
                                  "examples/test/qore/functions/user-functional-domains/qlib-restricted-callers.qtest",
+                                 "examples/test/qore/functions/user-functional-domains/module-domains-process-info.qtest",
+                                 "examples/test/qore/functions/user-functional-domains/UtilDomains-1.qtest",
+                                 "examples/test/qore/functions/user-functional-domains/UtilDomains-2.qtest",
                                  "examples/test/qlib/DataProvider/TabularProfilerEncoding.qtest",
+                                 "examples/test/qlib/DataProvider/QdpNoTty.qtest",
+                                 "examples/test/qlib/DataProvider/QdpAppActionOptions.qtest",
+                                 "examples/test/qlib/DataProvider/QdpListenNoTty.qtest",
+                                 "examples/test/qlib/DataProvider/QdpInfo.qtest",
+                                 "examples/test/qore/classes/File/FileForegroundTty.qtest",
                                  "examples/test/qore/parser/type-name-encoding.qtest",
                                  "examples/test/qlib/HttpClientIo/ConnectionManagerTeardown.qtest",
                                  "examples/test/qlib/RestSchemaActions/RestSchemaImportTool.qtest",
                                  "examples/test/qlib/HttpClientIo/ModuleCleanupCancel.qtest",
+                                 "examples/test/qlib/HttpServer/HttpServerRecvGrowFailure.qtest",
+                                 "examples/test/qlib/HttpServer/HttpServerControllerCallbackError.qtest",
+                                 "examples/test/qlib/ConnectionProvider/NamedConnectionCreation.qtest",
                                  "examples/test/qlib/RestSchemaActions/RestSchemaModuleLazyTypes-1.qtest",
                                  "examples/test/qlib/RestSchemaActions/RestSchemaModuleLazyTypes-2.qtest",
                                  "examples/test/qlib/RestSchemaActions/RestSchemaModuleLazyTypes-3.qtest",
@@ -430,22 +373,31 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qlib/RestSchemaActions/RestSchemaModuleLazyTypes-6.qtest",
                                  "examples/test/qlib/RestSchemaActions/RestSchemaModuleLazyTypes-7.qtest",
                                  "examples/test/qlib/RestSchemaActions/RestSchemaModuleLazyTypes-8.qtest",
+                                 "examples/test/qlib/RestSchemaActions/RestSchemaModuleLazyTypes-9.qtest",
+                                 "examples/test/qlib/RestSchemaActions/RestSchemaModuleLazyTypes-10.qtest",
+                                 "examples/test/qlib/RestSchemaActions/RestSchemaModuleLazyTypes-11.qtest",
+                                 "examples/test/qlib/RestSchemaActions/RestSchemaModuleLazyTypes-12.qtest",
+                                 "examples/test/qlib/RestSchemaActions/RestSchemaModuleLazyTypes-13.qtest",
+                                 "examples/test/qlib/RestSchemaActions/RestSchemaModuleLazyTypes-14.qtest",
                                  "examples/test/qlib/WebSocketClient/WebSocketAsyncTextEncoding.qtest",
                                  "examples/test/qlib/WebSocketHandler/WebSocketHandlerRestrictedTimers.qtest",
                                  "examples/test/qlib/WebSocketHandler/WebSocketProgramEnd.qtest",
-                                 "examples/test/qlib/TerminalIoRestrictedLoad/TerminalIoRestrictedLoad.qtest",
                                  "examples/test/qore/classes/Program/entry-cpp-exception/entry-cpp-exception.qtest",
+                                 "examples/test/qlib/QUnit/global-error-label.qtest",
                                  "examples/test/qlib/QUnit/globalsetup-stop.qtest",
                                  "examples/test/qlib/QUnit/result-counts.qtest",
                                  "modules/dataframe/test/dataframe-default-encoding.qtest",
                                  "modules/dataframe/test/dataframe-default-encoding-names.qtest",
                                  "modules/tokenizer/test/default-encoding-tokens.qtest",
                                  "modules/protobuf/test/default-encoding-keys.qtest",
-                                 "modules/dataframe/test/dataframe-aot-plugin-helpers.qtest",
                                  "modules/dataframe/test/dataframe-plugin-exception-handler.qtest",
                                  "modules/dataframe/test/dataframe-inline-mask-subscript.qtest",
                                  "modules/dataframe/test/parquet-memory-pool.qtest",
-                                 "examples/test/qore/functions/value-string-target-encoding/value-string-target-encoding.qtest"]),
+                                 "modules/dataframe/test/short-string-access.qtest",
+                                 "modules/i18n/test/short-string-access.qtest",
+                                 "modules/logger_bin/test/short-string-access.qtest",
+                                 "modules/tokenizer/test/short-string-access.qtest",
+                                 "examples/test/qore/misc/module-init-frames.qtest"]),
                          sorted(non_harness_children))
 
     def test_children_tests_check_nothing_in_their_own_process(self):
@@ -542,9 +494,10 @@ class RunnerExclusionTest(unittest.TestCase):
             (binaries / "libqore.so").touch()
             log = root / "ran"
             qore = binaries / "qore"
-            qore.write_text('#!/bin/sh\nfor a in "$@"; do case "$a" in *.qtest) basename "$a" >> "$RAN_LOG";; esac; '
-                            'done\nexit 0\n')
+            qore.write_text('#!/bin/sh\n' + STAND_IN_VERSION + 'for a in "$@"; do case "$a" in *.qtest) basename "$a" '
+                            '>> "$RAN_LOG";; esac; done\nexit 0\n')
             qore.chmod(0o755)
+            stand_in_build(root, binaries)
             env = {
                 "PATH": os.defpath,
                 "CI": "1",

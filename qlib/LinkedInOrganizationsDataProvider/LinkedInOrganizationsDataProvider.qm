@@ -80,6 +80,15 @@ module LinkedInOrganizationsDataProvider {
                 "To publish content as the signed-in member, use the **LinkedIn** application "
                 "instead.\n\n"
                 "LinkedIn is a trademark of LinkedIn Corporation",
+            "processing": <DataProviderProcessingInfo>{
+                "locality": "external",
+                "external_recipient": "linkedin.com",
+            },
+            "billing": <DataProviderBillingInfo>{
+                "model": "included",
+                "source": "https://developer.linkedin.com/legal/api-terms-of-use",
+                "effective_date": 2026-11-25,
+            },
             "scheme": "linkedindma",
             "logo": LinkedInOrganizationsLogo,
             "logo_file_name": "linkedin-logo.svg",
@@ -93,13 +102,14 @@ module LinkedInOrganizationsDataProvider {
             "app": LinkedInOrganizationsDataProvider::AppName,
             "path": "/get-current-member",
             "action": "get-current-member",
-            "display_name": "Get Current Member",
+            "display_name": "Get current member",
             "short_desc": "Get the authenticated member's profile",
             "desc": "Retrieves the profile of the member whose authorization this connection "
                 "carries.\n\n"
                 "Useful for confirming which account a connection is bound to; the organizations "
                 "that account administers are what every other action can reach.",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "groups": ("Identity",),
             "output_type": LinkedInGetCurrentMemberDataProvider::ResponseType,
         });
@@ -110,13 +120,14 @@ module LinkedInOrganizationsDataProvider {
             "app": LinkedInOrganizationsDataProvider::AppName,
             "path": "/list-organizations",
             "action": "list-organizations",
-            "display_name": "List Organizations",
+            "display_name": "List organizations",
             "short_desc": "List the organizations the authenticated member administers",
             "desc": "Lists the organizations the authenticated member administers, with each one's "
                 "name, description, logo, size, industries and page URL.\n\n"
                 "The `id` of an organization here is what every other action takes, and the "
                 "`organizational_page` URN is what LinkedIn's analytics and follows APIs address.",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "groups": ("Organizations",),
             "output_type": LinkedInListOrganizationsDataProvider::ResponseType,
         });
@@ -125,11 +136,12 @@ module LinkedInOrganizationsDataProvider {
             "app": LinkedInOrganizationsDataProvider::AppName,
             "path": "/get-organization",
             "action": "get-organization",
-            "display_name": "Get Organization",
+            "display_name": "Get organization",
             "short_desc": "Get one organization's profile",
             "desc": "Retrieves one organization's profile: its name, description, tagline, website, "
                 "logo, cover photo, size, industries, specialties and page URL.",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "groups": ("Organizations",),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 LinkedInGetOrganizationRequestDataType::Fields{"organization",}, {
@@ -146,7 +158,7 @@ module LinkedInOrganizationsDataProvider {
             "app": LinkedInOrganizationsDataProvider::AppName,
             "path": "/list-posts",
             "action": "list-posts",
-            "display_name": "List Posts",
+            "display_name": "List posts",
             "short_desc": "List the posts an organization has published",
             "desc": "Lists the posts an organization has published, newest first.\n\n"
                 "Pass the `cursor` from a response back in the next call to continue the listing. "
@@ -155,6 +167,7 @@ module LinkedInOrganizationsDataProvider {
                 "Reading with the `AUTHOR` view context also returns drafts and scheduled posts; a "
                 "scheduled post is the one with `scheduled_at` set.",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "groups": ("Content",),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 LinkedInListPostsRequestDataType::Fields{"organization",}, {
@@ -175,13 +188,14 @@ module LinkedInOrganizationsDataProvider {
             "app": LinkedInOrganizationsDataProvider::AppName,
             "path": "/get-post",
             "action": "get-post",
-            "display_name": "Get Post",
+            "display_name": "Get post",
             "short_desc": "Get one of an organization's posts",
             "desc": "Retrieves one of an organization's posts by URN, with its text, visibility, "
                 "attached content, distribution and timestamps.\n\n"
                 "A post is reachable when the organization authored it, or when it reshares a post "
                 "the organization authored.",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "groups": ("Content",),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 LinkedInGetOrgPostRequestDataType::Fields{"post",}, {
@@ -200,13 +214,14 @@ module LinkedInOrganizationsDataProvider {
             "app": LinkedInOrganizationsDataProvider::AppName,
             "path": "/list-comments",
             "action": "list-comments",
-            "display_name": "List Comments",
+            "display_name": "List comments",
             "short_desc": "List the comments on a post or comment",
             "desc": "Lists the comments on a post, activity or comment, newest first, with each "
                 "one's text, author and timestamps.\n\n"
                 "A comment made by a member who has not opted in to sharing their data arrives "
                 "without its author **and without its text** — LinkedIn removes both together.",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "groups": ("Engagement",),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 LinkedInListCommentsRequestDataType::Fields{"entity",}, {
@@ -225,7 +240,7 @@ module LinkedInOrganizationsDataProvider {
             "app": LinkedInOrganizationsDataProvider::AppName,
             "path": "/list-reactions",
             "action": "list-reactions",
-            "display_name": "List Reactions",
+            "display_name": "List reactions",
             "short_desc": "List the reactions on a post or comment",
             "desc": "Lists the individual reactions on a post, activity or comment, newest first, "
                 "with which reaction was given and when.\n\n"
@@ -238,6 +253,7 @@ module LinkedInOrganizationsDataProvider {
                 "authoritative total and is not reduced by consent; this action is for identifying "
                 "*who* reacted, as far as LinkedIn will say.",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "groups": ("Engagement",),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 LinkedInListReactionsRequestDataType::Fields{"entity",}, {
@@ -256,7 +272,7 @@ module LinkedInOrganizationsDataProvider {
             "app": LinkedInOrganizationsDataProvider::AppName,
             "path": "/get-social-metadata",
             "action": "get-social-metadata",
-            "display_name": "Get Engagement Summary",
+            "display_name": "Get engagement summary",
             "short_desc": "Get the reaction and comment counts of content",
             "desc": "Retrieves how much engagement one or more posts, activities or comments have "
                 "received: the total number of reactions, the count of each reaction type, the "
@@ -264,6 +280,7 @@ module LinkedInOrganizationsDataProvider {
                 "Several URNs can be summarized in one call, which is far cheaper than listing "
                 "every reaction on each of them.",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "groups": ("Engagement",),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 LinkedInGetSocialMetadataRequestDataType::Fields{"entities",}, {
@@ -280,13 +297,14 @@ module LinkedInOrganizationsDataProvider {
             "app": LinkedInOrganizationsDataProvider::AppName,
             "path": "/list-followers",
             "action": "list-followers",
-            "display_name": "List Followers",
+            "display_name": "List followers",
             "short_desc": "List the members and pages following an organization",
             "desc": "Lists who follows an organization's page — members or other pages, chosen with "
                 "`edge_type` — and when each follow last changed.\n\n"
                 "A follower who has not opted in to sharing their data arrives with only a "
                 "timestamp; that setting is off by default, so expect many such entries.",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "groups": ("Audience",),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 LinkedInListFollowersRequestDataType::Fields{"organization",}, {
@@ -305,10 +323,11 @@ module LinkedInOrganizationsDataProvider {
             "app": LinkedInOrganizationsDataProvider::AppName,
             "path": "/list-following",
             "action": "list-following",
-            "display_name": "List Following",
+            "display_name": "List following",
             "short_desc": "List the pages an organization follows",
             "desc": "Lists the organizational pages that an organization's own page follows.",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "groups": ("Audience",),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 LinkedInListFollowingRequestDataType::Fields{"organization",}, {
@@ -329,7 +348,7 @@ module LinkedInOrganizationsDataProvider {
             "app": LinkedInOrganizationsDataProvider::AppName,
             "path": "/get-follower-statistics",
             "action": "get-follower-statistics",
-            "display_name": "Get Follower Statistics",
+            "display_name": "Get follower statistics",
             "short_desc": "Break an organization's followers down by demographic",
             "desc": "Breaks an organization's current followers down by one member attribute — "
                 "industry, seniority, job function, company size, country, region, or whether they "
@@ -341,6 +360,7 @@ module LinkedInOrganizationsDataProvider {
                 "undisclosed threshold is reported as `0`, and the same request repeated can return "
                 "slightly different values.",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "groups": ("Analytics",),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 LinkedInGetFollowerStatisticsRequestDataType::Fields{"organization",
@@ -356,7 +376,7 @@ module LinkedInOrganizationsDataProvider {
             "app": LinkedInOrganizationsDataProvider::AppName,
             "path": "/get-visitor-statistics",
             "action": "get-visitor-statistics",
-            "display_name": "Get Visitor Statistics",
+            "display_name": "Get visitor statistics",
             "short_desc": "Break an organization's page visitors down by demographic",
             "desc": "Breaks the members who visited an organization's page down by one member "
                 "attribute, and reports how many visits fall into each value.\n\n"
@@ -366,6 +386,7 @@ module LinkedInOrganizationsDataProvider {
                 "The same privacy protections apply: small counts are reported as `0` and repeated "
                 "requests can differ slightly.",
             "action_code": DPAT_API,
+            "mutates_state": False,
             "groups": ("Analytics",),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 LinkedInGetVisitorStatisticsRequestDataType::Fields{"organization",
@@ -389,7 +410,7 @@ module LinkedInOrganizationsDataProvider {
             "app": LinkedInOrganizationsDataProvider::AppName,
             "path": "/events/" + LinkedInOrganizationsDataProvider::EVENT_NEW_POST,
             "action": LinkedInOrganizationsDataProvider::EVENT_NEW_POST,
-            "display_name": "New Post",
+            "display_name": "New post",
             "short_desc": "Fires when an organization publishes a post",
             "desc": "Fires when an organization publishes a post, delivering the post itself.\n\n"
                 "Turning the trigger on establishes a baseline without replaying the "

@@ -59,25 +59,36 @@ public class Http2ClientConnection inherits HttpClientConnection {
         @param client_pk private key matching \a client_cert (optional)
         @param ssl_ca_file a PEM file with the CA certificates to verify the server with instead of the default CAs
         @param ssl_ca_path a directory with the CA certificates to verify the server with instead of the default CAs
+        @param ssl_trust_store an in-memory trust store to verify the server with instead of the CA locations (since
+            %HttpClientIo 1.0, qoretechnologies/qore#7248)
         @param offer_http11 if @ref True, TLS ALPN offers \c http/1.1 after \c h2 (for an automatic protocol
         selection that falls back to HTTP/1.1)
+        @throw PERMISSION-DENIED the calling code is restricted from the \c NETWORK functional domain, or from
+        \c FILESYSTEM and CA certificate locations are given; checked at run time, when the object is created (see
+        @ref httpclientio_caller_domains)
     */
     constructor(hash<auto> url_info, timeout connect_timeout = DefaultConnectTimeout,
             *LoggerInterface logger, int max_streams = DefaultMaxStreamsPerConnection,
             *int ssl_verify_mode, bool accept_all_certs = False,
             *hash<auto> proxy_info,
             *SSLCertificate client_cert, *SSLPrivateKey client_pk, *string ssl_ca_file, *string ssl_ca_path,
+            *SSLTrustStore ssl_trust_store,
             bool offer_http11 = False)
             : HttpClientConnection(url_info, connect_timeout, logger,
                     max_streams, proxy_info) {
-
+        # the caller check comes first, before any code of a caller (such as the logger) runs (qore#6981)
+        # the connection is owned by the owner of the manager that creates it, or by the code that creates it
+        # (qore#7544)
+        setConnectionOwner(HttpClientCallerExemption::check(ssl_ca_file, ssl_ca_path));
         log(LoggerLevel::DEBUG, "creating connection to %s:%d (ssl=%y max_streams=%d proxy=%y mtls=%y)",
             url_info.host, url_info.port, url_info.protocol == "https", max_streams,
             proxy_info ? sprintf("%s:%d", proxy_info.host, proxy_info.port) : NOTHING,
             client_cert ? True : False);
 
+        HttpClientCallerExemption exemption();
         poll_op = new Http2ClientPollOperation(url_info, connect_timeout, logger,
             ssl_verify_mode, accept_all_certs, proxy_info, self, client_cert, client_pk, ssl_ca_file, ssl_ca_path,
+            ssl_trust_store,
             offer_http11);
     }
 
@@ -92,8 +103,24 @@ public class Http2ClientConnection inherits HttpClientConnection {
     }
 
     #! Returns the underlying socket
+    /** The socket of a HTTP/2 connection carries the streams of every caller of its connection manager, so code that a
+        sandbox restricts (@ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()") and whose
+        %Program does not own the connection (the owner of the manager that created it, or the code that created it)
+        cannot take it (qore#7544)
+
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the connection
+    */
     Socket getSocket() {
-        return poll_op.getSocket();
+        if (!callerOwnsConnection()) {
+            throw "PERMISSION-DENIED", "code that a sandbox restricts cannot take the socket of a HTTP/2 connection of a "
+                "connection manager that it does not own";
+        }
+        return HttpClientIoSocketAccess::socketOf(poll_op);
+    }
+
+    #! Returns the underlying socket for the connection's own code (qore#7544)
+    private Socket getSocketIntern() {
+        return HttpClientIoSocketAccess::socketOf(poll_op);
     }
 
     #! Submits a request on this connection (protocol-specific)
@@ -123,6 +150,8 @@ public class Http2ClientConnection inherits HttpClientConnection {
 
     #! Closes the connection (protocol-specific)
     closeImpl(*timeout close_timeout) {
+        # a close whose caller gave no reason (qore#7443)
+        setCloseReason("closed");
         self.setClosed();
         *AsyncSocketIoController ctl;
         {
@@ -131,7 +160,7 @@ public class Http2ClientConnection inherits HttpClientConnection {
         }
         if (ctl) {
             try {
-                ctl.cancelAndClose(sock: self.getSocket());
+                ctl.cancelAndClose(sock: getSocketIntern());
             } catch () {
                 # Ignore close errors during close
             }
@@ -143,7 +172,7 @@ public class Http2ClientConnection inherits HttpClientConnection {
             }
         }
         try {
-            self.getSocket().close();
+            getSocketIntern().close();
         } catch () {
             # Ignore close errors during close
         }
@@ -155,8 +184,11 @@ public class Http2ClientConnection inherits HttpClientConnection {
         @param end_stream if True, signals end of stream
         @param drain_timeout the time to wait for the stream's send buffer to drain when it is full (the peer has not
         granted enough flow-control credit for the data buffered): the data is sent once there is room; with a
-        timeout of zero or less, a full buffer raises \c HTTP2-FLOW-CONTROL at once.  A send that raises took none of
-        the data, so it can be made again
+        timeout of zero or less, a full buffer raises \c HTTP2-FLOW-CONTROL at once.  The timeout bounds the time the
+        buffer makes no progress, not the total wait: the wait goes on after a period of the timeout in which the
+        connection took more of the stream's buffered data (see
+        @ref Qore::Socket::getHttp2StreamTakenBytes()), so that a large send that a slow or loaded peer takes does not
+        fail while it is taken.  A send that raises took none of the data, so it can be made again
 
         @throw HTTP2-ERROR if the stream ID is not found
         @throw HTTP2-FLOW-CONTROL if the stream's send buffer did not drain within \a drain_timeout; nothing was sent
@@ -183,9 +215,13 @@ public class Http2ClientConnection inherits HttpClientConnection {
         # a full send buffer takes nothing: the send waits for the buffer to drain and is made again, as on HTTP/3;
         # the wait is woken by the I/O thread when it hands the stream's data to the transport, and when the stream
         # closes or is reset, so a cancel or a reset ends it at once (issue #5879)
-        # on the monotonic clock, in microseconds
-        *int deadline;
+        # the wait is bounded by drain_timeout of STALLED time, not of total time: a large request that the peer takes
+        # slowly (a loaded host) makes progress all the while, and a wait of drain_timeout in which the connection
+        # took no more of the stream's buffered data raises (issue #6968, as on HTTP/3)
         while (True) {
+            # the progress of the wait: the bytes taken at its start, and at its end if it timed out
+            int taken_before = -1;
+            int taken_after = -1;
             try {
                 poll_op.sendStreamData(stream_id, data, end_stream);
                 break;
@@ -193,22 +229,17 @@ public class Http2ClientConnection inherits HttpClientConnection {
                 if (ex.err != "HTTP2-FLOW-CONTROL" || drain_timeout <= 0) {
                     rethrow;
                 }
-                if (!deadline) {
-                    deadline = clock_get_monotonic_us() + drain_timeout * 1000;
-                }
-                int remaining = (deadline - clock_get_monotonic_us() + 999) / 1000;
-                if (remaining <= 0) {
-                    throw "HTTP2-FLOW-CONTROL", sprintf("stream %d: the send buffer did not drain within %d ms; the "
-                        "data was not sent", stream_id, drain_timeout);
-                }
                 # the buffered data is sent by the I/O thread
                 if (ctl) {
-                    ctl.wakeSocket(sock: getSocket());
+                    ctl.wakeSocket(sock: getSocketIntern());
                 }
                 # 0: drained, 1: timed out, -1: the stream has no data buffered any more (sent or closed); the send
                 # is made again in each case, and reports a closed or reset stream
                 try {
-                    getSocket().waitForHttp2StreamDrain(stream_id, remaining);
+                    taken_before = getSocketIntern().getHttp2StreamTakenBytes(stream_id);
+                    if (getSocketIntern().waitForHttp2StreamDrain(stream_id, drain_timeout) == 1) {
+                        taken_after = getSocketIntern().getHttp2StreamTakenBytes(stream_id);
+                    }
                 } catch (hash<ExceptionInfo> wait_ex) {
                     # the wait failed (for example, the session is gone, or the wait was made on the I/O thread):
                     # the send is made once more, so that it reports the stream's state, or the data is sent; if
@@ -225,10 +256,15 @@ public class Http2ClientConnection inherits HttpClientConnection {
                     }
                 }
             }
+            # no drain in drain_timeout: a stall only if the connection took nothing meanwhile
+            if (taken_after >= 0 && taken_after <= taken_before) {
+                throw "HTTP2-FLOW-CONTROL", sprintf("stream %d: the send buffer did not drain within %d ms and the "
+                    "peer granted no credit meanwhile; the data was not sent", stream_id, drain_timeout);
+            }
         }
 
         if (ctl) {
-            ctl.wakeSocket(sock: getSocket());
+            ctl.wakeSocket(sock: getSocketIntern());
         }
     }
 
@@ -266,9 +302,9 @@ public class Http2ClientConnection inherits HttpClientConnection {
             ctl = controller_ref;
         }
         log(LoggerLevel::DEBUG, "sending trailers on stream %d", stream_id);
-        getSocket().sendHttp2Trailers(stream_id, trailers);
+        getSocketIntern().sendHttp2Trailers(stream_id, trailers);
         if (ctl) {
-            ctl.wakeSocket(sock: getSocket());
+            ctl.wakeSocket(sock: getSocketIntern());
         }
     }
 
@@ -307,9 +343,10 @@ public class Http2ClientConnection inherits HttpClientConnection {
         @param msg_queue Queue to receive typed frame hashes
         @param initial_body optional body bytes already consumed before
         installing the frame state
+        @param max_message_size maximum incoming message size in bytes (0 uses the 16 MiB default)
     */
-    installFrameState(int stream_id, Queue msg_queue, *data initial_body) {
-        poll_op.installFrameState(stream_id, msg_queue, initial_body);
+    installFrameState(int stream_id, Queue msg_queue, *data initial_body, int max_message_size = 0) {
+        poll_op.installFrameState(stream_id, msg_queue, initial_body, max_message_size);
     }
 
     #! Installs an SSE parser on an existing streaming request
@@ -322,6 +359,12 @@ public class Http2ClientConnection inherits HttpClientConnection {
     installSseState(int stream_id, Queue queue, *EventNotifier notifier,
             *data initial_body) {
         poll_op.installSseState(stream_id, queue, notifier, initial_body);
+    }
+
+    #! Installs a decoder of the AWS binary event stream on a streaming request (qore#7247)
+    installEventStreamState(int stream_id, Queue queue, *EventNotifier notifier,
+            *data initial_body) {
+        poll_op.installEventStreamState(stream_id, queue, notifier, initial_body);
     }
 
     #! Submits a request with streaming support (HTTP/2-specific)
@@ -360,7 +403,7 @@ public class Http2ClientConnection inherits HttpClientConnection {
             max_concurrent_streams, streaming, notifier, sse_install_eligible);
 
         if (ctl) {
-            ctl.wakeSocket(sock: getSocket());
+            ctl.wakeSocket(sock: getSocketIntern());
         }
 
         return stream_id;
@@ -399,7 +442,7 @@ public class Http2ClientConnection inherits HttpClientConnection {
             max_concurrent_streams, notifier);
 
         if (ctl) {
-            ctl.wakeSocket(sock: getSocket());
+            ctl.wakeSocket(sock: getSocketIntern());
         }
 
         return stream_id;

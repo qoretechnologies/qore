@@ -69,6 +69,11 @@ module TelnetClient {
     @section telnetclient_relnotes TelnetClient Module Release Notes
 
     @subsection telnetclient_v1_8 TelnetClient v1.8
+    - the constructors of the client are in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted
+      from the network cannot create a client
+      (<a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
+    - a client that code restricted from external information created or calls sends the server no values of the
+      host's environment (\c DISPLAY, \c PRINTER, \c TERM) and not the hostname (see @ref sandbox_ambient_host_data)
     - errors no longer contain the values of options or credentials, which can be passwords or tokens
       (<a href="https://github.com/qoretechnologies/qore/issues/6467">issue 6467</a>)
     - can be loaded first by code without terminal I/O (@ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO"), which sends a
@@ -318,6 +323,10 @@ public class TelnetClient {
         # login user
         *string user;
 
+        # if the client may send values of the host's environment and the hostname to the server: not if code
+        # restricted from external information created it (qore#7586)
+        bool host_env = True;
+
         # logging closures
         *code<nothing(string)> log_info;
         *code<nothing(string)> log_debug;
@@ -345,13 +354,21 @@ public class TelnetClient {
         @param port the port number of the telnet server
         @param log a closure or call reference for log messages; a single string argument will be passed to this code for logging
         @param dbglog a closure for debugging/technical log messages; a single string argument will be passed to this code for logging
+
+        @note The constructor is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from
+            the network cannot create the client; a client that the host created and lent connects for the code that
+            it is lent to (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
-    constructor(string host, softint port, *code log, *code dbglog) {
+    constructor(string host, softint port, *code log, *code dbglog) [dom=NETWORK] {
         if (host.empty())
             throw "TELNET-CONSTRUCTOR-ERROR", "the host parameter may not be empty";
 
         log_info = log;
         log_debug = dbglog;
+        # the environment and the hostname are external information: it is decided when the client is created
+        # (qore#7586)
+        host_env = SandboxManager::callerMayReadExternalInfo();
 
         connect = sprintf("%s:%d", host, port);
         logDbg("server: %y", connect);
@@ -369,10 +386,18 @@ public class TelnetClient {
         host portion of the URL providing the path to the UNIX domain socket.
 
         @throw INVALID-TARGET the connection argument contains a URL with an invalid target scheme or unsupported components (username, password, or path)
+
+        @note The constructor is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from
+            the network cannot create the client; a client that the host created and lent connects for the code that
+            it is lent to (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
-    constructor(string connect, *code log, *code dbglog) {
+    constructor(string connect, *code log, *code dbglog) [dom=NETWORK] {
         log_info = log;
         log_debug = dbglog;
+        # the environment and the hostname are external information: it is decided when the client is created
+        # (qore#7586)
+        host_env = SandboxManager::callerMayReadExternalInfo();
 
         if (connect =~ /^[^:]+:\/\//) {
             hash h = parse_url(connect);
@@ -551,8 +576,14 @@ public class TelnetClient {
 
     #! this method provides the value that will be given as the DISPLAY value in protocol negotiation
     /** override this method in a subclass to provide a different value
+
+        none if code restricted from external information created or calls the client (see
+        @ref sandbox_ambient_host_data)
     */
     private *string getDisplay() {
+        if (!hostEnv()) {
+            return;
+        }
         *string rv = ENV.DISPLAY;
         # do not use UNIX socket path
         return exists rv && rv !~ /^\// ? rv : gethostname() + ":0";
@@ -560,17 +591,31 @@ public class TelnetClient {
 
     #! this method provides the value that will be given as the terminal type in protocol negotiation
     /** override this method in a subclass to provide a different value
+
+        @ref DefaultTerminalType if code restricted from external information created or calls the client (see
+        @ref sandbox_ambient_host_data)
     */
     private *string getTerminalType() {
-        return ENV.TERM.val() ? ENV.TERM : DefaultTerminalType;
+        return hostEnv() && ENV.TERM.val() ? ENV.TERM : DefaultTerminalType;
     }
 
     #! this method provides the value that will be given as the user's environment in protocol negotiation
     /** override this method in a subclass to provide a different value
+
+        no value of the host's environment if code restricted from external information created or calls the client
+        (see @ref sandbox_ambient_host_data)
     */
     private hash getEnvironment() {
         # by default we only return the DISPLAY and PRINTER env variables to the other side
-        return ENV.(list("PRINTER")) + ("DISPLAY": getDisplay());
+        return (hostEnv() ? ENV.(list("PRINTER")) : {}) + ("DISPLAY": getDisplay());
+    }
+
+    #! returns @ref True if values of the host's environment and the hostname may be sent to the server
+    /** Not if code restricted from external information created the client or calls it (see
+        @ref sandbox_ambient_host_data)
+    */
+    private bool hostEnv() {
+        return host_env && SandboxManager::callerMayReadExternalInfo();
     }
 
     #! this method provides the value that will be given as the terminal speed in protocol negotiation
@@ -582,9 +627,9 @@ public class TelnetClient {
 
     #! this method provides the value that will be given as the terminal window size in protocol negotiation
     /** The default implementation of this method is to return the actual terminal size by calling
-        TermIOS::getWindowSize(), or 80 columns and 24 rows if the module's code has no terminal I/O
-        (@ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO": when code without it loaded the module first, or a sandbox
-        without it governs the call).
+        TermIOS::getWindowSize(), or 80 columns and 24 rows if the module's code or the code that calls it has no
+        terminal I/O (@ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO", see
+        @ref Qore::SandboxManager::isTerminalIoAllowed() "SandboxManager::isTerminalIoAllowed()").
         Override this method in a subclass to provide a different value.
 
         @return a hash with the following keys:
@@ -594,7 +639,7 @@ public class TelnetClient {
     private hash getWindowSize() {
         # the TermIOS class needs terminal I/O: it is called by name, so that the module can be loaded by code
         # without terminal I/O, which reports the classic 80x24 window size (qore#6438)
-        if (get_parse_options() & PO_NO_TERMINAL_IO) {
+        if (!SandboxManager::isTerminalIoAllowed()) {
             return {"rows": 24, "columns": 80};
         }
         return call_static_method("TermIOS", "getWindowSize");
@@ -1135,6 +1180,11 @@ telnet.setEventQueue();
     @since %TelnetClient 1.3
 */
 public class TelnetConnection inherits ConnectionProvider::AbstractConnectionWithInfo {
+    #! The connection's clients connect to a network host (qore#6981)
+    private final int getConnectionDomainsImpl() {
+        return DOM_NETWORK;
+    }
+
     public {
         #! Connection entry info
         const ConnectionScheme = ConnectionProvider::connection_scheme_presentation("TelnetClient",
