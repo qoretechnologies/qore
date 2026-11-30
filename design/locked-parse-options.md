@@ -43,7 +43,10 @@ A change that leaves every option in effect as it is (the Program's own, or the 
 `%push-parse-options` or of a module header) is accepted on a locked Program, as it adds and lifts nothing: a parse
 directive or a `Program::setParseOptions()` call that restates options in effect, or a `Program::disableParseOptions()`
 call for options that are not (`isNoOptionChange()` and `lockRefuses()`, which `isLocked()` and `changeIfNotLocked()`
-call; qore#8070).  Every other change is checked as above.
+call; qore#8070).  Every other change is checked as above.  The exception is the Program of a module whose lock is
+that of the restrictions of the code that loads it (`po_module_caller_lock`, qore#7860): it is refused a positive
+option that gives a capability (one not in `moduleLockMaySet()`) also when it has it already, so that the module's
+code cannot ask for a capability (`lockRefusesChange()`, which `changeIfNotLocked()` calls again under `po_mutex`).
 
 What may still be disabled on a locked Program:
 
