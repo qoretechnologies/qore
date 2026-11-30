@@ -1568,6 +1568,11 @@
     "GetOptOptionInfo"), and @ref Qore::GetOpt::getUsage() "GetOpt::getUsage()" makes the usage text of the options
     (<a href="https://github.com/qoretechnologies/qore/issues/1664">issue 1664</a>).
 
+    @par Class Constants in qpp
+    The qpp code generator declares the constants of builtin classes (<tt>const Class::NAME = value;</tt> in the
+    class's qpp file), registering and documenting them with the class
+    (<a href="https://github.com/qoretechnologies/qore/issues/1789">issue 1789</a>).
+
     @par Machine-readable FTP listings
     @ref Qore::FtpClient::getFeatures() "FtpClient::getFeatures()", @ref Qore::FtpClient::mlsd() "mlsd()", and
     @ref Qore::FtpClient::mlst() "mlst()" expose server capabilities and machine-readable file facts.
