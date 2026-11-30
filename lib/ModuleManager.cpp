@@ -3662,9 +3662,13 @@ int QoreModuleManager::registerAOTStaticModuleIntern(ExceptionSink& xsink, QoreP
         // then the lists of tpgm, which include them now (inheritAOTModulePathLists() skips a directory it already
         // has), so its Program gets the same lists in the same order as without the scope; and a module that the
         // initialization loads uses that Program, not tpgm, so the scope does not apply to it
+        // a statically linked module is not library code: its directories are the choice of code that is not trusted
+        // that registers it, or of a restricted target Program, as for a file load (qore#7908)
         if (!aot_info.prepended_module_paths.empty() || !aot_info.appended_module_paths.empty()) {
+            const bool tenant_dirs = qore_caller_or_switch_target_is_untrusted_module_loader()
+                || qore_program_code_is_untrusted(tpgm);
             path_scope = std::make_unique<QoreModulePathScope>(tpgm, aot_info.prepended_module_paths,
-                aot_info.appended_module_paths);
+                aot_info.appended_module_paths, tenant_dirs);
         }
         std::string available;
         if (!aot_info.unavailable_optional_modules.empty()
@@ -4447,9 +4451,9 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
     // true for a directory that code that is not trusted added to the module path of the Program searched (see
     // QoreModuleFoundIn::tenant_path; qore#7908)
     // (read under the Program's lock: a parse in it can add to them meanwhile)
-    const qore_program_private* tenant_pgm = ctx_pgm ? qore_program_private::get(*ctx_pgm) : nullptr;
-    auto is_tenant_module_dir = [tenant_pgm] (const std::string& dir) -> bool {
-        return tenant_pgm && tenant_pgm->isTenantModulePath(dir);
+    // (also a directory of the scope of an AOT module that such code chose, whose dependencies this thread loads)
+    auto is_tenant_module_dir = [ctx_pgm] (const std::string& dir) -> bool {
+        return qore_program_private::isEffectiveTenantModulePath(ctx_pgm, dir);
     };
     // true for a module found in such a directory (QoreModuleFoundIn::tenant_path), except in a directory that is also
     // a directory of the process-wide module path by the same spelling and that is the directory of library code in
@@ -7709,10 +7713,15 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& x
     // its metadata) around the lists of the Program loading it; a dependency found without them is another module
     // than the one it was compiled against, which the check below reports as out of date, and the source module
     // is loaded instead
+    // the directories of a module that is not library code that code that is not trusted loads, or that is loaded for
+    // such code (a restricted target Program), are that code's choice, as its Program records them once it exists
+    // (inheritAOTModulePathLists()): a dependency found there is not library code either (qore#7908)
     std::unique_ptr<QoreModulePathScope> path_scope;
     if (have_aot_info && (!aot_info.prepended_module_paths.empty() || !aot_info.appended_module_paths.empty())) {
+        const bool tenant_dirs = !trusted && (qore_caller_or_switch_target_is_untrusted_module_loader()
+            || (path_pgm && qore_program_code_is_untrusted(path_pgm)));
         path_scope = std::make_unique<QoreModulePathScope>(path_pgm, aot_info.prepended_module_paths,
-            aot_info.appended_module_paths);
+            aot_info.appended_module_paths, tenant_dirs);
     }
 
     // an AOT module compiled when a module requested with %try-module was unavailable takes the branch for the

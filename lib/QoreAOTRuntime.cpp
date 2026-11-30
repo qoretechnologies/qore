@@ -10997,7 +10997,7 @@ static void inheritAOTModulePathLists(QoreProgram* local_pgm, QoreProgram* paren
         qore_program_private::getEffectiveModulePathLists(parent_pgm, parent_prepended, parent_appended);
         // a copy taken after the lists: a parse in the parent can add to them meanwhile, and a directory is marked
         // before it is added
-        const std::set<std::string> tenant = parent_priv->getTenantModulePaths();
+        const std::set<std::string> tenant = qore_program_private::getEffectiveTenantModulePaths(parent_pgm);
         if (!qore_module_init_untrusted_loader() || parent_priv->library_module) {
             // the directories that code that is not trusted added stay its choice in the module's Program
             // (qore#7908); marked before they are added

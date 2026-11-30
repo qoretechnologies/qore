@@ -142,8 +142,13 @@ orders (`QoreModuleManager::checkShadowingLoad()`):
   first directory as the search finds the module (`qore_find_build_qmod()` for an AOT module, which in a build tree
   skips a link into another build that this build does not have and finds a link whose target is gone when it has),
   so that the two agree; the check of a library module's name (`checkShadowingLoad()`) also counts the AOT modules
-  that the search skips (fails closed).  The lists of a Program (`prepended_module_paths`, `appended_module_paths`, `tenant_module_paths`) are read
-  and changed only under its `module_path_lock`, as a parse in it can add to them while another thread searches.
+  that the search skips (fails closed).  The lists of a Program (`prepended_module_paths`, `appended_module_paths`,
+  `tenant_module_paths`) are read and changed only under its `module_path_lock`, as a parse in it can add to them
+  while another thread searches.  The module path directives in the metadata of an AOT module that is not library
+  code, which the loader applies for the module's dependencies before the module is mapped (`QoreModulePathScope`),
+  are the choice of code that is not trusted that loads it or that it is loaded for (a restricted target Program),
+  as they are once its Program exists: such a scope reports them as directories that the code added
+  (`qore_program_private::getEffectiveTenantModulePaths()`), for a `.qmod` and for a statically linked module.
   Cases that stay refused although the module loaded could be the library module, as the check does not repeat the
   search's other decisions (fails closed): a source module that the search falls back to from an AOT module that is
   out of date or that cannot be loaded, when the source is in another tenant-added directory than the first
