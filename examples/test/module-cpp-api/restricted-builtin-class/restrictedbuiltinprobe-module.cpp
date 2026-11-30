@@ -19,8 +19,10 @@
     name)</tt> adds such a class with a constructor without arguments (\c UNCONTROLLED_API), one with an \c int
     argument (\c FILESYSTEM), a copy method, the methods \c touch() and \c fsTouch() and the static methods
     \c staticTouch() and \c staticFsTouch(), in the same domains: a call through the reflection API is decided
-    against the options of that Program as well (qore#8073).  <tt>RestrictedBuiltinProbe::makeOwned(string
-    name)</tt> returns an object of such a class of the calling Program that has no Program of its own.
+    against the options of that Program as well (qore#8073); and the methods \c plainTouch() and
+    <tt>argTouch(int i)</tt> and the static method \c staticPlainTouch() in the default domain (qore#8098).
+    <tt>RestrictedBuiltinProbe::makeOwned(string name)</tt> returns an object of such a class of the calling Program
+    that has no Program of its own.
     <tt>RestrictedBuiltinProbe::apiStaticCall()</tt> and <tt>RestrictedBuiltinProbe::apiNormalCall()</tt> call a method
     of a class of a Program with QoreExternalMethodFunction::evalStaticMethod() and evalNormalMethod(), which take the
     Program, \c apiFunctionCall() a function of a Program with QoreExternalFunction::evalFunction(), and
@@ -184,6 +186,14 @@ QoreValue f_addOwnedClass(const void* ptr, const QoreListNode* args, RuntimeConf
     c->addStaticMethod(nullptr, "staticTouch", OwnedStatic_touch, Public, QCF_NO_FLAGS, QDOM_UNCONTROLLED_API,
         boolTypeInfo);
     c->addStaticMethod(nullptr, "staticFsTouch", OwnedStatic_touch, Public, QCF_NO_FLAGS, QDOM_FILESYSTEM,
+        boolTypeInfo);
+    // methods and a static method in the default domain, one with a parameter for calls with named arguments
+    // (qore#8098)
+    c->addMethod(nullptr, "plainTouch", (q_external_method_t)ProbeClass_touch, Public, QCF_NO_FLAGS, QDOM_DEFAULT,
+        boolTypeInfo);
+    c->addMethod(nullptr, "argTouch", (q_external_method_t)ProbeClass_touch, Public, QCF_NAMED_ARGS, QDOM_DEFAULT,
+        boolTypeInfo, {bigIntTypeInfo}, {QoreValue()}, {"i"});
+    c->addStaticMethod(nullptr, "staticPlainTouch", OwnedStatic_touch, Public, QCF_NO_FLAGS, QDOM_DEFAULT,
         boolTypeInfo);
     c->initializeBuiltin();
     // the namespace takes the class, which the Program of the namespace owns
