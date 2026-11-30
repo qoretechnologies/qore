@@ -26522,6 +26522,13 @@ public:
 
     DLLLOCAL ~LValueMergeDerefHelper() {
         if (value_list) {
+            // room for all of them first, so that no save fails in the destructor; if there is none, the values are
+            // left to SafeDerefHelper's destructor, which releases them (qore#8081)
+            try {
+                lvalue.reserveTemp(value_list->size());
+            } catch (std::bad_alloc&) {
+                return;
+            }
             for (QoreValue value : *value_list) {
                 lvalue.saveTemp(value);
             }

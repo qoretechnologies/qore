@@ -943,6 +943,8 @@ protected:
         if (qv) {
             // a value stored in a container can be held through an opaque reference: the copy keeps its
             // representation, and the value replaced is released as it is held (see qore_value_copy_on_write())
+            // room for the save first: the copy replaces the value in the slot before it is saved (qore#8081)
+            reserveTemp();
             saveTemp(qore_value_copy_on_write(*qv));
             // the copy of a pinned container is pinned, as the container that holds it counts it so (qore#7318)
             qore_weak_target_pin_copy(current_value, qv->getInternalNode());
@@ -950,6 +952,8 @@ protected:
         }
         // a variable holds its node as an ordinary reference (QoreLValue never holds an opaque value)
         assert(!val->getValue().isOpaque());
+        // room for the save first: the copy replaces the node before it is saved (qore#8081)
+        reserveTemp();
         AbstractQoreNode* old = current_value;
         assignNodeIntern(current_value->realCopy());
         qore_weak_target_pin_copy(old, val->getValue().getInternalNode());
@@ -1076,6 +1080,9 @@ private:
     typedef std::vector<AbstractQoreNode*> nvec_t;
     //! values released when the helper is destroyed, after the locks; getValue() adds the nodes that it creates
     mutable nvec_t tvec;
+    //! a value that the helper owns and could not save in tvec for lack of memory (saveTemp()), released after the
+    //! locks as the values of tvec are; set only when the operation fails with std::bad_alloc (qore#8081)
+    AbstractQoreNode* pending_release = nullptr;
     lvid_set_t* lvid_set = nullptr;
     //! the Programs of the references that the lvalue was reached through, entered until the lvalue has been used
     /** see keepReferenceProgram() and adoptReferenceProgram()
@@ -1092,11 +1099,8 @@ private:
         //! bind_retry was allocated by this helper for a store site that has a retry, when its store recorded
         //! references; it is released after the locks if the store site does not take it (qore#7391)
         ColdBindRetryAllocated = 2,
-        //! a value that the helper could not save in tvec for lack of memory is parked in the thread's store of
-        //! parked values, which the destructor releases with tvec, after the locks (qore#8081)
-        ColdParkedTemps = 16,
         //! the work of the destructor: the bits above, tested with one instruction
-        ColdDestructorWork = ColdHoldsWeakLocks | ColdBindRetryAllocated | ColdParkedTemps,
+        ColdDestructorWork = ColdHoldsWeakLocks | ColdBindRetryAllocated,
         //! the store site has a retry (enableBindRetry()); no work of the destructor (qore#7391)
         BindRetryEnabled = 4,
         //! bind_retry was given by the store site (setBindRetry()); no work of the destructor (qore#7391)
@@ -1856,27 +1860,41 @@ public:
         }
     }
 
+    //! Saves a value that the caller gives to the helper to release after the locks (a transfer, qore#8081)
+    /** The helper owns the value from the call on: room is made in tvec first, and if it cannot be made
+        (std::bad_alloc), the value is kept in pending_release, which the destructor releases after the locks, and the
+        exception is passed on.  A caller that detaches the value from a holder or changes a slot to get it makes room
+        first with reserveTemp(), while the old owner still holds it, so that a failure changes nothing; a value that
+        its holder keeps until the save succeeded is saved with saveTempKept()
+    */
     DLLLOCAL void saveTemp(QoreValue n);
 
-    //! Saves the node of a reference-counted value to release after the locks; never fails (qore#8081)
-    /** The helper owns the node from then on: if tvec cannot grow, the node is parked in the thread's store of parked
-        values, which needs no allocation, and released with tvec after the locks; only a full store ends the process,
-        as a failed allocation in code that cannot fail with a Qore exception does
+    //! Saves a value that its holder keeps until the save succeeded, such as the value still installed in its slot,
+    //! which the caller overwrites after the save (qore#8081)
+    /** Room is made in tvec first: if it cannot be made (std::bad_alloc), nothing changes, the holder keeps the value,
+        and the exception is passed on
     */
-    DLLLOCAL void saveTempNode(QoreValue& val) noexcept;
+    DLLLOCAL void saveTempKept(const QoreValue& n);
 
-    //! Parks a node that tvec could not take (see saveTempNode()); out of line and cold
-    DLLLOCAL void parkTempNode(AbstractQoreNode* n) noexcept;
+    //! Makes room in tvec for \a n more saves (qore#8081)
+    /** Called before a value is detached from its holder or a slot is changed for a save: a failure (std::bad_alloc)
+        changes nothing; no allocation when there is room, and otherwise the one that the save would have made
+    */
+    DLLLOCAL void reserveTemp(size_t n = 1) {
+        if (tvec.capacity() - tvec.size() < n) [[unlikely]] {
+            growTemps(n);
+        }
+    }
 
-    //! Calls \a f with each node that this helper parked (see parkTempNode())
-    template <typename F>
-    DLLLOCAL void forEachParkedTemp(F f) const;
+    //! Grows tvec for \a n more saves; std::bad_alloc if it cannot (see reserveTemp()); out of line and cold
+    DLLLOCAL void growTemps(size_t n);
 
-    //! Releases the nodes that this helper parked, after the locks (see parkTempNode()); out of line and cold
-    DLLLOCAL void releaseParkedTemps();
+    //! Keeps the value that an operation of the helper owns and has not stored when it fails for lack of memory
+    //! (std::bad_alloc), to release after the locks (qore#8081)
+    DLLLOCAL void keepFailedInput(QoreValue& n) noexcept;
 
-    //! Gives the nodes that \a o parked to this helper (the move constructor)
-    DLLLOCAL void adoptParkedTemps(const LValueHelper& o) noexcept;
+    //! Keeps a value of the helper that tvec could not take in pending_release (see saveTemp())
+    DLLLOCAL void keepPendingRelease(AbstractQoreNode* n) noexcept;
 
     //! Returns the list of the weak reference that the lvalue holds, with a reference that the helper holds until it
     //! is destroyed, or a new empty list that cannot be changed if the list was freed (qore#7198)
@@ -1949,12 +1967,13 @@ public:
         references"); a variable holds its node as an ordinary reference
     */
     DLLLOCAL void saveCurrentValue() {
+        // the lvalue holds the value until the caller overwrites it: a save that fails leaves it there (qore#8081)
         if (qv) {
-            saveTemp(*qv);
+            saveTempKept(*qv);
         } else {
             // the node that the variable holds, if any: a scalar that it stores natively has none (getValue() would
             // return it in a new node that this helper already keeps)
-            saveTemp(val->getInternalNode());
+            saveTempKept(val->getInternalNode());
         }
     }
 
@@ -2228,7 +2247,8 @@ public:
         // computed from the old value, as in postIncrementBigInt(): the compiler keeps one register less than for a new
         // value that is both stored and returned
         int64 oldVal = qv->getAsBigInt();
-        saveTemp(*qv);
+        // the value stays in the slot until it is overwritten (qore#8081)
+        saveTempKept(*qv);
         qv->set(oldVal + 1);
         return oldVal + 1;
     }
@@ -2265,6 +2285,8 @@ public:
             AbstractQoreNode** p = &val->v.n;
             assert(get_node_type(*p) == NT_NUMBER);
             if (!(*p)->is_unique()) {
+                // room for the save first (qore#8081)
+                reserveTemp();
                 AbstractQoreNode* old = (*p);
                 (*p) = (*p)->realCopy();
                 saveTemp(old);
@@ -2277,6 +2299,8 @@ public:
             AbstractQoreNode* node = qv->getInternalNode();
             assert(get_node_type(node) == NT_NUMBER);
             if (!node->is_unique()) {
+                // room for the save first (qore#8081)
+                reserveTemp();
                 AbstractQoreNode* old = node;
                 node = node->realCopy();
                 saveTemp(old);
@@ -2299,7 +2323,7 @@ public:
     //! assignment designates the container assigned (qore#7237), and both refuse a value that the lvalue's type
     //! converts to a copy (qore#7572); a parameter of the template, so that a normal assignment has no code for it
     template <bool Lexical, bool Native = false, bool WeakOrOpaque = false>
-    DLLLOCAL int assignImpl(QoreValue val, const char* desc, bool check_types, AssignmentMode mode,
+    DLLLOCAL int assignImpl(QoreValue& val, const char* desc, bool check_types, AssignmentMode mode,
             LexicalSemanticPolicy policy);
 
     //! checks the value of an assignment whose target's type can bind a reference, or whose cached byte is not known

@@ -4,14 +4,14 @@
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-# A value that an lvalue helper saves to release after its lock (LValueHelper::saveTemp()) is released after the
-# lock also when the vector of saved values cannot grow (issue #8081): the dbg_fail_allocation() hook (debug builds of
-# the library only) makes the growth fail; the value was left with no owner (its destructor never ran), and a fix that
-# released it at once released a value still installed in its slot (a dangling slot) or ran a destructor with the
-# lock held.  The save now never fails: the value is parked without an allocation and released after the lock, so the
-# operation succeeds.  Checked: values that the caller detached (an assignment, a list assignment, hash -=, a member
-# assignment), a value still installed in its slot when it is saved (number +=), and a destructor that reads the
-# lvalue whose lock released its object, in every execution mode and in qcc executables.
+# A value that an lvalue helper saves to release after its lock (LValueHelper::saveTemp()) has one owner also when the
+# vector of saved values cannot grow (issue #8081): the dbg_fail_allocation() hook (debug builds of the library only)
+# makes the growth fail.  Room for a save is made before the value is taken from its holder or its slot is changed, so
+# an operation that cannot make it changes nothing and raises MEMORY-ALLOCATION-ERROR; the value that it was given, or
+# one that it had already taken, is released after the lock.  Checked: an assignment, a list assignment, a member
+# assignment and number += (whose value is still installed in the member when it is saved) change nothing; hash -=
+# releases the member that it took after the lock; the value of a failed assignment is released after the lock (its
+# destructor reads the lvalue), in every execution mode and in qcc executables.
 
 %modern
 %no-child-restrictions
@@ -74,45 +74,47 @@ hash<auto> sub run(code c) {
 
 hash<auto> sub assign() {
     g = new Reader();
-    return run(sub () { g = 1; });
+    return run(sub () { g = 1; }) + {\"kept\": g instanceof Reader};
 }
 
 hash<auto> sub list_assign() {
     gl = (new Reader(), 1);
-    return run(sub () { gl = (1,); });
+    return run(sub () { gl = (1,); }) + {\"size\": gl.size()};
 }
 
 hash<auto> sub hash_minus() {
     gh = {\"a\": new Reader(), \"b\": 1};
-    return run(sub () { gh -= \"a\"; });
+    return run(sub () { gh -= \"a\"; }) + {\"keys\": keys gh};
 }
 
 hash<auto> sub member_assign() {
     g = {\"a\": new Reader(), \"b\": 1};
-    return run(sub () { g.a = 1; });
+    return run(sub () { g.a = 1; }) + {\"kept\": g.a instanceof Reader};
 }
 
-# the number is still installed in the member when it is saved: it must stay valid there if the save fails
+# the number is still installed in the member when it is saved: it stays there, valid, if the save fails
 hash<auto> sub number_plus() {
     gh = {\"f\": 1.5n};
     return run(sub () { gh.f += 1n; }) + {\"f\": gh.f};
 }
 
-hash<auto> sub dtor_reads_lvalue() {
+# the value assigned is released after the lock when the assignment fails: its destructor reads the lvalue
+hash<auto> sub input_released_after_lock() {
     gh = {\"sizes\": ()};
-    gl = (new LockReader(), 1);
-    return run(sub () { gl = (1,); }) + {\"sizes\": gh.sizes};
+    gl = (1, 2);
+    return run(sub () { gl = (new LockReader(),); }) + {\"sizes\": gh.sizes, \"size\": gl.size()};
 }
 ";
 
 #! the result of each function of the code: every saved value released once, after the lock, and no exception
 const Expected = {
-    "assign": {"dtors": 1, "err": NOTHING},
-    "list_assign": {"dtors": 1, "err": NOTHING},
-    "hash_minus": {"dtors": 1, "err": NOTHING},
-    "member_assign": {"dtors": 1, "err": NOTHING},
-    "number_plus": {"dtors": 0, "err": NOTHING, "f": 2.5n},
-    "dtor_reads_lvalue": {"dtors": 1, "err": NOTHING, "sizes": (1,)},
+    "assign": {"dtors": 0, "err": "MEMORY-ALLOCATION-ERROR", "kept": True},
+    "list_assign": {"dtors": 0, "err": "MEMORY-ALLOCATION-ERROR", "size": 2},
+    # the member is taken from the hash before it is saved: the helper owns it and releases it after the lock
+    "hash_minus": {"dtors": 1, "err": "MEMORY-ALLOCATION-ERROR", "keys": ("b",)},
+    "member_assign": {"dtors": 0, "err": "MEMORY-ALLOCATION-ERROR", "kept": True},
+    "number_plus": {"dtors": 0, "err": "MEMORY-ALLOCATION-ERROR", "f": 1.5n},
+    "input_released_after_lock": {"dtors": 1, "err": "MEMORY-ALLOCATION-ERROR", "sizes": (2,), "size": 2},
 };
 
 public class LvalueSaveAllocFailureTest inherits QUnit::Test {
@@ -144,6 +146,8 @@ public class LvalueSaveAllocFailureTest inherits QUnit::Test {
                 f.printf("printf(\"%%s: %%y\\n\", %y, %s());\n", func, func);
             }
         }
+        # the globals hold no objects when the program ends
+        f.write("g = NOTHING;\ngl = ();\ngh = {};\n");
         f.close();
         for (int i = 0; i < 2; ++i) {
             foreach hash<auto> c in (Expected.pairIterator()) {
