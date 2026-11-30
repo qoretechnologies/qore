@@ -3199,14 +3199,32 @@ int ThreadProgramData::gettid() {
     return tid;
 }
 
+//! An entry of the thread cleanup list (tclist)
+/** The threads that end walk the list with no lock while it is changed (qore#8090): a node is published with a
+    release store of the pointer that links it, and is never freed, also once it has been unlinked (see tcl_retired)
+    and when the process exits (see ~ThreadCleanupList()), so a walker never reads freed memory; an unlinked node
+    keeps its next pointer, so a walker that is on it goes on with the nodes after it.
+*/
 class ThreadCleanupNode {
 public:
     qtdest_t func;
     void* arg;
-    ThreadCleanupNode* next;
+    //! the next node of the list, read by the walkers with acquire loads
+    std::atomic<ThreadCleanupNode*> next{nullptr};
+    //! the next node unlinked before this one (see tcl_retired)
+    ThreadCleanupNode* next_retired = nullptr;
 };
 
-DLLLOCAL ThreadCleanupNode* ThreadCleanupList::head = 0;
+//! The first node of the thread cleanup list, the most recently added one; read by the walkers with acquire loads
+/** Constant-initialized, so that a module that adds its function before the ThreadCleanupList object is constructed
+    (a module linked into the executable) does not lose it.
+*/
+static std::atomic<ThreadCleanupNode*> tcl_head{nullptr};
+//! Serializes the changes of the thread cleanup list; never held while a cleanup function runs
+static std::mutex tcl_lock;
+//! The nodes unlinked from the list, one for each registration removed (also of a function and argument added more
+//! than once), never freed, as threads that are ending can still be on them (qore#8090)
+static ThreadCleanupNode* tcl_retired = nullptr;
 
 class ThreadParams {
 public:
@@ -3636,43 +3654,72 @@ public:
 };
 
 ThreadCleanupList::ThreadCleanupList() {
-    //printf("ThreadCleanupList::ThreadCleanupList() head=NULL\n");
-    head = nullptr;
+    // the list is constant-initialized (see tcl_head); a module can have added its function already
 }
 
 ThreadCleanupList::~ThreadCleanupList() {
-    //printf("ThreadCleanupList::~ThreadCleanupList() head: %p\n", head);
-
-    while (head) {
-        ThreadCleanupNode* w = head->next;
-        delete head;
-        head = w;
-    }
+    // the nodes are not freed: the destructor runs while the process exits, which does not join its other threads,
+    // and a thread that is ending (a foreign thread that q_deregister_foreign_thread() detaches) can be walking the
+    // list or running one of its functions then, with no lock; freeing them would let it read freed memory, and
+    // waiting for it could wait for as long as a function of a module runs.  The storage stays reachable from
+    // tcl_head and tcl_retired, and is released with the process (qore#8090)
 }
 
-void qore_thread_cleanup_list_ops::execImpl(ThreadCleanupList* b) {
-    class ThreadCleanupNode* w = b->head;
-    while (w) {
+void qore_thread_cleanup_list_ops::execImpl(ThreadCleanupList*) {
+    // no lock: the list can be changed meanwhile (see ThreadCleanupNode)
+    for (ThreadCleanupNode* w = tcl_head.load(std::memory_order_acquire); w;
+            w = w->next.load(std::memory_order_acquire)) {
         w->func(w->arg);
-        w = w->next;
     }
 }
 
 void ThreadCleanupList::push(qtdest_t func, void* arg) {
     ThreadCleanupNode* w = new ThreadCleanupNode;
-    w->next = head;
     w->func = func;
     w->arg = arg;
-    head = w;
-    //printf("TCL::push() this: %p, &head: %p, head: %p, head->next: %p\n", this, &head, head, head->next);
+    std::lock_guard<std::mutex> guard(tcl_lock);
+    w->next.store(tcl_head.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    // publishes the node with its fields to the threads that walk the list
+    tcl_head.store(w, std::memory_order_release);
+}
+
+//! Unlinks a node of the thread cleanup list and keeps it until the end of the process; tcl_lock must be held
+/** @param link the pointer that links \a w (tcl_head or the next pointer of the node before it)
+*/
+static void tcl_unlink(std::atomic<ThreadCleanupNode*>& link, ThreadCleanupNode* w) {
+    // w keeps its next pointer: a thread that is on it goes on with the nodes after it
+    link.store(w->next.load(std::memory_order_relaxed), std::memory_order_release);
+    w->next_retired = tcl_retired;
+    tcl_retired = w;
+}
+
+bool ThreadCleanupList::remove(qtdest_t func, void* arg) {
+    std::lock_guard<std::mutex> guard(tcl_lock);
+    std::atomic<ThreadCleanupNode*>* link = &tcl_head;
+    for (ThreadCleanupNode* w = link->load(std::memory_order_relaxed); w; w = link->load(std::memory_order_relaxed)) {
+        if (w->func == func && w->arg == arg) {
+            tcl_unlink(*link, w);
+            return true;
+        }
+        link = &w->next;
+    }
+    return false;
 }
 
 void ThreadCleanupList::pop(bool exec) {
-    if (exec)
-        head->func(head->arg);
-    ThreadCleanupNode* w = head->next;
-    delete head;
-    head = w;
+    ThreadCleanupNode* w;
+    {
+        std::lock_guard<std::mutex> guard(tcl_lock);
+        w = tcl_head.load(std::memory_order_relaxed);
+        if (!w) {
+            return;
+        }
+        tcl_unlink(tcl_head, w);
+    }
+    // the function runs with no lock held, as it does when a thread ends; the node is kept, so it stays valid
+    if (exec) {
+        w->func(w->arg);
+    }
 }
 
 #ifdef QORE_MANAGE_STACK
