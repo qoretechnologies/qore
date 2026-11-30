@@ -224,13 +224,13 @@ DLLLOCAL int qore_socket_object_wait_stream_flushed(QoreSocketObject* s, bool ht
 */
 DLLLOCAL QoreSandboxManager* qore_socket_ref_policy_sandbox_manager();
 #ifdef DEBUG
-//! Makes the policy lookup of the thread find no policy while it exists (dbg_socket_drop_network_policy(), #6913)
-class QoreSocketDbgDropPolicyHelper {
+//! Makes the policy lookups of the thread find no policy while it exists (dbg_sandbox_drop_policy(), #6913, #6942)
+class QoreSandboxDbgDropPolicyHelper {
 public:
-    DLLLOCAL QoreSocketDbgDropPolicyHelper();
-    DLLLOCAL ~QoreSocketDbgDropPolicyHelper();
-    QoreSocketDbgDropPolicyHelper(const QoreSocketDbgDropPolicyHelper&) = delete;
-    QoreSocketDbgDropPolicyHelper& operator=(const QoreSocketDbgDropPolicyHelper&) = delete;
+    DLLLOCAL QoreSandboxDbgDropPolicyHelper();
+    DLLLOCAL ~QoreSandboxDbgDropPolicyHelper();
+    QoreSandboxDbgDropPolicyHelper(const QoreSandboxDbgDropPolicyHelper&) = delete;
+    QoreSandboxDbgDropPolicyHelper& operator=(const QoreSandboxDbgDropPolicyHelper&) = delete;
 private:
     bool old;
 };

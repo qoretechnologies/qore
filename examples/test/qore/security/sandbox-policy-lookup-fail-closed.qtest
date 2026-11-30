@@ -1,0 +1,153 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - file-system, process, module-loading and network policy checks of sandboxed code
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class SandboxPolicyLookupFailClosedTest
+
+#! Every policy check of the code of a sandboxed Program fails closed when its policy cannot be resolved (issue #6942)
+/** The socket layer denied network access to a sandboxed Program whose policy could not be resolved (issue #6913),
+    but the other checks of the same lookup (the file system, running a program, loading a module, the network check
+    API) allowed the access; the checks force an unresolved policy with a debug builtin, which only debug builds have
+*/
+class SandboxPolicyLookupFailClosedTest inherits QUnit::Test {
+    private {
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        #! the error of each check that is denied (running a program checks the path of the program)
+        const Errors = {
+            "read": "FILESYSTEM-ACCESS-DENIED",
+            "chdir": "FILESYSTEM-ACCESS-DENIED",
+            "backquote": "FILESYSTEM-ACCESS-DENIED",
+            "module": "FILESYSTEM-ACCESS-DENIED",
+            "network": "NETWORK-ACCESS-DENIED",
+        };
+
+        const Source = "%modern
+# the error of a call
+string sub run(code c) {
+    try {
+        c();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub op(string what, string path) {
+    switch (what) {
+        case \"read\": return run(sub () { ReadOnlyFile::readTextFile(path); });
+        case \"chdir\": return run(sub () { Dir d(); d.chdir(path); });
+        case \"backquote\": return run(sub () { backquote(\"echo x\"); });
+        case \"module\": return run(sub () { load_module(path); });
+        case \"network\": return run(sub () { SandboxManager::checkNetworkConnect(\"127.0.0.1\", 80); });
+    }
+    throw \"TEST-ERROR\", what;
+}
+";
+    }
+
+    private {
+        #! the directory of the test
+        TmpDir tmp("qore-6942-");
+    }
+
+    constructor() : QUnit::Test("SandboxPolicyLookupFailClosed", "1.0", \ARGV) {
+        foreach string mode in (keys Modes) {
+            string m = mode;
+            # a case for each check, so that each one is shown to fail without the rule
+            foreach string what in (("read", "chdir", "backquote", "module", "network")) {
+                string w = what;
+                addTestCase(sprintf("sandboxed %s, %s", w, m), sub () { sandboxedTest(w, m); });
+            }
+            addTestCase("unsandboxed code, " + m, sub () { unsandboxedTest(m); });
+        }
+        set_return_value(main());
+    }
+
+    #! writes the files of a case and returns the paths: [file, directory, module, control module]
+    private list<string> writeFiles(string name) {
+        string dir = tmp.path + "/" + name;
+        mkdir(dir);
+        string file = dir + "/file.txt";
+        File f();
+        f.open2(file, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("text");
+        f.close();
+        string mod = writeModule(dir, "PolicyTest" + replace(name, "-", "_"));
+        string ctl = writeModule(dir, "PolicyControl" + replace(name, "-", "_"));
+        return (file, dir, mod, ctl);
+    }
+
+    #! writes an empty module and returns its path
+    private static string writeModule(string dir, string name) {
+        string path = dir + "/" + name + ".qm";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf("%%new-style\nmodule %s {\n    version = \"1.0\";\n    desc = \"test\";\n"
+            "    author = \"test\";\n    url = \"https://qore.org\";\n}\n", name));
+        f.close();
+        return path;
+    }
+
+    #! returns the path of an operation
+    private static string getPath(string what, list<string> paths) {
+        switch (what) {
+            case "read": return paths[0];
+            case "chdir": return paths[1];
+            case "module": return paths[2];
+        }
+        return "";
+    }
+
+    #! The code of a sandboxed Program is denied every access when its policy cannot be resolved
+    private sandboxedTest(string what, string mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the check needs a debug build");
+        }
+        list<string> paths = writeFiles("sandboxed-" + what + "-" + mode);
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.setExecMode(Modes{mode});
+        p.setSandboxManager(sm);
+        p.parse(Source, "sandboxed");
+        string path = SandboxPolicyLookupFailClosedTest::getPath(what, paths);
+        # the policy allows it (a module loads once, so another module is loaded here)
+        string allowed_path = what == "module" ? paths[3] : path;
+        assertEq("ok", p.callFunction("op", what, allowed_path), sprintf("sandboxed %s allowed %s", what, mode));
+        # a policy that cannot be resolved denies it
+        string rv = call_function("dbg_sandbox_drop_policy", auto sub () {
+            return p.callFunction("op", what, path);
+        });
+        assertEq(Errors{what}, rv, sprintf("sandboxed %s with an unresolved policy %s", what, mode));
+    }
+
+    #! The code of a Program that no sandbox governs is not affected by a policy that cannot be resolved
+    private unsandboxedTest(string mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the check needs a debug build");
+        }
+        list<string> paths = writeFiles("unsandboxed-" + mode);
+        # sandboxed code exists in the process, so the lookups check the Program also when the case runs alone
+        Program sandboxed(PO_NEW_STYLE);
+        sandboxed.setSandboxManager(new SandboxManager());
+        Program p(PO_NEW_STYLE);
+        p.setExecMode(Modes{mode});
+        p.parse(Source, "unsandboxed");
+        foreach string what in (("read", "chdir", "backquote", "network")) {
+            string path = SandboxPolicyLookupFailClosedTest::getPath(what, paths);
+            string rv = call_function("dbg_sandbox_drop_policy", auto sub () {
+                return p.callFunction("op", what, path);
+            });
+            assertEq("ok", rv, sprintf("unsandboxed %s with an unresolved policy %s", what, mode));
+        }
+    }
+}

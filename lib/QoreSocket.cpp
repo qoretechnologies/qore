@@ -301,70 +301,27 @@ static QoreObject* qore_socket_new_poll_result_queue_object(Queue* queue) {
 static int qore_socket_close_private_from_controller(qore_socket_private* priv);
 
 #ifdef DEBUG
-//! set by dbg_socket_drop_network_policy(): the policy lookup of the thread finds no policy (issue #6913)
-static thread_local bool qore_socket_dbg_drop_policy = false;
-
-QoreSocketDbgDropPolicyHelper::QoreSocketDbgDropPolicyHelper() : old(qore_socket_dbg_drop_policy) {
-    qore_socket_dbg_drop_policy = true;
+QoreSandboxDbgDropPolicyHelper::QoreSandboxDbgDropPolicyHelper() : old(qore_sandbox_dbg_set_drop_policy(true)) {
 }
 
-QoreSocketDbgDropPolicyHelper::~QoreSocketDbgDropPolicyHelper() {
-    qore_socket_dbg_drop_policy = old;
+QoreSandboxDbgDropPolicyHelper::~QoreSandboxDbgDropPolicyHelper() {
+    qore_sandbox_dbg_set_drop_policy(old);
 }
 #endif
-
-//! Returns a manager that denies every network and file system access, for code whose policy cannot be resolved
-static QoreSandboxManager* qore_socket_ref_deny_all_sandbox_manager() {
-    // created once and kept for the life of the process: a manager with no rules and the default policy "deny"
-    static QoreSandboxManager* deny_all = new QoreSandboxManager();
-    deny_all->ref();
-    return deny_all;
-}
 
 //! Returns a reference to the sandbox manager whose network policy applies to the calling thread, if any
 /** Socket operations run on the async I/O controller's threads, which have no Program and therefore no sandbox, so
     every operation resolves the manager when it is created, on the thread that requests it, and keeps it for the
     checks it makes later.  A policy check honors an active policy barrier, so trusted infrastructure called with
-    SandboxManager::callWithSystemPolicy() does not inherit a sandboxed caller's network policy.
+    SandboxManager::callWithSystemPolicy() does not inherit a sandboxed caller's network policy.  The policy lookup
+    fails closed: a sandboxed Program whose policy cannot be resolved gets a manager that denies every access
+    (issues #6913, #6942)
 */
 QoreSandboxManager* qore_socket_ref_policy_sandbox_manager() {
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-    bool found = static_cast<bool>(smh);
-#ifdef DEBUG
-    if (qore_socket_dbg_drop_policy) {
-        found = false;
-    }
-#endif
-    if (!found) {
-        // fails closed in every build: code of a sandboxed Program is always governed by a network policy; a policy
-        // barrier or an applied sandbox context never lowers the sandbox of the Program that is running (see
-        // find_thread_sandbox_stack_ref_intern()), so a sandboxed Program whose policy cannot be resolved is denied
-        // network access (issue #6913)
-        // the current Program, if any: a native thread has no thread data and no Program
-        QoreProgram* pgm = qore_thread_current_program_if_any();
-        // a sandbox manager of its own or the policy manager of the code that created it; not while library code is
-        // initialized: the policy walk does not look at the Program that loads it, whose sandbox does not govern the
-        // initialization (see QoreModuleInitSandboxBarrierHelper)
-        if (pgm && qore_program_has_policy_sandbox(pgm) && !qore_module_init_library()) {
-            // a manager set by another thread since the walk: the walk finds it now
-            QoreSandboxManagerHelper again(QoreSandboxManagerHelper::Policy);
-            if (again
-#ifdef DEBUG
-                    && !qore_socket_dbg_drop_policy
-#endif
-                    ) {
-                QoreSandboxManager* sm = again.get();
-                sm->ref();
-                return sm;
-            }
-#ifdef DEBUG
-            assert(qore_socket_dbg_drop_policy && "a sandboxed Program has no network policy");
-#endif
-            return qore_socket_ref_deny_all_sandbox_manager();
-        }
+    if (!smh) {
         return nullptr;
     }
-
     QoreSandboxManager* sm = smh.get();
     sm->ref();
     return sm;
