@@ -51,6 +51,8 @@
 %requires AsyncSocketIo
 %requires HttpServerAsyncIo
 %requires HttpServer
+%requires FsUtil
+%requires ../../TestInterpreter.qm
 
 %exec-class HttpServerHandlerPoolOutlivesControllerTest
 
@@ -275,8 +277,21 @@ class TestServer inherits HttpServer {
 }
 
 class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
+    private {
+        #! the environment variable that makes the test run its cases, in the child process that the test starts
+        const ChildEnv = "QORE_TEST_POOL_OUTLIVES_CONTROLLER_CHILD";
+    }
+
     constructor() : QUnit::Test("HTTP server: a handler pool that outlives the stop of its controller", "1.0",
             \ARGV) {
+        # the cases run in a child process, whose standard error is checked for an exception that a thread of a pool
+        # did not handle: it does not fail the cases, and the process can still exit with status 0 (qore#8088)
+        if (!ENV{ChildEnv}) {
+            addTestCase("the cases run in a child process with no exception that a thread did not handle",
+                \childTest());
+            set_return_value(main());
+            return;
+        }
         foreach string how in ("own-task", "other-pool", "other-thread") {
             addTestCase(sprintf("h1: a queued request that the pool cancels when it is deleted in %s ends its count",
                 how), \cancelTest(), how);
@@ -293,6 +308,31 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         addTestCase("h1: a failed request whose controller is deleted while its dispatch ends ends its count",
             \deletedWhileFailedTest());
         set_return_value(main());
+    }
+
+    #! runs the cases in a child process, with the interpreter options of this one (its execution mode), and checks
+    #! that they pass and that no thread of the process raised an exception that it did not handle (qore#8088)
+    childTest() {
+        TmpDir tmp("pool-outlives-controller-");
+        string err_path = tmp.path + "/stderr.txt";
+        string script = get_script_path();
+        list<string> cmd = (TestInterpreter::qore_interpreter(),) + TestInterpreter::interpreter_options(script)
+            + (script,);
+        string command = sprintf("%s=1 %s 2>%s", ChildEnv, (map shell_quote($1), cmd).join(" "),
+            shell_quote(err_path));
+        int rc;
+        string out = backquote(command, \rc);
+        string err = ReadOnlyFile::readTextFile(err_path);
+        list<string> unhandled = select err.split("\n"), $1 =~ /^unhandled QORE/;
+        assertEq((), unhandled, "no thread raised an exception that it did not handle: " + err);
+        assertEq(0, rc, "the exit status of the child: " + out + err);
+        assertRegex("Ran [0-9]+ test cases, [0-9]+ succeeded", out, "the cases ran: " + out);
+        assertFalse(out =~ /failed|FAILURE/, "no case failed: " + out);
+    }
+
+    #! returns the string quoted for the shell
+    private static string shell_quote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
     }
 
     #! Starts the scenario: request A stops the controller in its handler, where no thread can be started, while

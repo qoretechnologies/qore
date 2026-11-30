@@ -1723,13 +1723,20 @@ public class HttpAsyncSocketIoController {
         qore#7784); a run that took it ended its dispatch, and the abort finds no work item.  A task that the pool
         cancels ends its dispatch in the pool's task cancel callback, which gets the task's handoff as its cancel data
         (Priv::HttpHandlerPool::cancelTask())
+
+        The error of a run that could not call the deleted controller (\c OBJECT-ALREADY-DELETED before the work item
+        was taken) is not raised again: the abort ended the dispatch, as the design of a pool that outlives its
+        controller expects, and the task has no error of its own; it was an unhandled exception of the pool's thread
+        (qore#8088).  The exception of a run that took the work item is raised again
     */
     private code<nothing()> dispatchTaskRunner(Priv::HttpHandlerPool pool, Priv::HttpHandlerHandoff handoff) {
         return sub () {
             try {
                 runDispatchPoolTask(pool, handoff);
             } catch (hash<ExceptionInfo> ex) {
-                handoff.abortDispatch();
+                if (handoff.abortDispatch() && ex.err == "OBJECT-ALREADY-DELETED") {
+                    return;
+                }
                 rethrow;
             }
         };
@@ -8126,11 +8133,14 @@ class HttpHandlerHandoff {
         scope, run-time parse options and caller Program), as the pool's cancel callbacks do; it runs only the
         controller's code, the controller's logger and the request's target's cancelPreparedHttpRequest(), and no
         code of the request's handlers
+
+        @return @ref True if the abort ended the dispatch (the work item was here: no run took it), @ref False if
+        nothing was left to end
     */
-    abortDispatch() {
+    bool abortDispatch() {
         *hash<auto> t = remove task;
         if (!t.body) {
-            return;
+            return False;
         }
         aborting_dispatch = <ExceptionInfo>{
             "err": "HTTP-DISPATCH-NOT-RUN",
@@ -8143,6 +8153,7 @@ class HttpHandlerHandoff {
             # not expected: the body ends its dispatch without raising an exception
             @assert(False, sprintf("%s: %s", ex.err, ex.desc));
         }
+        return True;
     }
 }
 
