@@ -127,8 +127,8 @@ instead of stepping until the object is deleted; `isCurrent()` is one atomic loa
 operation makes no extra lookup.
 
 Coverage: `examples/test/qlib/AsyncSocketIo/DeletedPollableWaitRegistration.qtest` (an `EventNotifier` and a `File`
-whose class inherits a class with a destructor that holds, ahead of the builtin class, and a plain `EventNotifier`
-deleted during the pause).
+whose class inherits a class with a destructor that holds, ahead of the builtin class; a plain `EventNotifier` deleted
+during the pause, which the #8092 change already ended, guards the deleted case).
 
 ## The result of a step on a callback worker (qore#8116)
 

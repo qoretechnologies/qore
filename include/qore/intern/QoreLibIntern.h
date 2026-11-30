@@ -1890,7 +1890,8 @@ DLLLOCAL extern std::atomic<uint64_t> qore_env_lookup_count;
 
 #ifdef DEBUG
 //! the number of private data lookups of objects that raised an exception (a deleted object, or one of another class:
-//! qore_object_private::getReferencedPrivateData()), for tests (dbg_object_raised_private_data_lookups(); qore#8116)
+//! qore_object_private::getReferencedPrivateData() and tryGetReferencedPrivateData()), for tests
+//! (dbg_object_raised_private_data_lookups(); qore#8116)
 DLLLOCAL extern std::atomic<uint64_t> qore_raised_private_data_lookup_count;
 #endif
 

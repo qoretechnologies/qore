@@ -3346,6 +3346,9 @@ AbstractPrivateData* qore_object_private::tryGetReferencedPrivateData(qore_class
     QoreSafeVarRWReadLocker sl(rml);
 
     if (status == OS_DELETED) {
+#ifdef DEBUG
+        qore_raised_private_data_lookup_count.fetch_add(1, std::memory_order_relaxed);
+#endif
         makeAccessDeletedObjectException(xsink, theclass->getName());
         return 0;
     }
