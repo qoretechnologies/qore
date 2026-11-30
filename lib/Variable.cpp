@@ -1500,12 +1500,12 @@ LValueHelper::LValueHelper(LValueHelper&& o) : vl(std::move(o.vl)), tvec(std::mo
         bind_retry(nullptr) {
     o.qv = nullptr;
     // the values kept for lack of memory belong to the new helper (qore#8081)
-    for (size_t i = 0; i < 2; ++i) {
-        pending_release[i] = o.pending_release[i];
-        o.pending_release[i] = nullptr;
+    if (o.cold_flags & ColdPendingRelease) [[unlikely]] {
+        pending_release[0] = o.pending_release[0];
+        pending_release[1] = o.pending_release[1];
+        pending_values = o.pending_values;
+        o.cold_flags &= ~ColdPendingRelease;
     }
-    pending_values = o.pending_values;
-    o.pending_values = nullptr;
     // the retry of the store belongs to the new helper (qore#7391)
     if (o.cold_flags & BindRetrySet) {
         bind_retry = o.bind_retry;
@@ -1979,6 +1979,7 @@ LValueHelper::~LValueHelper() {
             delete pending_values;
             pending_values = nullptr;
         }
+        cold_flags &= ~ColdPendingRelease;
     }
 
     for (RObject* o : removal_objects) {
@@ -2674,6 +2675,7 @@ void LValueHelper::keepPendingRelease(AbstractQoreNode* n) noexcept {
     // the exception that follows ends the operation, so the helper keeps at most two such values: the value of the
     // save that failed or the value of the assignment, and the source of a weak or opaque assignment; another one is
     // released at once, as nothing else can hold it
+    initPending();
     for (AbstractQoreNode*& slot : pending_release) {
         if (!slot) {
             slot = n;
@@ -2686,6 +2688,7 @@ void LValueHelper::keepPendingRelease(AbstractQoreNode* n) noexcept {
 
 void LValueHelper::adoptPendingValues(arg_vec_t* values) noexcept {
     // only a merge's helper gives its list, once
+    initPending();
     assert(!pending_values);
     if (pending_values) [[unlikely]] {
         for (QoreValue& v : *values) {

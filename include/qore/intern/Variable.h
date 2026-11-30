@@ -1084,10 +1084,11 @@ private:
     //! assignment still held when it failed for lack of memory (keepFailedInput()), released after the locks as the
     //! values of tvec are; set only when the operation fails with std::bad_alloc: the value of the save that failed or
     //! the value of the assignment, and the source of a weak or opaque assignment (qore#8081)
-    AbstractQoreNode* pending_release[2] = {nullptr, nullptr};
+    //! (valid only with ColdPendingRelease: the normal path neither initializes nor reads it)
+    AbstractQoreNode* pending_release[2];
     //! the values of a merge's SafeDerefHelper that could not be saved in tvec for lack of memory, taken over without
     //! an allocation and released after the locks (adoptPendingValues(), qore#8081)
-    arg_vec_t* pending_values = nullptr;
+    arg_vec_t* pending_values;
     lvid_set_t* lvid_set = nullptr;
     //! the Programs of the references that the lvalue was reached through, entered until the lvalue has been used
     /** see keepReferenceProgram() and adoptReferenceProgram()
@@ -1104,8 +1105,11 @@ private:
         //! bind_retry was allocated by this helper for a store site that has a retry, when its store recorded
         //! references; it is released after the locks if the store site does not take it (qore#7391)
         ColdBindRetryAllocated = 2,
+        //! the helper keeps values for lack of memory (pending_release, pending_values), which are valid only with
+        //! this bit; released after the locks (qore#8081)
+        ColdPendingRelease = 16,
         //! the work of the destructor: the bits above, tested with one instruction
-        ColdDestructorWork = ColdHoldsWeakLocks | ColdBindRetryAllocated,
+        ColdDestructorWork = ColdHoldsWeakLocks | ColdBindRetryAllocated | ColdPendingRelease,
         //! the store site has a retry (enableBindRetry()); no work of the destructor (qore#7391)
         BindRetryEnabled = 4,
         //! bind_retry was given by the store site (setBindRetry()); no work of the destructor (qore#7391)
@@ -1908,6 +1912,7 @@ public:
     //! Calls \a f with each value that the helper keeps for lack of memory (pending_release, pending_values)
     template <typename F>
     DLLLOCAL void forEachPending(F f) const {
+        assert(hasPending());
         for (AbstractQoreNode* n : pending_release) {
             if (n) {
                 f(n);
@@ -1924,7 +1929,17 @@ public:
 
     //! true if the helper keeps a value for lack of memory
     DLLLOCAL bool hasPending() const {
-        return pending_release[0] || pending_values;
+        return cold_flags & ColdPendingRelease;
+    }
+
+    //! Makes the storage of the values kept for lack of memory valid (see ColdPendingRelease)
+    DLLLOCAL void initPending() noexcept {
+        if (!(cold_flags & ColdPendingRelease)) {
+            pending_release[0] = nullptr;
+            pending_release[1] = nullptr;
+            pending_values = nullptr;
+            cold_flags |= ColdPendingRelease;
+        }
     }
 
     //! Returns the list of the weak reference that the lvalue holds, with a reference that the helper holds until it

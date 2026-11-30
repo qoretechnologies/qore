@@ -51,9 +51,9 @@ class LockReader {
 }
 
 # makes the next save of a value by an lvalue helper in this thread fail
-sub arm() {
+sub arm(int n = 1) {
     # debug-builtin-guard: the test skips without library debugging (Option::HAVE_LIBRARY_DEBUGGING)
-    call_function(\"dbg_fail_allocation\", 1, -2);
+    call_function(\"dbg_fail_allocation\", n, -2);
 }
 
 sub disarm() {
@@ -61,10 +61,10 @@ sub disarm() {
     call_function(\"dbg_fail_allocation\", 0, -2);
 }
 
-hash<auto> sub run(code c) {
+hash<auto> sub run(code c, int n = 1) {
     dtors = 0;
     *string err;
-    arm();
+    arm(n);
     try {
         c();
     } catch (hash<ExceptionInfo> ex) {
@@ -108,6 +108,14 @@ hash<auto> sub weak_assign() {
     return r + {\"dtors_after\": dtors};
 }
 
+# the same, with the save of the source failing: the value and the source are kept (two values)
+hash<auto> sub weak_assign_source() {
+    hash<auto> h = {\"a\": new Reader()};
+    hash<auto> r = run(sub () { g := h; }, 2);
+    remove h;
+    return r + {\"dtors_after\": dtors};
+}
+
 class Holder {
     public {
         hash<auto> h = {};
@@ -144,6 +152,7 @@ const Expected = {
     "input_released_after_lock": {"dtors": 1, "err": "MEMORY-ALLOCATION-ERROR", "sizes": (2,), "size": 2},
     # the source and the value of the weak assignment are released after the lock; the container when it is removed
     "weak_assign": {"dtors": 0, "err": "MEMORY-ALLOCATION-ERROR", "dtors_after": 1},
+    "weak_assign_source": {"dtors": 0, "err": "MEMORY-ALLOCATION-ERROR", "dtors_after": 1},
     # the member is taken from the hash before it is saved, also by native code: released after the lock
     "self_member_minus": {"dtors": 1, "err": "MEMORY-ALLOCATION-ERROR", "keys": ("b",)},
 };
