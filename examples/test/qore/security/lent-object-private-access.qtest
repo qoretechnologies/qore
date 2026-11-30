@@ -507,8 +507,8 @@ class LentObjectPrivateAccessTest inherits QUnit::Test {
         rv += map {("own_provider_" + $1): "changed"}, ProviderForms;
         remove rv.own_provider_call;
         rv += {
-            # the defaults of a provider without options (\c lock is set, \c readonly has no value)
-            "own_provider_read": ":True:null",
+            # the defaults of a provider without options (\c lock is set, \c readonly is not)
+            "own_provider_read": ":True:False",
             "own_provider_reference": "PRIVATE-MEMBER",
             "library_read": "secret",
             "library_call": "secret",
