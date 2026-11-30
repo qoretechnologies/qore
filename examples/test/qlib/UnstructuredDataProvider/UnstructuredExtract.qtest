@@ -19,6 +19,7 @@
 %requires UnstructuredRestClient
 %requires UnstructuredDataProvider
 %requires json
+%requires ../../TestInterpreter.qm
 
 %exec-class UnstructuredExtractTest
 
@@ -295,6 +296,7 @@ string sub lent(AbstractDataProvider dp, hash<auto> req) {
         addTestCase("the server wait leaves time for the upload", \preferWaitTest());
         addTestCase("file_path must be a regular file", \regularFileTest());
         addTestCase("a request of strings", \stringRequestTest());
+        addTestCase("the example with a schema file and a bound", \exampleTest());
         addTestCase("max_wait and poll_interval as int and float through the action", \waitOptionTypesTest());
         addTestCase("max_wait and poll_interval through the client", \clientWaitOptionTypesTest());
         addTestCase("a waiting thread is cancelled", \cancelTest());
@@ -793,7 +795,7 @@ string sub lent(AbstractDataProvider dp, hash<auto> req) {
         AbstractDataProvider dp = getProvider(getClient());
         hash<string, string> req = {"schema": SchemaString, "file_path": path};
         assertEq("DEMO-001", dp.doRequest(req).data.invoice_number);
-        # as the example builds it, with the bound added afterwards
+        # with the bound added afterwards to a hash of other types
         hash<auto!> req2 = {"schema": SchemaString, "file_path": path};
         req2.max_wait = 240.0;
         assertEq("DEMO-001", dp.doRequest(req2).data.invoice_number);
@@ -801,6 +803,64 @@ string sub lent(AbstractDataProvider dp, hash<auto> req) {
         assertEq(2, reqs.size());
         assertEq(Pdf, binary(getParts(reqs[0]).input.body));
         assertEq("wait=235", reqs[1].headers.prefer);
+    }
+
+    #! Runs examples/unstructured-extract.qr against the mock with the given options; returns the exit code and output
+    private hash<auto> runExample(list<string> args) {
+        string root = get_script_dir() + "/../../../..";
+        # the example uses the modules of this source tree; the module directories of the test run stay after them,
+        # as they hold the binary modules (json, ...) of a build that is not installed
+        string module_dir = root + "/qlib";
+        if (ENV.QORE_MODULE_DIR) {
+            module_dir += ":" + ENV.QORE_MODULE_DIR;
+        }
+        string cmd = sprintf("QORE_MODULE_DIR=%s %s %s", shellQuote(module_dir),
+            shellQuote(TestInterpreter::qore_interpreter()), shellQuote(root + "/examples/unstructured-extract.qr"));
+        foreach string arg in (args) {
+            cmd += " " + shellQuote(arg);
+        }
+        int rc;
+        string output = backquote(cmd + " 2>&1", \rc);
+        return {"rc": rc, "output": output};
+    }
+
+    private static string shellQuote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+
+    #! The example with a schema file and a float bound: its request starts as a hash of strings (qore#8146)
+    exampleTest() {
+        string doc = tmp.path + "/example-8146.pdf";
+        string schema = tmp.path + "/example-8146-schema.json";
+        File f();
+        f.open2(doc, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Pdf);
+        f.close();
+        f.open2(schema, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(SchemaString);
+        f.close();
+
+        foreach list<string> wait in ((), ("-w", "1.5"), ("-w", "240")) {
+            handler.configure("sync");
+            hash<auto> rv = runExample(("-k", MockTransformHandler::ApiKey, "-u", url, "-s", schema) + wait
+                + (doc,));
+            assertEq(0, rv.rc, rv.output);
+            assertTrue(rv.output =~ /^status: completed$/m, rv.output);
+            assertRegex("\"invoice_number\": \"DEMO-001\"", rv.output, rv.output);
+            list<hash<auto>> reqs = handler.getRequests();
+            assertEq(1, reqs.size(), rv.output);
+            hash<string, hash<auto>> parts = getParts(reqs[0]);
+            assertEq(Pdf, binary(parts.input.body));
+            assertEq(parse_json(SchemaString), parse_json(parts.schema.body.toString()));
+        }
+
+        # the bound is passed on even when it is 0, and the action refuses it before a request
+        handler.configure("sync");
+        hash<auto> rv = runExample(("-k", MockTransformHandler::ApiKey, "-u", url, "-s", schema, "-w", "0", doc));
+        assertEq(1, rv.rc, rv.output);
+        assertRegex("UNSTRUCTURED-EXTRACT-ERROR: 'max_wait' must be a positive number of seconds", rv.output,
+            rv.output);
+        assertEq(0, handler.getRequests().size());
     }
 
     #! max_wait and poll_interval are seconds, as an int or a float, through the action
