@@ -941,22 +941,26 @@ static QoreIRValue tryDescriptorPluginLowering(QoreIRLowering& lowering, QoreIRB
 }
 
 namespace {
-//! the number of walks of the code that stopped at the lowering stack reserve in this thread
-thread_local unsigned ir_walk_stack_reserve_hits = 0;
+//! the number of lowerings and walks of the code that stopped at the lowering stack reserve in this thread
+/** A lowering compares it with its value when the lowering started (QoreIRLowering::stack_reserve_stops): a stop in a
+    walk or in a nested lowering (of a handler, of a background expression, of a callee) leaves a result that the
+    lowering uses incomplete or conservative, so the lowering fails as stopped for lack of stack as well
+*/
+thread_local unsigned ir_stack_reserve_stops = 0;
 }
 
 bool qore_ir_walk_stack_reserve_reached() {
-    if (!q_thread_stack_reserve_exceeded(QORE_IR_LOWERING_STACK_RESERVE)) {
+    if (!q_thread_ir_lowering_stack_reserve_exceeded()) {
         return false;
     }
-    ++ir_walk_stack_reserve_hits;
+    ++ir_stack_reserve_stops;
     return true;
 }
 
 QoreIRLowering::QoreIRLowering(QoreIRBuilder& n_builder, QoreParseContext* n_parse_context,
         const AOTConstantReverseMap* n_constant_reverse_map)
         : builder(n_builder), parse_context(n_parse_context), constant_reverse_map(n_constant_reverse_map),
-        walk_stack_reserve_hits(ir_walk_stack_reserve_hits) {
+        stack_reserve_stops(ir_stack_reserve_stops) {
 }
 
 // Check if a variable is a local (not global) and not captured by a closure.
@@ -1833,17 +1837,27 @@ bool QoreIRLowering::tryEmitFusedBranchIfLtLocalInt(const QoreValue& cond,
 
 bool QoreIRLowering::stackReserveReached(std::string& error) {
     // Lowering recurses with the nesting of the code, and a thread's stack can be smaller than the nesting the parser
-    // accepts requires; lowering stops while enough stack remains for the next steps, and the function runs on the
-    // AST tier, which checks the stack itself as it executes (see QORE_IR_LOWERING_STACK_RESERVE)
-    // a walk of the code that stopped at the reserve since lowering started leaves its result incomplete or
-    // conservative, so lowering fails as well
-    if (!q_thread_stack_reserve_exceeded(QORE_IR_LOWERING_STACK_RESERVE)
-            && ir_walk_stack_reserve_hits == walk_stack_reserve_hits) {
+    // accepts requires; lowering stops while the thread's IR lowering stack reserve remains, and the function runs on
+    // the AST tier, which checks the stack itself as it executes, until a later call with more stack lowers it (see
+    // q_thread_ir_lowering_stack_reserve_exceeded() and UserVariantBase::attemptIRLowering())
+    // a walk of the code or a nested lowering that stopped at the reserve since lowering started leaves its result
+    // incomplete or conservative, so lowering fails as well
+    if (stack_reserve_stops == ir_stack_reserve_stops && !q_thread_ir_lowering_stack_reserve_exceeded()) {
         return false;
     }
-    stack_limit_reached = true;
+    if (!stack_limit_reached) {
+        stack_limit_reached = true;
+        // the lowerings that enclose this one in the thread fail as stopped for lack of stack too
+        ++ir_stack_reserve_stops;
+    }
     error = QORE_IR_LOWERING_STACK_ERROR;
     return true;
+}
+
+bool QoreIRLowering::stackLimitReached() const {
+    // a lowering that fails for another reason after a walk stopped at the reserve (and gave its conservative answer)
+    // is taken as stopped for lack of stack as well: it is made again with more stack, where the walk is complete
+    return stack_limit_reached || stack_reserve_stops != ir_stack_reserve_stops;
 }
 
 //! Returns the local variable whose value the expression is, if the expression is a local variable
@@ -13038,39 +13052,52 @@ QoreIRValue QoreIRLowering::lowerPlus(const QoreValue& expr, std::string& error)
         return false;
     };
 
-    // Lambda to recursively check if expression is a string plus chain (all leaves are strings)
-    std::function<bool(QoreValue)> isStringPlusChain = [&](QoreValue e) -> bool {
-        auto* p = dynamic_cast<const QorePlusOperatorNode*>(e.getInternalNode());
-        if (p) {
-            // It's a plus - check if its return type is string (public method on QorePlusOperatorNode)
-            const QoreTypeInfo* type_info = p->getTypeInfo();
-            if (!type_info || !QoreTypeInfo::isType(type_info, NT_STRING)) {
+    // Lambda to check if expression is a string plus chain (all leaves are strings); a loop with a stack of its own,
+    // as the chain is nested as deeply as it is long and the walk has no stack check (qore#8033)
+    auto isStringPlusChain = [&](QoreValue e) -> bool {
+        std::vector<QoreValue> pending{e};
+        while (!pending.empty()) {
+            QoreValue v = pending.back();
+            pending.pop_back();
+            auto* p = dynamic_cast<const QorePlusOperatorNode*>(v.getInternalNode());
+            if (p) {
+                // It's a plus - check if its return type is string (public method on QorePlusOperatorNode)
+                const QoreTypeInfo* type_info = p->getTypeInfo();
+                if (!type_info || !QoreTypeInfo::isType(type_info, NT_STRING)) {
+                    return false;
+                }
+                // Also check operands
+                pending.push_back(p->getRight());
+                pending.push_back(p->getLeft());
+                continue;
+            }
+            // It's a leaf - check if it's a string type
+            if (!isStringTypedExpr(v)) {
                 return false;
             }
-            // Also recursively check operands
-            return isStringPlusChain(p->getLeft()) && isStringPlusChain(p->getRight());
         }
-        // It's a leaf - check if it's a string type
-        return isStringTypedExpr(e);
+        return true;
     };
 
     // Check for typed string concatenation chain (a + b + c + d)
     // First check if the whole expression is a string plus chain
     if (isStringPlusChain(expr)) {
-        // Collect all operands from the chain
+        // Collect all leaf operands from the chain, from left to right (a loop, as above)
         std::vector<QoreValue> ast_operands;
-
-        // Lambda to recursively collect leaf operands
-        std::function<void(QoreValue)> collectOperands = [&](QoreValue e) {
-            auto* p = dynamic_cast<const QorePlusOperatorNode*>(e.getInternalNode());
-            if (p) {
-                collectOperands(p->getLeft());
-                collectOperands(p->getRight());
-            } else {
-                ast_operands.push_back(e);
+        {
+            std::vector<QoreValue> pending{expr};
+            while (!pending.empty()) {
+                QoreValue v = pending.back();
+                pending.pop_back();
+                auto* p = dynamic_cast<const QorePlusOperatorNode*>(v.getInternalNode());
+                if (p) {
+                    pending.push_back(p->getRight());
+                    pending.push_back(p->getLeft());
+                } else {
+                    ast_operands.push_back(v);
+                }
             }
-        };
-        collectOperands(expr);
+        }
 
         // Use StringConcat for 3+ operands (chains), AddString for 2
         if (ast_operands.size() >= 3) {
@@ -16707,6 +16734,12 @@ bool QoreIRLowering::valueMayBeNothingDespiteType(const QoreValue& elem) const {
     // +, - and * give NOTHING only for two operands without a value (one is taken as 0)
     if (dynamic_cast<const QorePlusOperatorNode*>(node) || dynamic_cast<const QoreMinusOperatorNode*>(node)
             || dynamic_cast<const QoreMultiplicationOperatorNode*>(node)) {
+        // the operands are checked recursively, as deep as the chain of operations is nested: the check stops at the
+        // thread's IR lowering stack reserve with the conservative answer, and the lowering then fails as stopped for
+        // lack of stack (qore#8033)
+        if (qore_ir_walk_stack_reserve_reached()) {
+            return true;
+        }
         const QoreBinaryOperatorNode<>* op = static_cast<const QoreBinaryOperatorNode<>*>(
             static_cast<const QoreOperatorNode*>(node));
         return valueMayBeNothingDespiteType(op->getLeft()) && valueMayBeNothingDespiteType(op->getRight());

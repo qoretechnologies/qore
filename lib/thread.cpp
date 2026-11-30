@@ -284,6 +284,8 @@ constinit thread_local std::atomic<size_t> q_thread_stack_limit_tls{0};
 
 constinit thread_local std::atomic<size_t> q_thread_parse_stack_reserve_tls{QORE_PARSE_STACK_RESERVE};
 
+constinit thread_local std::atomic<size_t> q_thread_ir_lowering_stack_reserve_tls{QORE_IR_LOWERING_STACK_RESERVE};
+
 // default thread creation attribute
 QorePThreadAttr ta_default;
 
@@ -1340,6 +1342,8 @@ public:
     std::atomic<size_t>* stack_limit_tls = nullptr;
     //! the thread's q_thread_parse_stack_reserve_tls, once bound (see bindStackLimitTls())
     std::atomic<size_t>* parse_stack_reserve_tls = nullptr;
+    //! the thread's q_thread_ir_lowering_stack_reserve_tls, once bound (see bindStackLimitTls())
+    std::atomic<size_t>* ir_lowering_stack_reserve_tls = nullptr;
     //! the limit that the floor of a destructor at the stack limit replaced, and the floor (qore#6861)
     size_t destructor_floor_old_limit = 0;
     size_t destructor_floor_limit = 0;
@@ -2025,23 +2029,25 @@ public:
         }
     }
 
-    //! Binds the thread's TLS copies of the stack limit and of the parse stack reserve; called by the thread itself
-    //! when its data is set
+    //! Binds the thread's TLS copies of the stack limit, of the parse stack reserve and of the IR lowering stack
+    //! reserve; called by the thread itself when its data is set
     DLLLOCAL void bindStackLimitTls() {
         stack_limit_tls = &q_thread_stack_limit_tls;
         stack_limit_tls->store(stack_limit, std::memory_order_relaxed);
         parse_stack_reserve_tls = &q_thread_parse_stack_reserve_tls;
-        setParseStackReserve();
+        ir_lowering_stack_reserve_tls = &q_thread_ir_lowering_stack_reserve_tls;
+        setStackReserves();
     }
 
-    //! Sets the thread's parse stack reserve in its TLS from the stack that it can use (see qore_parse_stack_reserve())
-    /** The stack that the thread can use is the stack between the position where its data was created and its stack
-        limit, not its stack size less its stack guard: the C library can take the static TLS of the process from the
-        top of a thread's stack (glibc does: a thread created with a 128KB stack gets a stack of about 148KB, whose top
-        20KB hold the TLS, so that its code has the 128KB less the guard).  Called when the TLS is bound and when the
-        stack size of the primary thread is enforced
+    //! Sets the thread's parse stack reserve and IR lowering stack reserve in its TLS from the stack that it can use
+    /** See qore_parse_stack_reserve() and qore_ir_lowering_stack_reserve().  The stack that the thread can use is the
+        stack between the position where its data was created and its stack limit, not its stack size less its stack
+        guard: the C library can take the static TLS of the process from the top of a thread's stack (glibc does: a
+        thread created with a 128KB stack gets a stack of about 148KB, whose top 20KB hold the TLS, so that its code
+        has the 128KB less the guard).  Called when the TLS is bound and when the stack size of the primary thread is
+        enforced
     */
-    DLLLOCAL void setParseStackReserve() {
+    DLLLOCAL void setStackReserves() {
         if (!parse_stack_reserve_tls) {
             return;
         }
@@ -2051,6 +2057,7 @@ public:
         size_t usable = stack_limit > stack_start ? stack_limit - stack_start : 0;
 #endif
         parse_stack_reserve_tls->store(qore_parse_stack_reserve(usable), std::memory_order_relaxed);
+        ir_lowering_stack_reserve_tls->store(qore_ir_lowering_stack_reserve(usable), std::memory_order_relaxed);
     }
 
     //! Sets the stack limit of the primary thread when another runtime enforces a maximum stack size on it
@@ -2076,7 +2083,7 @@ public:
 #else
         setStackLimit(primary_stack_top + usable);
 #endif
-        setParseStackReserve();
+        setStackReserves();
         printd(5, "ThreadData::enforcePrimaryStackSize() max: %lld protected: %lld size: %lld usable: %lld\n",
             (int64)max_size, (int64)protected_size, (int64)size, (int64)usable);
     }

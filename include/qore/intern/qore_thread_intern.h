@@ -76,7 +76,7 @@ class RuntimeConfig;
     parse stops in every thread
 
     @param usable the stack in bytes that the thread can use above its stack limit (see
-    ThreadData::setParseStackReserve())
+    ThreadData::setStackReserves())
 */
 constexpr size_t qore_parse_stack_reserve(size_t usable) {
     size_t floor = QORE_STACK_GUARD < QORE_PARSE_STACK_MIN_MARGIN - QORE_PARSE_STACK_MIN_RESERVE
@@ -92,6 +92,60 @@ constexpr size_t qore_parse_stack_reserve(size_t usable) {
 }
 static_assert(qore_parse_stack_reserve(0) >= QORE_PARSE_STACK_MIN_RESERVE);
 static_assert(qore_parse_stack_reserve(SIZE_MAX) == QORE_PARSE_STACK_RESERVE);
+
+// defined when libqore is built with AddressSanitizer (GCC defines __SANITIZE_ADDRESS__, clang has the feature test)
+#ifndef QORE_ASAN_BUILD
+#if defined(__SANITIZE_ADDRESS__)
+#define QORE_ASAN_BUILD 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define QORE_ASAN_BUILD 1
+#endif
+#endif
+#endif
+
+//! Returns the IR lowering stack reserve of a thread that can use the given stack above its stack limit
+/** A quarter of the stack, at most QORE_IR_LOWERING_STACK_RESERVE and at least QORE_IR_LOWERING_STACK_MIN_RESERVE.
+    As with the parse stack reserve (see qore_parse_stack_reserve()), the stack guard below the stack limit keeps the
+    thread from overflowing its stack; the reserve makes lowering stop before the stack that it uses between two of
+    its checks reaches the limit.  A fixed reserve as large as the largest one left a thread whose stack was not
+    larger than the guard and that reserve together (208KB on x86_64 and aarch64) no stack to lower any code
+    (qore#8033).  With AddressSanitizer, whose frames are much larger, the reserve is always the largest one.
+
+    @param usable the stack in bytes that the thread can use above its stack limit (see
+    ThreadData::setStackReserves())
+*/
+constexpr size_t qore_ir_lowering_stack_reserve(size_t usable) {
+#ifdef QORE_ASAN_BUILD
+    return QORE_IR_LOWERING_STACK_RESERVE;
+#else
+    size_t reserve = usable / 4;
+    if (reserve > QORE_IR_LOWERING_STACK_RESERVE) {
+        return QORE_IR_LOWERING_STACK_RESERVE;
+    }
+    return reserve < QORE_IR_LOWERING_STACK_MIN_RESERVE ? QORE_IR_LOWERING_STACK_MIN_RESERVE : reserve;
+#endif
+}
+static_assert(qore_ir_lowering_stack_reserve(0) >= QORE_IR_LOWERING_STACK_MIN_RESERVE);
+static_assert(qore_ir_lowering_stack_reserve(SIZE_MAX) == QORE_IR_LOWERING_STACK_RESERVE);
+
+//! Returns the stack that a call needs to lower a variant again after a lowering of it stopped for lack of stack
+/** One and a half times the stack that the stopped lowering could use (see q_thread_ir_lowering_stack_budget()), and
+    at least QORE_IR_LOWERING_RETRY_MIN_BUDGET more, so that a variant is lowered again only with substantially more
+    stack: a function that is called at each level of a deep recursion as the recursion returns is lowered again a few
+    times (about log1.5 of the stack over 16KB), not at each level (qore#8033).  A variant whose lowering stopped with
+    more than two thirds of the most stack that any call of it has is not lowered again.  Never 0, which means that no
+    lowering stopped
+
+    @param budget the stack that the stopped lowering could use
+*/
+constexpr size_t qore_ir_lowering_retry_budget(size_t budget) {
+    size_t step = budget / 2 < QORE_IR_LOWERING_RETRY_MIN_BUDGET ? QORE_IR_LOWERING_RETRY_MIN_BUDGET : budget / 2;
+    return budget > SIZE_MAX - step ? SIZE_MAX : budget + step;
+}
+static_assert(qore_ir_lowering_retry_budget(0) == QORE_IR_LOWERING_RETRY_MIN_BUDGET);
+static_assert(qore_ir_lowering_retry_budget(SIZE_MAX) == SIZE_MAX);
+static_assert(qore_ir_lowering_retry_budget(1024 * 1024) == 1536 * 1024);
 
 // the part of the stack guard that a destructor can use when it runs at the stack limit (see destructor_stack_floor)
 #if defined(__x86_64) || defined(__aarch64__)
@@ -5923,12 +5977,17 @@ DLLLOCAL int check_stack(ExceptionSink* xsink);
 DLLLOCAL extern constinit thread_local std::atomic<size_t> q_thread_stack_limit_tls;
 
 //! The parse stack reserve of the current thread (see qore_parse_stack_reserve())
-/** Set from the stack that the thread can use when its data is bound (ThreadData::setParseStackReserve()), so that
+/** Set from the stack that the thread can use when its data is bound (ThreadData::setStackReserves()), so that
     q_thread_parse_stack_reserve_exceeded() is two TLS reads and a comparison inline; atomic and constant-initialized
     for the reasons of q_thread_stack_limit_tls.  Its initial value is the largest reserve, for a thread whose data
     has not set it, which has no stack limit (q_thread_stack_limit_tls is 0)
 */
 DLLLOCAL extern constinit thread_local std::atomic<size_t> q_thread_parse_stack_reserve_tls;
+
+//! The IR lowering stack reserve of the current thread (see qore_ir_lowering_stack_reserve())
+/** Set with q_thread_parse_stack_reserve_tls, for the same reasons; its initial value is the largest reserve
+*/
+DLLLOCAL extern constinit thread_local std::atomic<size_t> q_thread_ir_lowering_stack_reserve_tls;
 
 //! Returns true if the current thread's stack is smaller than the default thread stack size
 /** The default thread stack size is the size that new Qore threads are created with: STACK_SIZE unless
@@ -5978,6 +6037,44 @@ DLLLOCAL inline bool q_thread_parse_stack_reserve_exceeded() {
     return q_thread_stack_reserve_exceeded(q_thread_parse_stack_reserve_tls.load(std::memory_order_relaxed));
 #else
     return false;
+#endif
+}
+
+//! Returns true if less than the current thread's IR lowering stack reserve remains above its stack limit
+/** For IR lowering and the walks of the code that it and IR optimization make: they stop while the reserve remains,
+    and the code runs on the AST tier (see QoreIRLowering::stackLimitReached()).  The reserve depends on the stack size
+    of the thread (see qore_ir_lowering_stack_reserve()).  Always false for a thread with no stack limit, and where the
+    stack is not managed.
+*/
+DLLLOCAL inline bool q_thread_ir_lowering_stack_reserve_exceeded() {
+#ifdef QORE_MANAGE_STACK
+    return q_thread_stack_reserve_exceeded(q_thread_ir_lowering_stack_reserve_tls.load(std::memory_order_relaxed));
+#else
+    return false;
+#endif
+}
+
+//! Returns the stack that IR lowering can use in the current thread before it reaches the thread's reserve
+/** The stack above the thread's stack limit and its IR lowering stack reserve (see
+    q_thread_ir_lowering_stack_reserve_exceeded()), 0 if the reserve is reached, and SIZE_MAX for a thread with no
+    stack limit and where the stack is not managed.  A lowering that stopped for lack of stack is made again only by a
+    call that has more of it (see UserVariantBase::attemptIRLowering())
+*/
+DLLLOCAL inline size_t q_thread_ir_lowering_stack_budget() {
+#ifdef QORE_MANAGE_STACK
+    size_t limit = q_thread_stack_limit_tls.load(std::memory_order_relaxed);
+    if (!limit) {
+        return SIZE_MAX;
+    }
+    size_t reserve = q_thread_ir_lowering_stack_reserve_tls.load(std::memory_order_relaxed);
+    size_t pos = get_stack_pos();
+#ifdef STACK_DIRECTION_DOWN
+    return pos > limit + reserve ? pos - (limit + reserve) : 0;
+#else
+    return limit > pos + reserve ? limit - (pos + reserve) : 0;
+#endif
+#else
+    return SIZE_MAX;
 #endif
 }
 
