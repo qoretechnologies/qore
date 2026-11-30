@@ -397,15 +397,20 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         # controller (qore#8088)
         list<string> lines = err.split("\n");
         list<string> unhandled = ();
+        int abort_req_errors = 0;
         for (int i = 0; i < lines.size(); ++i) {
             if (lines[i] =~ /^unhandled QORE/) {
                 string error = lines[i + 1] ?? "";
-                if (error != AbortReqError) {
+                if (error == AbortReqError) {
+                    ++abort_req_errors;
+                } else {
                     unhandled += lines[i] + "\n" + error;
                 }
             }
         }
         assertEq((), unhandled, "no thread raised an exception that it did not handle: " + err);
+        # the request on /abortreq is made once, by the case of qore#7996 (deletedInAbortCancelTest())
+        assertEq(1, abort_req_errors, "the error of the request on /abortreq is raised once: " + err);
         # QUnit exits with the number of the cases that failed, and reports each on a line of its own
         assertEq(0, rc, "the exit status of the child: " + out + err);
         assertEq((), (select out.split("\n"), $1 =~ /^(FAILURE|ERROR): /), "no case failed: " + out);
