@@ -4436,6 +4436,22 @@ public:
     //! true once finalizeBuiltin() has run; written by the thread that builds the class
     bool builtin_finalized = false;
 
+    // the state of the resolution of the abstract methods of a builtin class by
+    // QoreClass::runtimeResolveAbstractMethods() (qore#7993), which module-jni calls for a class before it publishes
+    // it and again for each copy of it that it adds to a Program (QoreClass(const QoreClass&), which shares this
+    // private data), from any thread: a call that finds both flags below in the state "resolved, unchanged" (acquire
+    // loads) returns without a write; any other call takes the lock of the registry of the data of classes
+    // (DataRegistry::lck in QoreClass.cpp), checks them again under it and resolves, so that two calls never write the
+    // data of the class at once
+
+    //! true once QoreClass::runtimeResolveAbstractMethods() has resolved the abstract methods of the class; set
+    //! (release) under the lock of the registry of the data, after the resolution
+    std::atomic<bool> runtime_abstract_resolved{false};
+    //! true if a normal method or a variant of one was added to the class (addBuiltinMethod()) since it was resolved:
+    //! the next call of QoreClass::runtimeResolveAbstractMethods() resolves it again; set (release) by
+    //! addBuiltinMethod(), cleared under the lock of the registry of the data after the resolution
+    std::atomic<bool> methods_changed_since_resolve{false};
+
     //! true if the class is reached through more than one path in the hierarchy of a class whose objects are created
     /** Set by markMultiPathAncestors() when the first object of such a class is created; the base classes of a class
         without a constructor are then walked once for each object (see BCEAList::visitNoConstructorClass(),

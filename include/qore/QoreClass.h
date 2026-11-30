@@ -1579,6 +1579,21 @@ cls->addBuiltinMemberWithAccessors("count", Public, bigIntOrNothingTypeInfo, jav
         This method checks all abstract method variants against parent class implementations
         and removes abstract variants that have matching concrete implementations in parent classes.
 
+        The class is resolved by the first call, and again by the first call after a normal method or a variant of one
+        is added to it (addMethod(), addAbstractMethod() and the like); any other call returns at once and writes
+        nothing, so it can be made for a copy of the class (QoreClass(const QoreClass&), which shares the data of the
+        class) by any thread, also while other threads use the class.  Calls that resolve are serialized by a lock of
+        the library: threads that resolve copies of the same class at the same time do not write its data at once.
+        The lock is taken after any lock that the caller holds (such as the parse lock of a Program); it must not be
+        called from code that runs under it (no callback of the library is made under it).
+
+        @note A resolution writes the data of the class (the inheritance lists of its methods, its method map and its
+        abstract methods): a thread that only reads them, such as one calling a method of the class or parsing code
+        that uses it, must not run at the same time as a call that resolves.  The class must therefore be resolved
+        before other threads can use it (before it is published in a namespace), and no method may be added to it
+        afterwards; resolving a published class whose methods were added after its first resolution is not safe for
+        such readers (qore#7702)
+
         @since %Qore 3.0
      */
     DLLEXPORT void runtimeResolveAbstractMethods();

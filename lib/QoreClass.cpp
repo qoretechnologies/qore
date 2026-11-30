@@ -1688,6 +1688,69 @@ void AbstractMethodMap::parseDropResolvedInParents(const qore_class_private& qc,
     }
 }
 
+#ifdef DEBUG
+namespace {
+//! a test hook of the resolution of the abstract methods of a class by QoreClass::runtimeResolveAbstractMethods()
+//! (qore#7993), called with the class and a phase: 1 in qore_class_private::runtimeUpdateAbstractAncestors() after the
+//! inheritance list of a method is cleared and before it is built again (with the lock of the registry of the data
+//! held), 2 when a call that must resolve finds the lock of the registry of the data held by another thread, before it
+//! waits for it; see qore_dbg_set_abstract_resolve_hook()
+std::atomic<void (*)(const QoreClass*, int)> abstract_resolve_hook{nullptr};
+//! the number of threads in the resolution of the abstract methods of a class (qore#7993)
+std::atomic<int64> abstract_resolve_inside{0};
+//! the number of the writes of the resolutions to the data of classes: the inheritance lists built again and the
+//! abstract variants resolved (qore#7993)
+std::atomic<int64> abstract_resolve_writes{0};
+//! the number of the resolutions of the abstract methods of classes made by QoreClass::runtimeResolveAbstractMethods()
+//! (qore#7993)
+std::atomic<int64> abstract_resolve_count{0};
+
+void qore_class_abstract_resolve_test_hook(const QoreClass* qc, int phase) {
+    if (void (*hook)(const QoreClass*, int) = abstract_resolve_hook.load(std::memory_order_acquire)) {
+        hook(qc, phase);
+    }
+}
+
+void qore_class_abstract_resolve_write() {
+    abstract_resolve_writes.fetch_add(1, std::memory_order_relaxed);
+}
+
+//! counts the threads in a resolution (abstract_resolve_inside) while it exists
+class AbstractResolveInsideHelper {
+public:
+    AbstractResolveInsideHelper() {
+        abstract_resolve_inside.fetch_add(1, std::memory_order_acq_rel);
+        abstract_resolve_count.fetch_add(1, std::memory_order_relaxed);
+    }
+    ~AbstractResolveInsideHelper() {
+        abstract_resolve_inside.fetch_sub(1, std::memory_order_acq_rel);
+    }
+    AbstractResolveInsideHelper(const AbstractResolveInsideHelper&) = delete;
+    AbstractResolveInsideHelper& operator=(const AbstractResolveInsideHelper&) = delete;
+};
+}
+
+//! sets the test hook of the resolution of the abstract methods of classes by
+//! QoreClass::runtimeResolveAbstractMethods() (qore#7993); debug builds only, looked up by test modules with dlsym()
+/** In phase 1, the hook is called with the lock of the registry of the data of classes held: it must not register,
+    complete, copy nor destroy classes, nor resolve the abstract methods of another class, but it can wait for other
+    threads that call QoreClass::runtimeResolveAbstractMethods() (which call it in phase 2 before they wait for the
+    lock); in phase 2 it holds no lock
+*/
+extern "C" DLLEXPORT void qore_dbg_set_abstract_resolve_hook(void (*hook)(const QoreClass*, int)) {
+    abstract_resolve_hook.store(hook, std::memory_order_release);
+}
+
+//! returns the counters of the resolutions of the abstract methods of classes (qore#7993): the number of threads in a
+//! resolution, the number of writes of the resolutions (inheritance lists built again, abstract variants resolved) and
+//! the number of resolutions; debug builds only, for tests (see dlsym())
+extern "C" DLLEXPORT void qore_dbg_abstract_resolve_counters(int64* inside, int64* writes, int64* resolutions) {
+    *inside = abstract_resolve_inside.load(std::memory_order_acquire);
+    *writes = abstract_resolve_writes.load(std::memory_order_relaxed);
+    *resolutions = abstract_resolve_count.load(std::memory_order_relaxed);
+}
+#endif
+
 // runtime version of parseInit() for classes created dynamically (e.g., JNI classes)
 // issue #5056: allows abstract method resolution for classes created at runtime
 void AbstractMethodMap::runtimeInit(qore_class_private& qc, BCList* scl) {
@@ -1729,6 +1792,9 @@ void AbstractMethodMap::runtimeInit(qore_class_private& qc, BCList* scl) {
                 vmap_t::iterator ti = vi++;
 
                 i->second->vlist.erase(ti);
+#ifdef DEBUG
+                qore_class_abstract_resolve_write();
+#endif
                 // replace abstract variant - create local method if needed
                 QoreMethod* m = qc.findLocalCommittedMethod(i->first.c_str());
                 if (!m) {
@@ -4449,6 +4515,8 @@ void qore_class_private::addBuiltinMethod(const char* mname, MethodVariantBase* 
     } else {
         ahm.overrideAbstractVariant(mname, variant);
     }
+    // a class resolved by QoreClass::runtimeResolveAbstractMethods() is resolved again by its next call (qore#7993)
+    methods_changed_since_resolve.store(true, std::memory_order_release);
     qore_bump_method_dispatch_epoch();
 }
 
@@ -13796,6 +13864,10 @@ void qore_class_private::runtimeUpdateAbstractAncestors() {
             continue;
         }
         qore_method_private::get(*m)->getFunction()->clearAncestors();
+#ifdef DEBUG
+        qore_class_abstract_resolve_write();
+        qore_class_abstract_resolve_test_hook(cls, 1);
+#endif
         scl->addAncestors(m, &ancestor_access);
     }
 }
@@ -14384,6 +14456,36 @@ bool QoreClass::getRelaxedAbstractMatch() const {
 }
 
 void QoreClass::runtimeResolveAbstractMethods() {
+    // resolved once (qore#7993): the jni module calls this again for each copy of the class that it adds to a Program
+    // (QoreClass(const QoreClass&), which shares the private data), from any thread; a call for a class that is
+    // resolved and has no method added since writes nothing
+    if (priv->runtime_abstract_resolved.load(std::memory_order_acquire)
+        && !priv->methods_changed_since_resolve.load(std::memory_order_acquire)) {
+        return;
+    }
+    // the calls that resolve are serialized by the lock of the registry of the data of classes, which a resolution
+    // can take with the lock of a Program held, and under which it takes only the lock of the registry of ancestries
+    // (through the walk of the ancestors of the class) and leaf locks; never called while the data of classes are
+    // completed (with the lock held)
+    DataRegistry& r = data_registry();
+#ifdef DEBUG
+    assert(!data_completion_active);
+    std::unique_lock<std::mutex> al(r.lck, std::try_to_lock);
+    if (!al.owns_lock()) {
+        qore_class_abstract_resolve_test_hook(priv->cls, 2);
+        al.lock();
+    }
+#else
+    std::lock_guard<std::mutex> al(r.lck);
+#endif
+    // checked again: another thread can have resolved the class meanwhile
+    if (priv->runtime_abstract_resolved.load(std::memory_order_relaxed)
+        && !priv->methods_changed_since_resolve.load(std::memory_order_relaxed)) {
+        return;
+    }
+#ifdef DEBUG
+    AbstractResolveInsideHelper inside;
+#endif
     if (priv->scl) {
         priv->ahm.runtimeInit(*priv, priv->scl);
     }
@@ -14391,6 +14493,10 @@ void QoreClass::runtimeResolveAbstractMethods() {
     // this prevents concurrent modification of shared parent class data when
     // multiple Programs share JNI parent class pointers via BCNode::sclass
     priv->parse_resolve_abstract = true;
+    // a resolution that fails (std::bad_alloc) leaves the flags as they were: the next call resolves again, which
+    // AbstractMethodMap::runtimeInit() supports
+    priv->methods_changed_since_resolve.store(false, std::memory_order_relaxed);
+    priv->runtime_abstract_resolved.store(true, std::memory_order_release);
 }
 
 const QoreExternalNormalMember* QoreClass::findLocalMember(const char* name) const {

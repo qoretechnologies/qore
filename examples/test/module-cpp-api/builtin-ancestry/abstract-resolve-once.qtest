@@ -1,0 +1,112 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - threads resolving copies of a class at once (mutex, acquire/release flags)
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+# the "ancestryprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is
+# not installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires ancestryprobe
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class AbstractResolveOnceTest
+
+#! Tests that QoreClass::runtimeResolveAbstractMethods() resolves a class once and serializes the calls that resolve
+#! (qore#7993)
+/** The jni module resolves the abstract methods of a class before it registers it, and again for each copy of it that
+    it adds to a Program; a copy shares the private data of the class.  Before qore#7993 was fixed, each call resolved
+    the class again with no lock: it cleared and built again the inheritance lists of its methods
+    (qore_class_private::runtimeUpdateAbstractAncestors()) whenever a parent class had created a method by resolving
+    an abstract method, so threads that added the same class to their own Programs at the same time wrote the same
+    lists at once, and crashed.
+
+    The classes are those of the jni recipe: builtin I declares the abstract method m(), builtin C implements it, P
+    inherits C and I (its resolution creates P::m()), and X inherits P and has methods of its own.
+*/
+class AbstractResolveOnceTest inherits QUnit::Test {
+    #! the number of threads that copy a class at the same time
+    const Threads = 8;
+    #! the number of copies that each thread resolves in the test of a resolved class
+    const Calls = 10;
+    #! the number of rounds of the concurrent test
+    const Rounds = 20;
+
+    constructor() : QUnit::Test("abstract method resolution of copies", "1.0", \ARGV) {
+        addTestCase("a resolution waits for the one that another thread makes", \waitTest());
+        addTestCase("copies of a resolved class write nothing; a method added later is resolved once", \onceTest());
+        addTestCase("threads that resolve copies of a class at the same time", \concurrentTest());
+        set_return_value(main());
+    }
+
+    #! returns new Programs, one for each thread
+    list<Program> makePrograms(int n) {
+        list<Program> rv = ();
+        for (int i = 0; i < n; ++i) {
+            rv += new Program(PO_NEW_STYLE);
+        }
+        return rv;
+    }
+
+    waitTest() {
+        Program p1(PO_NEW_STYLE);
+        Program p2(PO_NEW_STYLE);
+        *hash<auto> h = AncestryProbe::abstractResolveWait(p1, p2);
+        if (!h) {
+            testSkip("the libqore test hook is only available in debug builds");
+        }
+        assertFalse(h.failed);
+        assertTrue(h.first_paused);
+        # the second thread found the first one resolving the class and waited for it (phase 2), with one thread in a
+        # resolution: before qore#7993 was fixed, it resolved at the same time (phase 1), with two
+        assertEq(2, h.second_phase);
+        assertEq(1, h.inside_at_second);
+        # then it found the class resolved, and did not resolve it again
+        assertEq(0, h.second_phase1_calls);
+        assertEq(1, h.resolutions);
+        assertEq(0, h.inside_after);
+        assertFalse(h.x_abstract);
+    }
+
+    onceTest() {
+        *hash<auto> h = AncestryProbe::abstractResolveOnce(makePrograms(Threads), Calls);
+        if (!h) {
+            testSkip("the libqore counters of the resolutions are only available in debug builds");
+        }
+        # the first resolution of X builds its inheritance lists again (x1() and x2() get P::m()'s parents' methods)
+        assertEq(1, h.first_resolutions);
+        assertGt(0, h.first_writes);
+        # the copies of the resolved class, made and resolved by several threads at once, resolve and write nothing:
+        # before qore#7993 was fixed, each one built the inheritance lists again
+        assertEq(0, h.failures);
+        assertEq(0, h.copy_resolutions);
+        assertEq(0, h.copy_writes);
+        assertFalse(h.x_abstract);
+        # Y gets an abstract variant of m() after its first resolution: it is abstract until the next call resolves it
+        # with P::m(), and the call after that does nothing
+        assertTrue(h.y_abstract_before);
+        assertEq(1, h.late_resolutions);
+        assertFalse(h.y_abstract);
+        assertEq(0, h.late_again_resolutions);
+        assertEq(0, h.late_again_writes);
+        assertEq(0, h.inside_after);
+    }
+
+    concurrentTest() {
+        for (int i = 0; i < Rounds; ++i) {
+            string label = sprintf("round %d", i);
+            hash<auto> h = AncestryProbe::abstractResolveConcurrent(makePrograms(Threads));
+            assertEq(0, h.failures, label);
+            assertFalse(h.x_abstract, label);
+            assertTrue(h.x_has_late, label);
+            if (exists h.resolutions) {
+                # X got a method after its first resolution: one of the copies resolves it again, and the others find
+                # it resolved
+                assertEq(1, h.resolutions, label);
+                assertEq(0, h.inside_after, label);
+            }
+        }
+    }
+}
