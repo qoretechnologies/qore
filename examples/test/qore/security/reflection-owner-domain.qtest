@@ -27,7 +27,9 @@
     owning %Program allows, a class of a %Program without restrictions (which a restricted caller cannot use), a
     restricted %Program that calls into its own class, module code that calls into its own %Program, the copy
     method, builtin functions and system classes (called through a reflection object of another %Program with the
-    result of a direct call), and the options of the calling code after a refused call.  The checks are in
+    result of a direct call), and the options of the calling code after a refused call.  Once the %Program that owns
+    the class through its namespace has been deleted, a call of code of the class with a functional domain is refused
+    (\c PROGRAM-ERROR), as a direct call is.  The checks are in
     reflection-owner-domain/reflection-owner-domain-worker.q, which is run in each execution mode.
 */
 class ReflectionOwnerDomainTest inherits QUnit::Test {
@@ -44,6 +46,13 @@ class ReflectionOwnerDomainTest inherits QUnit::Test {
             "target-options-system-class", "own-options-system-class",
             "module-own-program-static-call", "module-own-program-normal-call",
             "function-restricted", "function-unrestricted",
+            "deleted-owner-direct-call", "deleted-owner-static-call", "deleted-owner-static-variant-call",
+            "deleted-owner-normal-call", "deleted-owner-normal-variant-call", "deleted-owner-constructor-call",
+            "deleted-owner-constructor-variant-call", "deleted-owner-new-object", "deleted-owner-static-call-args",
+            "deleted-owner-normal-call-args", "deleted-owner-constructor-call-args", "deleted-owner-new-object-args",
+            "deleted-owner-call-constructor", "deleted-owner-module-object-variant-call",
+            "deleted-owner-module-object-call", "deleted-owner-module-static-handle", "deleted-owner-allowed-domain",
+            "deleted-owner-copy-method-call", "deleted-owner-direct-copy",
         );
 
         #! the cases that the worker runs for each owner Program

@@ -755,6 +755,23 @@ DLLEXPORT type_vec_t* qore_type_get_union_member_types(const QoreTypeInfo* ti);
 */
 DLLEXPORT bool qore_parse_options_allow_domain(const QoreParseOptions& po, int64 domain);
 
+//! Refuses a call of code in a functional domain of a class whose owning Program has been deleted
+/** A class without a source Program (as a builtin class that was added to the namespace of a Program at run time)
+    is owned by the Program of the namespace that declared it, whose options apply to the calls of its code.  Once
+    that namespace is destroyed with the Program, the class has no Program to decide such a call against: a call of
+    code of the class that has a functional domain is refused, as a direct call of a method of the class is
+    (\c PROGRAM-ERROR; see also a class copied into another namespace, which keeps the namespace that declared it).
+
+    @param cls the class whose code is called
+    @param domain the functional domains of the code called; nothing is refused if 0
+    @param xsink raises \c PROGRAM-ERROR if the call is refused
+
+    @return 0 if the call is not refused, -1 if it is (exception raised)
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int qore_class_check_deleted_owner(const QoreClass& cls, int64 domain, ExceptionSink* xsink);
+
 //! Returns the namespace in a Program's namespace tree that corresponds to a namespace, or nullptr if there is none
 /** A class, typed hash or enum declared in one Program and inherited by or imported into another keeps referring
     to the namespace where it was declared, which belongs to the declaring Program (or to the system namespace).
@@ -826,8 +843,9 @@ public:
         @param cls the class whose code is called
         @param target the Program the reflection object belongs to, or nullptr
         @param caller_refused if non-null, set as by allowsDomain() (only meaningful when the function returns false)
-        @param xsink for the release of the reference to the class's source Program, if one was taken; must not be
-        nullptr
+        @param xsink for the release of the reference to the class's source Program, if one was taken; raises
+        \c PROGRAM-ERROR if the Program that owned the class through its namespace has been deleted and \a domain is
+        not 0 (see qore_class_check_deleted_owner()); must not be nullptr
 
         @since %Qore 3.0
     */

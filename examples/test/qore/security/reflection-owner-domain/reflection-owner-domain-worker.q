@@ -18,6 +18,7 @@
 
 const Refused = "INVALID-FUNCTION-ACCESS";
 const AccessError = "REFLECTION-ACCESS-ERROR";
+const ProgramError = "PROGRAM-ERROR";
 
 const Cls = "RestrictedBuiltinProbe::Owned";
 
@@ -263,5 +264,52 @@ check("module-own-program-normal-call", True, ReflectionDomainCaller::ownNormalC
 # a builtin function of the filesystem domain through a handle of each Program: decided against its options
 check("function-restricted", Refused, ReflectionDomainCaller::functionCall(restricted_owner, "getcwd"));
 check("function-unrestricted", getcwd(), ReflectionDomainCaller::functionCall(owner, "getcwd"));
+
+# the Program that owns the class through its namespace has been deleted: there is no Program to decide a call of code
+# of the class with a functional domain against, so the call is refused, as a direct call is
+{
+    Program dp = program(PO_NO_FILESYSTEM, OwnerSource, "owner-deleted");
+    dp.callFunction("add_owned");
+    object doo = dp.callFunction("mk_owned_system");
+    Class h = Class::getClass(doo);
+    delete dp;
+    check("deleted-owner-direct-call", ProgramError, run(auto sub () { return call_object_method(doo, "fsTouch"); }));
+    check("deleted-owner-static-call", ProgramError,
+        run(auto sub () { return h.getStaticMethod("staticFsTouch").call(); }));
+    check("deleted-owner-static-variant-call", ProgramError, run(auto sub () {
+        return cast<StaticMethodVariant>(h.getStaticMethod("staticFsTouch").getVariants()[0]).call();
+    }));
+    check("deleted-owner-normal-call", ProgramError,
+        run(auto sub () { return h.getNormalMethod("fsTouch").call(doo); }));
+    check("deleted-owner-normal-variant-call", ProgramError, run(auto sub () {
+        return cast<NormalMethodVariant>(h.getNormalMethod("fsTouch").getVariants()[0]).call(doo);
+    }));
+    check("deleted-owner-constructor-call", ProgramError,
+        run(auto sub () { return exists h.getConstructorMethod().call(1); }));
+    check("deleted-owner-constructor-variant-call", ProgramError,
+        run(auto sub () { return exists h.getConstructorVariant(IntType).call(1); }));
+    check("deleted-owner-new-object", ProgramError, run(auto sub () { return exists h.newObject(1); }));
+    check("deleted-owner-static-call-args", ProgramError,
+        run(auto sub () { return h.getStaticMethod("staticFsTouch").callArgs(); }));
+    check("deleted-owner-normal-call-args", ProgramError,
+        run(auto sub () { return h.getNormalMethod("fsTouch").callArgs(doo); }));
+    check("deleted-owner-constructor-call-args", ProgramError,
+        run(auto sub () { return exists h.getConstructorMethod().callArgs((1,)); }));
+    check("deleted-owner-new-object-args", ProgramError, run(auto sub () { return exists h.newObjectArgs((1,)); }));
+    check("deleted-owner-call-constructor", ProgramError,
+        run(auto sub () { return exists h.callConstructor((1,)); }));
+    # module code
+    check("deleted-owner-module-object-variant-call", ProgramError,
+        ReflectionDomainCaller::objectVariantCall(doo, "fsTouch"));
+    check("deleted-owner-module-object-call", ProgramError, ReflectionDomainCaller::objectCall(doo, "fsTouch"));
+    check("deleted-owner-module-static-handle", ProgramError,
+        ReflectionDomainCaller::callStaticHandle(h.getStaticMethod("staticFsTouch")));
+    # every functional domain is refused, also one that the Program allowed; code without a domain is not (the copy
+    # method), as in a direct call
+    check("deleted-owner-allowed-domain", ProgramError,
+        run(auto sub () { return h.getNormalMethod("touch").call(doo); }));
+    check("deleted-owner-copy-method-call", True, run(auto sub () { return exists h.getCopyMethod().call(doo); }));
+    check("deleted-owner-direct-copy", True, run(auto sub () { return exists doo.copy(); }));
+}
 
 map printf("%s\n", $1), results;

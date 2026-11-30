@@ -68,6 +68,8 @@ Adding new exported functions, or new types that old modules do not use, needs n
 add a nonvirtual member function and a constructor for reflection under API 2.3 (#8073); the existing constructor and
 the layout of both classes are unchanged.
 
+`qore_class_check_deleted_owner()` adds an exported function for reflection under API 2.3 (#8073 review).
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that

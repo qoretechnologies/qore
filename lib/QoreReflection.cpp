@@ -767,6 +767,21 @@ bool qore_parse_options_allow_domain(const QoreParseOptions& po, int64 domain) {
     return !(dom & ~QoreParseOptions::POSITIVE_OPTIONS & po) && ((allow & po) == allow);
 }
 
+int qore_class_check_deleted_owner(const QoreClass& cls, int64 domain, ExceptionSink* xsink) {
+    if (!domain) {
+        return 0;
+    }
+    const qore_class_private* qc = qore_class_private::get(cls);
+    // as qore_class_private::getMethodForEval(): no source Program, not released by one, and the namespace that
+    // declared the class destroyed with the namespace tree of the Program that owned it
+    if (qc->spgm.load() || qc->released_spgm_id.load() || qc->ns || !qc->namespaceIsDeleted()) {
+        return 0;
+    }
+    xsink->raiseException("PROGRAM-ERROR", "cannot call code of class '%s'; the Program object that owns the class "
+        "has already been deleted and therefore cannot be accessed at runtime", qc->name.c_str());
+    return -1;
+}
+
 const QoreNamespace* qore_program_find_namespace(const QoreProgram& pgm, const QoreNamespace& ns) {
     const RootQoreNamespace* root = pgm.getRootNS();
     // a namespace in the Program's tree is its own
@@ -855,6 +870,13 @@ bool QoreReflectionCaller::allowsClassDomain(int64 domain, const QoreClass* cls,
     // the source Program is being deleted: its options cannot be read and the code of the class cannot run, so the
     // check fails closed
     if (!owner && holder.sourceDeleted()) {
+        if (caller_refused) {
+            *caller_refused = false;
+        }
+        return false;
+    }
+    // the Program that owned the class through its namespace has been deleted: the check fails closed as well
+    if (!owner && qore_class_check_deleted_owner(*cls, domain, xsink)) {
         if (caller_refused) {
             *caller_refused = false;
         }

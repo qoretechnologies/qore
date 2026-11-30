@@ -172,7 +172,22 @@ int reflection_check_class_value_access(const QoreReflectionCaller& caller, cons
 
 int reflection_check_method_access(const QoreReflectionCaller& caller, const QoreMethod* m,
         ExceptionSink* xsink) {
-    if (!m || !caller.appliesMemberAccess()) {
+    if (!m) {
+        return 0;
+    }
+    // the variant is selected for the arguments: a method of a class whose owning Program has been deleted is refused
+    // if any of its variants has a functional domain, as a direct call is
+    {
+        int64 dom = 0;
+        QoreExternalFunctionIterator i(*m->getFunction());
+        while (i.next()) {
+            dom |= i.getVariant()->getDomain();
+        }
+        if (qore_class_check_deleted_owner(*m->getClass(), dom, xsink)) {
+            return -1;
+        }
+    }
+    if (!caller.appliesMemberAccess()) {
         return 0;
     }
     QoreExternalFunctionIterator i(*m->getFunction());
