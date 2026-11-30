@@ -59,6 +59,11 @@
 
 %exec-class HttpServerHandlerPoolOutlivesControllerTest
 
+#! the description of the error that the target raises for the request on /abortreq
+const AbortReqDesc = "the dispatch context cannot be saved";
+#! the error line of the exception that the runner of the task of the request on /abortreq raises in the pool's thread
+const AbortReqError = "TEST-ERROR: " + AbortReqDesc;
+
 #! Upper bound for any wait that a regression turns into a hang
 const HangTimeout = 30s;
 
@@ -205,7 +210,7 @@ class ListenerTarget inherits HttpAsyncTarget {
         # the dispatch context of the request on /abortreq cannot be saved: its task ends the dispatch without it
         if (abort_next) {
             abort_next = False;
-            throw "TEST-ERROR", "the dispatch context cannot be saved";
+            throw "TEST-ERROR", AbortReqDesc;
         }
         return d.saveDispatchContext();
     }
@@ -385,7 +390,21 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         int rc;
         string out = backquote(command, \rc);
         string err = ReadOnlyFile::readTextFile(err_path);
-        list<string> unhandled = select err.split("\n"), $1 =~ /^unhandled QORE/;
+        # the error of each exception that a thread did not handle is on the line after its "unhandled QORE" line; the
+        # only one expected is the error that the target raises on purpose for the request on /abortreq, which the
+        # runner of its dispatch task raises again in the pool's thread when it has ended the dispatch (qore#7769):
+        # any other one fails, such as an OBJECT-ALREADY-DELETED of a runner that could not call the deleted
+        # controller (qore#8088)
+        list<string> lines = err.split("\n");
+        list<string> unhandled = ();
+        for (int i = 0; i < lines.size(); ++i) {
+            if (lines[i] =~ /^unhandled QORE/) {
+                string error = lines[i + 1] ?? "";
+                if (error != AbortReqError) {
+                    unhandled += lines[i] + "\n" + error;
+                }
+            }
+        }
         assertEq((), unhandled, "no thread raised an exception that it did not handle: " + err);
         # QUnit exits with the number of the cases that failed, and reports each on a line of its own
         assertEq(0, rc, "the exit status of the child: " + out + err);
