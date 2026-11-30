@@ -38,7 +38,9 @@
 
     The server resets the stream with Socket::cancelQuicStream() (RESET_STREAM and STOP_SENDING); the debug hooks
     dbg_quic_next_cancel_resets_send_no_error() and dbg_quic_next_cancel_resets_send_only() make it send RESET_STREAM
-    alone, with H3_NO_ERROR or with the cancel's error code (H3_REQUEST_CANCELLED).
+    alone, with H3_NO_ERROR or with the cancel's error code (H3_REQUEST_CANCELLED).  They and the stream records
+    (dbg_socket_stream_records()) are only available in a library-debug build: other builds skip the cases of those
+    reset modes, and run the other cases without the checks of the stream records.
 */
 
 %modern
@@ -78,14 +80,21 @@ const ResetModes = ("control", "no-error", "code");
     @param mode one of ResetModes
 */
 sub reset_server_stream(Socket sock, int session_id, int stream_id, string mode) {
+    if (mode == "control") {
+        sock.cancelQuicStream(session_id, stream_id);
+        return;
+    }
+    # the test cases of the other modes are skipped without library debugging (Http3ResetStreamAloneTest::
+    # requireResetMode())
+    if (!Option::HAVE_LIBRARY_DEBUGGING) {
+        throw "TEST-ERROR", sprintf("reset mode %y requires a library-debug build", mode);
+    }
     switch (mode) {
         case "no-error":
             call_function("dbg_quic_next_cancel_resets_send_no_error", True);
             break;
         case "code":
             call_function("dbg_quic_next_cancel_resets_send_only", True);
-            break;
-        case "control":
             break;
         default:
             throw "TEST-ERROR", sprintf("unknown reset mode %y", mode);
@@ -232,11 +241,19 @@ public class Http3ResetStreamAloneTest inherits QUnit::Test {
         }
     }
 
-    setUp() {
-        # the debug hooks and the stream records are only available in a library-debug build
-        if (!Option::HAVE_LIBRARY_DEBUGGING) {
-            testSkip("a library-debug build is required for the QUIC debug hooks");
+    #! Skips the test case when its reset mode needs the QUIC debug hooks, which only a library-debug build has
+    private requireResetMode(string mode) {
+        if (mode != "control" && !Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip(sprintf("reset mode %y requires a library-debug build for the QUIC debug hooks", mode));
         }
+    }
+
+    #! Returns the client's records of the session's streams; only called with library debugging
+    private hash<auto> streamRecords(hash<auto> s) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            throw "TEST-ERROR", "the stream records require a library-debug build";
+        }
+        return call_function("dbg_socket_stream_records", s.sock, s.session_id);
     }
 
     private HttpClientConnectionManager getManager() {
@@ -265,10 +282,14 @@ public class Http3ResetStreamAloneTest inherits QUnit::Test {
         (Http3ClientPollOperationBase::releaseStream())
 
         open_bidi_streams counts the streams that ngtcp2 has not closed: a stream that the server reset with
-        RESET_STREAM alone was never closed before the fix
+        RESET_STREAM alone was never closed before the fix; without library debugging, the records cannot be read
+        and nothing is checked
     */
     private checkReleased(hash<auto> s, string what, int resets = 0) {
-        hash<auto> rec = call_function("dbg_socket_stream_records", s.sock, s.session_id);
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            return;
+        }
+        hash<auto> rec = streamRecords(s);
         foreach string key in (("streams", "open_bidi_streams", "released_open_streams", "stop_sending_streams",
                 "completed_streams", "body_data", "streaming_body_data")) {
             assertEq(0, rec{key}, sprintf("%s: the session has no %s record", what, key));
@@ -360,6 +381,7 @@ public class Http3ResetStreamAloneTest inherits QUnit::Test {
     }
 
     tunnelReadTest(string mode) {
+        requireResetMode(mode);
         HttpClientConnectionManager mgr = getManager();
         on_exit mgr.closeAll();
         HttpClientStreamHandle stream = startTunnel(mgr);
@@ -370,8 +392,9 @@ public class Http3ResetStreamAloneTest inherits QUnit::Test {
             }
         }
         hash<auto> s = getSession(stream);
-        assertEq(1, call_function("dbg_socket_stream_records", s.sock, s.session_id).streams,
-            "the tunnel is recorded");
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertEq(1, streamRecords(s).streams, "the tunnel is recorded");
+        }
 
         # the server resets the stream when it gets this message (client frames are masked)
         stream.sendData(ws_encode_message("reset:" + mode, WSOP_Text, True));
@@ -382,6 +405,7 @@ public class Http3ResetStreamAloneTest inherits QUnit::Test {
     }
 
     tunnelWebSocketTest(string mode) {
+        requireResetMode(mode);
         Queue closed();
         *WebSocketClient wsc;
         wsc = new WebSocketClient(sub (*data msg) {
@@ -438,6 +462,7 @@ public class Http3ResetStreamAloneTest inherits QUnit::Test {
     }
 
     bodyStreamingResetTest(string mode) {
+        requireResetMode(mode);
         HttpClientConnectionManager mgr = getManager();
         on_exit mgr.closeAll();
         hash<auto> b = startBodyStreaming(mgr);
@@ -449,8 +474,9 @@ public class Http3ResetStreamAloneTest inherits QUnit::Test {
             }
         }
         hash<auto> s = getSession(stream);
-        assertEq(1, call_function("dbg_socket_stream_records", s.sock, s.session_id).streams,
-            "the stream is recorded");
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertEq(1, streamRecords(s).streams, "the stream is recorded");
+        }
 
         reset_server_stream(b.st.sock, b.st.session_id, b.st.stream_id, mode);
         b.st.wake();
@@ -461,6 +487,7 @@ public class Http3ResetStreamAloneTest inherits QUnit::Test {
     }
 
     bodyStreamingResetAfterFinTest(string mode) {
+        requireResetMode(mode);
         HttpClientConnectionManager mgr = getManager();
         on_exit mgr.closeAll();
         hash<auto> b = startBodyStreaming(mgr);
@@ -621,8 +648,9 @@ public class Http3ResetStreamAloneTest inherits QUnit::Test {
         # STOP_SENDING, the second one's request follows the client's answer
         syncRequest(mgr, s);
         syncRequest(mgr, s);
-        hash<auto> rec = call_function("dbg_socket_stream_records", s.sock, s.session_id);
-        assertEq(1, rec.peer_reset_streams, "the client got the server's STOP_SENDING");
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertEq(1, streamRecords(s).peer_reset_streams, "the client got the server's STOP_SENDING");
+        }
 
         # the server's response goes on
         b.st.sock.submitQuicStreamData(b.st.session_id, b.st.stream_id, "data: b\n\n", False);
