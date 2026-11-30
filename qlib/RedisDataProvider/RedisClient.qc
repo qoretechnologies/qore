@@ -106,6 +106,7 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
         - \c timeout: operation timeout (default: 30s)
         - \c tls: whether to use TLS (default: False)
         - \c ssl_opts: TLS/SSL context options
+        - \c no_connect: if @ref True "True", the client is not connected by the constructor (default: False)
     */
     constructor(*hash<auto> opts) {
         if (opts.host) {
