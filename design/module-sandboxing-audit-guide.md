@@ -662,7 +662,8 @@ Further rules of the generic path:
   that the governed caller's sandbox limits stop (`qore_object_private::completePendingForGoverned()`) and that
   applies the tests of a governed registration to every object that it marks or reads (no sandbox provenance, no code
   of a sandboxed Program, no reference, private data that can be walked, and the contents of a queue in full;
-  `QRMR_NOT_DETACHED` otherwise), so that governed code never registers an object or code that governed code created,
+  `QRMR_NOT_DETACHED` or `QRMR_NO_RULE` otherwise), bounded as a registration is (one bound of values for the whole
+  read, queue contents included) and stopped by the caller's limits, so that governed code never registers an object or code that governed code created,
   whichever walk left the object pending (a failed host store, or a governed registration that was refused): such an
   object stays pending until a store of host code that reaches it marks it.  The change is refused if that walk
   cannot finish: the builtin mutators (`qore_check_registered_object_change()`, called
