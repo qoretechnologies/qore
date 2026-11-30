@@ -6785,7 +6785,7 @@ public:
             if (!strcmp(nme, "copy"))
                 return copyMethod;
             if (!strcmp(nme, "methodGate"))
-                return copyMethod;
+                return methodGate;
             if (!strcmp(nme, "memberGate"))
                 return memberGate;
             if (!strcmp(nme, "memberNotification"))
