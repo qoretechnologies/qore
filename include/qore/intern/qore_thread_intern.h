@@ -63,6 +63,36 @@ class RuntimeConfig;
 #define QORE_STACK_GUARD (1024 * 8)
 #endif // QORE_STACK_GUARD
 
+//! Returns the parse stack reserve of a thread that can use the given stack above its stack limit
+/** A quarter of the stack, at most QORE_PARSE_STACK_RESERVE, and at least QORE_PARSE_STACK_MIN_RESERVE and what the
+    stack guard lacks of QORE_PARSE_STACK_MIN_MARGIN.  The stack guard below the stack limit (QORE_STACK_GUARD), which
+    is the same in every thread, keeps the thread from overflowing its stack: the native code that runs past the limit
+    before a check stops it needs the same stack in every thread.  The reserve makes a parse stop with its parse error
+    before the stack that it uses between two of its checks reaches the limit, so a smaller thread has a smaller one:
+    a fixed reserve as large as the largest one left a thread whose stack was not larger than the guard and that
+    reserve together (144KB on x86_64 and aarch64), such as a thread with musl's default stack size of 128KB, no stack
+    to parse any code (qore#8032).  Where the guard is small (ppc64, sparc, parisc), the reserve is the largest one, so
+    that the native code between two checks of a parse has QORE_PARSE_STACK_MIN_MARGIN below the position where the
+    parse stops in every thread
+
+    @param usable the stack in bytes that the thread can use above its stack limit (see
+    ThreadData::setParseStackReserve())
+*/
+constexpr size_t qore_parse_stack_reserve(size_t usable) {
+    size_t floor = QORE_STACK_GUARD < QORE_PARSE_STACK_MIN_MARGIN - QORE_PARSE_STACK_MIN_RESERVE
+        ? QORE_PARSE_STACK_MIN_MARGIN - QORE_STACK_GUARD : QORE_PARSE_STACK_MIN_RESERVE;
+    if (floor > QORE_PARSE_STACK_RESERVE) {
+        floor = QORE_PARSE_STACK_RESERVE;
+    }
+    size_t reserve = usable / 4;
+    if (reserve > QORE_PARSE_STACK_RESERVE) {
+        return QORE_PARSE_STACK_RESERVE;
+    }
+    return reserve < floor ? floor : reserve;
+}
+static_assert(qore_parse_stack_reserve(0) >= QORE_PARSE_STACK_MIN_RESERVE);
+static_assert(qore_parse_stack_reserve(SIZE_MAX) == QORE_PARSE_STACK_RESERVE);
+
 // the part of the stack guard that a destructor can use when it runs at the stack limit (see destructor_stack_floor)
 #if defined(__x86_64) || defined(__aarch64__)
 // measured (qore#6861): the call path of a destructor needs up to 6.5 KB (IR/JIT debug build; AST 3.1 KB, AOT 2.6 KB),
@@ -3426,6 +3456,15 @@ DLLLOCAL int qore_caller_restricted_state(qore_program_id_t* pgm_id = nullptr);
 */
 DLLLOCAL int qore_caller_program_creation_restrictions(QoreParseOptions& restrictions, bool& lock);
 
+//! qore_caller_program_creation_restrictions(), and \a positive set to the positive options that every Program whose
+//! restrictions count has (qore#8119)
+/** A restriction that comes from code that is not one Program (a record, the provenance of an object or call
+    reference, a caller that a parse hid, the restrictions that module code runs with) gives no positive options, as
+    those of its code are not known (fails closed); \a positive is meaningful only if \a restrictions is not empty
+*/
+DLLLOCAL int qore_caller_program_creation_restrictions(QoreParseOptions& restrictions, bool& lock,
+        QoreParseOptions& positive);
+
 //! returns true if the innermost module initialization barrier of the thread is that of a trusted build
 //! (SandboxManager::createTrustedBuildCall()) whose capability library code created: a module that it loads must be
 //! library code (qore#7860)
@@ -6240,6 +6279,14 @@ DLLLOCAL int check_stack(ExceptionSink* xsink);
 */
 DLLLOCAL extern constinit thread_local std::atomic<size_t> q_thread_stack_limit_tls;
 
+//! The parse stack reserve of the current thread (see qore_parse_stack_reserve())
+/** Set from the stack that the thread can use when its data is bound (ThreadData::setParseStackReserve()), so that
+    q_thread_parse_stack_reserve_exceeded() is two TLS reads and a comparison inline; atomic and constant-initialized
+    for the reasons of q_thread_stack_limit_tls.  Its initial value is the largest reserve, for a thread whose data
+    has not set it, which has no stack limit (q_thread_stack_limit_tls is 0)
+*/
+DLLLOCAL extern constinit thread_local std::atomic<size_t> q_thread_parse_stack_reserve_tls;
+
 //! Returns true if the current thread's stack is smaller than the default thread stack size
 /** The default thread stack size is the size that new Qore threads are created with: STACK_SIZE unless
     set_default_thread_stack_size() changed it, read with q_thread_get_stack_size().  The stack size of the current
@@ -6272,6 +6319,20 @@ DLLLOCAL inline bool q_thread_stack_reserve_exceeded(size_t reserve) {
 #else
     return pos + reserve > limit;
 #endif
+#else
+    return false;
+#endif
+}
+
+//! Returns true if less than the current thread's parse stack reserve remains above its stack limit
+/** For parse initialization, module loads and the walks of the code made while it is parsed: they stop with the
+    parse error QORE_PARSE_STACK_ERR while the reserve remains.  The reserve depends on the stack size of the thread
+    (see qore_parse_stack_reserve()).  Always false for a thread with no stack limit, and where the stack is not
+    managed.
+*/
+DLLLOCAL inline bool q_thread_parse_stack_reserve_exceeded() {
+#ifdef QORE_MANAGE_STACK
+    return q_thread_stack_reserve_exceeded(q_thread_parse_stack_reserve_tls.load(std::memory_order_relaxed));
 #else
     return false;
 #endif

@@ -150,7 +150,10 @@ class RestrictionEpochLoweringTest inherits QUnit::Test {
             string object = out_dir + "/RestrictionEpochLowering.qo";
             assertTrue(is_file(object), control.name);
             string undefined = undefinedSymbols(object);
-            assertEq(control.enabled, undefined =~ /\bqore_rt_restriction_epoch\b/, control.name + ": " + undefined);
+            # Mach-O (macOS) prefixes C symbol names with an underscore, ELF (Linux) does not; "\b" cannot match between
+            # the underscore and the name, as both are word characters
+            assertEq(control.enabled, undefined =~ /\b_?qore_rt_restriction_epoch\b/,
+                control.name + ": " + undefined);
         }
     }
 

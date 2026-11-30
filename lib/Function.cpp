@@ -8369,15 +8369,6 @@ void UserVariantBase::publishIRContextFlags(const IRContextFlags& flags) const {
     uses_self.store(flags.uses_self, std::memory_order_release);
 }
 
-const std::vector<LocalVar*>& UserVariantBase::getASTVisibleBodyLocals() const {
-    if (QoreAOTContext* ctx = cached_aot_ctx.load(std::memory_order_acquire)) {
-        return ctx->runtime_body_locals;
-    }
-    const QoreIRFunction* ir = getCachedIR();
-    assert(ir);
-    return ir->ast_visible_body_locals;
-}
-
 void UserVariantBase::setCachedIR(QoreIRFunction* ir, bool promote_to_ir) const {
     // Own the body for the whole preparation phase: nothing below may leak it if an
     // allocation throws, and the claim-then-publish CAS at the end may reject it.

@@ -1,0 +1,47 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (c) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+# a module that small-stack-parse.qtest loads from its source in threads with small stacks
+
+%modern
+%requires Util
+
+module SmallStackParseMod {
+    version = "1.0";
+    desc = "a module for small-stack-parse.qtest";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace SmallStackParseMod {
+    #! a pair of numbers
+    public hashdecl Pair {
+        int a;
+        int b;
+    }
+
+    #! a base class
+    public class Base {
+        int value() {
+            return 1;
+        }
+    }
+
+    #! a derived class
+    public class Derived inherits Base {
+        int value() {
+            return Base::value() + 1;
+        }
+
+        string size() {
+            return get_byte_size(2048);
+        }
+    }
+
+    #! returns the sum of the pair
+    public int sub sum(hash<Pair> p) {
+        return p.a + p.b;
+    }
+}

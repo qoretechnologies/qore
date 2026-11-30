@@ -10857,6 +10857,9 @@ static thread_local QoreProgram* aot_module_init_loader_pgm = nullptr;
     The codes:
     - \c AOT-MODULE-RESTRICTED: the module uses functionality that the restrictions inherited from the Program loading
       it do not allow (see design/module-parse-option-masks.md)
+    - \c PARSE-EXCEPTION: the module, which is not library code, sets parse options that give capabilities, and code
+      with restrictions loads it (qore#8119)
+    - \c PROGRAM-ERROR: the restrictions of the code that loads the module could not be resolved (qore#8119)
     - \c PARSE-STACK-LIMIT-EXCEEDED and \c STACK-LIMIT-EXCEEDED: a module that the module loads could not be loaded
       within the stack of this thread (see aotThreadStackInitError())
 */
@@ -15771,7 +15774,7 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v3(
     // the module is loaded in the stack of the code that loads it, as a source module is parsed in it, and loads its
     // dependencies in turn: the load stops while the parse stack reserve remains (issue #6047; see
     // QoreModuleManager::parseLoadModule())
-    if (q_thread_stack_reserve_exceeded(QORE_PARSE_STACK_RESERVE)) {
+    if (q_thread_parse_stack_reserve_exceeded()) {
         AOTThreadStackError e;
         e.err = QORE_PARSE_STACK_ERR;
         e.desc = QORE_PARSE_STACK_DESC;
@@ -15792,6 +15795,39 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v3(
         QoreProgram* loader_pgm = aot_module_init_loader_pgm ? aot_module_init_loader_pgm : parent_pgm;
         inherited_po = qore_get_masked_module_parse_options(loader_pgm, PO_REQUIRE_TYPES | PO_NO_GLOBAL_VARS,
             QMM.getLoadParseOptionMask()) & ~QoreParseOptions(PO_ENABLE_DEBUG);
+    }
+    // a module that is not library code that code with restrictions loads gets none of the capabilities of the
+    // Program that loads it that that code lacks, and its own options give it none, as for its source module, whose
+    // capability directives are refused (qore#8119, qore#7860; see q_module_strip_caller_capabilities() in
+    // ModuleManager.cpp); fails closed if the restrictions of the calling code cannot be resolved
+    if (!qore_module_load_is_trusted()) {
+        QoreParseOptions caller_restrictions;
+        QoreParseOptions caller_positive;
+        bool caller_lock;
+        if (qore_caller_program_creation_restrictions(caller_restrictions, caller_lock, caller_positive)) {
+            QoreStringNode* err = new QoreStringNodeMaker("AOT module init error: module '%s' (%s): the "
+                "restrictions of the code that loads the module could not be resolved, so the module cannot be loaded",
+                mod_name ? mod_name : "<unknown>", module_context_desc.c_str());
+            aot_module_init_error.desc = err;
+            aot_module_init_error.err = "PROGRAM-ERROR";
+            return err;
+        }
+        if (caller_restrictions) {
+            const QoreParseOptions capabilities = QoreParseOptions::POSITIVE_OPTIONS
+                & ~qore_program_private::moduleLockMaySet();
+            QoreParseOptions own = parse_options & capabilities;
+            if (own) {
+                QoreStringNode* err = new QoreStringNodeMaker("AOT module '%s' (%s) sets parse options that give "
+                    "capabilities that the code that loads it may not have (options: 0x%llx:0x%llx)",
+                    mod_name ? mod_name : "<unknown>", module_context_desc.c_str(),
+                    static_cast<unsigned long long>(own.getHi()), static_cast<unsigned long long>(own.getLo()));
+                // the refusal has the error code of the refused directive of its source module
+                aot_module_init_error.desc = err;
+                aot_module_init_error.err = "PARSE-EXCEPTION";
+                return err;
+            }
+            inherited_po &= ~(capabilities & ~caller_positive);
+        }
     }
     parse_options |= inherited_po;
     // the time zone that the module sets is ignored if its Program inherits PO_NO_LOCALE_CONTROL, as the parser ignores
