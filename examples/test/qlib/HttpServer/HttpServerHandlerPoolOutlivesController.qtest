@@ -97,6 +97,24 @@ class StopHandler inherits AbstractHttpRequestHandler {
 }
 
 #! Forwards to the server's async target and gives the test the listener of the request on /req
+#! A target whose callbacks are never called: the target of a task that is released with nothing done
+class NoTarget inherits HttpAsyncTarget {
+    hash<HttpRequestResultInfo> onHttpRequest(hash<HttpConnectionInfo> info) {
+        throw "NO-TARGET", "not expected";
+    }
+    onIdleTimeout(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+    }
+    onError(Socket sock, hash<ExceptionInfo> ex, *HttpServer::HttpListenerInterface listener, *hash<auto> cx) {
+    }
+    onSseDisconnect(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+    }
+    onWebSocketFrame(Socket sock, hash<WebSocketFrameInfo> frame, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+    }
+    onWebSocketClose(Socket sock, int code, string reason, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+    }
+}
+
 class ListenerTarget inherits HttpAsyncTarget {
     public {
         HttpAsyncTarget d;
@@ -299,6 +317,8 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         addTestCase("h1: a queued request runs on the pool after the controller is restarted", \restartTest());
         addTestCase("h1: a queued request that runs after the controller was deleted ends its count",
             \deletedControllerTest());
+        addTestCase("a task that runs after the controller was deleted is released with nothing done",
+            \deletedControllerTaskTest());
         addTestCase("h1: a queued request that the pool cancels after the controller was deleted ends its count",
             \deletedControllerCancelTest());
         addTestCase("a task that is not a runner of the controller is not run when the pool cancels it",
@@ -313,11 +333,17 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
     #! runs the cases in a child process, with the interpreter options of this one (its execution mode), and checks
     #! that they pass and that no thread of the process raised an exception that it did not handle (qore#8088)
     childTest() {
+        # the cases need the debug hooks of the library; without them, they all skip
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the cases need a debug build of the library");
+        }
         TmpDir tmp("pool-outlives-controller-");
         string err_path = tmp.path + "/stderr.txt";
         string script = get_script_path();
+        # the test's own arguments (QUnit options, case names) are given to the child; a compiled test has no
+        # interpreter options, and its child runs the script with the interpreter in the default execution mode
         list<string> cmd = (TestInterpreter::qore_interpreter(),) + TestInterpreter::interpreter_options(script)
-            + (script,);
+            + (script,) + (ARGV ?? ());
         string command = sprintf("%s=1 %s 2>%s", ChildEnv, (map shell_quote($1), cmd).join(" "),
             shell_quote(err_path));
         int rc;
@@ -325,9 +351,9 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         string err = ReadOnlyFile::readTextFile(err_path);
         list<string> unhandled = select err.split("\n"), $1 =~ /^unhandled QORE/;
         assertEq((), unhandled, "no thread raised an exception that it did not handle: " + err);
+        # QUnit exits with the number of the cases that failed, and reports each on a line of its own
         assertEq(0, rc, "the exit status of the child: " + out + err);
-        assertRegex("Ran [0-9]+ test cases, [0-9]+ succeeded", out, "the cases ran: " + out);
-        assertFalse(out =~ /failed|FAILURE/, "no case failed: " + out);
+        assertEq((), (select out.split("\n"), $1 =~ /^(FAILURE|ERROR): /), "no case failed: " + out);
     }
 
     #! returns the string quoted for the shell
@@ -549,6 +575,35 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         assertEq(0, bl.dispatch_counter.waitForZero(HangTimeout), "the count of request B ends");
         assertEq("SOCKET-CLOSED", readEnd(s.b), "the connection of request B is closed");
         assertEq(0, h.handled.size(), "the handler of request B does not run");
+    }
+
+    #! a task that the controller submitted to the pool (as an HTTP/2 or HTTP/3 request's), queued in the held pool,
+    #! runs after the controller was deleted: its runner cannot call the controller, and the task is released with
+    #! nothing done, with no exception that the pool's thread does not handle (qore#8088)
+    deletedControllerTaskTest() {
+        StopHandler h();
+        *hash<ExceptionInfo> stop_err;
+        *Counter stop_done;
+        Counter ran();
+        hash<auto> s = startScenario(h, \stop_err, \stop_done, sub (ThreadPool pool, PoolController ctl) {
+            ctl.submitToHandlerPool(new NoTarget(), sub () { ran.inc(); });
+            delete ctl;
+        }, False);
+        TestServer srv = s.srv;
+        on_exit stopServer(srv);
+        on_exit {
+            s.a.close();
+            s.b.close();
+        }
+        ThreadPool pool = s.pool;
+        HttpServer::HttpListenerInterface al = s.a_listener;
+        assertEq(0, al.dispatch_counter.waitForZero(HangTimeout), "the count of request A ends");
+        # the pool runs its queued tasks: request B's, which ends its count, and the controller's task
+        qore_test_thread_pool_hold_dispatch(pool, False);
+        pool.stopWait();
+        HttpServer::HttpListenerInterface bl = s.listener;
+        assertEq(0, bl.dispatch_counter.waitForZero(HangTimeout), "the count of request B ends");
+        assertEq(0, ran.getCount(), "the body of the task does not run");
     }
 
     deletedControllerCancelTest() {

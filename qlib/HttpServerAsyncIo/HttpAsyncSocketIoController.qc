@@ -1713,8 +1713,23 @@ public class HttpAsyncSocketIoController {
     #! Binds the worker to this generation of the pool and to the handoff of its own submission (qore#7494). The
     #! submitted closure captures the handoff, not the request and body: the worker takes them out of it, so that they
     #! are released when the worker's task ends, not with the closure.
+    /** A run that cannot call the controller, which was deleted (the pool outlived it, qore#7784), takes no work item:
+        the item (an HTTP/2 or HTTP/3 request, or a task that a subclass of the controller submitted) is released with
+        nothing done, as the pool's task cancel callback releases it (see Priv::HttpHandlerPool::cancelTask()), and the
+        \c OBJECT-ALREADY-DELETED of the call is not raised again: it was an unhandled exception of the pool's thread
+        (see dispatchTaskRunner(), qore#8088).  The exception of a run that took the work item is raised again
+    */
     private code<nothing()> handlerTaskRunner(Priv::HttpHandlerPool pool, Priv::HttpHandlerHandoff handoff) {
-        return sub () { runHandlerPoolTask(pool, handoff); };
+        return sub () {
+            try {
+                runHandlerPoolTask(pool, handoff);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "OBJECT-ALREADY-DELETED" && handoff.take()) {
+                    return;
+                }
+                rethrow;
+            }
+        };
     }
 
     #! The runner of the task of an HTTP/1.1 dispatch (see submitDispatchToHandlerPool())
