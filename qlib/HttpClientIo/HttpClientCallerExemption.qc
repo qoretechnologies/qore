@@ -71,6 +71,16 @@ class HttpClientIoSocketAccess {
         return stream.getConnectionFor(token);
     }
 
+    #! Removes a submitted HTTP/2 stream's connection from reuse after a terminal response timeout (qore#7053)
+    /** Other streams can still finish, as after GOAWAY. The manager evicts the connection once it drains. */
+    static retireTimedOutStream(*HttpClientStreamHandle stream) {
+        if (stream instanceof Http2ClientStreamHandle && stream.isSubmitted()) {
+            HttpClientConnection conn = connectionOf(stream);
+            conn.setCloseReason("an HTTP/2 stream timed out waiting for its response");
+            conn.setDraining();
+        }
+    }
+
     #! Acquires a connection step of a manager for the code of this module (qore#7813)
     /** The public acquireConnectionAsync() refuses code that a sandbox restricts and that does not own the manager:
         this module's code acquires the connection for the request that such code makes with the manager, and keeps it
