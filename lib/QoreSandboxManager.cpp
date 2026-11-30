@@ -3370,7 +3370,9 @@ private:
     //! values are then left in \a v)
     size_t hold(std::vector<QoreValue>& v) {
         size_t start = held.values.size();
-        held.values.reserve(start + v.size());
+        // pushed one by one, with the vector's geometric growth (an exact reserve for each object would copy the
+        // whole vector each time: quadratic); a value is taken from \a v only once it is in held, so that an
+        // allocation failure leaves each value referenced once, in one of them
         for (QoreValue& i : v) {
             held.values.push_back(i);
             i = QoreValue();
@@ -3737,7 +3739,8 @@ public:
             }
             current_root = nullptr;
             while (!objects.empty()) {
-                if (cancelled()) {
+                // a checked walk counted the object when it found it
+                if (cancelled(!checked)) {
                     return -1;
                 }
                 // the reference of the queue entry is moved to the visited nodes, with no allocation after the entry
@@ -3953,7 +3956,12 @@ private:
 
     //! true if the thread is cancelled or interrupted, or, for governed code, at a limit of its sandbox; checked
     //! every 4096 steps
-    bool cancelled() {
+    //! \a count: false for a step that does not visit a value (the read of an object that was counted when it was found),
+    //! so that a checked walk counts each value once, as the check of a registration does
+    bool cancelled(bool count = true) {
+        if (!count) {
+            return false;
+        }
         // a checked walk is bounded as a governed registration is: by the values that it visits in all
         if (checked && steps >= QoreDetachedValueCheck::MaxValues) {
             setFailure(QRMR_NOT_DETACHED, nullptr);
@@ -4343,6 +4351,14 @@ private:
             // private data with no rule cannot be read: a checked walk refuses it, as a governed registration does
             if (!rule && checked) {
                 setFailure(QRMR_NO_RULE, obj);
+                // the builtin class too, as the check of a registration names it
+                try {
+                    const QoreClass* pc = obj->getClass()->getClass(i.first);
+                    fail.class_name += "' (builtin class '";
+                    fail.class_name += pc ? pc->getName() : "<unknown>";
+                    fail.class_name += "')";
+                } catch (...) {
+                }
                 return -1;
             }
             // a class with no rule (0) or a value-free class (1): nothing to read
@@ -4661,51 +4677,86 @@ private:
 
 //! Adds the objects and call references that \a v holds, also in its lists and hashes, to \a nodes; the constants
 //! of the whole process are left out (qore#7882)
-void qore_registered_collect_held(const QoreValue v, std::unordered_set<const void*>& nodes, size_t depth) {
-    if (depth > QoreRegisteredValueCheck::MaxDepth) {
-        // a value too deep to be compared is taken as one that drops what it held (fails closed)
-        nodes.insert(nullptr);
-        return;
+//! Collects the objects and code that a value holds, for the drop rule of a change of a registered object (qore#7882)
+/** Each list and hash is visited once (a value whose lists are shared would otherwise cost one visit for each path
+    to them), and the values visited in all are bounded as for the check of the new value (MaxValues); the caller's
+    sandbox limits and the cancellation of the thread are checked every 4096 values.  A value that is too deep or too
+    large to be compared, or whose collection is stopped, is taken as one that drops what it held (nullptr in the
+    set; fails closed).  The caller holds the value referenced while it runs, so no address that it visits is reused.
+*/
+class QoreRegisteredHeldCollector {
+public:
+    QoreRegisteredHeldCollector(std::unordered_set<const void*>& nodes) : nodes(nodes) {
     }
-    switch (v.getType()) {
-        case NT_LIST: {
-            ConstListIterator i(v.get<const QoreListNode>());
-            while (i.next()) {
-                qore_registered_collect_held(i.getValue(), nodes, depth + 1);
-            }
-            break;
+
+    void collect(const QoreValue v, size_t depth) {
+        if (depth > QoreRegisteredValueCheck::MaxDepth || ++count > QoreRegisteredValueCheck::MaxValues) {
+            nodes.insert(nullptr);
+            stopped = true;
+            return;
         }
-        case NT_HASH: {
-            ConstHashIterator i(v.get<const QoreHashNode>());
-            while (i.next()) {
-                qore_registered_collect_held(i.get(), nodes, depth + 1);
-            }
-            break;
+        if (!(count % 4096) && qore_check_cancel(nullptr, "registered object change check")) {
+            nodes.insert(nullptr);
+            stopped = true;
+            return;
         }
-        case NT_OBJECT: {
-            const QoreObject* obj = v.get<const QoreObject>();
-            if (!qore_object_private::get(*obj)->process_constant) {
-                nodes.insert(obj);
+        switch (v.getType()) {
+            case NT_LIST: {
+                if (!visited.insert(v.getInternalNode()).second) {
+                    break;
+                }
+                ConstListIterator i(v.get<const QoreListNode>());
+                while (!stopped && i.next()) {
+                    collect(i.getValue(), depth + 1);
+                }
+                break;
             }
-            break;
-        }
-        case NT_WEAKREF: {
-            const QoreObject* obj = v.get<const WeakReferenceNode>()->get();
-            if (obj && !qore_object_private::get(*obj)->process_constant) {
-                nodes.insert(obj);
+            case NT_HASH: {
+                if (!visited.insert(v.getInternalNode()).second) {
+                    break;
+                }
+                ConstHashIterator i(v.get<const QoreHashNode>());
+                while (!stopped && i.next()) {
+                    collect(i.get(), depth + 1);
+                }
+                break;
             }
-            break;
+            case NT_OBJECT: {
+                const QoreObject* obj = v.get<const QoreObject>();
+                if (!qore_object_private::get(*obj)->process_constant) {
+                    nodes.insert(obj);
+                }
+                break;
+            }
+            case NT_WEAKREF: {
+                const QoreObject* obj = v.get<const WeakReferenceNode>()->get();
+                if (obj && !qore_object_private::get(*obj)->process_constant) {
+                    nodes.insert(obj);
+                }
+                break;
+            }
+            case NT_REFERENCE:
+            case NT_WEAKREF_HASH:
+            case NT_WEAKREF_LIST:
+            case NT_FUNCREF:
+            case NT_RUNTIME_CLOSURE:
+                nodes.insert(v.getInternalNode());
+                break;
+            default:
+                break;
         }
-        case NT_REFERENCE:
-        case NT_WEAKREF_HASH:
-        case NT_WEAKREF_LIST:
-        case NT_FUNCREF:
-        case NT_RUNTIME_CLOSURE:
-            nodes.insert(v.getInternalNode());
-            break;
-        default:
-            break;
     }
+
+private:
+    std::unordered_set<const void*>& nodes;
+    std::unordered_set<const void*> visited;
+    size_t count = 0;
+    bool stopped = false;
+};
+
+void qore_registered_collect_held(const QoreValue v, std::unordered_set<const void*>& nodes) {
+    QoreRegisteredHeldCollector c(nodes);
+    c.collect(v, 0);
 }
 
 #ifdef DEBUG
@@ -4759,7 +4810,7 @@ bool qore_registered_change_passes(const QoreValue old_value, const QoreValue ne
     // an object, or code, that the old value held and that the new value drops is detached from the registered
     // object: an attach-class change, which passes only if the new value is itself a registered object
     std::unordered_set<const void*> old_nodes;
-    qore_registered_collect_held(old_value, old_nodes, 0);
+    qore_registered_collect_held(old_value, old_nodes);
     if (old_nodes.empty()) {
         return true;
     }
@@ -4767,7 +4818,7 @@ bool qore_registered_change_passes(const QoreValue old_value, const QoreValue ne
         return true;
     }
     std::unordered_set<const void*> new_nodes;
-    qore_registered_collect_held(new_value, new_nodes, 0);
+    qore_registered_collect_held(new_value, new_nodes);
     for (const void* n : old_nodes) {
         if (!n || new_nodes.find(n) == new_nodes.end()) {
             if (desc) {
@@ -4814,9 +4865,10 @@ std::string qore_registered_mark_failure_desc(const QoreRegisteredMarkFailure& f
                 "sandbox governs does not accept (it records the provenance of a sandbox, runs the code of a sandboxed "
                 "Program, or cannot be checked); a store of host code that reaches the object marks it";
         case QRMR_NO_RULE:
-            return "the private data of an object of class '" + fail.class_name + "' has no rule for the registration "
-                "checks, so what it holds cannot be checked, and a registration by code that a sandbox governs does "
-                "not accept it; a store of host code that reaches the object marks it";
+            // class_name: "<class>' (builtin class '<builtin class>')"
+            return "the private data of an object of class '" + fail.class_name + " has no rule for the "
+                "registration checks, so what it holds cannot be checked, and a registration by code that a sandbox "
+                "governs does not accept it; a store of host code that reaches the object marks it";
         case QRMR_LVALUE_LOCKED:
             return "the object was registered while the change was set up, with the lock of the lvalue that holds it "
                 "taken, which the walk cannot run with; the change can be made again";

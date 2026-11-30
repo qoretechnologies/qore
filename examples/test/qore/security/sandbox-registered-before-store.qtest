@@ -112,6 +112,16 @@ class HostSocket inherits Socket {
     }
 }
 
+#! True once the destructor of a HostDtorFlag ran
+our bool host_dtor_flag;
+
+#! an object of the host whose destructor sets host_dtor_flag
+class HostDtorFlag {
+    destructor() {
+        host_dtor_flag = True;
+    }
+}
+
 #! a filter of the host
 class HostFilter inherits LoggerFilter {
     int eval(LoggerEvent event) {
@@ -320,6 +330,8 @@ int sub decision_of(code c) {
             \checkedReadTest());
         addTestCase("the read on demand for governed code is bounded as a governed registration is",
             \checkedReadBoundTest());
+        addTestCase("the read on demand for governed code keeps the queue contents that it read",
+            \checkedReadQueueHeldTest());
         addTestCase("a write to an object in a recursive set that waits", \cyclicWaitTest());
         addTestCase("a governed write to an object in a recursive set that a failed store marked",
             \cyclicPendingMemberTest());
@@ -1024,16 +1036,46 @@ int sub decision_of(code c) {
         checkedRefusal(p, "checked-reference", host_ref_closure(\i, new HostBox()),
             "it holds a closure whose captured values cannot be read now \\(a reference");
         # private data with no rule
-        checkedRefusal(p, "checked-no-rule", new HostSocket(), "'HostSocket' has no rule");
+        checkedRefusal(p, "checked-no-rule", new HostSocket(), "'HostSocket' \\(builtin class 'Socket'\\) has no rule");
         # the tenant's own object, pending itself
         HostHolder hobj();
         object t = p.callFunction("make", "checked-self");
         hobj.v = t;
         makePending(hobj, "checked-self-holder");
-        if (call_function("dbg_registered_pending", t)) {
-            assertRegex("^SANDBOX-REGISTRATION-ERROR: .*it is an object of class 'TBox'",
-                p.callFunction("set_desc", "checked-self", "v", 1));
+        assertTrue(call_function("dbg_registered_pending", t), "the tenant's object is pending");
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: .*it is an object of class 'TBox'",
+            p.callFunction("set_desc", "checked-self", "v", 1));
+    }
+
+    checkedReadQueueHeldTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
         }
+        Program p = tenant();
+        HostQueue q();
+        host_dtor_flag = False;
+        q.push(new HostDtorFlag());
+        HostBox x();
+        HostHolder hobj();
+        # the walk reads the objects of the list from its end: q, then x
+        hobj.v = (x, q);
+        p.callFunction("keep", "queue-held", hobj);
+        makePending(hobj, "queue-held");
+        # once the read on demand has checked the queue's contents, the host pops the object from the queue: the walk's
+        # copy of the contents keeps it until the walk ends
+        *bool dtor_at_x;
+        host_set_contents_hook(bool sub (object o) {
+            if (o == x && !exists dtor_at_x) {
+                q.pop();
+                dtor_at_x = host_dtor_flag;
+            }
+            return False;
+        });
+        on_exit host_set_contents_hook();
+        assertEq("changed", p.callFunction("set_desc", "queue-held", "n", 5));
+        host_set_contents_hook();
+        assertFalse(dtor_at_x, "not destroyed while the walk runs");
+        assertTrue(host_dtor_flag, "destroyed once the walk ended");
     }
 
     checkedReadBoundTest() {

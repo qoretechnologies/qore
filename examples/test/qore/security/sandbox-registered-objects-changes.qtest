@@ -88,6 +88,25 @@ HostBox sub host_new() {
     return new HostBox();
 }
 
+#! True once the destructor of a HostDtorFlag ran
+our bool host_dtor_flag;
+
+#! an object of the host whose destructor sets host_dtor_flag
+class HostDtorFlag {
+    destructor() {
+        host_dtor_flag = True;
+    }
+}
+
+HostDtorFlag sub host_dtor_obj() {
+    host_dtor_flag = False;
+    return new HostDtorFlag();
+}
+
+bool sub host_dtor_ran() {
+    return host_dtor_flag;
+}
+
 HostHolder sub host_holder() {
     return new HostHolder();
 }
@@ -334,23 +353,32 @@ string sub lazy_replaced_value() {
     HostHolder b = detached(sub () { return host_holder(); });
     HostHolder c = detached(sub () { return host_holder(); });
     HostHolder w = detached(sub () { return host_holder(); });
-    a.v = {'x': 1};
+    a.v = detached(sub () { return host_dtor_obj(); });
     w.v = (a, c, b);
     LazySharedValue lv(auto sub () { return w; });
+    bool dtor_at_c;
     host_set_check_hook(sub (object o) {
         if (o == a) {
             a.v = 2;
         } else if (o == c) {
+            dtor_at_c = host_dtor_ran();
             b.v = {'t': t};
         }
     });
     on_exit host_set_check_hook();
+    string rv;
     try {
         auto r = lv.get();
-        return sprintf('published: %s', r.v[2].v.t.className());
+        rv = sprintf('published: %s', r.v[2].v.t.className());
     } catch (hash<ExceptionInfo> ex) {
-        return ex.err;
+        rv = ex.err;
     }
+    return sprintf('%s; destroyed when the check read c: %y; destroyed after: %y', rv, dtor_at_c, host_dtor_ran());
+}
+
+#! the tenant registers a value
+string sub register_value(string key, auto v) {
+    return run(sub () { set_app_registry(key, v); return 'registered'; });
 }
 
 string sub register_changed_before_mark(string key) {
@@ -558,6 +586,8 @@ public namespace %s {
         addTestCase("an object attached between the walks of a registration", \lateAttachTest());
         addTestCase("a value that keeps changing while a registration checks it", \keepsChangingTest());
         addTestCase("a value replaced while the registration check reads its object", \replacedValueTest());
+        addTestCase("the check of a registration is linear in the objects", \linearCheckTest());
+        addTestCase("a governed change of a member whose value shares its lists", \sharedListsChangeTest());
         addTestCase("host code that cannot mark what it adds", \hostMarkFailureTest());
         addTestCase("a refused change marks nothing", \overMarkTest());
         addTestCase("host code attaches an object whose child another thread locks", \attachLockedChildTest());
@@ -602,7 +632,8 @@ public namespace %s {
         Program p(PO_NEW_STYLE);
         foreach string f in (("host_new", "host_holder", "host_scoped", "host_queue", "host_appender_queue",
                 "host_appender", "host_file_logger", "host_lazy", "host_registry_get", "host_set_v",
-                "host_set_mark_hook", "host_set_second_walk_hook", "host_set_check_hook")) {
+                "host_set_mark_hook", "host_set_second_walk_hook", "host_set_check_hook", "host_dtor_obj",
+                "host_dtor_ran")) {
             p.importFunction(f);
         }
         p.importClass("HostHolder");
@@ -825,9 +856,40 @@ public namespace %s {
         testSkip("the registration hooks are only available in debug builds");
 %endif
         Program p = tenant();
-        # the check keeps its copy of each value that it read until it ends, so that the new hash, which can have the
-        # address of the one released, is checked: the tenant's object in it is refused
-        assertEq("SHARED-INIT-ERROR", p.callFunction("lazy_replaced_value"));
+        # the check keeps its copy of each value that it read until it ends: the value that the tenant replaced is not
+        # released (destroyed) while the check runs, so no address that the check visited can be reused for a value
+        # stored meanwhile; the new hash with the tenant's object is checked and refused
+        assertEq("SHARED-INIT-ERROR; destroyed when the check read c: False; destroyed after: True",
+            p.callFunction("lazy_replaced_value"));
+    }
+
+    linearCheckTest() {
+        Program p = tenant();
+        # the check of a registration visits each object once, at a constant cost: 200,000 objects, each with a
+        # member, are checked in far less than the generous bound here (a check whose cost grows with the square of
+        # the objects takes minutes)
+        list<HostHolder> l = map new HostHolder(), xrange(200000);
+        date start = now_us();
+        assertEq("\"registered\"", p.callFunction("register_value", key("linear-check"), l));
+        assertLt(45s, now_us() - start, "the check is linear");
+    }
+
+    sharedListsChangeTest() {
+        Program p = tenant();
+        string k = key("shared-lists-change");
+        registerIn(p, k, "host_holder");
+        HostHolder h = get_app_registry(k);
+        # a value of the host whose lists are shared: 2^40 paths through 40 lists; the tenant's change of the member
+        # compares what the old value held (nothing that it drops) visiting each list once
+        list<auto> v = (1,);
+        for (int i = 0; i < 40; ++i) {
+            v = (v, v);
+        }
+        h.v = v;
+        date start = now_us();
+        assertEq("\"changed\"", p.callFunction("assign", k, 1));
+        assertLt(45s, now_us() - start, "each list is visited once");
+        assertEq(1, h.v);
     }
 
     keepsChangingTest() {
