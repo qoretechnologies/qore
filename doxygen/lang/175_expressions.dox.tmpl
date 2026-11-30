@@ -48,11 +48,12 @@
 
     A module load at run time (@ref Qore::load_module() "load_module()" or
     @ref Qore::Program::loadModule() "Program::loadModule()", for example) raises the same error when the stack of
-    the thread is nearly used up (when less than the parse stack reserve of 64KB remains above the thread's stack
-    limit), also for a module that is already loaded in the process: making a loaded module available in another
-    @ref Qore::Program "Program" still runs code that uses the stack, as it merges the module's namespaces into the
-    Program, can run the module's initialization, and loads its optional child modules
-    (@ref try-child-module "%try-child-module") that were not loaded yet.  A request that needs nothing to be loaded
+    the thread is nearly used up (when less than the parse stack reserve remains above the thread's stack limit: a
+    quarter of the stack that the thread can use, at most 64KB), also for a module that is already
+    loaded in the process: making a loaded module available in another @ref Qore::Program "Program" still runs
+    code that uses the stack, as it merges the module's namespaces into the Program, can run the module's
+    initialization, and loads its optional child modules (@ref try-child-module "%try-child-module") that were not
+    loaded yet.  A request that needs nothing to be loaded
     succeeds with any stack: one for a module that the Program already has, or for the \c qore feature (a version
     check).
 
