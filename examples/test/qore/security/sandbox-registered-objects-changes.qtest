@@ -863,15 +863,29 @@ public namespace %s {
             p.callFunction("lazy_replaced_value"));
     }
 
+    #! the shortest of three governed registrations of \a n one-member objects
+    private date registrationTime(Program p, int n) {
+        list<HostHolder> l = map new HostHolder(), xrange(n);
+        *date rv;
+        for (int i = 0; i < 3; ++i) {
+            date start = now_us();
+            assertEq("\"registered\"", p.callFunction("register_value", key("linear-check-" + n + "-" + i), l));
+            date d = now_us() - start;
+            if (!rv || d < rv) {
+                rv = d;
+            }
+        }
+        return rv;
+    }
+
     linearCheckTest() {
         Program p = tenant();
-        # the check of a registration visits each object once, at a constant cost: 200,000 objects, each with a
-        # member, are checked in far less than the generous bound here (a check whose cost grows with the square of
-        # the objects takes minutes)
-        list<HostHolder> l = map new HostHolder(), xrange(200000);
-        date start = now_us();
-        assertEq("\"registered\"", p.callFunction("register_value", key("linear-check"), l));
-        assertLt(45s, now_us() - start, "the check is linear");
+        # the check of a registration visits each object once, at a constant cost: four times the objects take about
+        # four times as long (the ratio, not the time, is checked, so that a slow run, such as under valgrind, does not
+        # matter); a check whose cost grows with the square of the objects takes about sixteen times as long
+        float small = registrationTime(p, 10000).durationMicroseconds();
+        float large = registrationTime(p, 40000).durationMicroseconds();
+        assertLt(10.0, large / (small ?: 1.0), sprintf("the check is linear (%d us, %d us)", small, large));
     }
 
     sharedListsChangeTest() {
