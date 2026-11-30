@@ -45,8 +45,16 @@ public namespace EdifactUtil {
             neither \c QORE_EDIFACT_DIRCACHE nor \c HOME is read, so such code gives a root that does not start
             with \c "~" (otherwise \c EDIFACT-CACHE-ERROR is raised when the cache is used; see
             @ref sandbox_ambient_host_data)
+
+            @throw PERMISSION-DENIED the calling code is restricted from the file system and gives a local file, also
+                when the object was lent to it (see @ref sandbox_caller_domains,
+                <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
         */
         constructor(*string root) {
+            if (root) {
+                # the root is the creator's input (qore#6980)
+                check_creator_file_access(sprintf("the EDIFACT cache directory %y", root));
+            }
             self.root = root;
         }
 
@@ -93,6 +101,10 @@ public namespace EdifactUtil {
         }
 
         string getReleaseRoot(string release) {
+            # a release names one directory of the cache (qore#6980)
+            if (!release.val() || release =~ /[\/\\]/ || release == "." || release == "..") {
+                throw "EDIFACT-CACHE-ERROR", sprintf("invalid release name %y: it must name one directory", release);
+            }
             return joinPath(joinPath(getCacheRoot(), "UN/EDIFACT"), release);
         }
 
@@ -257,6 +269,8 @@ public namespace EdifactUtil {
             Other errors are raised as they are
         */
         *EdifactSchema loadSchema(string release, *hash opts = NOTHING) {
+            # the cache is read with the module's access: not for code restricted from the file system (qore#6980)
+            check_creator_file_access("the EDIFACT cache");
             string schema_path = getSchemaPath(release);
             # hstat() returns NOTHING for a path that does not exist
             if (!hstat(schema_path)) {
@@ -302,6 +316,7 @@ public namespace EdifactUtil {
 
         #! Writes a schema to the cache
         writeSchema(EdifactSchema schema) {
+            check_creator_file_access("the EDIFACT cache");
             string release_root = getReleaseRoot(schema.release);
             ensureDir(release_root);
             string schema_path = getSchemaPath(schema.release);

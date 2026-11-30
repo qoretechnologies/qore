@@ -492,10 +492,10 @@
     @ref Qore::get_app_registry() "get_app_registry()" requires \c PROCESS, a parse error under \c PO_NO_PROCESS_CONTROL
     (@ref sandbox_process_wide_registries; <a href="https://github.com/qoretechnologies/qore/issues/6749">issue 6749</a>).
 
-    @par Sandboxed Code Cannot Change the Process-Wide Registries of Standard Modules
-    The registries of schemes, location handlers, lookups, resolvers, serializers, codecs, schemas, types and YAML tag
-    handlers of the standard modules refuse registrations, replacements and removals from sandboxed code, also when it
-    has the \c PROCESS_CONTROL domain (see @ref sandbox_module_state;
+    @par Restricting Sandboxes Prevent Changes to the Process-Wide Registries of Standard Modules
+    Standard module registries for schemes, location handlers, lookups, resolvers, serializers, codecs, schemas,
+    types and YAML tags refuse changes by code restricted by its sandbox, even with the \c PROCESS_CONTROL domain
+    (see @ref sandbox_module_state and @ref sandbox_process_wide_registries for trusted governed callers;
     <a href="https://github.com/qoretechnologies/qore/issues/6747">issue 6747</a>).
     @par Code That Is Not Trusted Loads Native Code Only From the Module Path
     A binary module (also a module compiled with \c qcc) from outside the process-wide module path is not loaded for
@@ -700,11 +700,6 @@
     options and @ref Qore::Program::replaceParseOptions() "Program::replaceParseOptions()" can no longer remove the
     restrictions of a locked child Program, and an independent Program of restricted code takes and locks that code's
     restrictions; see @ref locked_parse_options.
-
-    @par A Deleted Object Keeps Its Class for Overload Selection
-    A deleted object now selects a variant by its class in every execution mode, at parse time and at run time (see
-    @ref overloading_deleted_objects); it matched no class type when the variant was resolved at run time, so such a
-    call raised \c RUNTIME-OVERLOAD-ERROR or selected another variant, depending on the mode and the call form.
 
     @par Undefined or Invalid Types in cast<>() of NOTHING Are Parse Errors
     A @ref cast "cast<>()" of a literal or constant @ref nothing to an or-nothing type or under
@@ -1577,8 +1572,8 @@
 
     @par Library APIs Refuse the Files of Code Restricted from the File System
     Code restricted from the file system can no longer call FsUtil's path functions or create the file iterators,
-    writers and appenders of CsvUtil, FixedLengthUtil and Logger, and library APIs that use a file at a path that it
-    gives raise \c PERMISSION-DENIED, also for a lent object (see @ref sandbox_caller_domains;
+    writers and appenders of CsvUtil, FixedLengthUtil and Logger, and library APIs and schema loaders that use a file
+    that it names raise \c PERMISSION-DENIED, also for a lent object (see @ref sandbox_caller_domains;
     <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
@@ -1646,6 +1641,11 @@
     capabilities, deferral) apply only to code that a restricting sandbox governs, also code acting for it, which cannot
     send @ref Qore::Program::issueModuleCmd() "module commands" to another Program; trusting sandboxes keep interrupts,
     limits and I/O policies (@ref sandbox_manager_classes; <a href="https://github.com/qoretechnologies/qore/issues/7737">issue 7737</a>).
+
+    @par Builtin Objects Retain Their Creator's Restrictions
+    Objects of builtin classes, including binary module classes, record the restrictions of the code that creates or
+    copies them. A builtin method that checks its caller applies those restrictions when trusted code calls it under
+    @ref Qore::SandboxManager::callWithSystemPolicy() "callWithSystemPolicy()" (issue #7039).
 
     @par Process-Wide Registrations by Trusted (Governed) Code
     Code that a trusted (governed) sandbox governs registers process-wide values that it creates in
@@ -1826,7 +1826,7 @@
 
     @par Sandboxed Module Loads Cannot Replace Library Modules
     Sandboxed and restricted code can no longer extend the process-wide module path, replace a library module, or
-    choose the modules and parse defines that a library module uses; a module that it loads from elsewhere is used
+    choose the dependencies of a library module; a module that it loads from elsewhere is used
     only by its own sandbox (see @ref sandbox_module_init)
 
     @par Reflection Member Access
@@ -2146,10 +2146,10 @@
     library code whether it may resolve ambient data or credentials of the host for its caller (see
     @ref sandbox_ambient_host_data; <a href="https://github.com/qoretechnologies/qore/issues/6844">issue 6844</a>).
 
-    @par Process-Wide Registries Refuse Sandboxed Code
+    @par Process-Wide Registries Refuse Changes by Code Restricted by Its Sandbox
     Process-wide callback, hook and handler registries, the async I/O controller settings, the module blacklist and
     options and the factory, child data provider and SSH provider registries of the standard modules refuse changes by
-    sandboxed code (\c SANDBOX-REGISTRATION-ERROR; see @ref sandbox_process_wide_registries; issues <a href="https://github.com/qoretechnologies/qore/issues/6743">6743</a>,
+    code restricted by its sandbox (\c SANDBOX-REGISTRATION-ERROR; see @ref sandbox_process_wide_registries; issues <a href="https://github.com/qoretechnologies/qore/issues/6743">6743</a>,
     <a href="https://github.com/qoretechnologies/qore/issues/6836">6836</a>, <a href="https://github.com/qoretechnologies/qore/issues/6744">6744</a>).
 
     @par Sandbox Enforcement Levels
@@ -2559,7 +2559,7 @@
         @ref ftppollererrors; <a href="https://github.com/qoretechnologies/qore/issues/6456">issue 6456</a>)
       - the \c "sort_type" and \c "sort_order" options order the files of each poll, also when the data provider
         gives them; they were ignored (<a href="https://github.com/qoretechnologies/qore/issues/7888">issue 7888</a>)
-      - @ref FtpPoller::FtpPoller::getLastError() "getLastError()" gives the errors of a poller also without a logger
+      - @ref FtpPoller::FtpPoller::getLastError() "getLastError()" returns the last poller error even without a logger
         (see @ref ftppollererrors; <a href="https://github.com/qoretechnologies/qore/issues/7995">issue 7995</a>)
       - see @ref ftppollerv2_2 for all changes
 
@@ -2746,8 +2746,10 @@
       - a client with invalid OAuth2 options raises an error when it is created also when it does not connect, and an
         empty required option counts as missing (see @ref restclientv2_7 for every change in behavior;
         <a href="https://github.com/qoretechnologies/qore/issues/6906">issue 6906</a>)
-      - the public \c getLogger() of the clients returns the logger only to the owner of the client, under tenant
-        isolation (<a href="https://github.com/qoretechnologies/qore/issues/7034">issue 7034</a>)
+      - under tenant isolation the clients give their logger only to their owner, and a synchronous client protects
+        its tokens, default headers and credentials from borrowers under
+        @ref Qore::SandboxManager::checkSecretAccess() "the secret access rules"
+        (issues <a href="https://github.com/qoretechnologies/qore/issues/7034">7034</a> and <a href="https://github.com/qoretechnologies/qore/issues/7864">7864</a>)
       - OAuth2 client credentials that trusted code supplies can be sealed into a client: they are used for its token
         requests but never given out (see @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials";
         <a href="https://github.com/qoretechnologies/qore/issues/7248">issue 7248</a>)
@@ -3265,24 +3267,32 @@
       actions of @ref filedataproviderintro "FileDataProvider" without \c overwrite could replace a target created
       concurrently after their check; they now never replace a target (see @ref fsutil_v1_4;
       <a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>)
-    - a call of a builtin method, or @ref Qore::Socket::poll() "Socket::poll()" on a @ref Qore::Socket "Socket" object,
-      from another thread or from the destructor of a class inherited after the builtin class, while the object's
-      destructor runs, raises \c OBJECT-ALREADY-DELETED; it raised \c OBJECT-INCOMPATIBLE, as for an object of another
-      class (<a href="https://github.com/qoretechnologies/qore/issues/8035">issue 8035</a>)
-    - a @ref WebSocketClient::WebSocketClient "WebSocketClient" no longer loses a received message when its delivery
-      callback is cleared by a disconnect while the message is being delivered: the callback is read once before it
-      is called, instead of being called as \c NOTHING, which raised \c REFERENCE-CALL-ERROR in the I/O worker
-      (<a href="https://github.com/qoretechnologies/qore/issues/8041">issue 8041</a>)
-    - on macOS, the error of a binary module that the dynamic loader refuses, and the warning of a source module loaded
-      instead, are given on one line: dyld's message continued on indented lines
-      (<a href="https://github.com/qoretechnologies/qore/issues/8039">issue 8039</a>)
+    - @ref HttpServer::HttpServer::stopListener() "HttpServer::stopListener()" and the other methods that find a
+      listener by its name or bind address find the first listener of a server (ID 0), and the stop of a listener
+      added on a random port releases its bind address, so that the port can be bound again
+      (<a href="https://github.com/qoretechnologies/qore/issues/8055">issue 8055</a>)
+    - a locked Program accepts a parse directive or a @ref Qore::Program::setParseOptions() "setParseOptions()" call
+      that sets only options in effect, and a @ref Qore::Program::disableParseOptions() "disableParseOptions()" call
+      that disables only options that are not, as they change nothing; the lock applies to every change as before
+      (<a href="https://github.com/qoretechnologies/qore/issues/8070">issue 8070</a>)
+    - when the result of the @ref extract "extract operator" is unused, Qore now releases removed values after
+      unlocking the lvalue, preventing a deadlock if a destructor reads that lvalue
+      (<a href="https://github.com/qoretechnologies/qore/issues/8034">issue 8034</a>)
+    - a worker thread that a @ref Qore::Thread::ThreadPool "ThreadPool" cannot start is reported once as a warning
+      naming the pool, and its start is retried as documented (@ref threadpool_worker_start_failure); every failure
+      was printed as an unhandled exception (<a href="https://github.com/qoretechnologies/qore/issues/8063">issue
+      8063</a>)
+    - on macOS, a binary module that the dynamic loader refuses now reports the full loader error on one line
+      (see @ref binary_modules and <a href="https://github.com/qoretechnologies/qore/issues/8039">issue 8039</a>)
+    - configuring %Qore with CMake reports a missing optional STL \c slist header as a status message
+      (<a href="https://github.com/qoretechnologies/qore/issues/8038">issue 8038</a>)
     - the deregistration hooks of a @ref WebSocketHandler::WebSocketHandler "WebSocketHandler"
       (@ref WebSocketHandler::WebSocketHandler::deregisterConnectionImpl() "deregisterConnectionImpl()") no longer
       see the connection that ended in getConnectionIds() and sendAll(); a stop still waits for them
       (<a href="https://github.com/qoretechnologies/qore/issues/8042">issue 8042</a>)
-    - an accept error that recurs at once on an open listener (as \c EMFILE does) is no longer retried at once in a
-      loop that keeps a worker of the callback dispatcher busy: the second error in a row is retried after a growing
-      delay (@ref HttpServerAsyncIo::HttpAcceptErrorBackoff "HttpAcceptErrorBackoff";
+    - an open @ref httpserverintro "HttpServer" listener retries the first accept error immediately and delays further
+      consecutive errors, so a persistent error such as \c EMFILE no longer causes a busy loop (see
+      @ref HttpServerAsyncIo::HttpAcceptErrorBackoff "HttpAcceptErrorBackoff" and
       <a href="https://github.com/qoretechnologies/qore/issues/8029">issue 8029</a>)
     - a stack overflow in the primary thread of a process with a large environment raises \c STACK-LIMIT-EXCEEDED on
       Linux and macOS; it crashed the process, as the stack limit did not account for the arguments and environment at
@@ -3333,12 +3343,11 @@
     - the error of a locked @ref FileDataProvider::FileDataProvider "FileDataProvider" that refuses a path names no
       host directory to code restricted from external information (@ref filedataprovider_root_lock;
       <a href="https://github.com/qoretechnologies/qore/issues/7927">issue 7927</a>)
-    - bulk reads and writes of @ref dataproviderintro "DataProvider" records with no fields no longer lose them, and
-      the list overloads of bulk creates and upserts align records with different fields instead of refusing them
-      (see @ref dataprovider_bulk_empty_records)
+    - a @ref dataprovider_bulk_empty_records "shaped bulk read" from a record iterator can now return a list of empty
+      records, preserving the row count when every record in the block has no fields
       (<a href="https://github.com/qoretechnologies/qore/issues/7980">issue 7980</a>)
-    - the bulk inserter and upserter of @ref dataproviderintro "DataProvider" write the values of a bulk block that
-      are not lists as a value of each of its records instead of dropping them
+    - the @ref DataProvider::DefaultBulkInserter "default bulk inserter" and the default bulk upserter repeat a
+      scalar column value for every row even when the scalar is the first field in a block
       (<a href="https://github.com/qoretechnologies/qore/issues/7982">issue 7982</a>)
     - the data provider that a read-only @ref ConnectionProvider::FilesystemConnection "FilesystemConnection"
       returns is read-only, whatever constructor options the caller gives
@@ -3406,9 +3415,12 @@
       as a class created from Java by the \c jni module) gets the ancestors that the parent class gets afterwards,
       so that its objects are instances of them and keep their private data
       (<a href="https://github.com/qoretechnologies/qore/issues/7614">issue 7614</a>)
-    - an import of a class with @ref Qore::Program::importClass() "Program::importClass()" that fails to allocate
-      memory no longer leaks the parts of the copy made, and leaves the source class unchanged
-      (<a href="https://github.com/qoretechnologies/qore/issues/7708">issue 7708</a>)
+    - if allocation fails while @ref Qore::Program::importClass() "Program::importClass()" imports a class or while
+      %Qore copies the classes of a %Program's namespace, it releases the copies made and leaves the source unchanged
+      (<a href="https://github.com/qoretechnologies/qore/issues/7708">issue 7708</a>, issues #7840 and #7841)
+    - a concurrent class import copies a consistent value and initialization state for each
+      @ref static_class_variables "static class variable", including one whose initializer is running
+      (issues #7843 and #7876)
     - @ref Qore::Serializable "Serializable" did not apply the member access of the classes declared by trusted code to
       sandboxed code, which could read and set their non-public state through serialization (see
       @ref sandbox_serialization; <a href="https://github.com/qoretechnologies/qore/issues/7146">issue 7146</a>)
@@ -3970,7 +3982,7 @@
       handler leaves on a server thread (its persistence, its close notification and its user thread context) is
       kept for that handler only, so that a handler of another tenant that runs on the same thread later neither sees
       nor uses it (see @ref httputil1_6 and @ref http1_7; issue #6847)
-    - @ref httpserverutilintro "HttpServerUtil" module: a request to a handler whose authenticator was deleted fails
+    - @ref httpserverutilintro "HttpServerUtil" module: a request to a handler whose authenticator was deleted after the handler was created fails
       closed with an error response instead of being served without authentication, in every handler family (see
       @ref HttpServer::AbstractHttpRequestHandler::authenticateRequest() "AbstractHttpRequestHandler::authenticateRequest()";
       issue #7903)
@@ -4032,6 +4044,8 @@
     - the parse of a class hierarchy with diamonds (a class inherited through more than one path) visits each
       ancestor of a class once, so that a chain of a few dozen diamonds no longer takes exponential time to parse (see
       @ref inheritance; issue #6499)
+    - when parsing a deep @ref inheritance "class hierarchy" reaches the stack limit, the parser avoids repeated
+      walks of the same ancestors while reporting the error (issue #7964)
     - the creation of an object of a class whose hierarchy reaches a class without a constructor through more than
       one path walks the base classes of that class once, not once per path, which took exponential time in a chain
       of diamonds (see @ref inheritance; issue #6513)
