@@ -199,13 +199,13 @@ string sub at_cp() {
     }
 }
 
-# fire: fires the deadline of the scope as the watchdog does
-string sub planted(code fire) {
+# fire: fires the deadline of the scope as the watchdog does; missing in builds without the debug hooks
+string sub planted(*code fire) {
     ScopeKeeper o();
     CancellationScope s = o.keep();
     list<string> l = ();
     l += sprintf(\"active:%y\", s.isActive());
-    l += sprintf(\"fire:%y\", fire(s));
+    l += fire ? sprintf(\"fire:%y\", fire(s)) : \"fire:skipped\";
     l += \"host:\" + at_cp();
     l += sprintf(\"later-cancel:%y\", o.cancelKept(\"later\"));
     l += \"host-after:\" + at_cp();
@@ -333,9 +333,27 @@ sub at_once() {
 #! the deadline as the watchdog fires it; the first request wins
 sub deadline_fire() {
     if (!Counted) {
+        # firing the deadline as the watchdog does needs the debug hook of the library
         out("deadline fire", "skipped");
-        return;
+    } else {
+        deadline_fire_hook();
     }
+    # the first request wins; the watchdog's fire after it is checked with the debug hook only
+    out("first wins", in_thread(string sub () {
+        CancellationScope s(1h, "budget");
+        list<string> l = ();
+        l += sprintf("cancel:%y", s.cancel("first"));
+        l += sprintf("cancel:%y", s.cancel("second"));
+        if (Counted) {
+            l += sprintf("fire:%y", call_function("dbg_cancel_scope_fire", s));
+        }
+        l += describe(ex_at_cp());
+        return l.join(",");
+    }));
+}
+
+#! the deadline as the watchdog fires it, with the debug hook of the library
+sub deadline_fire_hook() {
     out("deadline fire", in_thread(string sub () {
         CancellationScope s(1h, "budget");
         list<string> l = ();
@@ -348,15 +366,6 @@ sub deadline_fire() {
         l += sprintf("cancel-after:%y", s.cancel("late"));
         s.release();
         l += at_cp();
-        return l.join(",");
-    }));
-    out("first wins", in_thread(string sub () {
-        CancellationScope s(1h, "budget");
-        list<string> l = ();
-        l += sprintf("cancel:%y", s.cancel("first"));
-        l += sprintf("cancel:%y", s.cancel("second"));
-        l += sprintf("fire:%y", call_function("dbg_cancel_scope_fire", s));
-        l += describe(ex_at_cp());
         return l.join(",");
     }));
 }
@@ -527,8 +536,8 @@ sub foreign() {
             cp();
             l += sprintf("walks-after:%d", call_function("dbg_get_cancel_scope_walk_count") - walks);
         } else {
-            l += "walks:1";
-            l += "walks-after:0";
+            # the walks of the scopes are counted by the debug hooks of the library only
+            l += "walks:skipped";
         }
         res.push(l.join(","));
     }();
@@ -777,7 +786,8 @@ sub clear_window() {
 #! no walk of the scopes without a request
 sub fast_path() {
     if (!Counted) {
-        out("fast path", "walks:0");
+        # the walks of the scopes are counted by the debug hooks of the library only
+        out("fast path", "skipped");
         return;
     }
     out("fast path", in_thread(string sub () {
@@ -897,7 +907,8 @@ sub sandbox() {
         CancellationScope s = p.callFunction("plant");
         list<string> l = ();
         l += sprintf("active:%y", s.isActive());
-        l += sprintf("fire:%y", Counted ? call_function("dbg_cancel_scope_fire", s) : False);
+        # firing the deadline as the watchdog does needs the debug hook of the library; the rest runs in every build
+        l += Counted ? sprintf("fire:%y", call_function("dbg_cancel_scope_fire", s)) : "fire:skipped";
         l += "host:" + at_cp();
         l += sprintf("later-cancel:%y", p.callFunction("cancel_planted", "later"));
         l += "host-after:" + at_cp();
@@ -946,9 +957,12 @@ sub foreign_sandbox() {
 
     # the scope that the call keeps is released when the call returns: its deadline never cancels the host's code
     # that runs on the thread after the call, and a later call cannot request it
-    code fire = bool sub (CancellationScope s) {
-        return Counted ? call_function("dbg_cancel_scope_fire", s) : False;
-    };
+    # firing the deadline as the watchdog does needs the debug hook of the library; without it the case runs
+    # without the fire
+    *code fire;
+    if (Counted) {
+        fire = bool sub (CancellationScope s) { return call_function("dbg_cancel_scope_fire", s); };
+    }
     out("foreign sandbox planted scope", in_thread(string sub () { return host_pgm.callFunction("planted", fire); }));
     # the sandbox's code sees the reason and the ID of its own scope; the host's code that it calls does not
     out("foreign sandbox creator", in_thread(string sub () { return host_pgm.callFunction("creator"); }));
