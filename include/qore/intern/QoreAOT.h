@@ -258,6 +258,11 @@ struct QoreAOTMethodDispatchCacheEntry {
     //! true if the receiver's class has no method of the call's name and \a method is the pseudo-method that the
     //! call reaches (qore_class_private::getStableMissingMethodPseudoMethod(), qore#8144); \a variant is then nullptr
     bool pseudo = false;
+    //! true if the receiver's class has a method, or a member that can hold code, of the call's name, or no
+    //! pseudo-method of it: the call is dispatched by name as before (an entry of the pseudo-method call site of an IR
+    //! instruction, qore_rt_dot_eval_object_pseudo_site(), qore#8160); \a method is then the method found, or else the
+    //! pseudo-method of the name, and \a variant is nullptr
+    bool by_name = false;
 };
 
 //! Bounded polymorphic cache owned by one AOT call target.

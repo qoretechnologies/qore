@@ -10289,6 +10289,9 @@ QoreValue qore_class_private::evalStableMissingMethodPseudoMethod(const QoreMeth
     if (qore_eval_missing_method_args(self, nme, args, class_ctx, call_args, xsink)) {
         return QoreValue();
     }
+    // non-lexical, as the calls by name that the caches serve (qore_rt_eval_method_given_args(), evalMethod() in
+    // dot_eval_fallback_with_args()): if such a dispatch ever takes a lexical policy, the cache key or this call must
+    // carry it
     return qore_method_private::evalPseudoMethodWithPolicy<false>({}, w, xsink, rc, nullptr, self, *call_args);
 }
 
