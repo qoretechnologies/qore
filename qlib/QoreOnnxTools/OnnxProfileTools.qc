@@ -107,8 +107,13 @@ public class OnnxProfileTools {
 
         @throw QORE-ONNX-TOOLS-ERROR if the file is missing, JSON support is not
         available, or the trace cannot be parsed
+
+        @throw PERMISSION-DENIED the calling code is restricted from the file system (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     static hash<OnnxProfileSummary> summarizeProfile(string profile_path, int top_limit = 20) {
+        # the paths are the caller's input (qore#6980)
+        check_caller_file_access(sprintf("the profile %y", profile_path));
         if (!profile_path.val()) {
             throw "QORE-ONNX-TOOLS-ERROR", "profile_path must not be empty";
         }

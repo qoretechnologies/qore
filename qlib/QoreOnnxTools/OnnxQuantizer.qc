@@ -192,9 +192,17 @@ public class OnnxQuantizer {
         model metadata
         @throw QORE-ONNX-TOOLS-ERROR if input paths or quantization options are
         invalid
+
+        @throw PERMISSION-DENIED the calling code is restricted from the file system (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     static hash<OnnxQuantizationResult> plan(string input_path, string output_path,
             *hash<OnnxQuantizationOptions> options) {
+        # the paths are the caller's input (qore#6980)
+        check_caller_file_access(sprintf("the ONNX model %y", input_path));
+        check_caller_file_access(sprintf("the output file %y", output_path));
+        map check_caller_file_access(sprintf("the file %y of option %y", options{$1}, $1)),
+            ("calibration_data_json_path", "extra_options_json_path"), options{$1}.val();
         return quantize(input_path, output_path, withDryRun(options));
     }
 
@@ -211,9 +219,17 @@ public class OnnxQuantizer {
         @throw QORE-ONNX-TOOLS-ERROR if paths/options are invalid, required
         Python dependencies are missing, ONNX Runtime quantization fails, or the
         expected output model is not produced
+
+        @throw PERMISSION-DENIED the calling code is restricted from the file system (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     static hash<OnnxQuantizationResult> quantize(string input_path, string output_path,
             *hash<OnnxQuantizationOptions> options) {
+        # the paths are the caller's input (qore#6980)
+        check_caller_file_access(sprintf("the ONNX model %y", input_path));
+        check_caller_file_access(sprintf("the output file %y", output_path));
+        map check_caller_file_access(sprintf("the file %y of option %y", options{$1}, $1)),
+            ("calibration_data_json_path", "extra_options_json_path"), options{$1}.val();
         hash<OnnxQuantizationOptions> opts = normalizeOptions(options);
         validatePaths(input_path, output_path, opts);
         validateOptions(opts);
