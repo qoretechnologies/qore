@@ -88,6 +88,9 @@ class NamedArgAllocFailureChild {
     }
 
     #! fails each allocation of the call in turn until the call does not fail
+    /** a failure that the call handled itself and that it completed after would end the sweep there; the builtin
+        code of the scenarios handles none
+    */
     static sweep(string name) {
         int created = Counted::created;
         int destroyed = Counted::destroyed;
@@ -122,7 +125,11 @@ class NamedArgAllocFailureChild {
         printf("%s: failed: %y\n", name, failed > 0);
         printf("%s: completed: %y\n", name, done);
         printf("%s: other errors: %d\n", name, other);
-        printf("%s: balanced: %y\n", name, Counted::created - created == Counted::destroyed - destroyed);
+        # the scenarios with string literal arguments create no objects: valgrind shows a literal that is not
+        # released
+        if (Counted::created != created) {
+            printf("%s: balanced: %y\n", name, Counted::created - created == Counted::destroyed - destroyed);
+        }
     }
 
     #! makes the \a n th allocation of a string's or a list's storage that follows in this thread fail; 0: none

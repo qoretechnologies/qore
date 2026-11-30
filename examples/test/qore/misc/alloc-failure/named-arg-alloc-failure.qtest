@@ -21,13 +21,21 @@
 */
 class NamedArgAllocFailureTest inherits QUnit::Test {
     public {
-        #! the scenarios of the child
-        const Scenarios = ("method", "method-object", "function", "function-object", "pseudo");
+        #! the scenarios of the child and whether each gives a new object as an argument, whose release the child
+        #! checks; a string literal argument that is not released shows only under valgrind
+        const Scenarios = {
+            "method": False,
+            "method-object": True,
+            "function": False,
+            "function-object": True,
+            "pseudo": False,
+        };
 
         #! the modes in which the child makes the calls
         /** In the JIT mode, the first failure point of the sweep is an allocation of the native code that makes the
             call, which ends the process by design (see alloc-failure.qtest's unhandledTest()), so the sweep cannot
-            run there; the tiered mode runs the calls in the IR interpreter until they are compiled
+            run there; in the tiered mode, the calls run in the IR interpreter after their first calls in the AST
+            interpreter and are never compiled to native code (see interpreter())
         */
         const Modes = ("ast", "ir", "tiered");
     }
@@ -46,16 +54,26 @@ class NamedArgAllocFailureTest inherits QUnit::Test {
             testSkip("dbg_fail_allocation() is only in debug builds of the library");
         }
         string expected;
-        foreach string name in (Scenarios) {
-            expected += sprintf("%s: failed: True\n%s: completed: True\n%s: other errors: 0\n%s: balanced: True\n",
-                name, name, name, name);
+        foreach hash<auto> s in (Scenarios.pairIterator()) {
+            string name = s.key;
+            expected += sprintf("%s: failed: True\n%s: completed: True\n%s: other errors: 0\n", name, name, name);
+            if (s.value) {
+                expected += sprintf("%s: balanced: True\n", name);
+            }
         }
         foreach string mode in (Modes) {
-            hash<auto> r = run(sprintf("%s --exec-mode=%s %s", quote(TestInterpreter::qore_interpreter()), mode,
-                quote(child)));
+            hash<auto> r = run(interpreter(mode));
             assertEq(0, r.rc, sprintf("%s: the process goes on: %s", mode, r.out));
             assertEq(expected, r.out, mode);
         }
+    }
+
+    #! the command of the child in a mode
+    private string interpreter(string mode) {
+        string opts = mode == "tiered"
+            ? "--exec-mode=tiered --jit-ir-threshold=3 --jit-jit-threshold=1000000000"
+            : "--exec-mode=" + mode;
+        return sprintf("%s %s %s", quote(TestInterpreter::qore_interpreter()), opts, quote(child));
     }
 
     private static string quote(string s) {
