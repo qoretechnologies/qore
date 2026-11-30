@@ -4187,18 +4187,19 @@ public:
         methodID;                    // for subclasses of builtin classes that will not have their own private data,
                                      // instead they will get the private data from this class
 
+    // one memory location (adjacent bit-fields): a write of any of these bits races with a read of any other in
+    // another thread, so they are written only while no other thread can use the class (when it is created, parsed or
+    // built, before it is published); a flag written afterwards is an atomic of its own (see below, qore#7993)
     bool sys : 1,                         // system/builtin class?
         initialized : 1,                  // is initialized? (only performed once)
         static_init : 1,                  // has static initialization been called for the class?
         parse_init_called : 1,            // has parseInit() been called? (performed once for each parseCommit())
         parse_init_partial_called : 1,    // has parseInitPartial() been called? (performed once for each parseCommit())
         parse_init_constants_called : 1,  // has parseInitConstants() been called? (performed once for each parseCommit())
-        has_public_memdecl : 1,           // has a public member declaration somewhere in the hierarchy?
         pending_has_public_memdecl : 1,   // has a pending public member declaration in this class?
         owns_typeinfo : 1,                // do we own the typeInfo data or not?
         resolve_copy_done : 1,            // has the copy already been resolved
         has_new_user_changes : 1,         // does the class have new user code that needs to be processed?
-        has_sig_changes : 1,              // does the class have code affecting the signature to be processed?
         owns_ornothingtypeinfo : 1,       // do we own the "or nothing" type info
         pub : 1,                          // is a public class (modules only)
         final : 1,                        // is the class "final" (cannot be inherited)
@@ -4207,7 +4208,6 @@ public:
         committed : 1,                    // can only parse to a class once
         parse_resolve_hierarchy : 1,      // class hierarchy resolved
         parse_resolve_class_members : 1,  // class members resolved
-        parse_resolve_abstract : 1,       // abstract methods resolved
         has_transient_member : 1,         // has at least one transient member
         parseCommitRuntimeInitDone : 1 = 0,   // has parseCommitRuntimeInit() been called?
         // re-export marker for cross-program imports.  Set by Program::
@@ -4222,25 +4222,11 @@ public:
         reexport : 1,
         raw_accepts_parameterized : 1,
         raw_construction_defaults_to_auto : 1,
-        //! set when the parent namespace was destroyed while this class was still referenced
-        /** Distinguishes "the owning Program's namespace tree is gone" from "this class was
-            never assigned a namespace": both leave ns null, but only the former means the
-            class must no longer be executed.
-        */
-        ns_deleted : 1 = false,
         //! set when initializeHierarchy() has succeeded, so that it is not done again for each subclass
         /** The methods' inheritance lists are built there, and each subclass's hierarchy is initialized through its
             base classes (issue #6106)
         */
         hierarchy_initialized : 1 = false,
-        //! set when the class or one of its ancestors has created a method by resolving an abstract method
-        /** The inheritance lists of the methods of its subclasses are built again then (see
-            parseUpdateAbstractAncestors(); qore#7307).  It is kept when the class is committed, as a class created at
-            runtime checks it in its committed parent classes (runtimeUpdateAbstractAncestors()).  A variant installed in
-            an existing method does not set it: the method is in the subclasses' lists already.  See also
-            abstract_dispatch_changed.
-        */
-        abstract_method_created : 1 = false,
         //! set when abstract resolution installed concrete variants in this class or an uncommitted ancestor
         /** In an existing or a created method (AbstractMethodMap::parseInit()): the return types of the class's
             hierarchy are checked again then, as the installed variant is selected before the inherited ones checked
@@ -4257,6 +4243,41 @@ public:
         */
         not_module_decl : 1 = false
         ;
+
+    // the flags below were bits of the word above: they are written after the class can be in use by other threads, and
+    // any write of a bit of the word races with the reads of the others (adjacent bit-fields are one memory location),
+    // such as the lock-free read of initialized by the lookup of methods (qore#7993).  Each is a memory location of its
+    // own; the hot paths that read them use relaxed loads, which compile to plain loads
+
+    //! has a public member declaration somewhere in the hierarchy?
+    /** Also set when a module adds a public member to a published class (module-jni)
+    */
+    std::atomic<bool> has_public_memdecl{false};
+    //! does the class have code affecting the signature to be processed?
+    /** Also set when a module adds a member or a static variable to a published class (module-jni)
+    */
+    std::atomic<bool> has_sig_changes{false};
+    //! abstract methods resolved
+    /** Also set by QoreClass::runtimeResolveAbstractMethods() (with the lock of the registry of the data of classes
+        held), which can resolve a published class again (module-jni)
+    */
+    std::atomic<bool> parse_resolve_abstract{false};
+    //! set when the parent namespace was destroyed while this class was still referenced
+    /** Distinguishes "the owning Program's namespace tree is gone" from "this class was
+        never assigned a namespace": both leave ns null, but only the former means the
+        class must no longer be executed.  Written when the namespace that declared the class is destroyed, while
+        copies of the class in other Programs can be in use
+    */
+    std::atomic<bool> ns_deleted{false};
+    //! set when the class or one of its ancestors has created a method by resolving an abstract method
+    /** Also set by QoreClass::runtimeResolveAbstractMethods() (with the lock of the registry of the data of classes
+        held).  The inheritance lists of the methods of its subclasses are built again then (see
+        parseUpdateAbstractAncestors(); qore#7307).  It is kept when the class is committed, as a class created at
+        runtime checks it in its committed parent classes (runtimeUpdateAbstractAncestors()).  A variant installed in
+        an existing method does not set it: the method is in the subclasses' lists already.  See also
+        abstract_dispatch_changed.
+    */
+    std::atomic<bool> abstract_method_created{false};
     //! true for an original builtin declaration that a binary module added to a Program's namespace at run time
     //! (qore#7540)
     /** It is owned by that Program's namespace, not by a module or the static system namespace, so it is mortal: the
@@ -5064,7 +5085,7 @@ public:
 
     //! Returns true if the namespace that declared this class has been destroyed
     DLLLOCAL bool namespaceIsDeleted() const {
-        return ns_deleted;
+        return ns_deleted.load(std::memory_order_relaxed);
     }
 
     //! resolves the copies of the base classes and of the classes in the method lists after all namespaces and classes

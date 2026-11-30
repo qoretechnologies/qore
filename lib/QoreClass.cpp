@@ -1730,6 +1730,15 @@ public:
 };
 }
 
+//! the number of the calls of QoreClass::setSystem() that wrote the flags of a class (qore#7993)
+static std::atomic<int64> class_system_writes{0};
+
+//! returns the number of the calls of QoreClass::setSystem() that wrote the flags of a class (qore#7993); debug builds
+//! only, for tests (see dlsym())
+extern "C" DLLEXPORT int64 qore_dbg_class_system_writes() {
+    return class_system_writes.load(std::memory_order_relaxed);
+}
+
 //! sets the test hook of the resolution of the abstract methods of classes by
 //! QoreClass::runtimeResolveAbstractMethods() (qore#7993); debug builds only, looked up by test modules with dlsym()
 /** In phase 1, the hook is called with the lock of the registry of the data of classes held: it must not register,
@@ -1957,12 +1966,10 @@ qore_class_private::qore_class_private(QoreClass* n_cls, std::string&& nme, std:
         parse_init_called(false),
         parse_init_partial_called(false),
         parse_init_constants_called(false),
-        has_public_memdecl(false),
         pending_has_public_memdecl(false),
         owns_typeinfo(n_typeInfo ? false : true),
         resolve_copy_done(false),
         has_new_user_changes(false),
-        has_sig_changes(false),
         owns_ornothingtypeinfo(false),
         pub(false),
         final(false),
@@ -1971,7 +1978,6 @@ qore_class_private::qore_class_private(QoreClass* n_cls, std::string&& nme, std:
         committed(false),
         parse_resolve_hierarchy(false),
         parse_resolve_class_members(false),
-        parse_resolve_abstract(false),
         has_transient_member(false),
         // Default false — host explicitly opts in via Program::importClass(...
         // reexport=True), which calls qore_class_private::setReexport(true)
@@ -1980,6 +1986,9 @@ qore_class_private::qore_class_private(QoreClass* n_cls, std::string&& nme, std:
         reexport(false),
         raw_accepts_parameterized(false),
         raw_construction_defaults_to_auto(false),
+        has_public_memdecl(false),
+        has_sig_changes(false),
+        parse_resolve_abstract(false),
         domain(dom),
         num_methods(0),
         num_user_methods(0),
@@ -2049,12 +2058,10 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
         parse_init_called(false),
         parse_init_partial_called(false),
         parse_init_constants_called(false),
-        has_public_memdecl(old.has_public_memdecl),
         pending_has_public_memdecl(false),
         owns_typeinfo(false),
         resolve_copy_done(false),
         has_new_user_changes(false),
-        has_sig_changes(false),
         owns_ornothingtypeinfo(false),
         pub(set_pub == CSP_UNCHANGED ? old.pub : (set_pub == CSP_SETPUB)),
         final(old.final),
@@ -2063,7 +2070,6 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
         committed(true),
         parse_resolve_hierarchy(true),
         parse_resolve_class_members(true),
-        parse_resolve_abstract(true),
         has_transient_member(old.has_transient_member),
         // Preserve the source's reexport marker so inheritParseImports's
         // child-Program propagation continues through transitive %requires
@@ -2071,6 +2077,9 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
         reexport(old.reexport),
         raw_accepts_parameterized(old.raw_accepts_parameterized),
         raw_construction_defaults_to_auto(old.raw_construction_defaults_to_auto),
+        has_public_memdecl(old.has_public_memdecl.load(std::memory_order_relaxed)),
+        has_sig_changes(false),
+        parse_resolve_abstract(true),
         type_params(old.type_params),
         type_param_bound_types(old.type_param_bound_types),
         type_param_default_types(old.type_param_default_types),
@@ -3643,7 +3652,7 @@ int qore_class_private::enterSourceProgramForInitSlow(QoreDeclaringProgramHelper
             if (current_pgm && released == current_pgm->getProgramId()) {
                 return 0;
             }
-        } else if (ns || !ns_deleted) {
+        } else if (ns || !ns_deleted.load(std::memory_order_relaxed)) {
             // a class without a source Program, such as a builtin class
             return 0;
         }
@@ -6602,7 +6611,7 @@ bool BCList::parseHasPublicMembersInHierarchy() const {
         if (!visited.insert(priv).second) {
             continue;
         }
-        if (priv->has_public_memdecl || priv->pending_has_public_memdecl) {
+        if (priv->has_public_memdecl.load(std::memory_order_relaxed) || priv->pending_has_public_memdecl) {
             return true;
         }
         if (priv->scl) {
@@ -7113,6 +7122,17 @@ QoreValue QoreClass::evalPseudoMethod(const QoreMethod* m, const QoreExternalMet
 }
 
 void QoreClass::setSystem() {
+    // QoreNamespace::addSystemClass() calls this for each copy of a published class that a module adds to a Program
+    // (QoreClass(const QoreClass&), which shares the private data, module-jni), from any thread: a class that is a
+    // system class already, with no source Program, is not written, as its flags share a memory location with the
+    // ones that other threads read without a lock (qore#7993)
+    if (priv->sys && priv->committed && priv->loc == &loc_builtin && !priv->spgm.load(std::memory_order_acquire)) {
+        assert(!priv->dep_source_program);
+        return;
+    }
+#ifdef DEBUG
+    class_system_writes.fetch_add(1, std::memory_order_relaxed);
+#endif
     priv->sys = true;
     priv->committed = true;
     priv->loc = &loc_builtin;
@@ -10775,7 +10795,7 @@ const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProg
         // a source Program being deleted (see QoreSourceProgramHolder::sourceDeleted()) cannot run the method either
         if (source_pgm_holder.sourceDeleted()
                 || (released ? (!current_pgm || released != current_pgm->getProgramId())
-                    : (!source_pgm && !ns && ns_deleted))) {
+                    : (!source_pgm && !ns && ns_deleted.load(std::memory_order_relaxed)))) {
             xsink->raiseException("PROGRAM-ERROR", "cannot call method '%s::%s()'; the Program object "
                 "that owns class '%s' has already been deleted and therefore cannot be accessed at "
                 "runtime", name.c_str(), nme, name.c_str());
@@ -11337,7 +11357,7 @@ bool QoreClass::isPrivateMember(const char* str) const {
 }
 
 bool QoreClass::hasPublicMembersInHierarchy() const {
-    return priv->has_public_memdecl;
+    return priv->has_public_memdecl.load(std::memory_order_relaxed);
 }
 
 QoreObject* QoreClass::execConstructor(const QoreListNode* args, ExceptionSink* xsink) const {

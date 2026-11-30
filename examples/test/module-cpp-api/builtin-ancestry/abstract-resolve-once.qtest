@@ -38,8 +38,14 @@ class AbstractResolveOnceTest inherits QUnit::Test {
         addTestCase("a resolution waits for the one that another thread makes", \waitTest());
         addTestCase("copies of a resolved class write nothing; a method added later is resolved once", \onceTest());
         addTestCase("threads that resolve copies of a class at the same time", \concurrentTest());
+        addTestCase("a copy added to a Program while another copy is resolved", \addSystemWaitTest());
+        addTestCase("threads that add copies of a class to their Programs at the same time",
+            \addSystemConcurrentTest());
         set_return_value(main());
     }
+
+    #! the number of calls of a method of the class that each thread makes in the concurrent addSystemClass() test
+    const MethodCalls = 50;
 
     #! returns new Programs, one for each thread
     list<Program> makePrograms(int n) {
@@ -106,6 +112,41 @@ class AbstractResolveOnceTest inherits QUnit::Test {
                 # it resolved
                 assertEq(1, h.resolutions, label);
                 assertEq(0, h.inside_after, label);
+            }
+        }
+    }
+
+    addSystemWaitTest() {
+        Program p1(PO_NEW_STYLE);
+        Program p2(PO_NEW_STYLE);
+        *hash<auto> h = AncestryProbe::abstractResolveAddSystemWait(p1, p2);
+        if (!h) {
+            testSkip("the libqore test hook is only available in debug builds");
+        }
+        assertFalse(h.failed);
+        assertTrue(h.first_paused);
+        # the second thread added its copy of the class to its Program (QoreNamespace::addSystemClass()) and called a
+        # method of the class while the first one was resolving its copy: it does not take the lock of the
+        # resolutions
+        assertTrue(h.done_while_paused);
+        assertEq(0, h.bad_m);
+        # the copies of the system class are added without a write of its flags: before the fix,
+        # QoreClass::setSystem() wrote them for each copy, in the memory location of the flags that the resolution
+        # and the lookup of methods use (qore#7993)
+        assertEq(0, h.system_writes);
+        assertFalse(h.x_abstract);
+    }
+
+    addSystemConcurrentTest() {
+        for (int i = 0; i < Rounds; ++i) {
+            string label = sprintf("round %d", i);
+            hash<auto> h = AncestryProbe::abstractResolveAddSystemConcurrent(makePrograms(Threads), MethodCalls);
+            assertEq(0, h.failures, label);
+            assertEq(0, h.bad_m, label);
+            assertFalse(h.x_abstract, label);
+            if (exists h.system_writes) {
+                assertEq(0, h.system_writes, label);
+                assertEq(1, h.resolutions, label);
             }
         }
     }
