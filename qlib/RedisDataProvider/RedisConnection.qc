@@ -192,6 +192,8 @@ public class RedisConnection inherits ConnectionProvider::AbstractConnectionWith
     */
     private RedisClient getImpl(bool connect = True, *hash<auto> rtopts) {
         hash<auto> client_opts = getClientOptions(rtopts);
+        # the client connects only when asked: its constructor connects unless no_connect is set (qore#8107)
+        client_opts.no_connect = True;
         RedisClient client(client_opts);
         if (connect) {
             client.connect();
