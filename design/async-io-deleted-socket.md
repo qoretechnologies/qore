@@ -130,6 +130,22 @@ Coverage: `examples/test/qlib/AsyncSocketIo/DeletedPollableWaitRegistration.qtes
 whose class inherits a class with a destructor that holds, ahead of the builtin class, and a plain `EventNotifier`
 deleted during the pause).
 
+## The result of a step on a callback worker (qore#8116)
+
+When the I/O thread processes the `ContinuePollResult` command of an operation that still waits, it polls the
+operation again at once if its object has data buffered above the kernel (`hasPendingData()`: TLS, HTTP/2).  It used
+to find that out with a lookup of its own ahead of the registration: a probe for an `EventNotifier` with the raising
+`getReferencedPrivateData(CID_EVENTNOTIFIER)`, which raised `OBJECT-INCOMPATIBLE`, with a call stack, for every step
+on a Socket, then a raising lookup of the pollable private data, and both raised `OBJECT-ALREADY-DELETED` for a
+deleted object.  `getSocketFromPollInfo()` now returns `hasPendingData()` with the lookup that registers the wait,
+which does not raise for a pollable object; the `EventNotifier` probe is gone, as an `EventNotifier` never has pending
+data (`QoreEventNotifier` does not override `hasPendingData()`).  The io_uring setup after a Phase 3 registration
+looks the Socket up with `getReferencedPrivateDataIfExists()` too.
+
+Coverage: `examples/test/qore/classes/AsyncIoController/asyncio_step_result_pollable_lookup.qtest` counts the private
+data lookups that raised (the DEBUG-only `dbg_object_raised_private_data_lookups()`) while an operation steps on a
+readable Socket, and while the I/O thread processes a step result whose `EventNotifier` was deleted after the step.
+
 ## Relation to the DatasourcePool delete-in-use fix (ba2611c2)
 
 This is the same lifecycle class as `ba2611c2` ("deleting a DatasourcePool in use released its configuration

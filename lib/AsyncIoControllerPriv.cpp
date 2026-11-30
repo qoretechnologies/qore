@@ -10289,10 +10289,11 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
 #if defined(__linux__) && defined(HAVE_IO_URING)
                                 if (t.loop->getIoUring()) {
                                     ExceptionSink uring_xsink;
+                                    // looked up without raising: the object can be a pollable that is not a Socket
+                                    // (an EventNotifier, a File), or deleted meanwhile (qore#8116)
                                     QoreSocketObject* so =
                                         static_cast<QoreSocketObject*>(
-                                            poll_sock->getReferencedPrivateData(
-                                                CID_SOCKET, &uring_xsink));
+                                            poll_sock->getReferencedPrivateDataIfExists(CID_SOCKET));
                                     if (so) {
                                         Http2SessionPtr h2s =
                                             so->priv->socket->priv->h2_session;
@@ -12322,65 +12323,6 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                             pinfo.cleanup(xsink);
                             t.removeUnregisteredOp(cmd.continue_poll_op_id);
                         } else {
-                            // Still pending — target socket-backed Qore ops for
-                            // immediate re-poll only when there is work that the
-                            // OS readiness API may not deliver: application-level
-                            // data buffered in SSL/HTTP/2 layers (not the kernel
-                            // buffer).
-                            //
-                            // The event loop's level-triggered readiness (epoll and
-                            // kqueue) reports a writable descriptor whenever it is
-                            // waited for, also a socket whose non-blocking connect
-                            // completed, so a wait for writability sleeps on the fd
-                            // like a read wait: re-polling it at once steps the op
-                            // continuously while its peer does not read (qore#7707,
-                            // qore#7721).
-                            //
-                            // Plain read waits, including EventNotifier waits, must
-                            // sleep on the fd. Re-queuing them here turns an event
-                            // wait into a busy loop that can starve the operation
-                            // expected to make progress.
-                            if (cmd.continue_poll_result) {
-                                std::string sh;
-                                int ev = 0;
-                                ExceptionSink sh_xsink;
-                                QoreObject* poll_sock = getSocketFromPollInfo(cmd.continue_poll_result,
-                                    sh, ev, &sh_xsink);
-                                bool event_notifier = false;
-                                bool has_pending_data = false;
-                                if (poll_sock) {
-                                    ExceptionSink en_xsink;
-                                    AbstractPrivateData* en =
-                                        poll_sock->getReferencedPrivateData(CID_EVENTNOTIFIER, &en_xsink);
-                                    if (en) {
-                                        event_notifier = true;
-                                        en->deref(&en_xsink);
-                                    }
-                                    if (en_xsink) {
-                                        en_xsink.clear();
-                                    }
-
-                                    ExceptionSink pd_xsink;
-                                    AbstractPollableIoObjectBase* ps =
-                                        static_cast<AbstractPollableIoObjectBase*>(
-                                            poll_sock->getReferencedPrivateData(
-                                                CID_ABSTRACTPOLLABLEIOOBJECTBASE, &pd_xsink));
-                                    if (ps) {
-                                        has_pending_data = ps->hasPendingData();
-                                        ps->deref(&pd_xsink);
-                                    }
-                                    if (pd_xsink) {
-                                        pd_xsink.clear();
-                                    }
-                                }
-                                if (!event_notifier && !sh.empty() && has_pending_data) {
-                                    t.wake_socket_hashes.insert(sh);
-                                }
-                                if (sh_xsink) {
-                                    sh_xsink.clear();
-                                }
-                            }
-
                             releaseOpPollInfo(pinfo, xsink);
                             pinfo.poll_info = cmd.continue_poll_result;
 
@@ -12392,18 +12334,41 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                             } else {
                                 std::string sock_hash;
                                 int events = 0;
+                                // taken with the lookup of the object that registers the wait, which does not raise
+                                // for a pollable object, deleted or not: a lookup of its own would cost one for every
+                                // step, and a probe for a class that the object does not have would raise and drop an
+                                // exception for every step (qore#8116)
+                                bool has_pending_data = false;
 #ifdef DEBUG
                                 // a test can delete the object waited for here (qore#8092)
                                 dbgTakeWaitRegistrationPause(it->first, t.thread_idx);
 #endif
                                 QoreObject* poll_sock = getSocketFromPollInfo(
-                                    cmd.continue_poll_result, sock_hash, events, xsink);
+                                    cmd.continue_poll_result, sock_hash, events, xsink, &has_pending_data);
                                 if (!*xsink && poll_sock && sock_hash.empty()) {
                                     // the object was deleted after the step: the operation runs again, and is ended
                                     // for it (see makeSocketWaitGenerationException()), as no event comes for it
                                     // (qore#8092)
                                     t.new_entry_ids.push_back(pinfo.op_id);
                                 } else if (!*xsink && poll_sock) {
+                                    // Still pending: the operation is polled again at once only when there is work
+                                    // that the OS readiness API may not deliver: application-level data buffered in
+                                    // SSL/HTTP/2 layers (not the kernel buffer).
+                                    //
+                                    // The event loop's level-triggered readiness (epoll and kqueue) reports a
+                                    // writable descriptor whenever it is waited for, also a socket whose non-blocking
+                                    // connect completed, so a wait for writability sleeps on the fd like a read wait:
+                                    // re-polling it at once steps the op continuously while its peer does not read
+                                    // (qore#7707, qore#7721).
+                                    //
+                                    // Plain read waits, including EventNotifier waits, must sleep on the fd:
+                                    // re-queuing them here turns an event wait into a busy loop that can starve the
+                                    // operation expected to make progress.  An EventNotifier never has pending data
+                                    // (QoreEventNotifier, internal to the library, does not override
+                                    // AbstractPollableIoObjectBase::hasPendingData()), so its wait sleeps on its fd.
+                                    if (has_pending_data) {
+                                        t.wake_socket_hashes.insert(sock_hash);
+                                    }
                                     bool force_fd_reregister = hasSocketWaitGenerationChanged(pinfo,
                                         cmd.continue_poll_result);
                                     if (pinfo.spop_base) {
@@ -14511,7 +14476,7 @@ int AsyncIoControllerPriv::checkPollInfoServerSockets(const QoreHashNode* poll_i
 }
 
 QoreObject* AsyncIoControllerPriv::getSocketFromPollInfo(QoreHashNode* poll_info,
-        std::string& sock_hash, int& events, ExceptionSink* xsink) {
+        std::string& sock_hash, int& events, ExceptionSink* xsink, bool* has_pending_data) {
     if (!poll_info) {
         return nullptr;
     }
@@ -14533,6 +14498,9 @@ QoreObject* AsyncIoControllerPriv::getSocketFromPollInfo(QoreHashNode* poll_info
         obj->getReferencedPrivateDataIfExists(CID_ABSTRACTPOLLABLEIOOBJECTBASE));
     if (s) {
         sock_hash = getSocketHash(s);
+        if (has_pending_data) {
+            *has_pending_data = s->hasPendingData();
+        }
         s->deref(xsink);
     } else if (!is_pollable_object_gone(obj)) {
         // a live object that is not pollable: the operation's error, which is raised

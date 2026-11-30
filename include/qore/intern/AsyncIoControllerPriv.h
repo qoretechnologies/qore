@@ -3935,9 +3935,12 @@ private:
         is being deleted (its destructor runs, and its builtin class has freed its private data, qore#8116) or is a
         Socket whose socket was torn down, which the caller re-polls, so that the operation is ended for it (see
         makeSocketWaitGenerationException()); a live object that is not pollable raises an exception (qore#8092)
+
+        @param has_pending_data if not nullptr, set to AbstractPollableIoObjectBase::hasPendingData() of the object if
+        \a sock_hash is set, otherwise left unchanged; taken with the same lookup (qore#8116)
     */
     DLLLOCAL static QoreObject* getSocketFromPollInfo(QoreHashNode* poll_info, std::string& sock_hash,
-        int& events, ExceptionSink* xsink);
+        int& events, ExceptionSink* xsink, bool* has_pending_data = nullptr);
 
     //! Refuses the connection socket of a server in the poll info that an operation's step returned (qore#7338)
     /** Called on the worker that ran the step, with the submitter's sandbox context applied: the socket and the
