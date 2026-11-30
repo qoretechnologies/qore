@@ -660,8 +660,9 @@ printf(\"file: %%s\\n\", get_module_hash().DomMod.filename);
             list<string> l = ExecModeHarness::run_any(command(src_dir, script, mode),
                 ExecModeHarness::NativeCheck::None).split("\n");
             assertRegex("^load: refused: LOAD-MODULE-ERROR: cannot load module 'DomMod' from path '[^']*DomMod\\.qm': "
-                ".*under the name of module '[^']*DomMod\\.qm' in the module path, which it would replace for every "
-                "later user$", l[0] ?? "", "explicit path of a module path module: refused: " + mode);
+                "code that a sandbox governs or whose functional domains are restricted cannot load a module by a "
+                "path that a parse directive of its own gives under the name of module '[^']*DomMod\\.qm' in the "
+                "module path, which it would replace for every later user$", l[0] ?? "", "explicit path of a module path module: refused: " + mode);
             assertEq(ExpectedShadowOutput, (l[1] ?? "") + "\n" + (l[2] ?? "") + "\n",
                 "explicit path of a module path module: the module path module is unchanged: " + mode);
             *string file = ((l[3] ?? "") =~ x/^file: (.*)$/)[0];

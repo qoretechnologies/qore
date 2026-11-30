@@ -137,6 +137,10 @@ orders (`QoreModuleManager::checkShadowingLoad()`):
   `QoreModuleManager::parseLoadModule()` records the directive's Program for the load) is the target's choice in the
   same way (`qore_module_path_is_target_directive_choice()`); a path that trusted code gives `Program::loadModule()`
   is the trusted loader's;
+- the `LOAD-MODULE-ERROR` of such a load says where the module comes from as the check judged it: "from a module
+  directory that it added to its module path itself" for a module found in such a directory, "by a path that a parse
+  directive of its own gives" for a target's directive path (both whatever they point to, also a directory of the
+  module path or another spelling of one), and "outside the module path" for any other path that is not library code;
 - trusted code that parses code in, or loads a module into, a Program of such code is the loader: the decisions of
   the module loader leave that Program out while it is the switched-in target
   (`qore_caller_is_untrusted_module_loader()`).  A module found in a directory of the target's code is still the

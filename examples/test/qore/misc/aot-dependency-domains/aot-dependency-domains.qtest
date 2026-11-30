@@ -194,8 +194,9 @@ class AotDependencyDomainsTest inherits QUnit::Test {
     #! module loaded by its name afterwards (qore#7908)
     private checkShadowing(string module_dir, string outer_copy, string what) {
         list<string> l = load(module_dir, outer_copy, "DdOuter", "shadow").split("\n");
-        assertRegex("^path: LOAD-MODULE-ERROR: cannot load module 'DdOuter' from path '[^']*DdOuter\\.qm(od)?': .*"
-            "under the name of module '[^']*DdOuter\\.qm(od)?' in the module path, which it would replace for every "
+        assertRegex("^path: LOAD-MODULE-ERROR: cannot load module 'DdOuter' from path '[^']*DdOuter\\.qm(od)?': code "
+            "that a sandbox governs or whose functional domains are restricted cannot load a module by a path that a "
+            "parse directive of its own gives under the name of module '[^']*DdOuter\\.qm(od)?' in the module path, which it would replace for every "
             "later user$", l[0], what + ": a copy of a module in the module path loaded by its path is refused");
         assertEq("loaded after the refusal: False", l[1],
             what + ": the refused copy does not replace the module of the module path");

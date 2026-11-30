@@ -214,7 +214,7 @@ try {
     p.parse(sprintf(\"%%prepend-module-path \\\"%s\\\"\\n%%requires @NAME@\\n\", dirname(path)), \"sandboxed\");
     call = auto sub (string f) { return p.callFunction(f); };
 } catch (hash<ExceptionInfo> ex) {
-    refused = ex.err + \": \" + (ex.desc =~ /^cannot load module '@NAME@' from path '[^']*\\/modslink\\/@FILE@': .* under the name of module '[^']*\\/mods\\/@FILE@' in the module path, which it would replace for every later user$/
+    refused = ex.err + \": \" + (ex.desc =~ /^cannot load module '@NAME@' from path '[^']*\\/modslink\\/@FILE@': .* cannot load a module from a module directory that it added to its module path itself under the name of module '[^']*\\/mods\\/@FILE@' in the module path, which it would replace for every later user$/
         ? \"@NAME@ found in its own module path under a library module's name\" : ex.desc);
 }",
         };
