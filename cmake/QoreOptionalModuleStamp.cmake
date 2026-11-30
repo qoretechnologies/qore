@@ -9,6 +9,16 @@
 # paths.  After the rebuild the paths of the module that became available are no longer listed, and the stamp is
 # left as it is.
 #
+# The stamp names the present paths with the generation of the candidate list: a number that this script counts up
+# each time it finds another content in the list than in the build before (<stamp>.list holds the SHA-256 digest of
+# the content it saw last and the generation).  A module that is installed again after the module was compiled
+# without it is so seen too, as the compile without it has listed its paths again (qore#8161): the compile with the
+# module listed them no more, and this script saw that list in the build of the compile without it, before that
+# compile.  Neither the content of the module (a module installed again unchanged) nor the time of the list (which a
+# compile can give it in the second, or at the time, of an earlier list) tells that.  A list that a compile rewrites
+# with the same content is the same generation, which rebuilds nothing; when nothing was compiled, the list and the
+# stamp stay as they are.
+#
 # -DCANDIDATES=<qmod>.d.optional  -DSTAMP=<qmod>.optional.stamp
 
 if (NOT DEFINED CANDIDATES OR NOT DEFINED STAMP)
@@ -17,22 +27,60 @@ endif()
 
 set(_present "")
 if (EXISTS "${CANDIDATES}")
+    file(SHA256 "${CANDIDATES}" _listed)
     file(STRINGS "${CANDIDATES}" _candidates)
     foreach (_path IN LISTS _candidates)
         if (_path AND EXISTS "${_path}" AND NOT IS_DIRECTORY "${_path}")
             string(APPEND _present "${_path}\n")
         endif()
     endforeach()
+else()
+    # no list yet (the module was never compiled)
+    set(_listed "none")
 endif()
 
 if (NOT EXISTS "${STAMP}")
     file(WRITE "${STAMP}" "")
 endif()
+
+# the generation of the list: the last one if this script saw the same list then, else the next
+set(_state "${STAMP}.list")
+set(_generation "")
+if (EXISTS "${_state}")
+    file(STRINGS "${_state}" _state_lines LIMIT_COUNT 2)
+    list(LENGTH _state_lines _state_count)
+    if (_state_count EQUAL 2)
+        list(GET _state_lines 0 _state_listed)
+        list(GET _state_lines 1 _state_generation)
+        if (_state_generation MATCHES "^[0-9]+$")
+            if (_state_listed STREQUAL _listed)
+                set(_generation "${_state_generation}")
+            else()
+                math(EXPR _generation "${_state_generation} + 1")
+            endif()
+        endif()
+    endif()
+endif()
+if (_generation STREQUAL "")
+    # no state, or a damaged one: one after the generation of the stamp, so that a present path is seen as new (the
+    # stamp of an earlier version of this script starts with the time of the list, a number too)
+    set(_generation 1)
+    file(STRINGS "${STAMP}" _stamp_lines LIMIT_COUNT 1)
+    if (_stamp_lines MATCHES "^[0-9]+$")
+        math(EXPR _generation "${_stamp_lines} + 1")
+    endif()
+endif()
+set(_state_content "${_listed}\n${_generation}\n")
+set(_old_state "")
+if (EXISTS "${_state}")
+    file(READ "${_state}" _old_state)
+endif()
+if (NOT _old_state STREQUAL _state_content)
+    file(WRITE "${_state}" "${_state_content}")
+endif()
+
 if (_present)
-    # the time of the candidate list tells this install from one that a rebuild already took into account (the
-    # list is rewritten by each compile)
-    file(TIMESTAMP "${CANDIDATES}" _listed "%s" UTC)
-    set(_content "${_listed}\n${_present}")
+    set(_content "${_generation}\n${_present}")
     file(READ "${STAMP}" _old)
     if (NOT _old STREQUAL _content)
         file(WRITE "${STAMP}" "${_content}")
