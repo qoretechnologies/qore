@@ -1939,7 +1939,8 @@ DLLLOCAL extern std::atomic<void (*)(const void*)> qore_static_var_copy_hook;
 //! the test hook that the first-run initialization of a static variable calls (qore#7876)
 /** Called with the variable and the phase: 0 after the initializer is evaluated, before its value is stored, with no
     lock of the variable held; 1 while the value is stored, with the write lock of the variable held; 2 when a first
-    access is about to wait for the initializer that another thread runs (qore#7880); 3 when the initializer starts,
+    access is about to wait for the initializer that another thread runs, once it failed to enter the initialization
+    gate without blocking (qore#7880, qore#8138); 3 when the initializer starts,
     with the variable's initialization gate held (qore#7880).  See qore_dbg_set_static_var_init_hook()
 */
 DLLLOCAL extern std::atomic<void (*)(const void*, int)> qore_static_var_init_hook;
