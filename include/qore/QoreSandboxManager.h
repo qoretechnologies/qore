@@ -1114,7 +1114,10 @@ public:
         that calls the program, so a module must not install it as the manager of another program, which would govern
         that program's code alone
 
-        @param pgm the program to get the sandbox manager from; if nullptr, no reference is acquired
+        @param pgm the program to get the sandbox manager from; if nullptr, no reference is acquired: a null Program
+        gives no manager, which does not mean that no sandbox governs the code concerned, so a module must refuse a
+        null Program (an unknown caller, see qore_get_builtin_call_site_program()) before it takes a helper without a
+        manager as unrestricted
     */
     QoreSandboxManagerHelper(QoreProgram* pgm);
 
@@ -1283,7 +1286,10 @@ DLLEXPORT bool qore_caller_may_read_external_info();
     qore_caller_may_read_external_info(); sandboxed callers are refused regardless.
     For sandboxed code that is not restricted from external information, the refusal protects only what such code
     cannot reach otherwise: it reads the host's environment itself, reaches a metadata endpoint if its network policy
-    allows it, and reads a file-backed Kerberos store if its file system policy allows it
+    allows it, and reads a file-backed Kerberos store if its file system policy allows it.
+    A sandbox or a restriction from @ref QDOM_EXTERNAL_INFO is the boundary for the host's secrets: code restricted
+    only from other functional domains (ex: PO_NO_FILESYSTEM, PO_NO_NETWORK) may receive them, and this returns true
+    for it
 
     @since %Qore 3.0
 */
@@ -1491,7 +1497,9 @@ DLLEXPORT QoreProgram* qore_get_builtin_call_site_program();
     keeps it from being destroyed.
 
     @param pgm the Program, which the caller holds a reference to; nullptr returns nullptr (and sets \a policy to
-    nullptr)
+    nullptr): a null Program gives no manager, which does not mean that the code concerned is unrestricted, so a
+    module must refuse a null Program (an unknown caller, see qore_get_builtin_call_site_program()) before it takes
+    the result as unrestricted
     @param policy if not nullptr, set to the policy manager, referenced, or nullptr; the caller must call deref() on
     it if it is not nullptr
 

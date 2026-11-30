@@ -1399,6 +1399,29 @@ extern "C" DLLEXPORT void qore_rt_decref_nothrow(uint64_t val) {
 }
 #endif // QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 
+//! Releases the references given to a call in the slots up to \a last after the call raised an exception, whose
+//! exception is kept: the exceptions that the releases raise are discarded
+/** Out of line, as its exception sink allocates: a call that raised none releases them without one (qore#8056) */
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD void clearConsumedArgCleanupsAfterException(uint64_t** arg_cleanups,
+        int last) {
+    ExceptionSink cleanup_sink;
+    for (int i = last; i >= 0; --i) {
+        uint64_t* slot = arg_cleanups[i];
+        if (!slot) {
+            continue;
+        }
+        uint64_t val = *slot;
+        if (!val) {
+            continue;
+        }
+        *slot = 0;
+        qore_rt_decref(val, &cleanup_sink);
+        if (cleanup_sink) {
+            cleanup_sink.clear();
+        }
+    }
+}
+
 static int clearConsumedArgCleanups(uint64_t** arg_cleanups, int nargs,
         ExceptionSink* xsink) {
     if (!arg_cleanups) {
@@ -1416,9 +1439,10 @@ static int clearConsumedArgCleanups(uint64_t** arg_cleanups, int nargs,
     // Argument cleanups must run even if the callee already raised an
     // exception.  Preserve the original exception and suppress any cleanup
     // exception in that case; otherwise report cleanup failures normally.
-    bool had_exception = xsink && *xsink;
-    ExceptionSink cleanup_sink;
-    ExceptionSink* cleanup_xsink = had_exception ? &cleanup_sink : xsink;
+    if (xsink && *xsink) {
+        clearConsumedArgCleanupsAfterException(arg_cleanups, last);
+        return 0;
+    }
     for (int i = last; i >= 0; --i) {
         uint64_t* slot = arg_cleanups[i];
         if (!slot) {
@@ -1429,12 +1453,8 @@ static int clearConsumedArgCleanups(uint64_t** arg_cleanups, int nargs,
             continue;
         }
         *slot = 0;
-        qore_rt_decref(val, cleanup_xsink);
-        if (cleanup_xsink && *cleanup_xsink) {
-            if (had_exception) {
-                cleanup_sink.clear();
-                continue;
-            }
+        qore_rt_decref(val, xsink);
+        if (xsink && *xsink) {
             return -1;
         }
     }
@@ -14345,8 +14365,9 @@ static uint64_t qore_rt_call_function_direct_impl(const QoreFunction* func,
     // Build QoreListNode from the NaN-boxed args array
     // Use pushIntern() to bypass checkVal/stripVal which strips complex types
     // (e.g., hash<string, bool> -> hash<auto>) from arguments in untyped lists,
-    // breaking function overload resolution
-    ReferenceHolder<QoreListNode> arg_list(nargs > 0 ? new QoreListNode(autoTypeInfo) : nullptr, xsink);
+    // breaking function overload resolution; the list is one of the thread's spare implicit argument lists, which goes
+    // back to them when the call has returned if the called code kept no reference to it (qore#8056)
+    QoreCallArgsHolder arg_list(nargs > 0 ? thread_take_call_args() : nullptr, xsink);
     if (nargs > 0) {
         qore_list_private* priv = qore_list_private::get(**arg_list);
         priv->reserve(nargs);
@@ -22431,6 +22452,9 @@ static int qore_rt_lv_path_ternary_round(QoreIRLValuePathInstruction* inst, IRLV
         QoreBindRetry& retry, uint64_t& rv, ExceptionSink* xsink) {
     rv = toBits(QoreValue());
     ReferenceHolder<QoreListNode> removed_list(xsink);
+    // the values that an extract removes and does not return: released after the lvalue's helper has released its
+    // lock, as their destruction can run code that reads it (qore#8034)
+    ValueHolder unused_removed(xsink);
     LValueHelper lvh(xsink);
     lvh.setBindRetry(retry);
     // as with AST execution, a hash member or list element that does not exist is created, and then raises
@@ -22597,11 +22621,11 @@ static int qore_rt_lv_path_ternary_round(QoreIRLValuePathInstruction* inst, IRLV
         }
     }
     if (*xsink) {
-        res.discard(xsink);
+        unused_removed = res;
         return -1;
     }
     if (!inst->ref_rv) {
-        res.discard(xsink);
+        unused_removed = res;
         return 0;
     }
     rv = toBits(res);
@@ -23711,7 +23735,11 @@ extern "C" DLLEXPORT QoreAOTContext* qore_rt_try_get_aot_call_target_context(
 
 extern "C" DLLEXPORT int qore_rt_object_is_valid(uint64_t value) {
     QoreValue receiver = fromBits(value);
-    return receiver.getType() == NT_OBJECT && receiver.get<QoreObject>()->isValid()
+    // checkFastCallEntry(), not isValid(): an object that another thread destroys after its last reference was
+    // released is not deleted yet, and the call takes the generic path, which refuses it as the AST interpreter does;
+    // the destroying thread's own calls are made here (qore#7509, qore#8027)
+    return receiver.getType() == NT_OBJECT
+        && !qore_object_private::checkFastCallEntry(receiver.get<QoreObject>())
         && !qore_object_private::get(*receiver.get<QoreObject>())->sandbox_provenance;
 }
 
@@ -23754,7 +23782,8 @@ extern "C" DLLEXPORT int qore_rt_object_has_exact_aot_target_class(
     }
     const QoreClass* target_class = ctx->call_targets[slot].qc;
     const QoreObject* object = receiver.get<QoreObject>();
-    return target_class && object->isValid() && object->getClass() == target_class
+    // checkFastCallEntry(), not isValid(), as in qore_rt_object_is_valid() (qore#8027)
+    return target_class && !qore_object_private::checkFastCallEntry(object) && object->getClass() == target_class
         && !qore_object_private::get(*object)->sandbox_provenance;
 }
 

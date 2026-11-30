@@ -1971,7 +1971,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       them in its initialization, even when it is loaded lazily
       (<a href="https://github.com/qoretechnologies/qore/issues/6845">issue 6845</a>)
     - @ref DataProvider::DataProviderMessageFormat "DataProviderMessageFormat" describes registered and indexed
-      delivery forms and checks a saved form against the installed action and variant (issue 6880)
+      delivery forms, checks a saved form against the installed action and variant, and evaluates provider-declared
+      Boolean conditions on the current action options (issues 6880 and 8020)
     - added optional processing-locality and billing-model metadata to apps and actions: the \c processing
       (@ref DataProvider::DataProviderProcessingInfo "DataProviderProcessingInfo") and \c billing
       (@ref DataProvider::DataProviderBillingInfo "DataProviderBillingInfo") fields of
@@ -3255,4 +3256,20 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 #! contains all public definitions in the DataProvider module
 public namespace DataProvider {
+#! Refuses the directories of native catalog discovery options that the calling code gives (qore#6980)
+/** The presentation catalogs are read with the module's access: a search path that the options name (\c search_path
+    or \c override_path) is refused for code restricted from the file system; the default search path is not.  The
+    code that gives the options is judged as their creator (see @ref Util::check_creator_file_access()
+    "check_creator_file_access()"): a catalog object that the host created with its options and lent to such code
+    discovers its catalogs with them, also when it builds them later, for the code that it is lent to
+
+    @param opts the discovery options
+*/
+sub check_catalog_search_path(*hash<auto> opts) {
+    if (!exists opts.search_path && !exists opts.override_path) {
+        return;
+    }
+    check_creator_file_access(sprintf("the catalog search path %y", opts.search_path ?? opts.override_path));
+}
+
 }

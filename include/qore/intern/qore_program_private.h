@@ -900,6 +900,10 @@ public:
     std::vector<QoreObject*> owned_constant_objects;
     QoreNamespace* QoreNS = nullptr;
 
+    //! returns true if the library can define \a name in this Program depending on where its code is loaded: the define
+    //! of a parse option, of a library option (Qore::Option) or \c QoreDebug (qore#5810, qore#6351)
+    DLLLOCAL bool libraryMayDefine(const char* name) const;
+
     // when true, parse errors and warnings are also captured as structured diagnostics (machine-readable
     // form for tooling / AI coding assistants); see Program::setParseDiagnosticsCollected()
     bool collect_diagnostics = false;
@@ -989,6 +993,19 @@ public:
     //! returns the value that a process-information variable has in a Program restricted from external information:
     //! an empty hash for \c ENV and an empty list for \c ARGV and \c QORE_ARGV
     DLLLOCAL QoreValue getRestrictedProcessInfoValue(const Var* v) const;
+
+    //! returns the value that a process-information variable has in a Program created without the restriction of
+    //! external information: a copy of the process's \c ENV, \c ARGV or \c QORE_ARGV, or an empty list for
+    //! \c ARGV and \c QORE_ARGV if the process has none (qore_setup_argv() was not called)
+    DLLLOCAL QoreValue getProcessInfoValue(const Var* v) const;
+
+    //! gives the process-information variables the values that they have in a Program created without the
+    //! restriction of external information (getProcessInfoValue())
+    /** Called when the functional domains that a library module declares remove the restriction that its Program
+        inherited from the Program loading it (setModuleOwnDomainsIntern()), before the module's code can run.  The
+        old values are kept until the Program's data are released (parkProcessInfoValue())
+    */
+    DLLLOCAL void fillProcessInfoVars();
 
     //! returns true if the calling code may not be given the values of the Program's process-information variables
     /** They are external information: code restricted from it (see qore_caller_restricts_domain()) gets them as they
@@ -1720,8 +1737,8 @@ public:
 
     //! the defines in dmap that were not set by the Program's host: defined in its source with %define, or with
     //! Program::define() by code that is not trusted (see qore_caller_is_untrusted())
-    /** They do not shape library code that code that is not trusted loads (see inheritParseDefines()); guarded like
-        dmap
+    /** A conditional on one of them in an AOT module makes the module depend on where it is loaded (see
+        parseIsDefined()); guarded like dmap
     */
     std::set<std::string> source_defines;
     //! the names of the built-in defines, which are fixed for the library (qore#6351)
@@ -2132,6 +2149,29 @@ public:
 
     //! the options that a locked Program may disable although they are locked in: free options, positive options and
     //! the options of style and backward compatibility (see checkDisableParseOptions())
+    //! returns true if setting (\a set) or disabling \a po leaves the options in effect, \a current, as they are
+    /** Such a change, a parse directive or a call that restates an option in effect, is accepted on a Program whose
+        options are locked, as it adds and lifts nothing; any other change is checked against the lock (qore#8070).
+        The options in effect have the options that they imply already (withImplications()), so a set changes nothing
+        if they have every option that it sets and %modern resets none of them; the test is made on the masks only,
+        as the options given are not validated yet (a conflict of %modern with a compatibility option is refused
+        after it)
+
+        @param reset the compatibility options that %modern resets with the change (see getModernResetOptions())
+    */
+    DLLLOCAL static bool isNoOptionChange(const QoreParseOptions& current, const QoreParseOptions& po, bool set,
+            const QoreParseOptions& reset = QoreParseOptions()) {
+        return set ? (!(po & ~current) && !(current & reset)) : !(current & po);
+    }
+
+    //! returns true if the lock of the parse options refuses setting (\a set) or disabling \a po, given the options
+    //! in effect, \a current; po_mutex must be held
+    DLLLOCAL bool lockRefuses(const QoreParseOptions& po, bool set, const QoreParseOptions& current,
+            const QoreParseOptions& reset = QoreParseOptions()) {
+        return (set ? checkSetParseOptions(po) : checkDisableParseOptions(po))
+            && !isNoOptionChange(current, po, set, reset);
+    }
+
     DLLLOCAL static const QoreParseOptions& lockedMayDisable() {
         static const QoreParseOptions may_disable = QoreParseOptions::FREE_OPTIONS
             | QoreParseOptions::POSITIVE_OPTIONS
@@ -5659,7 +5699,7 @@ public:
             std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
             // as setParseOptions() / disableParseOptions(); the parse errors are raised without po_mutex, as raising
             // one takes other locks
-            if (isLocked(po, set)) {
+            if (isLocked(po, set, frame)) {
                 parse_error(*loc, "parse options have been locked on this program object");
                 return -1;
             }
@@ -5736,9 +5776,12 @@ public:
     }
 
     //! returns true if setting (\a set) or disabling \a po is refused by the lock of the parse options
-    DLLLOCAL bool isLocked(const QoreParseOptions& po, bool set) {
+    DLLLOCAL bool isLocked(const QoreParseOptions& po, bool set, const ParseOptionsOverlayFrame* frame = nullptr) {
+        // the write lock before po_mutex (see po_mutex); the callers hold it already
+        std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
+        QoreParseOptions current = frame ? frame->view(pwo.parse_options.loadShared()) : pwo.parse_options.loadShared();
         std::lock_guard<std::mutex> po_guard(po_mutex);
-        return set ? checkSetParseOptions(po) : checkDisableParseOptions(po);
+        return lockRefuses(po, set, current);
     }
 
     //! sets (\a set) or disables \a po unless the lock of the parse options refuses it; returns true if refused
@@ -5756,7 +5799,12 @@ public:
         std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
         std::lock_guard<std::mutex> po_guard(po_mutex);
         if (set ? checkSetParseOptions(po) : checkDisableParseOptions(po)) {
-            return true;
+            // the options in effect: a change that leaves them as they are is accepted, but nothing is recorded for
+            // it, neither in the frame (its overlay would keep the options in the frame if the Program's own options
+            // change while it is in effect) nor as options that the code set itself (qore#8070)
+            QoreParseOptions current = frame ? frame->view(pwo.parse_options.loadShared())
+                : pwo.parse_options.loadShared();
+            return !isNoOptionChange(current, po, set, reset);
         }
         if (frame) {
             QoreParseOptions before = frame->view(pwo.parse_options.loadShared());
@@ -7266,14 +7314,19 @@ public:
 
     DLLLOCAL static bool parseIsDefined(QoreProgram* pgm, const char* name) {
         // a conditional on a define that is neither built in (fixed for the library) nor set by the code itself can
-        // take another branch where the code is loaded than where it is compiled (a parse option, a define of the
-        // loading code): an AOT module records it (qore#6351)
+        // take another branch where the code is loaded than where it is compiled: a parse option, a library option, or
+        // a define that the host set on the Program; an AOT module records it (qore#6351).  A module's Program gets no
+        // defines of the loading code (qore#5810), so a define that the library never sets and that the Program does
+        // not have is not defined where the module is loaded either: a conditional on it takes the same branch (the
+        // loading code re-restricts a module through its parse options only)
         qore_program_private* pp = pgm->priv;
+        bool defined = pp->isDefined(name);
         if (pp->builtin_defines.find(name) == pp->builtin_defines.end()
-                && pp->source_defines.find(name) == pp->source_defines.end()) {
+                && pp->source_defines.find(name) == pp->source_defines.end()
+                && (defined || pp->libraryMayDefine(name))) {
             pp->load_dependent_parse = true;
         }
-        return pp->isDefined(name);
+        return defined;
     }
 
     //! records that the parse depends on the environment where the code is loaded (an included file found through an
@@ -7331,33 +7384,9 @@ public:
         return pgm->priv->getSourceParseFunctionImportRecords();
     }
 
-    //! Copies all defines from `parent` into `child`.
-    /** Used by user-module loading to make the calling Program's host-application
-        defines (e.g. `HasQorusLocalRestHelper` in Qorus) visible during the module's
-        own source parse, so `%ifdef`/`%ifndef` directives in the module evaluate
-        against the same view as the caller.  Without this, host-side parse defines
-        do not propagate to the per-module Program created in loadUserModuleFromPath
-        et al., and conditional `%requires` blocks fire unintentionally.
-
-        Existing defines in `child` (typically platform/builtin values like
-        `QoreVersionString`, `Unix`, etc., set by `qore_program_private_base::newProgram()`)
-        are overwritten with the parent's value.  Since the parent's platform values
-        match the child's, this is idempotent for those entries; user-set entries
-        propagate as intended.
-     */
-    //! with \a host_only, only the defines that the parent's host set (see source_defines)
-    DLLLOCAL static void inheritParseDefines(QoreProgram& child, QoreProgram& parent, bool host_only = false) {
-        for (const auto& i : parent.priv->dmap) {
-            if (host_only && parent.priv->source_defines.find(i.first) != parent.priv->source_defines.end()) {
-                continue;
-            }
-            QoreValue val = i.second.refSelf();
-            child.priv->setDefine(i.first.c_str(), val, child.priv->parseSink);
-        }
-    }
-
     //! Copies parent's reexport-marked imported classes & hashdecls into `child`.
-    /** Symmetric to \ref inheritParseDefines for symbol resolution.
+    /** A module's Program inherits no defines of the requiring Program (qore#5810); it inherits these imports for
+        symbol resolution.
 
         Called by ModuleManager's child-Program creation paths
         (\ref loadSeparatedModule / \ref loadUserModuleFromPath /
@@ -7391,7 +7420,7 @@ public:
     //! Copies parent's %prepend-module-path / %append-module-path lists into `child`, deduped.
     /** Called by ModuleManager's child-Program creation paths
         (\ref loadSeparatedModule / \ref loadUserModuleFromPath /
-        \ref loadUserModuleFromSource), alongside \ref inheritParseDefines and
+        \ref loadUserModuleFromSource), alongside
         \ref inheritParseImports, right after the module's own Program is
         constructed and before its own source is parsed.
 

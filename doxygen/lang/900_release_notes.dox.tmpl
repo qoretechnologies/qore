@@ -93,6 +93,28 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par Code Restricted from External Information Cannot Change the Environment
+    @ref Qore::setenv() "setenv()", @ref Qore::unsetenv() "unsetenv()" and setting the process-information variables
+    of another %Program raise \c SANDBOX-ACCESS-ERROR for code restricted with
+    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO", also where it may control the process (see
+    @ref sandbox_program_process_information; <a href="https://github.com/qoretechnologies/qore/issues/8013">issue 8013</a>).
+
+    @par Util Does Not Hand Its Functional Domains to Restricted Callers
+    @ref utilintro "Util"'s network retrieval functions are in the \c NETWORK domain; local files and
+    @ref Util::tmp_location() "tmp_location()" raise \c PERMISSION-DENIED for code restricted from the file system,
+    as does \c %EVAL= for code restricted from embedded logic (see @ref util_3_0).
+
+    @par Util's serialize_to_string() Quotes Strings That Would Not Be Read Back As They Are
+    @ref Util::serialize_to_string() "serialize_to_string()" writes in quotes the strings and hash keys that
+    @ref Util::parse_to_qore_value() "parse_to_qore_value()" would read as another value (ex: \c "123"), and raises
+    \c SERIALIZATION-ERROR for one with both quote characters (see @ref util_3_0).
+
+    @par libqore's Own Calls of Its Functions Cannot Be Interposed on Linux
+    On Linux, \c libqore is linked with \c -Bsymbolic-functions (except where jemalloc is linked into it on musl), so
+    its calls of its own exported functions are direct calls: a function of \c libqore that another object defines
+    (\c LD_PRELOAD, a module or an embedding program) no longer replaces it for \c libqore's own callers; calls from
+    other objects are unchanged (<a href="https://github.com/qoretechnologies/qore/issues/7936">issue 7936</a>).
+
     @par Restricted Code Cannot Compile Code in Unrestricted Programs
     Restricted code (also library code it calls) cannot create an @ref Qore::Expression "Expression", parse code or load
     a module in a %Program not restricted from external information: a module or an application must restrict such a
@@ -1539,7 +1561,17 @@
     connection's: code that polled another directory with it uses a connection to that directory
     (<a href="https://github.com/qoretechnologies/qore/issues/7806">issue 7806</a>).
 
+    @par Library APIs Refuse the Files of Code Restricted from the File System
+    Code restricted from the file system can no longer call FsUtil's path functions or create the file iterators,
+    writers and appenders of CsvUtil, FixedLengthUtil and Logger, and library APIs and schema loaders that use a file
+    that it names raise \c PERMISSION-DENIED, also for a lent object (see @ref sandbox_caller_domains;
+    <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>).
+
     @subsection qore_3_0_0_new_features New Features in Qore
+
+    @par Machine-readable FTP listings
+    @ref Qore::FtpClient::getFeatures() "FtpClient::getFeatures()", @ref Qore::FtpClient::mlsd() "mlsd()", and
+    @ref Qore::FtpClient::mlst() "mlst()" expose server capabilities and machine-readable file facts.
 
     @par Data-Only Serialization
     The @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" serialization flag rejects an object anywhere in the value with
@@ -1764,7 +1796,7 @@
 
     @par Sandboxed Module Loads Cannot Replace Library Modules
     Sandboxed and restricted code can no longer extend the process-wide module path, replace a library module, or
-    choose the modules and parse defines that a library module uses; a module that it loads from elsewhere is used
+    choose the dependencies of a library module; a module that it loads from elsewhere is used
     only by its own sandbox (see @ref sandbox_module_init)
 
     @par Reflection Member Access
@@ -2341,7 +2373,7 @@
 
     - @ref dataproviderintro "DataProvider" module
       - delivery actions can publish @ref DataProvider::DataProviderMessageFormat "message formats" and validate
-        a saved form against the installed action and destination variant
+        a saved form against the installed action, destination variant, and current option values
       - @ref dpql_list_functions "DPQL list functions" flatten and group lists, select records by extreme keys, and compute percentiles
       - @ref dpql_list_reducers "DPQL list reducers" compute totals, averages, and extrema over values or record fields
       - the process-wide registration and setter APIs declare the \c PROCESS @ref function_domains "functional domain"
@@ -2471,6 +2503,7 @@
       - see @ref ftpclientdataprovider_v2_1 for all changes
 
     - @ref ftppollerintro "FtpPoller" module
+      - takes entry types from @ref ftppollerentries "machine-readable listings" when the server advertises MLST
       - uses the \c start_thread capability of the code that a host runs
         (@ref Qore::Thread::ThreadCapabilityScope "ThreadCapabilityScope")
       - declares the \c THREAD_CONTROL @ref function_domains "domain": its threads start for a caller restricted with
@@ -2486,7 +2519,7 @@
         @ref ftppollererrors; <a href="https://github.com/qoretechnologies/qore/issues/6456">issue 6456</a>)
       - the \c "sort_type" and \c "sort_order" options order the files of each poll, also when the data provider
         gives them; they were ignored (<a href="https://github.com/qoretechnologies/qore/issues/7888">issue 7888</a>)
-      - @ref FtpPoller::FtpPoller::getLastError() "getLastError()" gives the errors of a poller also without a logger
+      - @ref FtpPoller::FtpPoller::getLastError() "getLastError()" returns the last poller error even without a logger
         (see @ref ftppollererrors; <a href="https://github.com/qoretechnologies/qore/issues/7995">issue 7995</a>)
       - see @ref ftppollerv2_2 for all changes
 
@@ -2673,8 +2706,10 @@
       - a client with invalid OAuth2 options raises an error when it is created also when it does not connect, and an
         empty required option counts as missing (see @ref restclientv2_7 for every change in behavior;
         <a href="https://github.com/qoretechnologies/qore/issues/6906">issue 6906</a>)
-      - the public \c getLogger() of the clients returns the logger only to the owner of the client, under tenant
-        isolation (<a href="https://github.com/qoretechnologies/qore/issues/7034">issue 7034</a>)
+      - under tenant isolation the clients give their logger only to their owner, and a synchronous client protects
+        its tokens, default headers and credentials from borrowers under
+        @ref Qore::SandboxManager::checkSecretAccess() "the secret access rules"
+        (issues <a href="https://github.com/qoretechnologies/qore/issues/7034">7034</a> and <a href="https://github.com/qoretechnologies/qore/issues/7864">7864</a>)
       - OAuth2 client credentials that trusted code supplies can be sealed into a client: they are used for its token
         requests but never given out (see @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials";
         <a href="https://github.com/qoretechnologies/qore/issues/7248">issue 7248</a>)
@@ -2772,6 +2807,14 @@
         a window size of 80x24 (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
 
     - @ref utilintro "Util" module
+      - a %Program restricted from the network, the file system, external information, embedded logic or reflection
+        can load the module first, as it declares those functional domains (see @ref util_3_0)
+      - @ref Util::serialize_to_string() "serialize_to_string()" quotes the strings and hash keys that
+        @ref Util::parse_to_qore_value() "parse_to_qore_value()" would not read back as they are, so that they are
+        never evaluated, read from a file or converted, and raises \c SERIALIZATION-ERROR for one with both quote
+        characters (see @ref util_3_0)
+      - @ref Util::parse_to_qore_value() "parse_to_qore_value()" reads a quoted empty string at the start of the text
+        (ex: <tt>("",)</tt>) as an empty string instead of no value (see @ref util_3_0)
       - @ref Util::serialize_to_string() "serialize_to_string()" preserves one-element lists on a round trip
         through @ref Util::parse_to_qore_value() "parse_to_qore_value()"
         (<a href="https://github.com/qoretechnologies/qore/issues/7901">issue 7901</a>)
@@ -3168,6 +3211,37 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - @ref HttpServer::HttpServer::stopListener() "HttpServer::stopListener()" and the other methods that find a
+      listener by its name or bind address find the first listener of a server (ID 0), and the stop of a listener
+      added on a random port releases its bind address, so that the port can be bound again
+      (<a href="https://github.com/qoretechnologies/qore/issues/8055">issue 8055</a>)
+    - a locked Program accepts a parse directive or a @ref Qore::Program::setParseOptions() "setParseOptions()" call
+      that sets only options in effect, and a @ref Qore::Program::disableParseOptions() "disableParseOptions()" call
+      that disables only options that are not, as they change nothing; the lock applies to every change as before
+      (<a href="https://github.com/qoretechnologies/qore/issues/8070">issue 8070</a>)
+    - when the result of the @ref extract "extract operator" is unused, Qore now releases removed values after
+      unlocking the lvalue, preventing a deadlock if a destructor reads that lvalue
+      (<a href="https://github.com/qoretechnologies/qore/issues/8034">issue 8034</a>)
+    - a worker thread that a @ref Qore::Thread::ThreadPool "ThreadPool" cannot start is reported once as a warning
+      naming the pool, and its start is retried as documented (@ref threadpool_worker_start_failure); every failure
+      was printed as an unhandled exception (<a href="https://github.com/qoretechnologies/qore/issues/8063">issue
+      8063</a>)
+    - on macOS, a binary module that the dynamic loader refuses now reports the full loader error on one line
+      (see @ref binary_modules and <a href="https://github.com/qoretechnologies/qore/issues/8039">issue 8039</a>)
+    - configuring %Qore with CMake reports a missing optional STL \c slist header as a status message
+      (<a href="https://github.com/qoretechnologies/qore/issues/8038">issue 8038</a>)
+    - the deregistration hooks of a @ref WebSocketHandler::WebSocketHandler "WebSocketHandler"
+      (@ref WebSocketHandler::WebSocketHandler::deregisterConnectionImpl() "deregisterConnectionImpl()") no longer
+      see the connection that ended in getConnectionIds() and sendAll(); a stop still waits for them
+      (<a href="https://github.com/qoretechnologies/qore/issues/8042">issue 8042</a>)
+    - an open @ref httpserverintro "HttpServer" listener retries the first accept error immediately and delays further
+      consecutive errors, so a persistent error such as \c EMFILE no longer causes a busy loop (see
+      @ref HttpServerAsyncIo::HttpAcceptErrorBackoff "HttpAcceptErrorBackoff" and
+      <a href="https://github.com/qoretechnologies/qore/issues/8029">issue 8029</a>)
+    - a stack overflow in the primary thread of a process with a large environment raises \c STACK-LIMIT-EXCEEDED on
+      Linux and macOS; it crashed the process, as the stack limit did not account for the arguments and environment at
+      the top of the stack (see get_stack_size();
+      <a href="https://github.com/qoretechnologies/qore/issues/8031">issue 8031</a>)
     - an @ref ftppollerintro "FtpPoller" poller skips a subdirectory of a polled directory by its type in the
       server's listing; on a server that gives the modification time of a directory, it polled it as a file, which
       failed the poll and delayed every file by the error delay; an entry that cannot be retrieved is skipped with an
@@ -3213,12 +3287,11 @@
     - the error of a locked @ref FileDataProvider::FileDataProvider "FileDataProvider" that refuses a path names no
       host directory to code restricted from external information (@ref filedataprovider_root_lock;
       <a href="https://github.com/qoretechnologies/qore/issues/7927">issue 7927</a>)
-    - bulk reads and writes of @ref dataproviderintro "DataProvider" records with no fields no longer lose them, and
-      the list overloads of bulk creates and upserts align records with different fields instead of refusing them
-      (see @ref dataprovider_bulk_empty_records)
+    - a @ref dataprovider_bulk_empty_records "shaped bulk read" from a record iterator can now return a list of empty
+      records, preserving the row count when every record in the block has no fields
       (<a href="https://github.com/qoretechnologies/qore/issues/7980">issue 7980</a>)
-    - the bulk inserter and upserter of @ref dataproviderintro "DataProvider" write the values of a bulk block that
-      are not lists as a value of each of its records instead of dropping them
+    - the @ref DataProvider::DefaultBulkInserter "default bulk inserter" and the default bulk upserter repeat a
+      scalar column value for every row even when the scalar is the first field in a block
       (<a href="https://github.com/qoretechnologies/qore/issues/7982">issue 7982</a>)
     - the data provider that a read-only @ref ConnectionProvider::FilesystemConnection "FilesystemConnection"
       returns is read-only, whatever constructor options the caller gives

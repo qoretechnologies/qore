@@ -39,6 +39,12 @@ These restrictions (`qore_program_private_base::locked_restrictions`) cannot be 
 (which checks the options its replacement would remove and add, as the two others do).  Positive options (those that
 give more freedom) cannot be added to a locked Program either (`checkSetParseOptions()`).
 
+A change that leaves every option in effect as it is (the Program's own, or the scoped options of a file with
+`%push-parse-options` or of a module header) is accepted on a locked Program, as it adds and lifts nothing: a parse
+directive or a `Program::setParseOptions()` call that restates options in effect, or a `Program::disableParseOptions()`
+call for options that are not (`isNoOptionChange()` and `lockRefuses()`, which `isLocked()` and `changeIfNotLocked()`
+call; qore#8070).  Every other change is checked as above.
+
 What may still be disabled on a locked Program:
 
 - free options (`QoreParseOptions::FREE_OPTIONS`), which have no effect on code access or safety;
@@ -69,6 +75,9 @@ as `system()` does.
 
 ## Tests
 
+- `examples/test/qore/classes/Program/locked-options-restate.qtest`: a locked Program accepts a directive or call that
+  restates options in effect, also in a file with `%push-parse-options`, and refuses one that adds a positive option or
+  lifts a restriction (qore#8070);
 - `examples/test/qore/classes/Program/positive-options.qtest`: a locked child is refused positive options;
 - `examples/test/qore/classes/Program/parse-options.qtest`: a child may disable a restriction it set itself;
 - `examples/test/qore/classes/Program/locked-options-allowed.qtest`: what a locked child may still disable (style,

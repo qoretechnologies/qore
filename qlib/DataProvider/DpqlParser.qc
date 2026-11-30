@@ -283,6 +283,9 @@ public class DpqlParser {
 
         @since %DataProvider 3.11 the description gives the position of the first diagnostic before its message, as a
         message is a sentence that says how to make the text valid
+        @throw PERMISSION-DENIED a list or hash literal has an expression (\c %EVAL=, see
+        @ref Util::parse_to_qore_value() "parse_to_qore_value()"), and the calling code is restricted from the
+        @ref Qore::DOM_EMBEDDED_LOGIC "EMBEDDED_LOGIC" functional domain; also raised by parseWithInfo()
     */
     hash<DataProviderExpression> parse(string text) {
         hash<DpqlParseResult> result = parseWithInfo(text);
@@ -353,6 +356,10 @@ public class DpqlParser {
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
+            # a literal that the calling code may not have evaluated (%EVAL=) is refused (qore#6954)
+            if (ex.err == "PERMISSION-DENIED") {
+                rethrow;
+            }
             parse_failed = True;
             if (ex.err != "DPQL-PARSE-ERROR") {
                 addError(sprintf("Internal parser error: %s", ex.desc), "DPQL-E001",
@@ -2392,6 +2399,11 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         try {
             return parse_to_qore_value(tok.value);
         } catch (hash<ExceptionInfo> ex) {
+            # an expression (%EVAL=) that the calling code may not have evaluated is refused, not a syntax error
+            # (qore#6954)
+            if (ex.err == "PERMISSION-DENIED") {
+                rethrow;
+            }
             addError(tok.type == DPQL_TOK_HASH
                     ? "These key-value pairs can't be read: write them between braces, such as {a=1, b=2}."
                     : "This list can't be read: write its values between parentheses, separated by commas, such as "

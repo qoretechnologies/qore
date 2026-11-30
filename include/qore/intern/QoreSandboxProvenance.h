@@ -236,6 +236,15 @@ DLLLOCAL QoreParseOptions qore_callable_origin_restrictions_po(const QoreValue v
 DLLLOCAL QoreValue qore_sandbox_call_governed(const ResolvedCallReferenceNode* factory, QoreProgram* governed,
     const QoreListNode* args, ExceptionSink* xsink);
 
+//! Returns true if the code that runs now is the host code of a SandboxManager::callGoverned() call whose sandbox owns
+//! the objects that the code creates (qore#8054)
+/** The code of the host that made the call, module code or builtin code (not the code of another Program that the
+    factory calls), in a callGoverned() call, or in a callGovernedComposed() call made by code that no sandbox governs;
+    not in a composition with a sandbox that governs the calling code (host code that serves sandboxed code, whose
+    objects no sandbox owns), also one whose policy a system-policy capability masks
+*/
+DLLLOCAL bool qore_governed_call_owns_creation();
+
 //! Implements SandboxManager::callGovernedComposed() (qore#7962)
 /** As qore_sandbox_call_governed(), except that the sandbox of the call is the composition of the sandbox that
     governs the calling code (for each purpose: the managers that a policy check and the governance of the calling

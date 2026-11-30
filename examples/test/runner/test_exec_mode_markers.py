@@ -185,6 +185,9 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   as a loaded module is not checked again for the next Program (#5803, #6438)
         # - qlib-restricted-callers: each case loads the modules in a restricted Program in a child process of its own
         #   (#6337)
+        # - module-domains-process-info and UtilDomains-<n> (#6954): each case loads a library module first in a
+        #   restricted Program in a child process of its own, whose Programs set their own execution modes, as a
+        #   loaded module is not loaded again for the next Program
         # - nested-module-parse: the module is loaded in a child process whose module path holds it (#5803, #5938)
         # - RestSchemaModuleLazyTypes-<n>: the modules are loaded and compared in child processes
         # - WebSocketProgramEnd: the server whose Program ends with an open connection is a child process; the
@@ -280,6 +283,8 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   started with a module directory of library code, as a module's initialization runs once in a process
         # - ThreadPool task-cancel-callback-process (#7784): its checks run in child processes of its own binary started
         #   without an execution mode, whose output, standard error and exit it reads
+        # - ThreadPool worker-start-failure (#8063): its checks run in child processes of its own binary started without
+        #   an execution mode, whose output, standard error and exit it reads, as the report is on the standard error
         # - small-main-stack-startup (#7663): its checks run in child interpreters and a qcc executable without an
         #   execution mode, under a small stack rlimit, as the checks are of the start of the process
         # - module-hash-deps and module-deps-hash (#7796): their checks load modules from source and compiled with qcc
@@ -288,6 +293,7 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   processes that set their own execution modes
         self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
                                  "examples/test/qore/classes/ThreadPool/task-cancel-callback-process.qtest",
+                                 "examples/test/qore/classes/ThreadPool/worker-start-failure.qtest",
                                  "examples/test/qore/misc/module-loader/qcc-require-cycles.qtest",
                                  "examples/test/qore/misc/module-loader/module-hash-deps.qtest",
                                  "examples/test/module-cpp-api/module-deps/module-deps-hash.qtest",
@@ -343,6 +349,9 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/functions/user-functional-domains/QlibAllModulesLoad-1.qtest",
                                  "examples/test/qore/functions/user-functional-domains/QlibAllModulesLoad-2.qtest",
                                  "examples/test/qore/functions/user-functional-domains/qlib-restricted-callers.qtest",
+                                 "examples/test/qore/functions/user-functional-domains/module-domains-process-info.qtest",
+                                 "examples/test/qore/functions/user-functional-domains/UtilDomains-1.qtest",
+                                 "examples/test/qore/functions/user-functional-domains/UtilDomains-2.qtest",
                                  "examples/test/qlib/DataProvider/TabularProfilerEncoding.qtest",
                                  "examples/test/qlib/DataProvider/QdpNoTty.qtest",
                                  "examples/test/qlib/DataProvider/QdpAppActionOptions.qtest",
