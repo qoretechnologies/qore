@@ -45,7 +45,9 @@
     connection is answered (it hung on the deleted target of the connection's entry).  An HTTP/1.1 request whose
     target is deleted before its dispatch context is saved, so that the save raises an exception, is refused (the
     target deletes itself in saveDispatchContext() and raises an exception, which is what the task sees when another
-    thread deleted the target; an HTTP/2 or HTTP/3 task still ends without its request then, see qore#8116).
+    thread deleted the target).  An HTTP/2 or HTTP/3 request in that case got no response: the exception of the save
+    ended the handler-pool task, whose request was never answered; the handler pool's task error callback (see
+    ThreadPool::setTaskErrorCallback()) now refuses it, and an HTTP/2 connection answers the next request on it.
 */
 
 %modern
@@ -353,6 +355,13 @@ class HttpServerDeletedTargetRequestsTest inherits QUnit::Test {
             addTestCase(proto + ": the target is deleted in the request's task before its handler runs; the request "
                 "is refused", \deletedTargetTest(), (proto, "save"));
         }
+        # qore#8116: the handler pool's task error callback refuses the request; an HTTP/2 connection answers the next
+        # request, while an HTTP/3 listener whose target was deleted accepts no new connections (qore#8016)
+        addTestCase("h2: the target is deleted before the request's dispatch context is saved, which raises an "
+            "exception; the request is refused, and the connection answers the next request", \deletedTargetTest(),
+            ("h2", "saveraise", NOTHING, "next"));
+        addTestCase("h3: the target is deleted before the request's dispatch context is saved, which raises an "
+            "exception; the request is refused", \deletedTargetTest(), ("h3", "saveraise"));
         set_return_value(main());
     }
 
@@ -376,7 +385,10 @@ class HttpServerDeletedTargetRequestsTest inherits QUnit::Test {
     }
 
     #! Makes an HTTP/2 or HTTP/3 request; returns the response, or the exception of the request
-    private static hash<auto> request(string proto, string url, string path, *data body) {
+    /** With a body or \a next, a request is made after it on the same connection; its response is in \c next, and the
+        number of connections that the client made in \c connections
+    */
+    private static hash<auto> request(string proto, string url, string path, *data body, *bool next) {
         HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
             "protocol": proto,
             "accept_all_certs": True,
@@ -387,9 +399,10 @@ class HttpServerDeletedTargetRequestsTest inherits QUnit::Test {
         on_exit mgr.closeAll();
         try {
             hash<auto> resp = mgr.request(url, body ? "POST" : "GET", path, NOTHING, body);
-            if (body) {
+            if (body || next) {
                 # the request's body was read by its handler: the connection reads again only if the refusal resumed
-                # it, so that a request after it on the same connection is answered
+                # it, so that a request after it on the same connection is answered; a request whose task raised an
+                # exception leaves the connection usable for the next one
                 try {
                     resp.next = mgr.request(url, "GET", "/next");
                 } catch (hash<ExceptionInfo> ex) {
@@ -439,7 +452,8 @@ class HttpServerDeletedTargetRequestsTest inherits QUnit::Test {
         DeletingTarget::prepareHttpRequest())
         @param with_body an HTTP/1.1 request with a body, which the controller reads before the preparation
         @param kind for HTTP/2: \c "connect" for an extended CONNECT request, \c "body" for a request whose body is
-        read by its handler, followed by another request on the same connection
+        read by its handler, followed by another request on the same connection, or \c "next" for a request without
+        a body followed by another request on the same connection
     */
     deletedTargetTest(string proto, string point, *bool with_body, *string kind) {
         if (proto == "h3" && !Option::HAVE_HTTP3) {
@@ -495,7 +509,7 @@ class HttpServerDeletedTargetRequestsTest inherits QUnit::Test {
                 } else {
                     resp = HttpServerDeletedTargetRequestsTest::request("h2", url, path, kind == "body"
                         ? binary(strmul("x", 1024))
-                        : NOTHING);
+                        : NOTHING, kind == "next");
                 }
                 break;
             }
@@ -520,7 +534,7 @@ class HttpServerDeletedTargetRequestsTest inherits QUnit::Test {
         if (proto == "h1") {
             assertEq("SOCKET-CLOSED", resp.end, "the connection is closed after the response");
         }
-        if (kind == "body") {
+        if (kind == "body" || kind == "next") {
             # the next request is answered (refused, as the target is gone) on the same connection
             assertEq(503, resp.next.status_code, sprintf("the connection reads again: %y", resp.next.error
                 ?? resp.next));
