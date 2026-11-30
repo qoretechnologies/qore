@@ -392,8 +392,6 @@ public class Http2ConnectStreamEndTest inherits QUnit::Test {
             }
             assertEq("x", body, "the data precedes the end of the tunnel");
             checkEnd(err, ending);
-            # the end is the last item: a second error or end does not follow
-            assertThrows("HTTPCLIENT-STREAM-CLOSED", \stream.readData(), HangGuard);
         } else {
             auto msg = q.get(HangGuard);
             assertEq(NT_HASH, msg.typeCode(), "the message precedes the end of the tunnel");
@@ -421,6 +419,8 @@ public class Http2ConnectStreamEndTest inherits QUnit::Test {
         if (mode == "frame") {
             assertEq(0, q.size(), "the Queue ends once");
         } else {
+            # the end was the last item: a second error or end does not follow; the stream's channel is closed then
+            # (a read right after a clean end can wait for the close and return NOTHING)
             assertThrows("HTTPCLIENT-STREAM-CLOSED", \stream.readData(), HangGuard);
         }
     }
