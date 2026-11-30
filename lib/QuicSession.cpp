@@ -5907,10 +5907,14 @@ int QuicSession::cancelStream(int64_t stream_id, uint64_t app_error_code, Except
 
 #ifdef DEBUG
     // dbg_quic_next_cancel_resets_send_no_error(): only the sending side is reset, with H3_NO_ERROR, as by a peer
-    // that ends its response with RESET_STREAM(H3_NO_ERROR) before the FIN (issue #8105)
+    // that ends its response with RESET_STREAM(H3_NO_ERROR) before the FIN (issue #8105);
+    // dbg_quic_next_cancel_resets_send_only(): only the sending side is reset, with the cancel's error code (issue
+    // #8113)
     bool dbg_send_only = qore_dbg_quic_next_cancel_resets_send_no_error.exchange(false);
     if (dbg_send_only) {
         app_error_code = NGHTTP3_H3_NO_ERROR;
+    } else {
+        dbg_send_only = qore_dbg_quic_next_cancel_resets_send_only.exchange(false);
     }
 #else
     constexpr bool dbg_send_only = false;
