@@ -179,6 +179,7 @@ A row is named by its script and loop (`bench-func.q:fc`); names repeat between 
 | `bench-args.q` | `one` `eight` `sixteen` `seventeen` `thirtytwo` | a call of a function of 1, 8, 16, 17 and 32 int parameters: the IR interpreter passes up to 8 arguments in its C++ frame and counts the slots of up to 16 by a scan, more in the thread's scratch storage (qore#5728) |
 | `bench-floatacc.q` | `fl` `fi` `fd` `fs` `fr` | `+=` on a `float` local (qore#5578) with a `float` local, an `int`, a `float` function's call and a `float` static method's call as operand, which native code adds natively, and a `code<float()>` call reference's result, which takes the lvalue path |
 | `bench-dispatch.q` | `qp` `qs` `vm` `cp` | method calls that native code dispatches at run time (qore#8060): `Queue::push()` and `Queue::size()` of a builtin class, a method of a class called on an object of a subclass that overrides it (found by name), `copy()` of an object |
+| `bench-file.q` | `fo` `st` `di` `fos` `sts` `dis` | file policy checks of code that no sandbox governs: a `File` open and close (2 policy lookups), `hstat()` of a file (1), `Dir::chdir()` and `listFiles()` (4); the same after a sandbox is attached to another Program, so that sandboxed code exists in the process (qore#6942) |
 
 A new bench script follows the same form, which `examples/test/runner/test_cgrows_tool.py` checks: its first line is
 `%modern`; it defines `int sub f(int a)` (which the dead statements call); each loop function starts with
