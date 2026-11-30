@@ -267,7 +267,7 @@ string sub merge_registered(string key, hash<auto> h) {
         Qore::CppApiTest::MemberWriteProbe probe();
         string k = key("governed-meanwhile");
         assertEq("error: SANDBOX-REGISTRATION-ERROR", storeRegisteredMeanwhile(probe,
-            sub () { set_app_registry(k, probe); }, sub () { return p.callFunction("gate_store", probe, "meanwhile"); }));
+            sub () { set_app_registry(k, probe); }, auto sub () { return p.callFunction("gate_store", probe, "meanwhile"); }));
         object t = p.getGlobalVariable("kept").meanwhile;
         assertFalse(SandboxManager::isRegisteredObject(t), "the tenant's object is not marked");
         assertNothing(probe.memberGate("dyn"), "not stored");
@@ -285,7 +285,7 @@ string sub merge_registered(string key, hash<auto> h) {
                     throw "REGISTRATION-FAILED", r;
                 }
             },
-            sub () { return p.callFunction("gate_store_closure", probe2); }));
+            auto sub () { return p.callFunction("gate_store_closure", probe2); }));
         assertTrue(get_app_registry(k2) == probe2, "the tenant's registration was made");
         assertNothing(probe2.memberGate("dyn"), "the closure is not stored");
 

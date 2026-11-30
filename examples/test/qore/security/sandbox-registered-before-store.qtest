@@ -1024,37 +1024,37 @@ int sub decision_of(code c) {
         LoggerAppenderFile a("setters", new LoggerLayoutPattern("%m"), "/dev/null");
         list<bool> l = lockFreeDuring(lg, sub () { lg.addAppender(a); });
         assertTrue(l.size() > 0, "addAppender(): the appender was read");
-        assertEq((), select l, !$1, "addAppender(): with the logger's lock free");
+        assertEq(0, (select l, !$1).size(), "addAppender(): with the logger's lock free");
         assertTrue(SandboxManager::isRegisteredObject(a));
 
         Logger parent("setters-parent");
         l = lockFreeDuring(lg, sub () { lg.setParent(parent); });
         assertTrue(l.size() > 0, "setParent(): the parent was read");
-        assertEq((), select l, !$1, "setParent(): with the logger's lock free");
+        assertEq(0, (select l, !$1).size(), "setParent(): with the logger's lock free");
         assertTrue(SandboxManager::isRegisteredObject(parent));
 
         HostFilter f();
         l = lockFreeDuring(a, sub () { a.addFilter(f); });
         assertTrue(l.size() > 0, "addFilter(): the filter was read");
-        assertEq((), select l, !$1, "addFilter(): with the appender's lock free");
+        assertEq(0, (select l, !$1).size(), "addFilter(): with the appender's lock free");
         assertTrue(SandboxManager::isRegisteredObject(f));
 
         LoggerLayoutPattern lp("%m");
         l = lockFreeDuring(a, sub () { a.setLayout(lp); });
         assertTrue(l.size() > 0, "setLayout(): the layout was read");
-        assertEq((), select l, !$1, "setLayout(): with the appender's lock free");
+        assertEq(0, (select l, !$1).size(), "setLayout(): with the appender's lock free");
         assertTrue(SandboxManager::isRegisteredObject(lp));
 
         LoggerAppenderQueue aq();
         l = lockFreeDuring(a, sub () { a.setQueue(aq); });
         assertTrue(l.size() > 0, "setQueue(): the queue was read");
-        assertEq((), select l, !$1, "setQueue(): with the appender's lock free");
+        assertEq(0, (select l, !$1).size(), "setQueue(): with the appender's lock free");
         assertTrue(SandboxManager::isRegisteredObject(aq));
 
         # the removals store the objects that the lists hold already, which are read
         l = lockFreeDuring(a, sub () { a.removeFilter(f); });
-        assertEq((), select l, !$1, "removeFilter(): with the appender's lock free");
+        assertEq(0, (select l, !$1).size(), "removeFilter(): with the appender's lock free");
         l = lockFreeDuring(lg, sub () { lg.removeAppender(a); });
-        assertEq((), select l, !$1, "removeAppender(): with the logger's lock free");
+        assertEq(0, (select l, !$1).size(), "removeAppender(): with the logger's lock free");
     }
 }
