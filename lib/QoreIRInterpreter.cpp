@@ -642,8 +642,32 @@ static QoreValue evalAndRef(AbstractQoreNode* node, ExceptionSink* xsink) {
 // exception as unhandled. A successful call result must also be released if argument cleanup raises.
 static QoreValue evalTmpCallAndRef(AbstractFunctionCallNode* node, ExceptionSink* xsink) {
     QoreValue result = evalAndRef(node, xsink);
+    // the values are released in their order, as the release of the list releases them; a list of buildArgList()
+    // that the called code did not keep goes back to the thread's spare lists (qore#8056)
     if (QoreListNode* args = node->takeArgs()) {
-        args->deref(xsink);
+        thread_release_call_args(args, xsink);
+    }
+    if (xsink && *xsink) {
+        result.discard(xsink);
+        return QoreValue();
+    }
+    return result;
+}
+
+//! Calls a function through its call node with the evaluated arguments \a args (buildArgList(),
+//! buildArgListFromIROperands()), which it releases when the call has returned, as evalTmpCallAndRef() releases those
+//! of a copy of the node made with them
+/** Without the copy, which allocates, and with an argument list that goes back to the thread's spare lists, the call of
+    a function whose variant is matched at run time allocates nothing (qore#8056).  Out of line: the frame of
+    QoreIRInterpreter::execute() is on the stack at every level of a recursion of IR code.
+*/
+static QORE_INTERN_NOINLINE QoreValue evalTmpFunctionCall(const FunctionCallNode& call, QoreListNode* args,
+        ExceptionSink* xsink) {
+    QoreValue result;
+    {
+        // also released when a C++ exception unwinds the call
+        QoreCallArgsHolder holder(args, xsink);
+        result = call.evalWithTmpArgs(args, rc_get_current_ref(), xsink);
     }
     if (xsink && *xsink) {
         result.discard(xsink);
@@ -2531,12 +2555,16 @@ static QoreValue makePluginArgsList(const std::vector<QoreIRValue>& operands,
 static QoreListNode* buildArgListFromIROperands(
         const std::vector<QoreIRValue>& operands,
         size_t first, size_t end,
-        const IRValueSlots& values) {
+        const IRValueSlots& values, bool spare_list = false) {
     if (first >= end) {
         return nullptr;
     }
-    QoreListNode* arg_list = new QoreListNode(autoTypeInfo);
-    qore_list_private* priv = qore_list_private::get(*arg_list);
+    // with spare_list, the list of a call that releases it with thread_release_call_args() when it has returned goes
+    // back to the thread's spare lists (see buildArgList(); qore#8056); a list that is kept with a node that another
+    // thread evaluates (a background expression) is a new one
+    // held until it is returned: the reservation can fail with std::bad_alloc; the list holds no value then
+    QoreCallArgsHolder arg_list(spare_list ? thread_take_call_args() : new QoreListNode(autoTypeInfo), nullptr);
+    qore_list_private* priv = qore_list_private::get(**arg_list);
     priv->reserve(end - first);
     for (size_t i = first; i < end; ++i) {
         QoreValue val = getIRValue(values, operands[i]);
@@ -2545,7 +2573,7 @@ static QoreListNode* buildArgListFromIROperands(
         }
         priv->pushIntern(val);
     }
-    return arg_list;
+    return arg_list.release();
 }
 
 //! The storage of a thread for the temporary arrays of the IR interpreter's calls (qore#5728)
@@ -4070,10 +4098,16 @@ static void updateLocalVarFromLvalue(
 }
 #endif // QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
 
+//! Returns a new list of the evaluated arguments of a call
+/** The list is one of the thread's spare implicit argument lists if it has one (thread_take_call_args()): a call that
+    releases it with thread_release_call_args() once it has returned (evalTmpCallAndRef()) allocates no list for its
+    arguments (qore#8056); a list released otherwise is freed as any other.
+*/
 static QoreListNode* buildArgList(const IRValueSlots& values,
         const std::vector<QoreIRValue>& operands, size_t start_index, ExceptionSink* xsink) {
-    QoreListNode* args = new QoreListNode(autoTypeInfo);
-    qore_list_private* priv = qore_list_private::get(*args);
+    // held until it is returned: the reservation can fail with std::bad_alloc
+    QoreCallArgsHolder args(thread_take_call_args(), xsink);
+    qore_list_private* priv = qore_list_private::get(**args);
     priv->reserve(operands.size() - start_index);
     for (size_t i = start_index; i < operands.size(); ++i) {
         QoreValue val = getIRValue(values, operands[i]);
@@ -4082,7 +4116,7 @@ static QoreListNode* buildArgList(const IRValueSlots& values,
         // (e.g., hash<string, bool> -> hash<auto>) from arguments
         priv->pushIntern(stored);
     }
-    return args;
+    return args.release();
 }
 
 #ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
@@ -9378,10 +9412,10 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
                 }
             }
             QoreListNode* arg_list = buildArgListFromIROperands(inv->operands, 0,
-                inv->operands.size(), values);
+                inv->operands.size(), values, true);
             if (xsink && *xsink) {
                 if (arg_list) {
-                    arg_list->deref(xsink);
+                    thread_release_call_args(arg_list, xsink);
                 }
                 return QoreValue();
             }
@@ -9401,8 +9435,7 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
                         RuntimeNamedFunctionCallNode clone(*call, arg_list);
                         res = evalTmpCallAndRef(&clone, xsink);
                     } else {
-                        FunctionCallNode clone(*call, arg_list);
-                        res = evalTmpCallAndRef(&clone, xsink);
+                        res = evalTmpFunctionCall(*call, arg_list, xsink);
                     }
                     used_operands = true;
                 } else if (auto* crc = qore_get_call_reference_call_node(inv->expr.getInternalNode());
@@ -9444,7 +9477,7 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
                 }
             }
             if (!used_operands && arg_list) {
-                arg_list->deref(xsink);
+                thread_release_call_args(arg_list, xsink);
             }
             if (used_operands) {
                 return res;
@@ -11384,7 +11417,7 @@ static QORE_IR_INLINE_SITE void irCallDirect(Given& given, IRValueSlots& values,
         bool& inline_may_invalidate_external_caches, ExceptionSink* xsink) {
     constexpr bool GIVEN = Given::GIVEN;
     if (explicit_inst) {
-        ReferenceHolder<QoreListNode> arg_list(
+        QoreCallArgsHolder arg_list(
             buildArgList(values, direct_inst->operands, 0,
                 xsink), xsink);
         // the argument list took references of its own: it holds the last ones, which the call
@@ -23389,7 +23422,7 @@ load_local_done:
                         // The call's arguments are released before its exception check: a destructor that raises
                         // must discard the result before the next instruction can take it as a return value (#6093).
                         {
-                            ReferenceHolder<QoreListNode> arg_list(
+                            QoreCallArgsHolder arg_list(
                                 buildArgList(values, direct_inst->operands, 0, xsink), xsink);
                             if (xsink && *xsink) {
                                 return returnAfterUnhandledException();
@@ -23489,7 +23522,7 @@ load_local_done:
                             static_inst->operands, 0, xsink);
                         if (xsink && *xsink) {
                             if (arg_list) {
-                                arg_list->deref(xsink);
+                                thread_release_call_args(arg_list, xsink);
                             }
                             return returnAfterUnhandledException();
                         }
@@ -23498,7 +23531,7 @@ load_local_done:
                             borrowed_temp_remaining, xsink);
                         if (xsink && *xsink) {
                             if (arg_list) {
-                                arg_list->deref(xsink);
+                                thread_release_call_args(arg_list, xsink);
                             }
                             return returnAfterUnhandledException();
                         }
@@ -23671,7 +23704,7 @@ load_local_done:
                     QoreListNode* arg_list = buildArgList(values, inst->operands, arg_start, xsink);
                     if (xsink && *xsink) {
                         if (arg_list) {
-                            arg_list->deref(xsink);
+                            thread_release_call_args(arg_list, xsink);
                         }
                         return returnAfterUnhandledException();
                     }
@@ -23679,7 +23712,7 @@ load_local_done:
                         value_use_counts, &weak_load_temp_slots, borrowed_temp_remaining, xsink);
                     if (xsink && *xsink) {
                         if (arg_list) {
-                            arg_list->deref(xsink);
+                            thread_release_call_args(arg_list, xsink);
                         }
                         return returnAfterUnhandledException();
                     }
@@ -23691,8 +23724,7 @@ load_local_done:
                                 RuntimeNamedFunctionCallNode clone(*call, arg_list);
                                 res = evalTmpCallAndRef(&clone, xsink);
                             } else {
-                                FunctionCallNode clone(*call, arg_list);
-                                res = evalTmpCallAndRef(&clone, xsink);
+                                res = evalTmpFunctionCall(*call, arg_list, xsink);
                             }
                             used_operands = true;
                         } else if (auto* crc = qore_ir_named_call_reference_call(call_expr.getInternalNode())) {
@@ -23739,14 +23771,13 @@ load_local_done:
                                 RuntimeNamedFunctionCallNode clone(*call, arg_list);
                                 res = evalTmpCallAndRef(&clone, xsink);
                             } else {
-                                FunctionCallNode clone(*call, arg_list);
-                                res = evalTmpCallAndRef(&clone, xsink);
+                                res = evalTmpFunctionCall(*call, arg_list, xsink);
                             }
                             used_operands = true;
                         }
                     }
                     if (!used_operands && arg_list) {
-                        arg_list->deref(xsink);
+                        thread_release_call_args(arg_list, xsink);
                     }
                 }
                 if (!used_operands) {
