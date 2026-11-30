@@ -374,10 +374,10 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
   the count (`waitConnectionSubmissions()`) before it cancels the connections' operations. An operation is thus either
   refused by the check or submitted before the cancellation, which cancels it: none is submitted after a stop
   cancelled the connection's operations and closed its socket, or into a deleted controller (the destructor's stop
-  waits too). A stop of the controller that one of its submissions runs in its own thread (from code that the
-  submission calls) does not wait, as it would wait for itself (the thread-local chain `submitting_conn_op` of the
-  thread's submissions, by controller; a stop of another controller there waits); nor does it wait for the other
-  threads' submissions then. A wait that is interrupted (the stopping thread is cancelled) is logged, and the stop goes
+  waits too). A stop that a submission runs in its own thread (from code that the submission calls), of any
+  controller, does not wait (the thread-local depth `submitting_conn_op`): it would wait for itself, or, if a stop in
+  another thread waits for this thread's submission, both would wait forever; it does not wait for the other threads'
+  submissions then either. A wait that is interrupted (the stopping thread is cancelled) is logged, and the stop goes
   on with its other steps, each of which handles its own error (in a cancelled thread these are interrupted too, as
   before). Other submissions of the controller (accepts, TLS handshakes) are
   covered by the stop's cancellation by listener and its second pass, as before.

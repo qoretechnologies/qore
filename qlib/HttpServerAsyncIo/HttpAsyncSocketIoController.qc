@@ -4902,11 +4902,11 @@ public class HttpAsyncSocketIoController {
     private:internal submitCountedConnectionOp(string uh, hash<HttpActiveConnectionInfo> cinfo) {
         # a local reference: the count ends also if the submission raises an exception
         Counter count = submitting;
-        # this thread is in a submission of this controller: a stop of this controller that it runs (from code that
-        # the submission calls) does not wait for it; the submissions of the thread are chained, for a submission made
-        # by code that another submission calls (of this or another controller), and the chain is restored afterwards
-        *hash<auto> outer = Priv::submitting_conn_op;
-        Priv::submitting_conn_op = {"ctrl": self, "outer": outer};
+        # this thread is in a submission: a stop that it runs (from code that the submission calls), of any
+        # controller, does not wait, so that no wait of a stop can wait for a thread that waits itself (two stops
+        # waiting for each other's submissions); a depth, for a submission made by code that another submission calls
+        int outer = Priv::submitting_conn_op ?? 0;
+        Priv::submitting_conn_op = outer + 1;
         try {
             # test hook (a debug build of the library only, qore#8097)
             if (Option::HAVE_LIBRARY_DEBUGGING && dbg_connection_submit_hook) {
@@ -4924,18 +4924,17 @@ public class HttpAsyncSocketIoController {
 
     #! Waits for the counted submissions of connection operations (see submitCountedConnectionOp()); called by a stop
     #! after it set its flag, with no lock held
-    /** A stop that a submission of this controller runs in its own thread (from code that the submission calls)
-        does not wait, as it would wait for itself; it does not wait for the other threads' submissions either, which
-        are cancelled by the stop's second pass only (a first stop) or not at all (a stop of a stopped controller).  A
+    /** A stop that a submission runs in its own thread (from code that the submission calls, of this or another
+        controller) does not wait: it would wait for itself, or, with a stop that waits for this thread's submission
+        in the other thread, wait forever; it does not wait for the other threads' submissions either, which are
+        cancelled by the stop's second pass only (a first stop) or not at all (a stop of a stopped controller).  A
         wait that is interrupted (the stopping thread is cancelled) is logged, and the stop goes on with its other
         steps, each of which handles its own error (a submission that is still pending can then be made after the
         cancellation).  Raises no exception
     */
     private:internal waitConnectionSubmissions() {
-        for (*hash<auto> entry = Priv::submitting_conn_op; entry; entry = entry.outer) {
-            if (entry.ctrl == self) {
-                return;
-            }
+        if (Priv::submitting_conn_op) {
+            return;
         }
         if (!submitting.getCount()) {
             return;
@@ -8330,10 +8329,9 @@ thread_local *string running_stream_conn;
 #! that never took its work item, qore#7784); set in the calling thread only around that call
 thread_local *hash<ExceptionInfo> aborting_dispatch;
 
-#! Set while the current thread submits a connection operation that a stop waits for: the controller (\c "ctrl") and
-#! the submission that the thread made before, if any (\c "outer"; see
+#! The number of submissions of connection operations that the current thread is in, which stops wait for (see
 #! HttpAsyncSocketIoController::submitCountedConnectionOp(), qore#8097)
-thread_local *hash<auto> submitting_conn_op;
+thread_local *int submitting_conn_op;
 
 #! Returns the character sets and the media type of a request for its header information
 /** HTTP/1.x requests get them from Socket::readHTTPHeader() (\c "charset", \c "body-content-type" and

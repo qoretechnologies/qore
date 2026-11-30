@@ -271,8 +271,8 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         addTestCase("h1: a stop waits for a submission that passed its check before it cancels the operations",
             \submitWindowTest());
         addTestCase("h1: a first stop waits for a submission that passed its check", \firstStopTest());
-        addTestCase("h1: a stop of a controller in a submission of another controller waits for its own submission",
-            \otherControllerStopTest());
+        addTestCase("h1: stops of two controllers in submissions of each other do not wait for each other",
+            \crossedStopTest());
         set_return_value(main());
     }
 
@@ -570,7 +570,7 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         assertEq("waiting", first, "the stop waits for the pending submission");
     }
 
-    otherControllerStopTest() {
+    crossedStopTest() {
         StopHandler h1();
         hash<auto> s1 = startServer(h1);
         TestServer srv1 = s1.srv;
@@ -582,57 +582,52 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         PoolController c1 = s1.ctl;
         PoolController c2 = s2.ctl;
 
-        # a submission of the second controller waits in the hook; a submission of the first stops the second
-        # controller, whose stop waits for its own pending submission (it does not wait for the submission of the
-        # first controller, which runs the stop)
-        Queue held2();
-        Counter go2(1);
-        on_exit if (go2.getCount()) {
-            go2.dec();
-        }
-        # receives "waiting" when the stop of the second controller waits, and "stopped" when it has returned
+        # a submission of each controller stops the other controller once both submissions passed their checks: a
+        # stop that waited for the other submission would wait forever, as that submission's thread waits in its own
+        # stop; a stop in a submission does not wait
+        Counter both(2);
         Queue events();
         bool armed1 = True;
         bool armed2 = True;
         call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionSubmitHook",
             sub (HttpAsyncSocketIoController c, string uh) {
-                if (c == c2 && armed2) {
-                    armed2 = False;
-                    held2.push(uh);
-                    go2.waitForZero(HangTimeout);
-                } else if (c == c1 && armed1) {
+                if (c == c1 && armed1) {
                     armed1 = False;
+                    both.dec();
+                    both.waitForZero(HangTimeout);
                     c2.stop();
-                    events.push("stopped");
+                    events.push("c2 stopped");
+                } else if (c == c2 && armed2) {
+                    armed2 = False;
+                    both.dec();
+                    both.waitForZero(HangTimeout);
+                    c1.stop();
+                    events.push("c1 stopped");
                 }
             });
         on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionSubmitHook");
+        Queue waited();
         call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopSubmitWaitHook",
             sub (HttpAsyncSocketIoController c) {
-                if (c == c2) {
-                    events.push("waiting");
-                }
+                waited.push(c == c1 ? "c1" : "c2");
             });
         on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopSubmitWaitHook");
 
-        Socket b();
-        on_exit b.close();
-        b.connect("127.0.0.1:" + s2.port, HangTimeout);
-        b.send("GET /req HTTP/1.1\r\nHost: localhost\r\n\r\n");
-        held2.get(HangTimeout);
         Socket a();
         on_exit a.close();
         a.connect("127.0.0.1:" + s1.port, HangTimeout);
         a.send("GET /req HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        Socket b();
+        on_exit b.close();
+        b.connect("127.0.0.1:" + s2.port, HangTimeout);
+        b.send("GET /req HTTP/1.1\r\nHost: localhost\r\n\r\n");
 
-        # the stop of the second controller waits for its pending submission, or, if it does not, returns
-        string first = events.get(HangTimeout);
-        go2.dec();
-        if (first == "waiting") {
-            assertEq("stopped", events.get(HangTimeout), "the stop returns when the submission was made");
-        }
+        # both stops return
+        list<string> stopped = (events.get(HangTimeout), events.get(HangTimeout));
+        assertEq(("c1 stopped", "c2 stopped"), sort(stopped), "both stops return");
+        assertEq(0, waited.size(), "no stop in a submission waits");
         AsyncIoController::flushCallbacks();
-        assertEq(0, c2.getStats().connections, "the stopped controller has no connection");
-        assertEq("waiting", first, "the stop of the second controller waits for its pending submission");
+        assertEq(0, c1.getStats().connections, "the first controller has no connection");
+        assertEq(0, c2.getStats().connections, "the second controller has no connection");
     }
 }
