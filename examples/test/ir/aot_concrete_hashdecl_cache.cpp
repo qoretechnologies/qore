@@ -130,9 +130,71 @@ static bool concurrent(bool shared) {
     return ok;
 }
 
+#ifdef DEBUG
+//! Resolves a type path through the AOT front cache of the full type paths (the type accepts NOTHING)
+static bool checkType(QoreAOTContext* ctx, const char* path) {
+    ExceptionSink xsink;
+    QoreValue nothing;
+    uint64_t bits;
+    memcpy(&bits, &nothing, sizeof(bits));
+    qore_rt_check_return_value_by_type_path_aot(ctx, path, bits, &xsink);
+    if (xsink) {
+        fprintf(stderr, "type path %s: unexpected exception\n", path);
+        xsink.handleExceptions();
+        return false;
+    }
+    return true;
+}
+
+//! Paths whose addresses give one set of the front caches stay in it together (qore#8150)
+/** The paths are 1024 bytes apart: a front cache that was direct-mapped by the address bits from bit 4 (64 entries)
+    gave them one slot, so that each evicted the other at each lookup; the cache of sets of 4 entries holds them all,
+    so that no lookup after the first of each path misses
+*/
+static bool colliding() {
+    ExceptionSink xsink;
+    QoreProgramHelper pgm(PO_MODERN, xsink);
+    if (!prepare(*pgm, 2000, xsink)) {
+        return false;
+    }
+    QoreProgramContextHelper current(*pgm);
+    QoreAOTContext ctx;
+    ctx.pgm = *pgm;
+    alignas(1024) static char hd_paths[4][1024];
+    alignas(1024) static char type_paths[4][1024];
+    for (int i = 0; i < 4; ++i) {
+        snprintf(hd_paths[i], 32, "H%d", i);
+        snprintf(type_paths[i], 32, "*hash<H%d>", i);
+    }
+    for (int i = 0; i < 4; ++i) {
+        if (!check(&ctx, hd_paths[i], 2000 + i) || !checkType(&ctx, type_paths[i])) {
+            return false;
+        }
+    }
+    uint64_t before = qore_rt_dbg_front_cache_misses();
+    for (int round = 0; round < 10; ++round) {
+        for (int i = 0; i < 4; ++i) {
+            if (!check(&ctx, hd_paths[i], 2000 + i) || !checkType(&ctx, type_paths[i])) {
+                return false;
+            }
+        }
+    }
+    uint64_t misses = qore_rt_dbg_front_cache_misses() - before;
+    if (misses) {
+        fprintf(stderr, "colliding paths: %llu front cache misses in 80 lookups after the first\n",
+            static_cast<unsigned long long>(misses));
+        return false;
+    }
+    return true;
+}
+#endif
+
 int main() {
     qore_init(QL_MIT, "UTF-8", true, QLO_DISABLE_SIGNAL_HANDLING);
     bool ok = programReuse() && concurrent(false) && concurrent(true);
+#ifdef DEBUG
+    ok = ok && colliding();
+#endif
     qore_cleanup();
     if (ok) {
         puts("PASS: concrete hashdecl cache, Program reuse, collisions, errors and concurrent contexts");
