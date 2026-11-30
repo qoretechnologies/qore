@@ -1563,6 +1563,12 @@
 
     @subsection qore_3_0_0_new_features New Features in Qore
 
+    @par Base64 Stream Transformations
+    @ref Qore::get_base64_encoder() "get_base64_encoder()", @ref Qore::get_base64_decoder() "get_base64_decoder()"
+    and their base64url variants return @ref Qore::Transform "Transform" objects that encode and decode base64 in
+    transformation streams as the base64 functions do
+    (<a href="https://github.com/qoretechnologies/qore/issues/1605">issue 1605</a>).
+
     @par Machine-readable FTP listings
     @ref Qore::FtpClient::getFeatures() "FtpClient::getFeatures()", @ref Qore::FtpClient::mlsd() "mlsd()", and
     @ref Qore::FtpClient::mlst() "mlst()" expose server capabilities and machine-readable file facts.

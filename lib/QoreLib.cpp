@@ -1841,6 +1841,22 @@ static void concatASCII(QoreString &str, unsigned char c) {
     }
 }
 
+void qore_base64_raise_premature_end(ExceptionSink* xsink, size_t offset) {
+    xsink->raiseException("BASE64-PARSE-ERROR", "premature end of base64 string at string byte offset %lu",
+        static_cast<unsigned long>(offset));
+}
+
+void qore_base64_raise_invalid_char(ExceptionSink* xsink, char c, bool url) {
+    QoreStringNode* desc = new QoreStringNode;
+    concatASCII(*desc, c);
+    if (url) {
+        desc->concat(" is an invalid base64-url character according to RFC-4648");
+    } else {
+        desc->concat(" is an invalid base64 character");
+    }
+    xsink->raiseException("BASE64-PARSE-ERROR", desc);
+}
+
 static char get_base64_value(ExceptionSink* xsink, const char* buf, size_t &offset, bool end_ok, bool url = false) {
     while (buf[offset] == '\n' || buf[offset] == '\r') {
         ++offset;
@@ -1875,18 +1891,10 @@ static char get_base64_value(ExceptionSink* xsink, const char* buf, size_t &offs
 
     if (!c) {
         if (!end_ok) {
-            xsink->raiseException("BASE64-PARSE-ERROR", "premature end of base64 string at string byte offset %lu",
-                offset);
+            qore_base64_raise_premature_end(xsink, offset);
         }
     } else {
-        QoreStringNode* desc = new QoreStringNode;
-        concatASCII(*desc, c);
-        if (url) {
-            desc->concat(" is an invalid base64-url character according to RFC-4648");
-        } else {
-            desc->concat(" is an invalid base64 character");
-        }
-        xsink->raiseException("BASE64-PARSE-ERROR", desc);
+        qore_base64_raise_invalid_char(xsink, c, url);
     }
     return -1;
 }
