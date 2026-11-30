@@ -474,8 +474,10 @@ another thread, restarts the controller, or deletes it (qore#7784). It deletes t
 thread uses it: the task of the request that stopped the controller handles that request's result after its handler
 returned, with the controller's lock, and a deletion while another thread holds the lock (the deleting destructor's
 own `stop()` releases it to a waiting thread just before the lock is destroyed) raises `LOCK-ERROR` in the deleting
-thread; the test waits for that request's count to end first, and checks that no result is being handled when the
-controller is deleted (qore#8079).
+thread (qore#8079). The test makes two distinct observations, not a general guarantee that a stop of the controller
+joins every outstanding pool task: it records request B's dispatch count immediately after `ctl.stop()` returns,
+before any subsequent pool action; and, before it deletes the controller, it waits for request A's dispatch count to
+reach zero and checks that no request result is being handled at the deletion.
 `examples/test/qlib/HttpServer/HttpServerStoppedControllerRegister.qtest` stops the controller in a request's handler
 and checks that the request is answered with `Connection: close`, that a later stop of the stopped controller, or its
 deletion, leaves no connection and no I/O operation (`getListenerConnectionCount()`,
