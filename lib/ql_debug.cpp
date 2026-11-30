@@ -40967,9 +40967,13 @@ static QoreValue f_dbg_live_hash_count(const QoreListNode* params, RuntimeConfig
     return (int64)qore_dbg_live_hashes.load(std::memory_order_relaxed);
 }
 
-//! Returns the number of lists that exist in the process (qore#7466)
+//! Returns the number of lists that exist in the process (qore#7466), without the empty lists that threads keep for
+//! reuse as implicit or call argument lists, whose number changes with the calls that a thread makes (qore#8056)
+/** The two counts are read one after the other: the result is exact while no other thread makes calls
+*/
 static QoreValue f_dbg_live_list_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
-    return (int64)qore_dbg_live_lists.load(std::memory_order_relaxed);
+    return (int64)(qore_dbg_live_lists.load(std::memory_order_relaxed)
+        - qore_dbg_spare_lists.load(std::memory_order_relaxed));
 }
 
 static QoreValue f_dbg_fail_next_program_entry(const QoreListNode* params, RuntimeConfig& rc,

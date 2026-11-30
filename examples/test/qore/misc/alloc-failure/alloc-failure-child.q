@@ -302,7 +302,8 @@ class Grower {
     }
 }
 
-#! the number of lists that exist in the process
+#! the number of lists that exist in the process, without the empty lists that the thread keeps for reuse as
+#! implicit or call argument lists, whose number changes with the calls that it makes (qore#8056)
 int sub live_lists() {
     return call_function("dbg_live_list_count");
 }
