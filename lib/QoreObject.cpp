@@ -961,10 +961,12 @@ int qore_object_private::getMemberValuesForCheck(std::vector<QoreValue>& values,
         if (data) {
             add(data);
         }
-        if (cdmap) {
-            for (const auto& i : *cdmap) {
-                add(i.second);
-            }
+        // the private:internal members of each class, in the set's first context and its map (qore#6929)
+        if (internal_data) {
+            internal_data->forEach([&add](qore_classid_t, const QoreHashNode* h) -> bool {
+                add(h);
+                return false;
+            });
         }
         if (private_data && privateData) {
             privateData->getReferencedEntries(*private_data);
