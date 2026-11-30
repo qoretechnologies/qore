@@ -1590,6 +1590,11 @@
     transformation streams as the base64 functions do
     (<a href="https://github.com/qoretechnologies/qore/issues/1605">issue 1605</a>).
 
+    @par Truncating and Rounding Dates to a Unit
+    @ref <date>::truncate() "<date>::truncate()" and @ref <date>::round() "<date>::round()" truncate or round a date
+    to a @ref Qore::DateUnit "DateUnit" from microseconds to years in the local time of its time zone (see
+    @ref date_truncation_and_rounding; <a href="https://github.com/qoretechnologies/qore/issues/2947">issue 2947</a>).
+
     @par Machine-readable FTP listings
     @ref Qore::FtpClient::getFeatures() "FtpClient::getFeatures()", @ref Qore::FtpClient::mlsd() "mlsd()", and
     @ref Qore::FtpClient::mlst() "mlst()" expose server capabilities and machine-readable file facts.
