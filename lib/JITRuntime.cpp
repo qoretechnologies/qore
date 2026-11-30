@@ -15265,6 +15265,21 @@ enum class QoreRtReturnCheck {
     Method,
 };
 
+//! Returns the AST-visible (filtered) body locals of a variant for the JIT fast call path (excludes the IR-only
+//! locals that AST callbacks never access); the variant has a cached AOT context or IR
+/** Always inlined into execJITWithDeopt(), its only caller: as an out-of-line member of UserVariantBase, GCC stopped
+    inlining it into the JIT's call helpers when their translation unit grew (qore#7936, #8032)
+*/
+static QORE_INTERN_ALWAYS_INLINE const std::vector<LocalVar*>& qore_rt_ast_visible_body_locals(
+        const UserVariantBase* uvb) {
+    if (QoreAOTContext* ctx = uvb->getCachedAOTContext()) {
+        return ctx->runtime_body_locals;
+    }
+    const QoreIRFunction* ir = uvb->getCachedIR();
+    assert(ir);
+    return ir->ast_visible_body_locals;
+}
+
 // The caller owns the frame storage so it can keep the frame through method return validation.
 template <bool IN_FRAME_RELEASE, QoreRtReturnCheck RETURN_CHECK = QoreRtReturnCheck::None, typename ExecFn>
 static void execJITWithDeopt(std::optional<QoreJITStackLocation>& frame,
@@ -15289,14 +15304,14 @@ static void execJITWithDeopt(std::optional<QoreJITStackLocation>& frame,
 #endif
     // AST-only variants (no AOT and no IR cache) own their own LocalVarList via
     // the StatementBlock and instantiate it themselves on entry — pre-instantiating
-    // here both has nothing to read from (getASTVisibleBodyLocals() requires
+    // here both has nothing to read from (qore_rt_ast_visible_body_locals() requires
     // cached_ir to be non-null) and would shadow the statement block's own
     // instantiation.  Skip body_local pre-instantiation in that case.
     bool skip_body_locals = (!has_aot && !has_ir)
         || (!has_aot && uvb->areAllBodyLocalsIROnly());
     static const std::vector<LocalVar*> empty_body_locals;
     const std::vector<LocalVar*>& body_locals = has_aot
-        ? uvb->getBodyLocals() : (has_ir ? uvb->getASTVisibleBodyLocals() : empty_body_locals);
+        ? uvb->getBodyLocals() : (has_ir ? qore_rt_ast_visible_body_locals(uvb) : empty_body_locals);
     // the Program's own options: a call takes them at run time, not the scoped options of a parse (#6207)
     QoreParseOptions po = uvb->getParseOptions(qore_program_private::getParseOptions(*runtime_pgm));
     if (!skip_body_locals) {
