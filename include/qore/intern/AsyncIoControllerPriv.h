@@ -3237,6 +3237,33 @@ public:
     //! Debug-only: records that a requested point was reached, without pausing; for a thread that holds a lock
     DLLLOCAL static void dbgNoteCancelPoint(int point);
 
+    //! Debug-only: makes the next I/O thread that registers the wait of an operation whose key contains
+    //! @p key_part, after a step of the operation asked to wait again, pause before it looks up the object waited for
+    //! (qore#8092)
+    /** Called by the dbg_async_io_pause_wait_registration() test hook, so that a test can delete the object between
+        the step and the registration of its wait; with @p key_part = nullptr, the pause is ended (or cancelled if not
+        taken yet)
+
+        @return with @p key_part = nullptr: true if a thread took the pause since it was requested; false otherwise
+    */
+    DLLLOCAL static bool dbgPauseWaitRegistration(const char* key_part);
+
+    //! Debug-only: waits until a thread has taken the pause requested by dbgPauseWaitRegistration(); returns false if
+    //! none did when \a timeout_ms elapsed
+    DLLLOCAL static bool dbgWaitWaitRegistrationPaused(int timeout_ms);
+
+    //! Debug-only: pauses the calling I/O thread if a pause was requested by dbgPauseWaitRegistration() for an
+    //! operation whose key contains its key part, until the pause is ended
+    DLLLOCAL static void dbgTakeWaitRegistrationPause(const std::string& key);
+
+    //! Debug-only: waits until a close of a socket waits for an I/O thread while the pause requested by
+    //! dbgPauseWaitRegistration() is taken (the close of a socket that is deleted, whose private data is gone then);
+    //! returns false if none did when \a timeout_ms elapsed
+    DLLLOCAL static bool dbgWaitWaitRegistrationCloseWaits(int timeout_ms);
+
+    //! Debug-only: records that a close of a socket waits for an I/O thread (see dbgWaitWaitRegistrationCloseWaits())
+    DLLLOCAL static void dbgNoteCloseWaitsForIoThread();
+
     //! Debug-only: sets the idle period before an I/O thread stops, in microseconds; negative for the default
     DLLLOCAL static void dbgSetAutostopGrace(int64 us);
 
@@ -3903,6 +3930,10 @@ private:
     }
 
     //! Get socket and poll info from a SocketPollInfo hash
+    /** @return the object waited for, if any; \a sock_hash is left empty with no exception if the object was deleted
+        or is a Socket whose socket was torn down, which the caller re-polls, so that the operation is ended for it
+        (see makeSocketWaitGenerationException()); a live object that is not pollable raises an exception (qore#8092)
+    */
     DLLLOCAL static QoreObject* getSocketFromPollInfo(QoreHashNode* poll_info, std::string& sock_hash,
         int& events, ExceptionSink* xsink);
 
