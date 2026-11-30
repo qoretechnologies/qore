@@ -218,6 +218,24 @@ class C {
         return x + p;
     }
 
+    # calls a method of its own object through a reference: the object is the thread's current object
+    int selfLoop(int n) {
+        code r = \self.mctx();
+        int t = 0;
+        for (int i = 0; i < n; ++i) {
+            t += r(i);
+        }
+        return t;
+    }
+
+    int selfLoopDirect(int n) {
+        int t = 0;
+        for (int i = 0; i < n; ++i) {
+            t += mctx(i);
+        }
+        return t;
+    }
+
     # a reference to a private method made in the class, which a call from outside the class can call
     static code mkPrivRef(C o) {
         return \o.pm();
@@ -411,6 +429,10 @@ run_case("static method, class context", "static", int sub () { return loop(\C::
     int sub () { int t = 0; for (int i = 0; i < N; ++i) { t += C::sctx(i); } return t; });
 run_case("bound method, object context", "method", int sub () { return loop(\o.mctx()); },
     int sub () { int t = 0; for (int i = 0; i < N; ++i) { t += o.mctx(i); } return t; });
+
+# a reference to a method of the object whose method makes the calls
+run_case("bound method, current object", "method", int sub () { return o.selfLoop(N); },
+    int sub () { return o.selfLoopDirect(N); });
 
 # exceptions raised by the callee, with their location
 run_case("static method, exception", "static", string sub () { return throws(\C::sthrow()); },

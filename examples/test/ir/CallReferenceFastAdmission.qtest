@@ -58,6 +58,7 @@ class CallReferenceFastAdmissionTest inherits QUnit::Test {
             "bound method, untyped, typed containers",
             "static method, class context",
             "bound method, object context",
+            "bound method, current object",
             "bound method, method releases its object",
             "static method, exception",
             "bound method, exception",
