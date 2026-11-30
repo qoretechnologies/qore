@@ -1155,42 +1155,80 @@ qore_external_user_module(\"qlib/OptParen.qm\" \"\")
         assertTrue(is_file(build_dir + "/qlib-qmod/OptParen.qmod.optional.stamp"),
             "a %try-module($ex) directive is found too");
 
-        # nothing changed: nothing is recompiled
+        # nothing changed: nothing is recompiled, and the stamp is not rewritten
+        string optional_stamp = qmod + ".optional.stamp";
+        string candidates = qmod + ".d.optional";
+        code<string()> stamp_state = string sub () {
+            return sprintf("%y %y", read(optional_stamp), mtime(optional_stamp));
+        };
+        string stamped = stamp_state();
         runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
         assertEq(2, compiles(), "an unchanged build recompiles nothing");
+        assertEq(stamped, stamp_state(), "an unchanged build does not rewrite the stamp");
 
         # another file in the directory where the module could be installed: nothing is recompiled
         write(module_dir + "/Unrelated.qmod", "another module\n");
         write(module_dir + "/notes.txt", "a file\n");
         runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
         assertEq(2, compiles(), "an unrelated file in the module directory recompiles nothing");
+        assertEq(stamped, stamp_state(), "an unrelated file in the module directory does not rewrite the stamp");
 
         # the optional module is installed: the qmod is recompiled, once
+        # (the time of the candidate list that the check of this build sees, which the installs below give it again)
+        date listed_at = fileTime(candidates);
         write(candidate, "the optional module\n");
         build = runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
         assertEq(3, compiles(), "the installed optional module recompiles the qmod: " + build);
+        stamped = stamp_state();
         runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
         assertEq(3, compiles(), "the build after the recompile recompiles nothing");
+        assertEq(stamped, stamp_state(), "the build after the recompile does not rewrite the stamp");
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(3, compiles(), "an unchanged build after the recompile recompiles nothing");
+        assertEq(stamped, stamp_state(), "an unchanged build after the recompile does not rewrite the stamp");
 
-        # the module is removed and the qmod is recompiled without it; installing it again recompiles it again
+        # the module is removed and the qmod is recompiled without it; installing it again, edited, recompiles it
+        # again, also when the compile without it dated the candidate list in the second of the list that the check
+        # of the first install saw (qore#8161)
         unlink(candidate);
         touchFile(src_dir + "/qlib/OptFixture.qm");
         runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
         assertEq(4, compiles(), "a changed source recompiles the qmod");
+        stamped = stamp_state();
         runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
         assertEq(4, compiles(), "the build after the changed source recompiles nothing");
-        # the stamp names a present candidate with the time of the candidate list to the second
-        # (QoreOptionalModuleStamp.cmake), which the compiles rewrite: the list is dated one second after the one that
-        # the stamp of the first install recorded, which builds within one second could otherwise give it again
-        string optional_stamp = build_dir + "/qlib-qmod/OptFixture.qmod.optional.stamp";
-        *string recorded = (read(optional_stamp) =~ x/^([0-9]+)$/m)[0];
-        assertTrue(exists recorded, "the stamp records the time of the candidate list of the first install: "
-            + read(optional_stamp));
-        TestFileTime::set_file_times(1970-01-01Z + seconds(recorded.toInt() + 1),
-            build_dir + "/qlib-qmod/OptFixture.qmod.d.optional");
+        assertEq(stamped, stamp_state(), "the build after the changed source does not rewrite the stamp");
+        TestFileTime::set_file_times(listed_at, candidates, False);
         write(candidate, "the optional module again\n");
         build = runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
-        assertEq(5, compiles(), "the module installed again recompiles the qmod: " + build);
+        assertEq(5, compiles(), "the module installed again, edited, recompiles the qmod: " + build);
+        stamped = stamp_state();
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(5, compiles(), "the build after the second install recompiles nothing");
+        assertEq(stamped, stamp_state(), "the build after the second install does not rewrite the stamp");
+
+        # the same without an edit: the module installed again as it was recompiles the qmod
+        unlink(candidate);
+        touchFile(src_dir + "/qlib/OptFixture.qm");
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(6, compiles(), "a changed source recompiles the qmod again");
+        TestFileTime::set_file_times(listed_at, candidates, False);
+        write(candidate, "the optional module again\n");
+        build = runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(7, compiles(), "the module installed again, unchanged, recompiles the qmod: " + build);
+        stamped = stamp_state();
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(7, compiles(), "the build after the third install recompiles nothing");
+        assertEq(stamped, stamp_state(), "the build after the third install does not rewrite the stamp");
+        # the check keeps the generation of the candidate list beside the stamp; without it (a build tree of an earlier
+        # version), a build that has nothing to do still does nothing
+        assertTrue(is_file(optional_stamp + ".list"), "the check keeps the generation of the candidate list");
+        unlink(optional_stamp + ".list");
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(7, compiles(), "a build without the generation of the candidate list recompiles nothing");
+        assertEq(stamped, stamp_state(), "a build without the generation of the candidate list does not rewrite the "
+            "stamp");
+        assertTrue(is_file(optional_stamp + ".list"), "the check writes the generation of the candidate list again");
 
         # the real qcc lists the paths where a module of a failed %try-module directive could be installed
         string real_qcc = qore_build_dir + "/qcc";
