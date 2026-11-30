@@ -574,7 +574,7 @@ public class HttpAsyncSocketIoController {
     #! Sets the test hook that an HTTP/1.1 completion calls before it updates the entry of its connection (debug builds
     #! of the library only)
     /** For tests: the hook runs in the thread of the completion, after the completion has read the connection's entry
-        and before it takes the lock to update it: when the headers of an SSE or WebSocket response were sent, before
+        and before it takes the lock to update it: when the headers of a streaming response (SSE) were sent, before
         the stream starts (\c "stream-start"), and when a request's header was read, before the read of its body
         starts (\c "body-read"), so that a test can have another thread remove the entry there, as the close of a
         listener's connections or a stop of the controller does (qore#8044).  It is process-wide (it is called by
@@ -4102,7 +4102,7 @@ public class HttpAsyncSocketIoController {
     /** Called on the error path of a completion that read the entry before: once the entry is gone, only the
         completion could register the connection again
     */
-    private bool connectionGone(string uh, Socket sock) {
+    private:internal bool connectionGone(string uh, Socket sock) {
         {
             AutoReadLock al(m);
             if (connections.hasKey(uh)) {
