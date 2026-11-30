@@ -33,6 +33,9 @@
     While a CONNECT response was waiting to be dispatched, the client could also take the response of another
     request on the connection for it; that request then never completed.
 
+    qore#8139: when the response header, the data and the reset (or the GOAWAY that excludes the tunnel) arrived in
+    one read, before the tunnel was dispatched, the reader got only the error: the header and the data were lost.
+
     The server is RawHttp2TestServer, which sends the frames of the test as they are.
 */
 
@@ -63,6 +66,10 @@ public class Http2ConnectStreamEndTest inherits QUnit::Test {
                 \endTest(), (mode, "end-rst-no-error"));
             addTestCase("h2 CONNECT (" + mode + "): a GOAWAY that excludes the tunnel ends it with an error",
                 \endTest(), (mode, "goaway"));
+            foreach string ending in (("end", "end-rst-no-error", "cancel", "rst-no-error", "goaway")) {
+                addTestCase(sprintf("h2 CONNECT (%s): the response header, data and %s in one read", mode, ending),
+                    \oneReadTest(), (mode, ending));
+            }
         }
         addTestCase("h2 CONNECT: the responses of other requests are not taken for a pending CONNECT response",
             \pendingConnectTest());
@@ -306,6 +313,143 @@ public class Http2ConnectStreamEndTest inherits QUnit::Test {
             syncRequest(mgr, srv, s.conn);
         }
         assertEq(0, q.size(), "the Queue ends once");
+    }
+
+    #! A tunnel whose response header, data and end arrive in one read, before the tunnel was dispatched
+    /** The end closes the stream in the read that receives it, before the client has delivered the response header
+        and the data received with it: they precede the end, and a tunnel that the server reset or a GOAWAY excluded
+        ends with exactly one error (qore#8139)
+
+        @param mode \c "read": the tunnel is read with readData(); \c "frame": a WebSocket frame state, installed
+        before the response arrives, decodes it into a Queue that is also registered for the stream
+        @param ending the end of the tunnel: see sendEnd()
+    */
+    oneReadTest(string mode, string ending) {
+        RawHttp2Listener srv();
+        on_exit srv.close();
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        # the background requests are waited for after the server's connection is closed (see endTest())
+        Counter done();
+        on_exit done.waitForZero(HangGuard);
+        hash<auto> s = acquire(mgr, srv);
+        on_exit s.conn.close();
+        HttpClientStreamHandle stream = s.stream;
+        on_exit {
+            try {
+                stream.cancel();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        # a GOAWAY keeps a request made before the tunnel (see endTest())
+        *Queue held_q;
+        int held_sid = 0;
+        if (ending == "goaway") {
+            held_q = requestAsync(mgr, srv, "/held", done);
+            held_sid = s.conn.readRequest(HangGuard);
+        }
+        stream.startStreaming("CONNECT", "/ws", {":protocol": "websocket"}, True);
+        int sid = Http2ConnectStreamEndTest::readRequestHeaders(s.conn);
+        *Queue q;
+        if (mode == "frame") {
+            q = new Queue();
+            stream.getConnectionView().registerStreamQueue(stream.getStreamId(), q);
+            stream.installFrameState(q);
+        }
+
+        # ":status: 200" (static entry 8), then content-type (entry 31) as a literal with its indexed name
+        string ct = "application/octet-stream";
+        list<binary> frames = (
+            RawHttp2Connection::makeFrame(FrameHeaders, FlagEndHeaders, sid,
+                parse_hex_string(sprintf("880f10%02x", ct.size())) + binary(ct)),
+            RawHttp2Connection::makeFrame(FrameData, 0, sid, mode == "read" ? binary("x") : WsTextFrame),
+        );
+        frames += Http2ConnectStreamEndTest::getEndFrames(sid, ending, held_sid);
+        # one write: the client receives the frames together
+        s.conn.sendFrames(frames);
+
+        if (mode == "read") {
+            hash<auto> rv = stream.readData(HangGuard);
+            assertEq(200, rv.status_code, "the response header is read first");
+            string body;
+            *hash<auto> err;
+            while (True) {
+                auto v = stream.readData(HangGuard);
+                if (!exists v) {
+                    throw "TEST-ERROR", "the tunnel did not end within the hang guard";
+                }
+                if (v.typeCode() == NT_HASH) {
+                    if (v.error) {
+                        err = v.error;
+                        break;
+                    }
+                    if (v.end_stream) {
+                        break;
+                    }
+                    continue;
+                }
+                body += v.typeCode() == NT_BINARY ? v.toString() : v;
+            }
+            assertEq("x", body, "the data precedes the end of the tunnel");
+            checkEnd(err, ending);
+            # the end is the last item: a second error or end does not follow
+            assertThrows("HTTPCLIENT-STREAM-CLOSED", \stream.readData(), HangGuard);
+        } else {
+            auto msg = q.get(HangGuard);
+            assertEq(NT_HASH, msg.typeCode(), "the message precedes the end of the tunnel");
+            assertEq("text", msg.type, "the message precedes the end of the tunnel");
+            assertEq("x", msg.data.toString());
+            auto v = q.get(HangGuard);
+            *hash<auto> err;
+            if (exists v) {
+                assertEq(NT_HASH, v.typeCode(), "the item after the message is an error");
+                assertEq(NT_STRING, v.err.typeCode(), "the error item has an error code");
+                assertEq(NT_STRING, v.desc.typeCode(), "the error item has a description");
+                err = v;
+                assertNothing(q.get(HangGuard), "NOTHING follows the error");
+            }
+            checkEnd(err, ending);
+        }
+        # the end of the tunnel has been processed when a later response on the connection has arrived: nothing
+        # follows the end
+        if (ending == "goaway") {
+            s.conn.respond(held_sid, "held");
+            assertEq("held", getResponse(held_q).body, "the request that the GOAWAY kept is answered");
+        } else {
+            syncRequest(mgr, srv, s.conn);
+        }
+        if (mode == "frame") {
+            assertEq(0, q.size(), "the Queue ends once");
+        } else {
+            assertThrows("HTTPCLIENT-STREAM-CLOSED", \stream.readData(), HangGuard);
+        }
+    }
+
+    #! Returns the frames of the end of a tunnel
+    /** @param sid the tunnel's stream ID
+        @param ending the end: see endTest()
+        @param last_sid the last stream ID of a GOAWAY: a stream that it keeps, below the tunnel's
+    */
+    private static list<binary> getEndFrames(int sid, string ending, int last_sid) {
+        switch (ending) {
+            case "end":
+                return (RawHttp2Connection::makeFrame(FrameData, FlagEndStream, sid),);
+            case "cancel":
+                return (RawHttp2Connection::makeFrame(FrameRstStream, 0, sid,
+                    parse_hex_string(sprintf("%08x", Cancel))),);
+            case "rst-no-error":
+                return (RawHttp2Connection::makeFrame(FrameRstStream, 0, sid, <00000000>),);
+            case "end-rst-no-error":
+                return (
+                    RawHttp2Connection::makeFrame(FrameData, FlagEndStream, sid),
+                    RawHttp2Connection::makeFrame(FrameRstStream, 0, sid, <00000000>),
+                );
+            case "goaway":
+                @assert(last_sid < sid);
+                return (RawHttp2Connection::makeFrame(FrameGoaway, 0, 0,
+                    parse_hex_string(sprintf("%08x%08x", last_sid, NoError))),);
+        }
+        throw "TEST-ERROR", sprintf("unknown ending %y", ending);
     }
 
     #! The responses of normal requests arrive while the response of a CONNECT request waits to be dispatched
