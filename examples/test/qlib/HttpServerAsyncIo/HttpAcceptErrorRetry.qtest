@@ -17,6 +17,14 @@
 
 #! A completed accept operation that gives a socket
 class FakeAcceptOp inherits AbstractPollOperation {
+    private {
+        Socket accepted;
+    }
+
+    constructor(Socket accepted) {
+        self.accepted = accepted;
+    }
+
     string getGoal() {
         return "accepted";
     }
@@ -33,7 +41,7 @@ class FakeAcceptOp inherits AbstractPollOperation {
     }
 
     auto getOutput() {
-        return {"sock": new Socket(), "http_version": "1.1"};
+        return {"sock": accepted, "http_version": "1.1"};
     }
 }
 
@@ -48,6 +56,9 @@ class RecordingAcceptController inherits HttpAsyncSocketIoController {
 
         #! the listener information that each accepted connection is handed off with
         Queue handoffs();
+
+        #! when set, an accepted connection is handled by the controller itself (otherwise it is recorded)
+        bool real_complete = False;
     }
 
     constructor(AsyncSocketIoController ctrl, *LoggerInterface logger, hash<auto> opts)
@@ -67,7 +78,19 @@ class RecordingAcceptController inherits HttpAsyncSocketIoController {
     }
 
     private handleAcceptComplete(hash<auto> linfo, hash<auto> output) {
+        if (real_complete) {
+            # the listener information is a hash of the module's private hashdecl, which the base method requires
+            auto info = linfo;
+            HttpAsyncSocketIoController::handleAcceptComplete(info, output);
+            return;
+        }
         handoffs.push(linfo);
+    }
+
+    #! the number of connections that the controller holds
+    int getConnectionCount() {
+        AutoReadLock al(m);
+        return connections.size();
     }
 
     #! the number of accept operations that are counted for a listener
@@ -158,8 +181,10 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
         addTestCase("a result of an earlier registration does not decrement the count of the current one",
             \staleCountTest());
         addTestCase("a result that names no registration retries for the current one", \legacyRegistrationTest());
-        addTestCase("a connection accepted for an earlier registration is handed off with that registration's "
-            "parameters", \staleHandoffTest());
+        addTestCase("a connection accepted for an earlier registration is closed, one of the current registration "
+            "is handed off with its configuration", \staleHandoffTest());
+        addTestCase("a connection is refused when published under a registration that is no longer the listener's",
+            \publishTest());
         addTestCase("a failing logger does not keep a failed submission from being reported safely",
             \submitFailureLoggerTest());
         set_return_value(main());
@@ -443,6 +468,18 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
         assertEq(s.args.registration, r.registration, "the delayed retry is for the current registration");
     }
 
+    #! returns a connected socket pair on the loopback interface: the accepted socket and its client
+    private hash<auto> socketPair() {
+        Socket l();
+        l.bind("127.0.0.1:0");
+        l.listen();
+        on_exit l.close();
+        Socket client();
+        client.connect("127.0.0.1:" + l.getSocketInfo().port);
+        Socket server = l.accept(HangGuard);
+        return {"server": server, "client": client};
+    }
+
     staleHandoffTest() {
         RecordingAcceptServer srv(<HttpServerOptionInfo>{});
         on_exit srv.stop();
@@ -457,18 +494,54 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
             cur = ctrl.submitted.get();
         }
 
-        # a connection that the operation of the earlier registration accepted
-        ctrl.handleAcceptResult(<SocketPollResultInfo>{"spop": new FakeAcceptOp()}, old.listener, old.target,
-            old.ssl, old.cert, old.key, old.http_version, old.owner, old.registration);
-        hash<auto> h = ctrl.handoffs.get(HangGuard);
-        assertNeq(cur.registration, h.registration, "handed off with the parameters of the operation, not the current listener's");
+        # a connection that the operation of the earlier registration accepted is closed, not handed off
+        hash<auto> pair = socketPair();
+        on_exit pair.client.close();
+        ctrl.handleAcceptResult(<SocketPollResultInfo>{"spop": new FakeAcceptOp(pair.server)}, old.listener,
+            old.target, old.ssl, old.cert, old.key, old.http_version, old.owner, old.registration);
+        assertFalse(pair.server.isOpen(), "the connection of the earlier registration is closed");
+        assertEq(0, ctrl.handoffs.size(), "and not handed off");
         assertTrue(nothingArrives(ctrl.submitted, AbsenceWait), "the earlier registration replenishes nothing");
 
-        # a connection that the current registration's operation accepted
-        ctrl.handleAcceptResult(<SocketPollResultInfo>{"spop": new FakeAcceptOp()}, old.listener, old.target,
-            old.ssl, old.cert, old.key, old.http_version, old.owner, cur.registration);
-        h = ctrl.handoffs.get(HangGuard);
+        # a connection that the current registration's operation accepted is handed off with that registration's
+        # whole configuration
+        hash<auto> pair2 = socketPair();
+        on_exit pair2.client.close();
+        ctrl.handleAcceptResult(<SocketPollResultInfo>{"spop": new FakeAcceptOp(pair2.server)}, old.listener,
+            old.target, old.ssl, old.cert, old.key, old.http_version, old.owner, cur.registration);
+        hash<auto> h = ctrl.handoffs.get(HangGuard);
         assertEq(cur.registration, h.registration, "handed off with the current listener's configuration");
+        assertEq(old.http_version, h.http_version);
+        ctrl.removeListener(old.listener);
+    }
+
+    publishTest() {
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+        hash<auto> old = s.args;
+        ctrl.real_complete = True;
+        on_exit ctrl.real_complete = False;
+
+        # the listener is removed and added again after the result matched its registration and before the
+        # connection is published (the test hook runs in that window): the connection is refused when it is published
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetAcceptHook",
+            sub (HttpAsyncSocketIoController c, string uh) {
+                if (c === ctrl) {
+                    ctrl.removeListener(old.listener);
+                    ctrl.addListener(old.listener, old.target, old.ssl, old.cert, old.key, old.http_version);
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetAcceptHook");
+
+        hash<auto> pair = socketPair();
+        on_exit pair.client.close();
+        ctrl.handleAcceptResult(<SocketPollResultInfo>{"spop": new FakeAcceptOp(pair.server)}, old.listener,
+            old.target, old.ssl, old.cert, old.key, old.http_version, old.owner, old.registration);
+        assertFalse(pair.server.isOpen(), "the connection is closed");
+        assertEq(0, ctrl.getConnectionCount(), "it is not published under a registration that is no longer the "
+            "listener's");
         ctrl.removeListener(old.listener);
     }
 

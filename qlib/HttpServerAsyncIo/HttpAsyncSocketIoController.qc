@@ -3230,6 +3230,9 @@ public class HttpAsyncSocketIoController {
         # (0, from a caller that does not give one) is for the current registration, which is then the one that its
         # retry carries
         bool stale = False;
+        # the configuration of the listener registration that the result is for, taken in the same critical section
+        # that decides the match, so that the connection is handed off with that registration's configuration
+        *hash<HttpListenerInfo> matched;
 
         # Replenish: submit a new accept operation (outside the lock to avoid deadlock,
         # since submitAcceptOp() also acquires m)
@@ -3251,6 +3254,7 @@ public class HttpAsyncSocketIoController {
                     stale = True;
                 } else {
                     registration = li.registration;
+                    matched = li;
                 }
             }
             # Decrement accept count
@@ -3318,15 +3322,24 @@ public class HttpAsyncSocketIoController {
         }
 
         hash<auto> output = result.spop.getOutput();
-        # Use stored listener info to preserve all configuration (SSL verify flags, etc.)
-        *hash<HttpListenerInfo> linfo;
-        if (!stale) {
-            AutoReadLock al(m);
-            linfo = listeners{owner};
+        if (stale) {
+            # the connection was accepted by an operation of an earlier registration of the listener, which was
+            # removed and added again under the same hash: it is not served with either registration's
+            # configuration, the socket is closed
+            try {
+                Socket conn = output.sock;
+                conn.close();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            logAcceptSafe(LoggerLevel::DEBUG, "closed a connection accepted for an earlier registration of listener "
+                "%y", owner);
+            return;
         }
+        # Use the stored listener info of the registration that the result matched, to preserve all configuration
+        # (SSL verify flags, etc.); the match is enforced again when the connection is published
+        *hash<HttpListenerInfo> linfo = matched;
         if (!linfo) {
-            # Listener was removed, or the result is of an earlier registration of it, whose configuration is not the
-            # current one's; use the parameters we have
+            # Listener was removed; use the parameters we have
             linfo = <HttpListenerInfo>{
                 "listener": listener,
                 "target": target,
@@ -3517,8 +3530,10 @@ public class HttpAsyncSocketIoController {
             hash<HttpActiveConnectionInfo> cinfo;
             {
                 AutoWriteLock al(m);
-                # not for a listener whose connections were closed: the socket is closed (qore#7692)
-                if (have_removed_listeners && acceptRefusedUnlocked(new_cinfo.listener, sock)) {
+                # not for a listener whose connections were closed: the socket is closed (qore#7692); nor for a
+                # registration of the listener that is no longer its own (qore#8029)
+                if (acceptRegistrationStaleUnlocked(linfo, sock)
+                        || (have_removed_listeners && acceptRefusedUnlocked(new_cinfo.listener, sock))) {
                     return;
                 }
                 cinfo = (connections{uh} @= (draining ? withDrainToken(uh, new_cinfo) : new_cinfo));
@@ -3550,8 +3565,10 @@ public class HttpAsyncSocketIoController {
             bool drain_new;
             {
                 AutoWriteLock al(m);
-                # not for a listener whose connections were closed: the socket is closed (qore#7692)
-                if (have_removed_listeners && acceptRefusedUnlocked(new_cinfo.listener, sock)) {
+                # not for a listener whose connections were closed: the socket is closed (qore#7692); nor for a
+                # registration of the listener that is no longer its own (qore#8029)
+                if (acceptRegistrationStaleUnlocked(linfo, sock)
+                        || (have_removed_listeners && acceptRefusedUnlocked(new_cinfo.listener, sock))) {
                     return;
                 }
                 cinfo = (connections{uh} @= (draining ? withDrainToken(uh, new_cinfo) : new_cinfo));
@@ -3596,8 +3613,10 @@ public class HttpAsyncSocketIoController {
         bool drain_new;
         {
             AutoWriteLock al(m);
-            # not for a listener whose connections were closed: the socket is closed (qore#7692)
-            if (have_removed_listeners && acceptRefusedUnlocked(new_cinfo.listener, sock)) {
+            # not for a listener whose connections were closed: the socket is closed (qore#7692); nor for a
+            # registration of the listener that is no longer its own (qore#8029)
+            if (acceptRegistrationStaleUnlocked(linfo, sock)
+                    || (have_removed_listeners && acceptRefusedUnlocked(new_cinfo.listener, sock))) {
                 return;
             }
             cinfo = (connections{uh} @= (draining ? withDrainToken(uh, new_cinfo) : new_cinfo));
@@ -3609,6 +3628,24 @@ public class HttpAsyncSocketIoController {
         if (drain_new) {
             drainNewH1Connection(sock, uh);
         }
+    }
+
+    #! Refuses the registration of an accepted connection that the operation of an earlier registration of its
+    #! listener accepted: the listener was removed and added again under the same hash, and the connection is not
+    #! served with the configuration of either registration, the socket is closed (qore#8029); the lock must be held
+    /** A listener information that names no registration (the one made from the parameters of an operation, for a
+        listener that was removed) is not refused here: the removal is decided by #have_removed_listeners
+    */
+    private bool acceptRegistrationStaleUnlocked(hash<HttpListenerInfo> linfo, Socket sock) {
+        if (!linfo.registration || !linfo.listener) {
+            return False;
+        }
+        *hash<HttpListenerInfo> cur = listeners{linfo.listener.uniqueHash()};
+        if (!cur || cur.registration == linfo.registration) {
+            return False;
+        }
+        try { sock.close(); } catch () {}
+        return True;
     }
 
     #! Refuses the registration of an accepted connection whose listener's connections were closed: the socket is
