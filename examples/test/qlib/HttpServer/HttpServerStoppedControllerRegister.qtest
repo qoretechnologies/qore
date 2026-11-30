@@ -223,7 +223,8 @@ class HttpServerStoppedControllerRegisterTest inherits QUnit::Test {
         ctl.stop();
         assertEq(0, ctl.getListenerConnectionCount(l), "the stopped controller has no connection of the listener");
         assertEq(0, AsyncIoController::getCacheSize(), "no I/O operation is left");
-        assertEq("SOCKET-CLOSED", readToEnd(sock), "the connection is closed");
+        # the server has closed its side (the lingering close shut it down already)
+        assertEq("SOCKET-CLOSED", readToEnd(sock), "the server's side of the connection is closed");
         delete ctl;
     }
 
@@ -241,7 +242,8 @@ class HttpServerStoppedControllerRegisterTest inherits QUnit::Test {
         # the deleted controller
         delete ctl;
         assertEq(0, AsyncIoController::getCacheSize(), "no I/O operation is left");
-        assertEq("SOCKET-CLOSED", readToEnd(sock), "the connection is closed");
+        # the server has closed its side (the lingering close shut it down already)
+        assertEq("SOCKET-CLOSED", readToEnd(sock), "the server's side of the connection is closed");
     }
 
     restartTest() {

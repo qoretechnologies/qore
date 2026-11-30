@@ -351,9 +351,14 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
   completions have run (qore#6967). A stop of the stopped controller, and its destructor (whose `stop()` finds
   `pool_stopped` set), cancel them and close their connections (`cancelLeftConnections()`, which flushes the
   callbacks, so their completions have run when the stop returns) and keep `stopping` set until `start()`, so that
-  nothing is registered after them and no operation completes into a deleted controller. Before, such a result
-  registered its keep-alive connection and its fused send+read operation in the stopped controller, which no later
-  stop cancelled: the connection stayed open after the stop and the deletion of the controller.
+  nothing is registered after them and no operation completes into a deleted controller (`repeated_stops` keeps the
+  flag set also when such a stop runs in another thread while the first stop ends); a result handled after such a
+  stop is not answered: its connection is closed. Before, such a result registered its keep-alive connection and its
+  fused send+read operation in the stopped controller, which no later stop cancelled: the connection stayed open
+  after the stop and the deletion of the controller. Not covered: a WebSocket or SSE result handled after the stop
+  (a queued task of the pool that `stopWait()` runs) is registered and served until a stop of the stopped controller
+  or its deletion cancels it; and, as in the full stop's second pass, a submission that passed the `stopping` check
+  just before the flag was set can submit its operation after the cancellation of a stop of the stopped controller.
 - a task that is still queued when the controller stops is run: the controller stops its pool with `stopWait()`,
   whose manager gives every queued task to a worker and, when no worker can be started (a thread limit), waits and
   retries instead of cancelling (`ThreadPool::worker()` leaves its loop on a failed start only with `stopflag`, which
