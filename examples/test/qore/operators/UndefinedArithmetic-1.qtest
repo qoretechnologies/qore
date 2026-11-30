@@ -16,7 +16,7 @@
 
 %exec-class UndefinedArithmeticPart1
 
-#! runs part 1 of 3 of the cases of UndefinedArithmeticBase: the execution modes
+#! runs part 1 of 5 of the cases of UndefinedArithmeticBase: the AST interpreter, IR, JIT and the IR tier
 class UndefinedArithmeticPart1 inherits UndefinedArithmeticBase {
     constructor() : UndefinedArithmeticBase("UndefinedArithmeticPart1", 1) {
     }
