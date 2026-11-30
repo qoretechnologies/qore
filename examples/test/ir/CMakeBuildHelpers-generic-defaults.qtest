@@ -67,7 +67,7 @@ class CMakeGenericDefaultsTest inherits CMakeBuildHelpersTestBase::GenericQccObj
         assertTrue(tagged_provider.find("string tag = \"tag\";") != -1,
             "the provider declares the member initializer the fixture changes");
         write(provider, replace(tagged_provider, "string tag = \"tag\";", "string tag = \"retagged\";"));
-        string member_default_change = run(buildCommand(build_dir));
+        string member_default_change = runBuild(project.root, buildCommand(build_dir));
         assertEq(member_default_compile_contract, read(provider_object + ".compile-contract.stamp"),
             "a member initializer does not move the provider's compile contract: " + member_default_change);
         assertEq(member_default_declaration_contract, read(provider_object + ".declaration-contract.stamp"),
@@ -99,7 +99,7 @@ class CMakeGenericDefaultsTest inherits CMakeBuildHelpersTestBase::GenericQccObj
         date hashdecl_default_consumer_mtime = mtime(status_holder_object);
         write(status_provider, replace(read(status_provider), "string status = \"queued\";",
             "string status = \"started\";"));
-        string hashdecl_default_change = run(buildCommand(build_dir));
+        string hashdecl_default_change = runBuild(project.root, buildCommand(build_dir));
         assertNeq(hashdecl_default_aggregate_mtime, mtime(build_dir + "/script-aggregate.qo"),
             "a hashdecl member default rebuilds the script aggregate: " + hashdecl_default_change);
         assertEq(hashdecl_default_consumer_mtime, mtime(status_holder_object),
@@ -119,7 +119,7 @@ class CMakeGenericDefaultsTest inherits CMakeBuildHelpersTestBase::GenericQccObj
         date member_type_consumer_mtime = mtime(consumer_object);
         string retagged_provider = read(provider);
         write(provider, replace(retagged_provider, "string tag = \"retagged\";", "*string tag = \"retagged\";"));
-        string member_type_change = run(buildCommand(build_dir));
+        string member_type_change = runBuild(project.root, buildCommand(build_dir));
         assertNeq(member_type_aggregate_mtime, mtime(build_dir + "/script-aggregate.qo"),
             "a member type change rebuilds the script aggregate: " + member_type_change);
         assertNeq(member_type_consumer_mtime, mtime(consumer_object),
