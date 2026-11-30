@@ -16,7 +16,7 @@ this tree.
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import os
 from pathlib import Path
 import re
@@ -84,17 +84,18 @@ import os
 import subprocess
 import sys
 here = os.path.dirname(os.path.abspath(sys.argv[0]))
-latch = os.path.join(here, "latch")
-child = [sys.executable, "-B", os.path.join(here, "stuck_child.py"), latch]
+def latch(index):
+    return os.path.join(here, "latch-%d" % index)
+child = [sys.executable, "-B", os.path.join(here, "stuck_child.py")]
 if {detached}:
     # each child is started by a shell that ends at once, so that it is adopted by another process (init, launchd);
     # the test then blocks on the latch itself
     for i in range({children}):
-        subprocess.run(["sh", "-c", '"$@" &', "sh"] + child, check=True)
+        subprocess.run(["sh", "-c", '"$@" &', "sh"] + child + [latch(i)], check=True)
     from stuck_child import wait_on_latch
-    wait_on_latch(latch)
+    wait_on_latch(latch({children}))
     sys.exit(0)
-children = [subprocess.Popen(child) for i in range({children})]
+children = [subprocess.Popen(child + [latch(i)]) for i in range({children})]
 for child in children:
     child.wait()
 """
@@ -135,16 +136,20 @@ def ptrace_attach_works(tool):
 def make_stuck_test(tree, children, limit, detached):
     test = tree.add_test("hangs.qtest", TEST.format(children=children, limit=limit, detached=detached))
     (test.parent / "stuck_child.py").write_text(CHILD)
-    latch = test.parent / "latch"
-    os.mkfifo(latch)
-    return latch
+    # On macOS, closing the last writer can leave one of two simultaneous readers blocked in read().
+    # Give every reader its own FIFO, including the test process when its children are detached.
+    latches = [test.parent / f"latch-{i}" for i in range(children + int(detached))]
+    for path in latches:
+        os.mkfifo(path)
+    return latches
 
 
 @contextmanager
-def stack_runner(tree, latch, **variables):
+def stack_runner(tree, latches, **variables):
     """Keep the fixture alive until the runner or the harness exits, even on SIGKILL (#8084)."""
-    writer = os.open(latch, os.O_RDWR)
-    try:
+    with ExitStack() as writers:
+        for path in latches:
+            writers.callback(os.close, os.open(path, os.O_RDWR))
         # A descendant can outlive the runner and keep an output pipe open. Wait on the runner itself.
         with (tree.root / "runner-output").open("w+") as output:
             with start_in_session(["sh", str(RUN_TESTS)], cwd=tree.root, env=tree.env(**variables),
@@ -153,8 +158,6 @@ def stack_runner(tree, latch, **variables):
                     yield runner, output
                 finally:
                     end_session(runner)
-    finally:
-        os.close(writer)
 
 
 class StacksCase(unittest.TestCase):
@@ -171,7 +174,7 @@ class StacksCase(unittest.TestCase):
         directory = tempfile.TemporaryDirectory(prefix="qore-runner-stacks-")
         self.addCleanup(directory.cleanup)
         tree = RunnerTree(directory.name)
-        latch = make_stuck_test(tree, children, LIMIT, detached)
+        latches = make_stuck_test(tree, children, LIMIT, detached)
         tool_latch = tree.root / "tool-latch"
         os.mkfifo(tool_latch)
         calls = tree.root / "calls"
@@ -180,7 +183,7 @@ class StacksCase(unittest.TestCase):
         if jobs > 1:
             variables["QORE_TEST_JOBS"] = str(jobs)
         start = time.monotonic()
-        with stack_runner(tree, latch, **variables) as (runner, log):
+        with stack_runner(tree, latches, **variables) as (runner, log):
             runner.wait(timeout=harness_limit)
             log.seek(0)
             result = subprocess.CompletedProcess(runner.args, runner.returncode)
@@ -239,8 +242,8 @@ class DescendantStacksTest(StacksCase):
             from test_descendant_stacks import RunnerTree, make_stuck_test, stack_runner
             import sys
             tree = RunnerTree(sys.argv[1])
-            latch = make_stuck_test(tree, 1, 300, True)
-            with stack_runner(tree, latch) as (runner, output):
+            latches = make_stuck_test(tree, 1, 300, True)
+            with stack_runner(tree, latches) as (runner, output):
                 print(runner.pid, flush=True)
                 runner.wait()
         """)
@@ -272,14 +275,14 @@ class DescendantStacksTest(StacksCase):
                         harness.kill()
                         if child_pid and self.process_runs(child_pid):
                             # Release a self-held read/write latch too, if that regression is reintroduced.
-                            latch = Path(root) / "examples/test/tests/latch"
+                            latch = Path(root) / "examples/test/tests/latch-0"
                             try:
                                 fd = os.open(latch, os.O_WRONLY | os.O_NONBLOCK)
                             except OSError:
                                 pass
                             else:
                                 try:
-                                    os.write(fd, b"xx")
+                                    os.write(fd, b"x")
                                 finally:
                                     os.close(fd)
                         for pid in session_processes(runner_pid) if runner_pid else ():
