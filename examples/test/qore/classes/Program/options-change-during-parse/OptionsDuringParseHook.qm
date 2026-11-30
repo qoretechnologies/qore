@@ -1,0 +1,33 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module of options-change-during-parse.qtest: holds the code that the trigger modules call when they are loaded;
+# modules are shared by the Programs of the process, so the test that sets the code and the Program that loads a
+# trigger module while its code is parsed share it (qore#8080)
+
+%modern
+
+module OptionsDuringParseHook {
+    version = "1.0";
+    desc = "holds the code that the trigger modules call";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+#! the code to call
+our *code options_during_parse_hook_code;
+
+public namespace OptionsDuringParseHook {
+    #! sets the code to call
+    public sub set(*code c) {
+        options_during_parse_hook_code = c;
+    }
+
+    #! calls the code, if any
+    public sub call() {
+        if (options_during_parse_hook_code) {
+            options_during_parse_hook_code();
+        }
+    }
+}

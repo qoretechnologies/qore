@@ -1,0 +1,57 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/options-change-during-parse"
+%requires QUnit
+%requires OptionsDuringParseHook
+
+%exec-class OptionsChangeDuringParseTest
+
+#! a Program's own options that the parsing thread changes during the Program's parse with scoped options (qore#8080)
+/** Program::setParseOptions() and Program::disableParseOptions() change the Program's own options.  Called in the
+    thread that parses code of the Program with scoped options (a file with %push-parse-options), here by the
+    initialization of a module that the file requires, the change is made for the whole Program (debug builds
+    asserted): the rest of the file sees it, except for the options that the file sets or disables itself, and it
+    outlives the file, as a change made by another thread
+*/
+class OptionsChangeDuringParseTest inherits QUnit::Test {
+    constructor() : QUnit::Test("OptionsChangeDuringParseTest", "1.0", \ARGV) {
+        addTestCase("a change during the parse of a file with scoped options", \change());
+        addTestCase("an option that the file sets itself", \frameOption());
+        set_return_value(main());
+    }
+
+    private static string trigger(string name) {
+        return get_script_dir() + "/options-change-during-parse/" + name + ".qm";
+    }
+
+    #! the module disables weak references in the Program while the file is parsed: the rest of the file has none
+    change() {
+        # an unlocked Program: the file's restatement of an option is an ordinary change (see qore#8070 for a locked one)
+        Program p(PO_NEW_STYLE | PO_ALLOW_WEAK_REFERENCES | PO_NO_CHILD_PO_RESTRICTIONS);
+        OptionsDuringParseHook::set(sub () { p.disableParseOptions(PO_ALLOW_WEAK_REFERENCES); });
+        on_exit OptionsDuringParseHook::set();
+        string code = sprintf("%%push-parse-options\n%%requires %s\n"
+            "auto sub weak() { hash<auto> h = {}; auto w := h; return w; }", trigger("OptionsDuringParseTriggerA"));
+        assertThrows("PARSE-EXCEPTION", "PO_ALLOW_WEAK_REFERENCES", \p.parse(), (code, "change"));
+        assertEq(0, p.getParseOptions() & PO_ALLOW_WEAK_REFERENCES, "the change outlives the file");
+    }
+
+    #! the file allows weak references itself: the change of the Program does not take them from its code
+    frameOption() {
+        # an unlocked Program: the file's restatement of an option is an ordinary change (see qore#8070 for a locked one)
+        Program p(PO_NEW_STYLE | PO_ALLOW_WEAK_REFERENCES | PO_NO_CHILD_PO_RESTRICTIONS);
+        OptionsDuringParseHook::set(sub () { p.disableParseOptions(PO_ALLOW_WEAK_REFERENCES); });
+        on_exit OptionsDuringParseHook::set();
+        string code = sprintf("%%push-parse-options\n%%allow-weak-references\n%%requires %s\n"
+            "auto sub weak() { hash<auto> h = {}; auto w := h; return w; }", trigger("OptionsDuringParseTriggerB"));
+        p.parse(code, "frame option");
+        assertEq({}, p.callFunction("weak"), "the file's code has weak references");
+        assertEq(0, p.getParseOptions() & PO_ALLOW_WEAK_REFERENCES, "the Program has none");
+    }
+}
