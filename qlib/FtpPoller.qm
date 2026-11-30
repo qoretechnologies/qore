@@ -223,6 +223,9 @@ poller.waitStop();
     @section ftppollerrelnotes FtpPoller Module Release Notes
 
     @section ftppollerv2_2 Version 2.2
+    - the constructors of @ref FtpPoller::FtpPoller "FtpPoller" are in the @ref Qore::DOM_NETWORK "NETWORK"
+      functional domain: code restricted from the network cannot create a poller, also through a data provider
+      (<a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     - uses the machine-readable type of each @ref ftppollerentries "directory entry" when the server advertises MLST
     - a subdirectory of a polled directory is skipped by its type in the server's listing, not polled as a file on a
       server that gives the modification time of a directory, and an entry that cannot be retrieved is skipped with
@@ -629,8 +632,12 @@ public class FtpPoller {
         @throw SOCKET-CONNECT-ERROR error establishing socket connection (no listener, port blocked, etc); timeout
         establishing socket connection
         @throw FTPCLIENT-CONNECT-ERROR error initializing ftp session or getting remote path
+
+        @note In the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from the network cannot
+            call it (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
-    constructor(Qore::FtpClient n_ftp, hash<auto> nconf) {
+    constructor(Qore::FtpClient n_ftp, hash<auto> nconf) [dom=NETWORK] {
         # create hash of keys with only valid options in argument hash
         hash<auto> conf += Defaults + nconf{AllKeys};
         # without the option, the capability of the code that the host runs, if any (qorus#867)
@@ -750,8 +757,12 @@ public class FtpPoller {
         @throw FTPCLIENT-PARAMETER-ERROR empty hostname passed
         @throw SOCKET-CONNECT-ERROR error establishing socket connection (no listener, port blocked, etc)
         @throw FTPCLIENT-CONNECT-ERROR error initializing ftp session or getting remote path
+
+        @note In the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from the network cannot
+            call it (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
-    constructor(hash<auto> nconf) {
+    constructor(hash<auto> nconf) [dom=NETWORK] {
         # create hash of keys with only valid options in argument hash
         hash<auto> conf += Defaults + nconf{AllKeys};
         # without the option, the capability of the code that the host runs, if any (qorus#867)
