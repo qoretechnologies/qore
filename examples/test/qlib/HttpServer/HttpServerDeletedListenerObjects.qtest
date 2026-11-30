@@ -211,6 +211,19 @@ class OkTarget inherits HttpAsyncTarget {
     }
 }
 
+#! Records the targets that the accept-level completions of an HTTP/3 operation give it, as a controller
+class QuicCompletionRecorder {
+    public {
+        #! receives "value" or "none" for the target of each completion
+        Queue targets();
+    }
+
+    handleQuicAcceptResult(hash<SocketPollResultInfo> result, Socket listener, *object target, string owner,
+            Http3ServerPollOperation op) {
+        targets.push(target ? "value" : "none");
+    }
+}
+
 #! Keeps every message that is logged, and signals the messages that match a pattern
 class MessageLog inherits LoggerAppenderWithLayout {
     public {
@@ -269,6 +282,13 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
             "accepting", \deletedQuicTargetTest(), False);
         addTestCase("h3: the target is deleted by a request; the listener refuses the next requests of the session "
             "and stops accepting", \deletedQuicTargetTest(), True);
+        # qore#8067
+        addTestCase("h3: another thread deletes the target after a request tested it; the listener refuses the "
+            "request and stops accepting", \concurrentQuicTargetDeleteTest(), "request");
+        addTestCase("h3: another thread deletes the target at a completion of the listener's operation; the listener "
+            "refuses its request and stops accepting", \concurrentQuicTargetDeleteTest(), "accept");
+        addTestCase("h3: the completion context of the listener's operation takes no target or a deleted one",
+            \quicCompletionContextTargetTest());
         # qore#8017
         addTestCase("h1: the listener is deleted by a request while its stop runs; the stop ends, and the server "
             "stops", \deletedListenerInStopTest(), False);
@@ -405,6 +425,178 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
         assertEq(NOTHING, stopBounded(srv), "the stop of the server raises no exception");
         assertEq((), mlog.matching("did not finish in the drain timeout"), "the drain of the server ends");
         assertEq((), mlog.matching(DeletedObjectErrors), "no deleted object is used");
+    }
+
+    #! The target of an HTTP/3 listener that another thread deletes after the controller tested it (qore#8067)
+    /** The test hook of the controller (see HttpAsyncSocketIoController::dbgSetH3TargetHook()) has another thread
+        delete the target, and waits until it is deleted, where the controller can no longer test it: after a request
+        has tested it, or at the start of an accept-level completion of the listener's operation, which then submits
+        the operation again or handles the listener's first request.  The listener refuses the request, stops
+        accepting, which is logged once, and does not go silent.
+
+        @param point where the hook deletes the target: \c "request" or \c "accept"
+    */
+    concurrentQuicTargetDeleteTest(string point) {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test hook of HTTP/3 targets exists only in a debug build of the library");
+        }
+        MessageLog mlog("was deleted: the listener accepts no new connections");
+        Logger logger("deleted-listener-objects", LoggerLevel::getLevelInfo());
+        logger.addAppender(mlog);
+        OkHandler h();
+        TestServer srv(<HttpServerOptionInfo>{
+            "logger": logger,
+        });
+        on_exit srv.stopImmediate();
+        srv.setHandler("ok", "", NOTHING, h);
+        srv.setDefaultHandler("ok", h);
+        srv.waitForAsyncIo();
+        int port;
+        try {
+            port = srv.addQuicListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            }).port;
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip(sprintf("no HTTP/3 listener: %s: %s", ex.err, ex.desc));
+        }
+        string url = "https://127.0.0.1:" + port;
+        HttpAsyncSocketIoController io = srv.getHttpAsyncIo();
+
+        # the thread that deletes the target when the hook asks for it
+        Queue delete_requests();
+        Counter target_deleted(1);
+        Counter deleter_done(1);
+        background sub () {
+            on_exit deleter_done.dec();
+            # the test's end (False) ends the thread when the hook did not run
+            bool del;
+            try {
+                del = delete_requests.get(HangTimeout * 4);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            if (del) {
+                DeletingTarget target = srv.dt;
+                delete target;
+                target_deleted.dec();
+            }
+        }();
+        on_exit {
+            delete_requests.push(False);
+            deleter_done.waitForZero(HangTimeout);
+        }
+
+        # the hook runs once, in the completion of the listener's operation, and waits until the target was deleted
+        Mutex hook_lock();
+        bool hook_ran;
+        Queue hook_runs();
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetH3TargetHook",
+            sub (HttpAsyncSocketIoController c, string w, string owner) {
+                if (c != io || w != point) {
+                    return;
+                }
+                {
+                    AutoLock al(hook_lock);
+                    if (hook_ran) {
+                        return;
+                    }
+                    hook_ran = True;
+                }
+                delete_requests.push(True);
+                target_deleted.waitForZero(HangTimeout);
+                hook_runs.push(w);
+            });
+        on_exit {
+            call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetH3TargetHook");
+        }
+
+        # the request is refused, and the listener stops accepting
+        HttpClientIo::HttpClientConnectionManager mgr = HttpServerDeletedListenerObjectsTest::h3Client();
+        on_exit mgr.closeAll();
+        hash<auto> resp = HttpServerDeletedListenerObjectsTest::h3Request(mgr, url, "/first");
+        assertEq(point, hook_runs.get(HangTimeout), "the hook has run");
+        assertEq(0, target_deleted.getCount(), "another thread has deleted the target");
+        assertEq(503, resp.status_code, "the request is refused: " + (resp.error ?? ""));
+        assertRegex("async target of listener .* was deleted", mlog.signals.get(HangTimeout),
+            "the stop of the listener's accepts is logged");
+        mgr.closeAll();
+
+        # a new session is not accepted
+        {
+            HttpClientIo::HttpClientConnectionManager mgr2 =
+                HttpServerDeletedListenerObjectsTest::h3Client(RefusedSessionTimeout);
+            on_exit mgr2.closeAll();
+            resp = HttpServerDeletedListenerObjectsTest::h3Request(mgr2, url, "/new-session");
+            # the server does not answer the client's handshake
+            assertRegex("^HTTPCLIENT-(TIMEOUT|CONNECT-ERROR): ", resp.error ?? sprintf("%y", resp.status_code),
+                "a new session is not accepted");
+        }
+
+        assertEq(0, h.handled.size(), "no handler runs after the target was deleted");
+        assertEq(1, mlog.matching("async target of listener .* was deleted: the listener accepts no new "
+            "connections").size(), "the stop of the listener's accepts is logged once");
+
+        # the server stops, and its drain does not wait for the listener's operation, which ended with its sessions
+        assertEq(NOTHING, stopBounded(srv), "the stop of the server raises no exception");
+        assertEq((), mlog.matching("did not finish in the drain timeout"), "the drain of the server ends");
+        assertEq((), mlog.matching(DeletedObjectErrors), "no deleted object is used");
+    }
+
+    #! The completion context of an HTTP/3 listener's operation takes no target, or a deleted one (qore#8067)
+    /** The controller gives the operation the target that it tested, which another thread can delete before the
+        call: the call raised an exception then, and the operation was not submitted again.  The operation keeps no
+        target then, also when it had one before, and its completion gives the controller none.
+    */
+    quicCompletionContextTargetTest() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available");
+        }
+        Socket udp();
+        udp.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        udp.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        udp.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        Http3ServerPollOperation op(udp);
+        on_exit op.abort();
+        QuicCompletionRecorder rec();
+        hash<SocketPollResultInfo> result = <SocketPollResultInfo>{
+            "sock": udp,
+            "spop": op,
+        };
+
+        # a target is given to the completion
+        OkTarget target();
+        op.setCompletionContext(rec, udp, target, "owner");
+        op.onComplete(result);
+        assertEq("value", rec.targets.get(HangTimeout), "the completion gets the target");
+
+        # no target: the operation keeps none, also not the one that it had
+        *OkTarget none;
+        *hash<ExceptionInfo> err;
+        try {
+            op.setCompletionContext(rec, udp, none, "owner");
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq(NOTHING, err, "no target is accepted");
+        op.onComplete(result);
+        assertEq("none", rec.targets.get(HangTimeout), "the completion gets no target");
+
+        # a deleted target is no target
+        op.setCompletionContext(rec, udp, target, "owner");
+        OkTarget deleted = target;
+        delete deleted;
+        try {
+            op.setCompletionContext(rec, udp, target, "owner");
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq(NOTHING, err, "a deleted target is accepted");
+        op.onComplete(result);
+        assertEq("none", rec.targets.get(HangTimeout), "the completion gets no target for a deleted one");
     }
 
     #! A listener deleted while its stop runs is stopped and removed, and the server stops (qore#8017)
