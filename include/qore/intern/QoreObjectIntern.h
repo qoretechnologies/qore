@@ -101,21 +101,10 @@ public:
     }
 
     //! returns the hash of the class context with the given class ID, or nullptr
-    DLLLOCAL QoreHashNode* find(qore_classid_t id) const {
-        if (!first) {
-            return nullptr;
-        }
-        if (first_id == id) {
-            return first;
-        }
-        if (more) {
-            cdmap_t::const_iterator i = more->find(id);
-            if (i != more->end()) {
-                return i->second;
-            }
-        }
-        return nullptr;
-    }
+    /** out of line: the member accesses that inline the test of the object's set for it (qore_object_private::
+        getInternalData()) keep the code that they had with the map of class contexts (qore#6929)
+    */
+    DLLLOCAL QoreHashNode* find(qore_classid_t id) const;
 
     //! adds the hash of a class context that has none; takes its reference only when it returns
     /** can throw std::bad_alloc when it allocates the map of further class contexts or its node; the set is then

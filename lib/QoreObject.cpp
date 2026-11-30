@@ -396,6 +396,22 @@ void QoreInternalDataSet::releaseIntern(ExceptionSink* xsink) {
     more = nullptr;
 }
 
+QoreHashNode* QoreInternalDataSet::find(qore_classid_t id) const {
+    if (!first) {
+        return nullptr;
+    }
+    if (first_id == id) {
+        return first;
+    }
+    if (more) {
+        cdmap_t::const_iterator i = more->find(id);
+        if (i != more->end()) {
+            return i->second;
+        }
+    }
+    return nullptr;
+}
+
 void QoreInternalDataSet::copyFrom(const QoreInternalDataSet& old) {
     assert(empty());
     old.forEach([this] (qore_classid_t id, QoreHashNode* h) -> bool {
