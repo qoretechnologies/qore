@@ -24412,6 +24412,20 @@ void SocketHttp2ClientMultiplexPollOperation::takeResponseHeaderEvents(
     }
 }
 
+//! Returns the response headers of an extended CONNECT tunnel as delivered for the tunnel's response header
+/** The first value of each header is given (see SocketHttp2ClientMultiplexPollOperation::continuePoll())
+*/
+static QoreHashNode* h2_connect_response_headers(const Http2StreamInfo& stream, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> hdrs(new QoreHashNode(autoTypeInfo), xsink);
+    for (auto& [k, vals] : stream.headers) {
+        if (!vals.empty()) {
+            // obs-text is given in ISO-8859-1 (qore#6554)
+            hdrs->setKeyValue(k.c_str(), qore_http_field_value_string(vals[0].data(), vals[0].size()), xsink);
+        }
+    }
+    return hdrs.release();
+}
+
 void SocketHttp2ClientMultiplexPollOperation::queueStreamingUndelivered(int32_t stream_id, ExceptionSink* xsink) {
     assert(h2_session);
     std::unique_ptr<Http2StreamInfo> hdr_stream;
@@ -24427,7 +24441,9 @@ void SocketHttp2ClientMultiplexPollOperation::queueStreamingUndelivered(int32_t 
         hdr_resp->setKeyValue("stream_id", (int64)stream_id, xsink);
         hdr_resp->setKeyValue("status_code", (int64)hdr_stream->status_code, xsink);
         if (!hdr_stream->headers.empty()) {
-            hdr_resp->setKeyValue("headers", httpMultiHeadersToQoreHash(hdr_stream->headers), xsink);
+            hdr_resp->setKeyValue("headers", hdr_stream->is_connect
+                ? h2_connect_response_headers(*hdr_stream, xsink)
+                : httpMultiHeadersToQoreHash(hdr_stream->headers), xsink);
         }
     }
     ReferenceHolder<QoreHashNode> body_resp(xsink);
@@ -24492,8 +24508,12 @@ void SocketHttp2ClientMultiplexPollOperation::onStreamComplete(int32_t stream_id
     // of the error below: the reset closes the stream in the read that received it, before the read pass delivers
     // the stream's header and data (see continuePoll()), and the record of the closed stream, which holds them, is
     // removed then; a stream that the peer refused was not processed (qore#8130)
-    if (stream->streaming && stream->state == Http2StreamState::Closed && !stream->end_stream_received
-            && stream->error_code != NGHTTP2_REFUSED_STREAM) {
+    // an extended CONNECT tunnel that is completed here has not been dispatched; its record is kept, but the read
+    // pass would deliver its header and data after the error below, which ends the tunnel's action, and the tunnel's
+    // end a second time: they are queued before the error, also for a tunnel that a GOAWAY excluded after its
+    // response header and data, which the reader of a tunnel dispatched before gets as well (qore#8139)
+    if (stream->state == Http2StreamState::Closed && !stream->end_stream_received
+            && (stream->is_connect || (stream->streaming && stream->error_code != NGHTTP2_REFUSED_STREAM))) {
         queueStreamingUndelivered(stream_id, xsink);
     }
 
@@ -24708,15 +24728,7 @@ QoreHashNode* SocketHttp2ClientMultiplexPollOperation::continuePoll(ExceptionSin
                         resp->setKeyValue("status_code", (int64)hdr_stream->status_code, xsink);
                         // Copy response headers
                         if (!hdr_stream->headers.empty()) {
-                            ReferenceHolder<QoreHashNode> hdrs(new QoreHashNode(autoTypeInfo), xsink);
-                            for (auto& [k, vals] : hdr_stream->headers) {
-                                if (!vals.empty()) {
-                                    // obs-text is given in ISO-8859-1 (qore#6554)
-                                    hdrs->setKeyValue(k.c_str(),
-                                        qore_http_field_value_string(vals[0].data(), vals[0].size()), xsink);
-                                }
-                            }
-                            resp->setKeyValue("headers", hdrs.release(), xsink);
+                            resp->setKeyValue("headers", h2_connect_response_headers(*hdr_stream, xsink), xsink);
                         }
                         // NOT end_stream — the CONNECT tunnel is still open
                         // Mark the stream as streaming for subsequent data delivery
