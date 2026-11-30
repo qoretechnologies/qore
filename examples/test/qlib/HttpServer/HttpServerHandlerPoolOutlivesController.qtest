@@ -164,6 +164,14 @@ class ListenerTarget inherits HttpAsyncTarget {
     }
 }
 
+#! The hold of the handling of a request's result (see PoolController::holdNextResult())
+hashdecl ResultHold {
+    #! receives the unique hash of the connection when the handling of the result waits
+    Queue held;
+    #! the handling of the result goes on when this reaches zero
+    Counter go;
+}
+
 #! A controller that gives the test its handler pool and reports the submission of each task
 class PoolController inherits HttpAsyncSocketIoController {
     public {
@@ -177,7 +185,7 @@ class PoolController inherits HttpAsyncSocketIoController {
 
     private {
         #! the next request result whose handling waits for the test (see holdNextResult())
-        *hash<auto> hold_result;
+        *hash<ResultHold> hold_result;
     }
 
     constructor(AsyncSocketIoController ctrl, *LoggerInterface logger, hash<auto> opts)
@@ -202,7 +210,7 @@ class PoolController inherits HttpAsyncSocketIoController {
         @param go the handling of the result goes on when this reaches zero
     */
     holdNextResult(Queue held, Counter go) {
-        hold_result = {"held": held, "go": go};
+        hold_result = <ResultHold>{"held": held, "go": go};
     }
 
     #! Handles a request's result in the thread of its dispatch, which uses the controller and takes its lock; the
@@ -213,9 +221,11 @@ class PoolController inherits HttpAsyncSocketIoController {
         Counter handling = handling_results;
         handling.inc();
         on_exit handling.dec();
-        *hash<auto> hold = remove hold_result;
+        *hash<ResultHold> hold = remove hold_result;
         if (hold) {
             hold.held.push(sock.uniqueHash());
+            # the test lets it go on, also when it fails (an on_exit block); the timeout only bounds a broken run, whose
+            # assertions fail
             hold.go.waitForZero(HangTimeout);
         }
         HttpAsyncSocketIoController::handleRequestResult(sock, linfo, cx, result, target);
@@ -615,6 +625,12 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         # to end, as it can on a loaded machine (qore#8079)
         Queue a_held();
         Counter a_go(1);
+        # released also when the scenario fails after the hold was armed in A's handler
+        on_exit {
+            if (a_go.getCount()) {
+                a_go.dec();
+            }
+        }
         # request B fails in the target when it runs; the controller is stopped, and its pool outlives the stop
         hash<auto> s = startScenario(h, \stop_err, \stop_done, sub (ThreadPool pool, PoolController ctl) {
             ctl.holdNextResult(a_held, a_go);
@@ -628,6 +644,7 @@ class HttpServerHandlerPoolOutlivesControllerTest inherits QUnit::Test {
         ThreadPool pool = s.pool;
         # the pool is stopped at the end, as nothing else stops it; stopWait() runs its queued tasks
         on_exit pool.stopWait();
+        # released before the stop of the pool, which waits for A's task
         on_exit {
             if (a_go.getCount()) {
                 a_go.dec();
