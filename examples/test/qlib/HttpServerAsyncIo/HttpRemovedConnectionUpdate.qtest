@@ -33,6 +33,11 @@
       entry; the exception was logged as an error of the start of the body read, and the request was dispatched
       anyway
 
+    qore#8128: a request without a body to read first (a GET), whose connection's entry a stop of the controller
+    removed after the completion of the read of its header read the entry, was dispatched on the connection that the
+    stop had closed: the stop did not turn on the removal checks of the dispatch, which only the removal of a listener
+    or the close of its connections did.
+
     The connection is gone then: its remover closed it (and ended its stream), and the completion leaves it.  A debug
     hook of the controller holds the completion where the entry can be removed, so the race is deterministic; the test
     synchronizes on the hook and on the log messages of the server, never on time; timeouts only bound a failing run.
@@ -164,6 +169,8 @@ class HttpRemovedConnectionUpdateTest inherits QUnit::Test {
         addTestCase("the start of an SSE stream whose entry the close of its listener's connections removed",
             \streamStartTest());
         addTestCase("the read of a request's body whose entry the stop of the controller removed", \bodyReadTest());
+        addTestCase("the dispatch of a request without a body whose entry the stop of the controller removed",
+            \dispatchTest());
         set_return_value(main());
     }
 
@@ -249,6 +256,53 @@ class HttpRemovedConnectionUpdateTest inherits QUnit::Test {
         assertEq((), log.getErrors(), "the completion found the connection gone, with no error");
         assertEq(0, h.deregistered.waitForZero(HangTimeout), "the end of the stream was reported to the handler");
         assertEq((), h.getConnectionIds(), "the stream was deregistered from the handler");
+        assertEq("closed", readEnd(sock), "the connection was closed");
+    }
+
+    #! A request that is dispatched on its header is not dispatched once a stop of the controller removed its entry
+    #! (qore#8128)
+    dispatchTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the connection update hook needs a debug build of the library");
+        }
+        ServerLog log();
+        CountingHandler h();
+        hash<auto> s = startServer(log, "/get", h);
+        HttpServer srv = s.srv;
+        on_exit delete srv;
+        HttpAsyncSocketIoController io = srv.getHttpAsyncIo();
+
+        UpdateHold hold(io, "header-read");
+        setHook(hold);
+        on_exit clearHook();
+
+        Socket sock();
+        sock.connect(sprintf("localhost:%d", s.port), 5s);
+        on_exit sock.close();
+        # a request without a body: the completion of the read of its header dispatches it
+        sock.send("GET /get HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        *string uh = hold.held.get(HangTimeout);
+        assertEq(Type::String, uh.type(), "the completion of the read of the request's header was held");
+
+        # the stop of the controller removes every entry; the controller then waits for the held completion
+        Counter stop_done(1);
+        background sub () {
+            on_exit stop_done.dec();
+            io.stop();
+        }();
+        # the completion is released (also when a check failed), so that the stop can end
+        on_exit {
+            hold.go.push(True);
+            stop_done.waitForZero(HangTimeout);
+        }
+        assertEq(True, log.stopping.get(HangTimeout), "the controller removed its connections");
+        hold.go.push(True);
+        # the held completion ends; the stop then runs the handler tasks that were submitted before it returns
+        AsyncIoController::flushCallbacksByOwner(uh);
+        assertEq(0, stop_done.waitForZero(HangTimeout), "the stop of the controller finished");
+
+        assertEq((), log.getErrors(), "the completion found the connection gone, with no error");
+        assertEq(0, h.requests, "the request of the removed connection was not dispatched");
         assertEq("closed", readEnd(sock), "the connection was closed");
     }
 
