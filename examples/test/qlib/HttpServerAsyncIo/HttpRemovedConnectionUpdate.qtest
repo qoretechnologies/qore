@@ -263,7 +263,7 @@ class HttpRemovedConnectionUpdateTest inherits QUnit::Test {
         on_exit delete srv;
         HttpAsyncSocketIoController io = srv.getHttpAsyncIo();
 
-        UpdateHold hold(io, "body-read");
+        UpdateHold hold(io, "header-read");
         setHook(hold);
         on_exit clearHook();
 
