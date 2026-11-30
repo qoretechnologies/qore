@@ -15,6 +15,28 @@
 
 %exec-class HttpAcceptErrorRetryTest
 
+#! A completed accept operation that gives a socket
+class FakeAcceptOp inherits AbstractPollOperation {
+    string getGoal() {
+        return "accepted";
+    }
+
+    string getState() {
+        return "accepted";
+    }
+
+    bool goalReached() {
+        return True;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+    }
+
+    auto getOutput() {
+        return {"sock": new Socket(), "http_version": "1.1"};
+    }
+}
+
 #! An async I/O controller that records the accept operations that it is asked to submit, and submits none
 class RecordingAcceptController inherits HttpAsyncSocketIoController {
     public {
@@ -23,6 +45,9 @@ class RecordingAcceptController inherits HttpAsyncSocketIoController {
 
         #! when set, a submission fails
         bool fail_submit = False;
+
+        #! the listener information that each accepted connection is handed off with
+        Queue handoffs();
     }
 
     constructor(AsyncSocketIoController ctrl, *LoggerInterface logger, hash<auto> opts)
@@ -39,6 +64,10 @@ class RecordingAcceptController inherits HttpAsyncSocketIoController {
     int getBackoffErrors(string owner) {
         AutoReadLock al(m);
         return accept_backoff.getErrors(owner);
+    }
+
+    private handleAcceptComplete(hash<auto> linfo, hash<auto> output) {
+        handoffs.push(linfo);
     }
 
     #! the number of accept operations that are counted for a listener
@@ -126,6 +155,11 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
         addTestCase("a submission for an earlier registration or a removed listener is refused",
             \staleSubmitTest());
         addTestCase("a draining server records no series of errors", \drainingTest());
+        addTestCase("a result of an earlier registration does not decrement the count of the current one",
+            \staleCountTest());
+        addTestCase("a result that names no registration retries for the current one", \legacyRegistrationTest());
+        addTestCase("a connection accepted for an earlier registration is handed off with that registration's "
+            "parameters", \staleHandoffTest());
         addTestCase("a failing logger does not keep a failed submission from being reported safely",
             \submitFailureLoggerTest());
         set_return_value(main());
@@ -361,6 +395,80 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
         }
         ctrl.realSubmit(old, cur.registration);
         assertEq(1, ctrl.getAcceptCount(old.owner), "the current registration is served");
+        ctrl.removeListener(old.listener);
+    }
+
+    staleCountTest() {
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+        hash<auto> old = s.args;
+
+        ctrl.removeListener(old.listener);
+        ctrl.addListener(old.listener, old.target, old.ssl, old.cert, old.key, old.http_version);
+        hash<auto> cur;
+        while (ctrl.submitted.size()) {
+            cur = ctrl.submitted.get();
+        }
+        ctrl.realSubmit(old, cur.registration);
+        assertEq(1, ctrl.getAcceptCount(old.owner), "an operation of the current registration is counted");
+
+        # the end of an operation of the earlier registration is not the current one's
+        feedError(ctrl, old);
+        assertEq(1, ctrl.getAcceptCount(old.owner), "the count of the current registration is not decremented");
+
+        # the end of the current one's is
+        hash<auto> now = old;
+        now.registration = cur.registration;
+        feedError(ctrl, now);
+        assertEq(0, ctrl.getAcceptCount(old.owner), "its own result is");
+        ctrl.removeListener(old.listener);
+    }
+
+    legacyRegistrationTest() {
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+        hash<auto> legacy = s.args;
+        legacy.registration = 0;
+
+        # the first error is retried at once, the second after a delay: both for the registration that is current
+        feedError(ctrl, legacy);
+        hash<auto> r = ctrl.submitted.get(HangGuard);
+        assertEq(s.args.registration, r.registration, "the retry at once is for the current registration");
+        feedError(ctrl, legacy);
+        r = ctrl.submitted.get(HangGuard);
+        assertEq(s.args.registration, r.registration, "the delayed retry is for the current registration");
+    }
+
+    staleHandoffTest() {
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+        hash<auto> old = s.args;
+
+        ctrl.removeListener(old.listener);
+        ctrl.addListener(old.listener, old.target, old.ssl, old.cert, old.key, old.http_version);
+        hash<auto> cur;
+        while (ctrl.submitted.size()) {
+            cur = ctrl.submitted.get();
+        }
+
+        # a connection that the operation of the earlier registration accepted
+        ctrl.handleAcceptResult(<SocketPollResultInfo>{"spop": new FakeAcceptOp()}, old.listener, old.target,
+            old.ssl, old.cert, old.key, old.http_version, old.owner, old.registration);
+        hash<auto> h = ctrl.handoffs.get(HangGuard);
+        assertNeq(cur.registration, h.registration, "handed off with the parameters of the operation, not the current listener's");
+        assertTrue(nothingArrives(ctrl.submitted, AbsenceWait), "the earlier registration replenishes nothing");
+
+        # a connection that the current registration's operation accepted
+        ctrl.handleAcceptResult(<SocketPollResultInfo>{"spop": new FakeAcceptOp()}, old.listener, old.target,
+            old.ssl, old.cert, old.key, old.http_version, old.owner, cur.registration);
+        h = ctrl.handoffs.get(HangGuard);
+        assertEq(cur.registration, h.registration, "handed off with the current listener's configuration");
         ctrl.removeListener(old.listener);
     }
 

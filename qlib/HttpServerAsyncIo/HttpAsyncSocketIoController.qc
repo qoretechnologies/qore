@@ -3223,21 +3223,13 @@ public class HttpAsyncSocketIoController {
             HttpAsyncTarget target, bool ssl, *union<SSLCertificate, string, binary> cert,
             *union<SSLPrivateKey, string, binary> key,
             string http_version, string owner, int registration = 0) {
-        # Decrement accept count
-        int cnt_before;
-        int cnt_after;
-        {
-            AutoWriteLock al(m);
-            cnt_before = accept_counts{owner} ?? 0;
-            if (cnt_before > 0) {
-                accept_counts{owner} = cnt_before - 1;
-            }
-            cnt_after = accept_counts{owner} ?? 0;
-        }
-
-        if (result.canceled) {
-            return;
-        }
+        # The registration of the listener that the result is for is decided first, under the lock that all of the
+        # handling of the result takes: the result of an operation of an earlier registration of the listener, which
+        # was removed and added again under the same hash, is not the current listener's (stale), so it decrements the
+        # count of no operation of the current registration and leaves no state; a result that names no registration
+        # (0, from a caller that does not give one) is for the current registration, which is then the one that its
+        # retry carries
+        bool stale = False;
 
         # Replenish: submit a new accept operation (outside the lock to avoid deadlock,
         # since submitAcceptOp() also acquires m)
@@ -3254,9 +3246,24 @@ public class HttpAsyncSocketIoController {
         {
             AutoWriteLock al(m);
             *hash<HttpListenerInfo> li = listeners{owner};
-            # the result of an operation of an earlier registration of the listener, which was removed and added
-            # again under the same hash, is not the current listener's: it leaves no state and replenishes nothing
-            has_listener = li && (!registration || li.registration == registration);
+            if (li) {
+                if (registration && li.registration != registration) {
+                    stale = True;
+                } else {
+                    registration = li.registration;
+                }
+            }
+            # Decrement accept count
+            if (!stale) {
+                int cnt_before = accept_counts{owner} ?? 0;
+                if (cnt_before > 0) {
+                    accept_counts{owner} = cnt_before - 1;
+                }
+            }
+            has_listener = li && !stale;
+            if (result.canceled) {
+                return;
+            }
             # a series of errors is recorded only for a listener that is registered and accepts connections: the
             # result of a listener that was removed, or has stopped accepting or is draining with its server, leaves
             # no state behind
@@ -3313,12 +3320,13 @@ public class HttpAsyncSocketIoController {
         hash<auto> output = result.spop.getOutput();
         # Use stored listener info to preserve all configuration (SSL verify flags, etc.)
         *hash<HttpListenerInfo> linfo;
-        {
+        if (!stale) {
             AutoReadLock al(m);
             linfo = listeners{owner};
         }
         if (!linfo) {
-            # Listener was removed; use the parameters we have
+            # Listener was removed, or the result is of an earlier registration of it, whose configuration is not the
+            # current one's; use the parameters we have
             linfo = <HttpListenerInfo>{
                 "listener": listener,
                 "target": target,
