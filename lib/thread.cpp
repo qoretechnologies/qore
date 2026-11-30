@@ -6513,6 +6513,43 @@ void thread_pop_implicit_args(QoreListNode* old_argv, ExceptionSink* xsink) {
     argv->deref(xsink);
 }
 
+// documented in qore_thread_intern.h
+QoreListNode* thread_take_call_args() {
+    ThreadData* td = thread_data.get();
+    if (td->spare_implicit_argv_count) {
+        QoreListNode* args = td->spare_implicit_argv[--td->spare_implicit_argv_count];
+        qore_list_private::prepareReuse(*args);
+        return args;
+    }
+    // held until it is returned: the reservation below can fail with std::bad_alloc
+    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), nullptr);
+    qore_list_private* p = qore_list_private::get(**args);
+    p->implicit_argv = true;
+    // the storage that a spare list keeps (LIST_PAD + 1 entries, see qore_list_private::releaseForReuse(); the storage
+    // of one entry and its padding): a call of up to LIST_PAD arguments reserves no more, so that its list goes back to
+    // the spare lists
+    p->reserve(1);
+    assert(p->allocated == LIST_PAD + 1);
+    return args.release();
+}
+
+// documented in qore_thread_intern.h
+void thread_release_call_args(QoreListNode* args, ExceptionSink* xsink) {
+    // the values are released before the list goes to the spare lists, so that code that their destructors run takes
+    // another spare list or a new one if it needs one
+    if (qore_list_private::releaseForReuse(*args, xsink)) {
+        assert(args->reference_count() == 1);
+        assert(args->empty());
+        ThreadData* td = thread_data.get();
+        if (td->spare_implicit_argv_count < QORE_THREAD_SPARE_IMPLICIT_ARGV) {
+            td->spare_implicit_argv[td->spare_implicit_argv_count++] = args;
+            return;
+        }
+        // the spare lists are full: the empty list is freed, which runs no code
+    }
+    args->deref(xsink);
+}
+
 bool runtime_in_object_method(const char* name, const QoreObject* o) {
     ThreadData* td = thread_data.get();
     return (td->current_obj == o && td->current_code == name) ? true : false;
