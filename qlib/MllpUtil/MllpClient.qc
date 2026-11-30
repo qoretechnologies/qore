@@ -55,8 +55,13 @@ public namespace MllpUtil {
             - \c max_frame_size: maximum inbound frame size in bytes
             - \c encoding: HL7 payload encoding; default \c "UTF-8"
             - \c no_connect: when True, do not connect in the constructor
+
+            @note The constructor is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from
+                the network cannot create the client; a client that the host created and lent connects for the code that
+                it is lent to (see @ref sandbox_caller_domains,
+                <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
         */
-        constructor(*hash<auto> opts) {
+        constructor(*hash<auto> opts) [dom=NETWORK] {
             if (opts.url) {
                 parseUrl(opts.url);
             }
@@ -70,8 +75,13 @@ public namespace MllpUtil {
         /** @param url \c mllp://host[:port] or \c mllps://host[:port]
             @param do_connect if True, connect in the constructor
             @param opts optional client options
+
+            @note The constructor is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from
+                the network cannot create the client; a client that the host created and lent connects for the code that
+                it is lent to (see @ref sandbox_caller_domains,
+                <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
         */
-        constructor(string url, bool do_connect = True, *hash<auto> opts = NOTHING) {
+        constructor(string url, bool do_connect = True, *hash<auto> opts = NOTHING) [dom=NETWORK] {
             parseUrl(url);
             applyOptions(opts);
             if (do_connect) {
@@ -83,8 +93,13 @@ public namespace MllpUtil {
         /** @param host server host
             @param port server port
             @param opts optional client options
+
+            @note The constructor is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from
+                the network cannot create the client; a client that the host created and lent connects for the code that
+                it is lent to (see @ref sandbox_caller_domains,
+                <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
         */
-        constructor(string host, int port, *hash<auto> opts = NOTHING) {
+        constructor(string host, int port, *hash<auto> opts = NOTHING) [dom=NETWORK] {
             setHostAndPort(host, port);
             applyOptions(opts);
             if (!opts.no_connect) {
