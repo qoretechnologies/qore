@@ -1584,6 +1584,12 @@
     read and set the current thread's values of the top-level local and \c thread_local variables of a %Program
     (<a href="https://github.com/qoretechnologies/qore/issues/2685">issue 2685</a>).
 
+    @par Base64 Stream Transformations
+    @ref Qore::get_base64_encoder() "get_base64_encoder()", @ref Qore::get_base64_decoder() "get_base64_decoder()"
+    and their base64url variants return @ref Qore::Transform "Transform" objects that encode and decode base64 in
+    transformation streams as the base64 functions do
+    (<a href="https://github.com/qoretechnologies/qore/issues/1605">issue 1605</a>).
+
     @par Machine-readable FTP listings
     @ref Qore::FtpClient::getFeatures() "FtpClient::getFeatures()", @ref Qore::FtpClient::mlsd() "mlsd()", and
     @ref Qore::FtpClient::mlst() "mlst()" expose server capabilities and machine-readable file facts.
@@ -3227,6 +3233,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - @ref Qore::parse_base64_string() "parse_base64_string()" accepts a line break directly before the padding, as
+      @ref Qore::make_base64_string() "make_base64_string()" writes with a maximum line length, and
+      @ref Qore::parse_base64_url_string() "parse_base64_url_string()" a line break at the end of the data
+      (<a href="https://github.com/qoretechnologies/qore/issues/8164">issue 8164</a>)
     - @ref HttpServer::HttpServer::stopListener() "HttpServer::stopListener()" and the other methods that find a
       listener by its name or bind address find the first listener of a server (ID 0), and the stop of a listener
       added on a random port releases its bind address, so that the port can be bound again

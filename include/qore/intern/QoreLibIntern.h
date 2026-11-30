@@ -1733,6 +1733,14 @@ DLLLOCAL extern QoreThreadLock lck_gmtime;
 DLLLOCAL extern char table64[64];
 
 DLLLOCAL int get_nibble(char c, ExceptionSink* xsink);
+
+//! raises the BASE64-PARSE-ERROR exception of parse_base64_string() for a base64 string that ends at the given offset
+//! inside a group of four characters
+DLLLOCAL void qore_base64_raise_premature_end(ExceptionSink* xsink, size_t offset);
+
+//! raises the BASE64-PARSE-ERROR exception of parse_base64_string() (\a url false) or parse_base64_url_string()
+//! (\a url true) for an invalid character
+DLLLOCAL void qore_base64_raise_invalid_char(ExceptionSink* xsink, char c, bool url);
 DLLLOCAL BinaryNode* parseHex(const QoreProgramLocation* loc, const char* buf, int len);
 //! Writes the value as text to the C stdio stream, up to the first NUL character, as print() and printf() do
 /** The text is written whole, also when the stream's descriptor is nonblocking (see qore_stdio_write()); errors
