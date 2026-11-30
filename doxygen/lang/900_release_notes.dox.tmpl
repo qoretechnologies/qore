@@ -3238,6 +3238,9 @@
       that sets only options in effect, and a @ref Qore::Program::disableParseOptions() "disableParseOptions()" call
       that disables only options that are not, as they change nothing; the lock applies to every change as before
       (<a href="https://github.com/qoretechnologies/qore/issues/8070">issue 8070</a>)
+    - when the result of the @ref extract "extract operator" is unused, Qore now releases removed values after
+      unlocking the lvalue, preventing a deadlock if a destructor reads that lvalue
+      (<a href="https://github.com/qoretechnologies/qore/issues/8034">issue 8034</a>)
     - a worker thread that a @ref Qore::Thread::ThreadPool "ThreadPool" cannot start is reported once as a warning
       naming the pool, and its start is retried as documented (@ref threadpool_worker_start_failure); every failure
       was printed as an unhandled exception (<a href="https://github.com/qoretechnologies/qore/issues/8063">issue
