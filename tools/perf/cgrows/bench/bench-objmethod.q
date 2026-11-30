@@ -1,10 +1,16 @@
 %modern
 # calls at a pseudo-method call site of objects whose class defines a method of the name (qore#8160): L=om
 # (className() of an object local of a class that defines it), L=sm (uniqueHash() of a Socket local holding an object
-# of a subclass that defines it); N iterations
+# of a subclass that defines it); L=dm (an ordinary method of an object in an untyped local, a call by a name that
+# is not that of a pseudo-method); N iterations
 class OwnClassName {
     string className() {
         return "own";
+    }
+}
+class Plain {
+    int get() {
+        return 1;
     }
 }
 class SubSocket inherits Socket {
@@ -29,8 +35,17 @@ int sub run_sm(int n) {
     }
     return t;
 }
+int sub run_dm(int n) {
+    auto o = new Plain();
+    int t = 0;
+    for (int i = 0; i < n; ++i) {
+        t += o.get();
+    }
+    return t;
+}
 int n = ENV.N.toInt();
 switch (ENV.L) {
     case "om": printf("%d\n", run_om(n)); break;
     case "sm": printf("%d\n", run_sm(n)); break;
+    case "dm": printf("%d\n", run_dm(n)); break;
 }

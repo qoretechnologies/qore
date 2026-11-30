@@ -108,6 +108,14 @@ int sub countSocketHash(Socket s, int n) {
     return missingCount() - before;
 }
 
+int sub countAnyClassName(auto o, int n) {
+    int before = missingCount();
+    for (int i = 0; i < n; ++i) {
+        anyClassName(o);
+    }
+    return missingCount() - before;
+}
+
 int sub countTryClassName(object o, int n) {
     int before = missingCount();
     for (int i = 0; i < n; ++i) {
@@ -264,6 +272,8 @@ if (ENV.PSEUDO_COUNT == "1") {
     printf("count object again: %d\n", countObjectClassName(new Plain(), 100));
     printf("count socket first: %d\n", countSocketHash(new Socket(), 100));
     printf("count socket again: %d\n", countSocketHash(new Socket(), 100));
+    printf("count any first: %d\n", countAnyClassName(new Plain(), 100));
+    printf("count any again: %d\n", countAnyClassName(new Plain(), 100));
     printf("count try first: %d\n", countTryClassName(new Plain(), 100));
     printf("count try again: %d\n", countTryClassName(new Plain(), 100));
     printf("count temp first: %d\n", countHasMethodTemp(new Plain(), 100));

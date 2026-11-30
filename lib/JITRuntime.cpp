@@ -26226,6 +26226,30 @@ extern "C" DLLEXPORT uint64_t qore_rt_dot_eval_method_by_name(uint64_t base_bits
     return dot_eval_fallback_with_args(base, method_name, args, nullptr, nargs, xsink);
 }
 
+//! as qore_rt_dot_eval_method_by_name(), for a site whose name is that of an <object> pseudo-method, with its dispatch
+//! cache (the IR instruction's object_pseudo_cache, qore#8160)
+extern "C" DLLEXPORT uint64_t qore_rt_dot_eval_method_by_name_site(uint64_t base_bits, const char* method_name,
+        uint64_t* args, int nargs, std::atomic<QoreAOTMethodDispatchCache*>* site, ExceptionSink* xsink) {
+    QoreValue base = fromBits(base_bits);
+    // any other value is called as qore_rt_dot_eval_method_by_name() calls it
+    if (base.getType() != NT_OBJECT) {
+        return dot_eval_fallback_with_args(base, method_name, args, nullptr, nargs, xsink);
+    }
+    return qore_rt_dot_eval_object_pseudo_site(*site, base, method_name, args, nullptr, nargs, xsink, nullptr);
+}
+
+//! as qore_rt_dot_eval_method_by_name_consume_args(), with the site's dispatch cache (qore#8160)
+extern "C" DLLEXPORT uint64_t qore_rt_dot_eval_method_by_name_site_consume_args(uint64_t base_bits,
+        const char* method_name, uint64_t* args, uint64_t** arg_cleanups, int nargs,
+        std::atomic<QoreAOTMethodDispatchCache*>* site, ExceptionSink* xsink) {
+    QoreValue base = fromBits(base_bits);
+    // any other value is called as qore_rt_dot_eval_method_by_name_consume_args() calls it
+    if (base.getType() != NT_OBJECT) {
+        return dot_eval_fallback_with_args_consume(base, method_name, args, arg_cleanups, nargs, xsink);
+    }
+    return qore_rt_dot_eval_object_pseudo_site(*site, base, method_name, args, arg_cleanups, nargs, xsink, nullptr);
+}
+
 extern "C" DLLEXPORT uint64_t qore_rt_dot_eval_method_by_name_with_inst(uint64_t base_bits,
         const char* method_name, uint64_t* args, int nargs,
         const QoreTypeParamInstantiation* explicit_type_param_instantiation, ExceptionSink* xsink) {
@@ -26325,16 +26349,9 @@ static bool qore_rt_build_aot_dispatch_key(QoreObject* object,
 }
 
 //! returns the method dispatch cache of a call site, allocating it at the first call (one thread's allocation is
-//! published, the others' are freed), or nullptr if the caches are disabled
-static QoreAOTMethodDispatchCache* qore_rt_get_method_dispatch_cache(
-        std::atomic<QoreAOTMethodDispatchCache*>& slot);
-
-static QoreAOTMethodDispatchCache* qore_rt_get_aot_method_dispatch_cache(
-        QoreAOTCallTarget& target) {
-    return qore_rt_get_method_dispatch_cache(target.method_dispatch_cache);
-}
-
-static QoreAOTMethodDispatchCache* qore_rt_get_method_dispatch_cache(
+//! published, the others' are freed), or nullptr if the caches are disabled; inline, as in the dispatch of AOT code,
+//! whose only caller it had been (qore#8160)
+static QORE_INTERN_ALWAYS_INLINE QoreAOTMethodDispatchCache* qore_rt_get_method_dispatch_cache(
         std::atomic<QoreAOTMethodDispatchCache*>& slot) {
     static constinit QoreEnvFlag enabled_env("QORE_DISABLE_AOT_POLYMORPHIC_DISPATCH_CACHE");
     const bool enabled = !enabled_env.get();
@@ -26355,6 +26372,11 @@ static QoreAOTMethodDispatchCache* qore_rt_get_method_dispatch_cache(
         return resolved.release();
     }
     return expected;
+}
+
+static QoreAOTMethodDispatchCache* qore_rt_get_aot_method_dispatch_cache(
+        QoreAOTCallTarget& target) {
+    return qore_rt_get_method_dispatch_cache(target.method_dispatch_cache);
 }
 
 namespace {
@@ -26847,6 +26869,14 @@ static uint64_t qore_rt_dispatch_aot_object_method_by_name(
             arg_states, nargs, method, resolved_variant);
     }
     return toBits(result);
+}
+
+// documented in QoreJITIncludes.h (qore_rt_object_pseudo_name_site()): the first call of a site; the answer is the
+// same for every thread, as the pseudo-methods are builtin
+bool qore_rt_resolve_object_pseudo_name_site(std::atomic<int8_t>& state, const char* name) {
+    bool rv = pseudo_classes_object_has_method(name);
+    state.store(rv ? 1 : 2, std::memory_order_relaxed);
+    return rv;
 }
 
 void qore_ir_delete_method_dispatch_cache(QoreAOTMethodDispatchCache* cache) {

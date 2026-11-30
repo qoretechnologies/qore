@@ -78,6 +78,17 @@ DLLLOCAL uint64_t qore_rt_dot_eval_pseudo_method_direct_given(uint64_t base_bits
     dot_eval_fallback_with_args() makes it.  \a arg_cleanups: the references of the temporary arguments that the call
     gives (see dot_eval_fallback_with_args_consume()), or nullptr
 */
+//! returns true if \a name, the name of a call dispatched by name, is that of an <object> pseudo-method, whose calls
+//! of an object use the site's cache (qore_rt_dot_eval_object_pseudo_site(), qore#8160); \a state caches the answer
+//! for the site (0 not known yet, 1 yes, 2 no), so that the other calls by name cost one load and a branch
+DLLLOCAL bool qore_rt_resolve_object_pseudo_name_site(std::atomic<int8_t>& state, const char* name);
+static inline bool qore_rt_object_pseudo_name_site(std::atomic<int8_t>& state, const char* name) {
+    int8_t v = state.load(std::memory_order_relaxed);
+    if (!v) [[unlikely]] {
+        return qore_rt_resolve_object_pseudo_name_site(state, name);
+    }
+    return v == 1;
+}
 DLLLOCAL uint64_t qore_rt_dot_eval_object_pseudo_site(std::atomic<QoreAOTMethodDispatchCache*>& site,
     QoreValue base, const char* method_name, uint64_t* args, uint64_t** arg_cleanups, int nargs,
     ExceptionSink* xsink, const QoreTypeParamInstantiation* explicit_type_param_instantiation);

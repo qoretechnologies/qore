@@ -26,9 +26,7 @@ class ObjectPseudoMethodCacheTest inherits QUnit::Test {
 
     public {
         #! the counted call sites of the fixture
-        const AllSites = ("object", "socket", "try", "temp");
-        #! the counted call sites whose receiver has no declared class
-        const UntypedSites = ("object", "try", "temp");
+        const AllSites = ("object", "any", "socket", "try", "temp");
     }
 
     constructor() : Test("AOT object pseudo-method cache", "1.0", \ARGV) {
@@ -137,10 +135,10 @@ class ObjectPseudoMethodCacheTest inherits QUnit::Test {
         # without it, every call looks the method up and misses
         checkCounts("aot without cache", run((executable,),
             "PSEUDO_COUNT=1 QORE_DISABLE_AOT_POLYMORPHIC_DISPATCH_CACHE=1 "), 100);
-        # the sites of the IR interpreter and of JIT code whose pseudo-method the parse resolves (qore#8160); the
-        # sites of an object of no declared class are dispatched by name, and look the method up on every call
+        # the sites of the IR interpreter and of JIT code (qore#8160): those whose pseudo-method the parse resolves,
+        # and those of a receiver of no declared class, which are dispatched by name
         foreach string mode in (("ir", "jit", "tiered")) {
-            checkCounts(mode, run((qore, "--exec-mode=" + mode, source), "PSEUDO_COUNT=1 "), 100, UntypedSites);
+            checkCounts(mode, run((qore, "--exec-mode=" + mode, source), "PSEUDO_COUNT=1 "), 0);
             checkCounts(mode + " without cache", run((qore, "--exec-mode=" + mode, source),
                 "PSEUDO_COUNT=1 QORE_DISABLE_AOT_POLYMORPHIC_DISPATCH_CACHE=1 "), 100);
         }
@@ -156,7 +154,7 @@ class ObjectPseudoMethodCacheTest inherits QUnit::Test {
             assertRegex(sprintf("\ncount tier socket: %d\n", cache ? 200 : 0), r.stdout, cache);
             assertRegex("tierClassName", trace, "tier-up of the site's function: " + cache);
             assertRegex("\ntier mismatches: 0\n", r.stdout, cache);
-            assertRegex("\ncount tier: 200\n", r.stdout, cache);
+            assertRegex(sprintf("\ncount tier: %d\n", cache ? 200 : 0), r.stdout, cache);
         }
         # the AST interpreter has no call-site cache
         checkCounts("ast", run((qore, "--exec-mode=ast", source), "PSEUDO_COUNT=1 "), 100);
