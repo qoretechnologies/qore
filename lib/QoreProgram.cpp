@@ -4161,7 +4161,7 @@ thread_local std::vector<QoreModulePathScopeEntry> qore_module_path_scopes;
 }
 
 QoreModulePathScope::QoreModulePathScope(const QoreProgram* pgm, const std::vector<std::string>& prepended,
-        const std::vector<std::string>& appended, bool tenant) {
+        const std::vector<std::string>& appended, bool tenant) : pgm(pgm) {
     qore_module_path_scopes.push_back({pgm, &prepended, &appended, tenant});
 }
 
