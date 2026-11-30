@@ -1818,11 +1818,15 @@ epoch rather than removed when a run that published nothing found none (qore#772
   single-component compiles and sources moved during publication (`-incremental`), the generation
   map and the relinks it drives (`-generation`), and that a changed member initializer rebuilds the
   script aggregate, not the consumers, and the linked program sees the new default (`-defaults`)
-- after each build, these CMake tests move the times of every file of the case back by one second, to a whole second
-  (`runBuild()` in `CMakeBuildHelpersTestBase.qm`), so that the next edit or build is seen by a build tool that
-  compares whole seconds, as GNU Make 3.81, the make of macOS, does (qore#8152); the files keep their order and their
-  ties, so a missing dependency edge is still caught.  The qcc context transition inside one second (`-context`)
-  needs a build tool that compares sub-second times and is skipped with the reason otherwise
+- with a build tool that compares whole seconds, as GNU Make 3.81, the make of macOS, does (or a file system with
+  whole-second times), these CMake tests move the times of every file of the case back by exactly one second after
+  each build (`runBuild()` in `CMakeBuildHelpersTestBase.qm`: to the nanosecond with BSD `touch -A`, to the
+  microsecond with GNU `touch -d`, to the whole second only with busybox touch), so that the next edit or build is
+  seen (qore#8152); the files keep their order and their ties, so a missing dependency edge is still caught.  A probe
+  project tells such a build tool from one that compares sub-second times (GNU Make 4, Ninja), with which the files
+  are not moved, so that Ninja's restat log and qcc's recorded fingerprint times are compared as in any build.  The
+  qcc context transition inside one second (`-context`) needs a build tool that compares sub-second times and is
+  skipped with the reason otherwise
 - `examples/test/ir/AOTAggregateContractDefaults.qtest` — which of a source object's contracts a
   member initializer, a static or hashdecl default, a default argument, a base class constructor
   argument, a member type, a new member and a method body move

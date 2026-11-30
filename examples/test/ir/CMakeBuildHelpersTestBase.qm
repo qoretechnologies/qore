@@ -48,9 +48,9 @@ module CMakeBuildHelpersTestBase {
       built for it, so that no file comes near the time limit of a test and test shards run them side by side
 
     A test build runs @ref CMakeBuildHelpersTestBase::BuildJobsVar jobs when that is set, otherwise one per CPU.
-    Every build of a case runs through @ref CMakeBuildHelpersTestBase::CMakeBuildTest::runBuild() "runBuild()", which
-    then moves the times of the files of the case back, so that the next change is seen by a build tool that compares
-    whole seconds (qore#8152); the cases compare the times of their files with
+    Every build of a case runs through @ref CMakeBuildHelpersTestBase::CMakeBuildTest::runBuild() "runBuild()", which,
+    with a build tool that compares whole seconds, then moves the times of the files of the case back, so that the
+    next change is seen (qore#8152); the cases compare the times of their files with
     @ref CMakeBuildHelpersTestBase::CMakeBuildTest::mtime() "mtime()".
 
     @par Example:
@@ -84,8 +84,9 @@ public const MinDerivedBuildJobs = 2;
 #! How far @ref CMakeBuildHelpersTestBase::CMakeBuildTest::runBuild() "runBuild()" moves the times of the files of a
 #! case back
 /** One second is enough for a build tool that compares whole seconds (GNU Make 3.81, the make of macOS): a file the
-    build wrote at \c t is moved to <tt>t - 1s</tt> (or to the start of that second), whose second is before the
-    second of every time from \c t on; see @ref CMakeBuildHelpersTestBase::CMakeBuildTest::runBuild() "runBuild()"
+    build wrote at \c t is moved to <tt>t - 1s</tt> (to the start of that second only with busybox touch(1)), whose
+    second is before the second of every time from \c t on; see
+    @ref CMakeBuildHelpersTestBase::CMakeBuildTest::runBuild() "runBuild()"
 */
 public const BuildTimeShift = 1s;
 
@@ -126,8 +127,12 @@ public class CMakeBuildTest inherits QUnit::Test {
         hash<string, int> time_shifts = {};
         #! True if touch(1) sets the times of the files of the cases to the microsecond, once determined
         *bool exact_file_times;
-        #! when the first build of each case started, by the directory of the case
-        hash<string, date> case_starts = {};
+        #! True if touch(1) moves the times of the files of the cases (BSD touch -A), once determined
+        *bool relative_file_times;
+        #! the oldest time below each case before its files were first moved back, by the directory of the case
+        hash<string, date> case_oldest = {};
+        #! why each build tool does not see a sub-second change, or an empty string, by generator and build tool
+        hash<string, string> sub_second_problems = {};
     }
 
     #! Finds the Qore under test, the package configuration (QoreConfig.cmake) that belongs to it, and the cmake in the
@@ -264,33 +269,37 @@ public class CMakeBuildTest inherits QUnit::Test {
         return backquote("{ " + cmd + "; } 2>&1");
     }
 
-    #! Runs a build of a case, then moves the times of every file and directory of the case back by @ref BuildTimeShift
+    #! Runs a build of a case; with a build tool that compares whole seconds, then moves the times of every file and
+    #! directory of the case back by @ref BuildTimeShift
     /** A build tool decides what to rebuild by comparing the times of files, and one that compares whole seconds
-        (GNU Make 3.81, the make of macOS) does not see a change made within the second of the build before it: a file
-        the change writes and a file the build wrote then have the same time, and a target is current unless a
-        prerequisite is newer (qore#8152).  So after each build, every file and directory below \a root is moved back
-        by the same @ref BuildTimeShift, to the microsecond (@ref TestFileTime::set_exact_file_times()):
-        - whatever the next edit or build writes is at least one whole second newer than everything already there,
-          with every build tool
-        - the order of the files already there and their ties are kept (to the microsecond, which a date holds), so
-          a missing dependency edge is still caught: a stamp that a build did not rewrite stays tied with the target
-          that depends on it, and the target is not rebuilt; Ninja compares the inputs of a rule with restat (a
-          custom command with byproducts) with the time of the output in its log, which is not moved, so an input
-          that a build left newer than such an output by less than the shifts since is not seen there
+        (GNU Make 3.81, the make of macOS), or one on a file system with whole-second times, does not see a change made
+        within the second of the build before it: a file the change writes and a file the build wrote then have the
+        same time, and a target is current unless a prerequisite is newer (qore#8152).  So with such a build tool
+        (shiftNeeded(), which asks subSecondChangeProblem() once for each build tool and CMake generator of the build
+        trees of the case), every file and directory below \a root is moved back by the same @ref BuildTimeShift after
+        each build, exactly (to the nanosecond with BSD touch(1), to the microsecond with GNU touch(1), see
+        shiftFileTimes()):
+        - whatever the next edit or build writes is at least one whole second newer than everything already there
+        - the order of the files already there and their ties are kept, so a missing dependency edge is still
+          caught: a stamp that a build did not rewrite stays tied with the target that depends on it, and the target
+          is not rebuilt
         - nothing is moved into the future, and no build tool reports a clock skew
 
-        With a touch(1) that does not set a fraction of a second (busybox, see
-        @ref TestFileTime::exact_file_times()), the files are moved to the whole second (by
-        @ref TestFileTime::set_file_times()), and a build tool that compares sub-second times sees the files already
-        there as one that compares whole seconds does: two of them in one second are tied.
+        A build tool that compares sub-second times sees every change already, and the files are not moved: the
+        cases run as they would without this, which keeps what moving the files would hide from them: Ninja compares
+        the inputs of a rule with restat (a custom command with byproducts) with the time of the output in its log,
+        which is not moved, and qcc records the times of the sources of a qmod in its fingerprints, which the module
+        loader and the check of the qmods of a build compare before the contents.
 
-        A time recorded in a file no longer matches the file after a shift: qcc's fingerprints of the sources of a qmod
-        then make the module loader and the check of the qmods of a build compare the contents of the sources.
+        With a touch(1) that sets neither a relative nor a fractional time (busybox, see
+        @ref TestFileTime::exact_file_times()), the files are moved to the whole second (by
+        @ref TestFileTime::set_file_times()); for a build tool that compares whole seconds, which is the only one they
+        are moved for, that changes nothing.
 
         The files are moved back only below \a root: a case falls behind the files outside it that its builds read
         (qcc, the Qore library, the CMake helpers of the Qore under test) by @ref BuildTimeShift for each build, so
-        those must be older than the start of its first build by more than that, as they are when the Qore under
-        test is not rebuilt while the test runs; checkOutsideInputs() fails the case otherwise.
+        those must be older than the oldest file of the case by more than that, as they are when the Qore under test
+        is not rebuilt while the test runs; checkOutsideInputs() fails the case otherwise.
 
         Symbolic links are not followed, and two kinds of files are left as they are (keepsTime()): the files of
         @ref TimeIdentityFiles, and the files dated in the first @ref BuildTimeShift after the epoch, which qcc gives
@@ -299,33 +308,134 @@ public class CMakeBuildTest inherits QUnit::Test {
         the files of a case with mtime(), which adds back what the builds moved.
 
         @param root the directory of the case (its @ref FsUtil::TmpDir "TmpDir"), which holds every file its builds
-        read and write: the sources, the build trees and whatever else it writes
+        read and write: the sources, the build trees (as its subdirectories) and whatever else it writes
         @param command the shell command that runs the build
 
         @return what the command printed (stdout and stderr)
 
         @throw TEST-FILE-TIME-ERROR the times of a file cannot be set
+        @throw SHIFT-FILE-TIMES-ERROR a file of the Qore under test is too new (checkOutsideInputs())
     */
     private string runBuild(string root, string command) {
-        if (!case_starts{root}) {
-            case_starts{root} = now_us();
-        }
         string out = run(command);
-        shiftFileTimes(root);
-        checkOutsideInputs(root);
+        if (shiftNeeded(root)) {
+            shiftFileTimes(root);
+            checkOutsideInputs(root);
+        }
         return out;
     }
 
-    #! Fails the case if a file of the Qore under test is not older than the start of the case's first build moved
-    #! back by its builds so far
-    /** The files of the case that its builds wrote would then look older than that file to a build tool (see
-        runBuild())
+    #! Returns how many times runBuild() moved the files of the case in \a root back
+    private int timeShifts(string root) {
+        return time_shifts{root} ?? 0;
+    }
+
+    #! Returns True if a build tool of the build trees of the case in \a root does not see a sub-second change
+    /** The build trees are the subdirectories of \a root with a \c CMakeCache.txt; without one (a configuration
+        that failed), the files are moved, which is right for every build tool
+    */
+    private:internal bool shiftNeeded(string root) {
+        list<string> caches = glob(root + "/*/CMakeCache.txt");
+        if (!caches) {
+            return True;
+        }
+        foreach string cache in (caches) {
+            string text = read(cache);
+            *string generator = (text =~ x/^CMAKE_GENERATOR:INTERNAL=(.*)$/m)[0];
+            *string make_program = (text =~ x/^CMAKE_MAKE_PROGRAM:[A-Z]+=(.*)$/m)[0];
+            if (subSecondChangeProblem(generator, make_program)) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Returns why a build tool does not see a change made within the second of the build before it, or NOTHING
+    /** A small project copies an input to an output; the input is changed, and the output is dated to the start of
+        the input's new second: a build tool that sees the change copies the input again.  The answer is kept for each
+        build tool and generator, and printed to stderr once, with whether runBuild() moves the files of the cases
+        back.
+
+        @param generator the CMake generator, or NOTHING for CMake's default
+        @param make_program the build tool (\c CMAKE_MAKE_PROGRAM), or NOTHING for the one CMake finds
+
+        @return the reason, or NOTHING if the build tool sees the change
+
+        @throw SUB-SECOND-PROBE-ERROR the project cannot be configured or built
+    */
+    private *string subSecondChangeProblem(*string generator, *string make_program) {
+        string key = sprintf("%s\n%s", generator ?? "", make_program ?? "");
+        if (exists sub_second_problems{key}) {
+            return sub_second_problems{key} ?: NOTHING;
+        }
+        TmpDir tmp("qore-cmake-sub-second-probe-", NOTHING, cmakeTmpBase());
+        string src_dir = tmp.path + "/src";
+        string build_dir = tmp.path + "/build";
+        mkdir(src_dir);
+        write(src_dir + "/CMakeLists.txt",
+"cmake_minimum_required(VERSION 3.16)
+project(qore_sub_second_probe NONE)
+add_custom_command(OUTPUT \"${CMAKE_BINARY_DIR}/output.txt\"
+    COMMAND \"${CMAKE_COMMAND}\" -E copy \"${CMAKE_SOURCE_DIR}/input.txt\" \"${CMAKE_BINARY_DIR}/output.txt\"
+    DEPENDS \"${CMAKE_SOURCE_DIR}/input.txt\"
+    VERBATIM)
+add_custom_target(sub-second-probe ALL DEPENDS \"${CMAKE_BINARY_DIR}/output.txt\")
+");
+        string input = src_dir + "/input.txt";
+        string output = build_dir + "/output.txt";
+        write(input, "first\n");
+        string configure = run(sprintf("cmake%s%s -S %s -B %s",
+            generator ? " -G " + shellQuote(generator) : "",
+            make_program ? " -DCMAKE_MAKE_PROGRAM=" + shellQuote(make_program) : "",
+            shellQuote(src_dir), shellQuote(build_dir)));
+        string cache = build_dir + "/CMakeCache.txt";
+        if (!is_file(cache)) {
+            throw "SUB-SECOND-PROBE-ERROR", sprintf("cannot configure the probe project: %s", configure);
+        }
+        string first = run(buildCommand(build_dir));
+        if (!is_file(output) || read(output) != "first\n") {
+            throw "SUB-SECOND-PROBE-ERROR", sprintf("the probe project does not build: %s", first);
+        }
+        string cache_text = read(cache);
+        string found_make_program = (cache_text =~ x/^CMAKE_MAKE_PROGRAM:[A-Z]+=(.*)$/m)[0] ?? "<unknown>";
+        string found_generator = (cache_text =~ x/^CMAKE_GENERATOR:INTERNAL=(.*)$/m)[0] ?? "<unknown>";
+        write(input, "second\n");
+        date input_time = fileTime(input);
+        *string problem;
+        if (input_time == 1970-01-01Z + seconds(get_epoch_seconds(input_time))) {
+            problem = sprintf("the file system of %y dated a file at a whole second, so the test cannot give two "
+                "files times inside one second", tmp.path);
+        } else {
+            # the fraction of a second is dropped
+            TestFileTime::set_file_times(input_time, output);
+            string second = run(buildCommand(build_dir));
+            if (!is_file(output)) {
+                throw "SUB-SECOND-PROBE-ERROR", sprintf("the probe project's rebuild removed its output: %s", second);
+            }
+            if (read(output) != "second\n") {
+                problem = sprintf("the build tool of the test (%s, CMake generator %y) does not see a change made "
+                    "within the second of the build before it, as it compares whole seconds (GNU Make 3.81, the make "
+                    "of macOS, does, qore#8152)", found_make_program, found_generator);
+            }
+        }
+        sub_second_problems{key} = problem ?? "";
+        sub_second_problems{sprintf("%s\n%s", found_generator, found_make_program)} = problem ?? "";
+        stderr.printf("CMake test builds with %s (%s): %s\n", found_make_program, found_generator, problem
+            ? "the times of the files of a case are moved back after each build: " + problem
+            : "the build tool sees a sub-second change; the times of the files are not moved");
+        return problem;
+    }
+
+    #! Fails the case if a file of the Qore under test is not older than the oldest file of the case, as it was
+    #! before its first shift, moved back by its shifts so far
+    /** The files of the case that its builds wrote (with the configuration, which a build tool compares with
+        \c QoreConfig.cmake) would then look older than that file to a build tool (see runBuild())
 
         @throw SHIFT-FILE-TIMES-ERROR the qore binary, the qcc beside it or the package configuration of the Qore under
         test is not older
     */
     private:internal checkOutsideInputs(string root) {
-        date limit = case_starts{root} - time_shifts{root} * BuildTimeShift;
+        date limit = case_oldest{root} - time_shifts{root} * BuildTimeShift;
         list<string> inputs = (qore_bin,);
         if (is_file(qore_build_dir + "/qcc")) {
             inputs += qore_build_dir + "/qcc";
@@ -339,40 +449,73 @@ public class CMakeBuildTest inherits QUnit::Test {
             }
             date when = fileTime(path);
             if (when >= limit) {
-                throw "SHIFT-FILE-TIMES-ERROR", sprintf("%y was modified at %y, not before the first build of the "
-                    "case (%y) moved back by its %d build(s) so far: the files of the case would look older than it "
+                throw "SHIFT-FILE-TIMES-ERROR", sprintf("%y was modified at %y, not before the oldest file of the "
+                    "case (%y) moved back by its %d shift(s) so far: the files of the case would look older than it "
                     "to the build tool; run the test when the Qore under test is not being rebuilt", path, when,
-                    case_starts{root}, time_shifts{root});
+                    case_oldest{root}, time_shifts{root});
             }
         }
     }
 
-    #! Moves the times of every file and directory below \a root back by @ref BuildTimeShift, to a whole second
+    #! Moves the times of every file and directory below \a root back by @ref BuildTimeShift, exactly
+    /** To the nanosecond with a touch(1) that moves times (BSD touch -A: one find(1) and few touch(1) processes),
+        otherwise to the microsecond with a touch(1) that sets a fraction of a second (GNU touch -d), and to the whole
+        second with one that does neither (busybox)
+    */
     private:internal shiftFileTimes(string root) {
         @assert(is_dir(root));
-        if (!exists exact_file_times) {
-            exact_file_times = TestFileTime::exact_file_times(root);
+        if (!case_oldest{root}) {
+            case_oldest{root} = oldestFileTime(root);
         }
-        # the files by their new time, in microseconds (or whole seconds) since the epoch, so that one touch(1) sets
-        # the times of all files of one time
-        hash<string, list<string>> by_time = {};
-        collectFileTimes(root, exact_file_times, \by_time);
-        if (exact_file_times) {
-            TestFileTime::set_exact_file_times(map <TestFileTime::FileTimes>{
-                "when": 1970-01-01Z + microseconds($1.key.toInt()),
-                "paths": $1.value,
-            }, by_time.pairIterator());
+        if (!exists relative_file_times) {
+            relative_file_times = TestFileTime::relative_file_times(root);
+        }
+        if (relative_file_times) {
+            string cmd = sprintf("TZ=%s find %s -mindepth 1 ! -type l%s -newermt %s -exec touch -A -%02d {} +",
+                TestFileTime::TouchZone, TestFileTime::shell_quote(root),
+                (foldl $1 + $2, (map " ! -name " + TestFileTime::shell_quote($1), keys TimeIdentityFiles)) ?? "",
+                TestFileTime::shell_quote(format_date("YYYY-MM-DD HH:mm:SS", gmtime(1970-01-01Z + BuildTimeShift))),
+                get_epoch_seconds(1970-01-01Z + BuildTimeShift));
+            int rc;
+            string output = backquote("{ " + cmd + "; } 2>&1", \rc);
+            if (rc) {
+                throw "TEST-FILE-TIME-ERROR", sprintf("%s: exit code %d: %s", cmd, rc, trim(output));
+            }
         } else {
-            foreach hash<auto> i in (by_time.pairIterator()) {
-                date when = 1970-01-01Z + seconds(i.key.toInt());
-                list<string> paths = i.value;
-                # bounded command lines
-                for (int start = 0; start < paths.size(); start += 256) {
-                    TestFileTime::set_file_times(when, paths[start..(min(start + 256, paths.size()) - 1)]);
+            if (!exists exact_file_times) {
+                exact_file_times = TestFileTime::exact_file_times(root);
+            }
+            # the files by their new time, in microseconds (or whole seconds) since the epoch, so that one touch(1)
+            # sets the times of all files of one time
+            hash<string, list<string>> by_time = {};
+            collectFileTimes(root, exact_file_times, \by_time);
+            if (exact_file_times) {
+                TestFileTime::set_exact_file_times(map <TestFileTime::FileTimes>{
+                    "when": 1970-01-01Z + microseconds($1.key.toInt()),
+                    "paths": $1.value,
+                }, by_time.pairIterator());
+            } else {
+                foreach hash<auto> i in (by_time.pairIterator()) {
+                    date when = 1970-01-01Z + seconds(i.key.toInt());
+                    list<string> paths = i.value;
+                    # bounded command lines
+                    for (int start = 0; start < paths.size(); start += 256) {
+                        TestFileTime::set_file_times(when, paths[start..(min(start + 256, paths.size()) - 1)],
+                            False);
+                    }
                 }
             }
         }
         time_shifts{root} = (time_shifts{root} ?? 0) + 1;
+    }
+
+    #! Returns the oldest time of the files and directories below \a root that shiftFileTimes() moves
+    private:internal date oldestFileTime(string root) {
+        hash<string, list<string>> by_time = {};
+        collectFileTimes(root, True, \by_time);
+        # the keys are the times moved back
+        *int oldest = (foldl min($1, $2), (map $1.toInt(), keys by_time));
+        return exists oldest ? 1970-01-01Z + microseconds(oldest) + BuildTimeShift : now_us();
     }
 
     #! Adds the files and directories below \a dir to \a by_time, by their time moved back by @ref BuildTimeShift
@@ -413,7 +556,8 @@ public class CMakeBuildTest inherits QUnit::Test {
         and a file that a build wrote has a later value than every file that was there before that build.  The time of
         a file outside every case, and of a file that runBuild() leaves as it is (keepsTime()), is the time of the
         file.  Where runBuild() moves the files to the whole second (with busybox touch(1)), a value read before a
-        build from a file that a build has not moved yet has a fraction of a second that the build drops.
+        build from a file that a build has not moved yet has a fraction of a second that the build drops; with a build
+        tool that sees sub-second changes, the files are not moved, and this is the time of the file.
 
         Use fileTime() for the time that a build tool sees, to set the time of another file from it, for example.
     */
@@ -431,9 +575,9 @@ public class CMakeBuildTest inherits QUnit::Test {
     }
 
     #! Returns True if runBuild() leaves the time of a file as it is: a file of @ref TimeIdentityFiles, or one dated in
-    #! the first @ref BuildTimeShift after the epoch
+    #! the first @ref BuildTimeShift after the epoch (or at its end)
     private:internal static bool keepsTime(string name, date when) {
-        return TimeIdentityFiles{name} || when < 1970-01-01Z + BuildTimeShift;
+        return TimeIdentityFiles{name} || when <= 1970-01-01Z + BuildTimeShift;
     }
 
     #! Returns the time of \a path, as a build tool sees it

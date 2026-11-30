@@ -208,6 +208,11 @@ class CMakeGenericContextTest inherits CMakeBuildHelpersTestBase::GenericQccObje
         assertTrue(is_file(incremental_plan_stamp),
             "the successful coordinated rebuild commits its plan stamp: "
                 + broad_recovery);
+        # the builds move the files of the case back exactly when the build tool does not see a sub-second change
+        *string sub_second_problem = subSecondChangeProblem();
+        assertEq(exists sub_second_problem, timeShifts(project.root) > 0,
+            sprintf("the builds moved the files back %d time(s); the build tool: %s", timeShifts(project.root),
+                sub_second_problem ?? "sees a sub-second change"));
     }
 
     #! A qcc context transition with the context and the publication it supersedes inside one second
@@ -217,14 +222,15 @@ class CMakeGenericContextTest inherits CMakeBuildHelpersTestBase::GenericQccObje
         gives the context a time inside that second after them: one shared parse compiles every source once.
 
         Skipped with the reason when the build tool of the test does not see a change within the second of the build
-        before it (subSecondChangeProblem()): the build tool decides whether the bootstrap helper runs at all, as the
-        batch stamp depends on the context, and one that compares whole seconds (GNU Make 3.81, the make of macOS)
-        sees the context and the stamps as of the same time
+        before it (CMakeBuildTest::subSecondChangeProblem()): the build tool decides whether the bootstrap helper runs
+        at all, as the batch stamp depends on the context, and one that compares whole seconds (GNU Make 3.81, the make
+        of macOS) sees the context and the stamps as of the same time.  With a build tool that sees the change, the
+        builds of the case do not move its files back (CMakeBuildTest::runBuild()).
     */
     testSameSecondContextTransition() {
         *string problem = subSecondChangeProblem();
         if (problem) {
-            testSkip(problem);
+            testSkip(problem + "; this case needs one that compares sub-second times, such as GNU Make 4 or Ninja");
         }
         TmpDir tmp("qore-cmake-qcc-same-second-context-", NOTHING, cmakeTmpBase());
         hash<GenericQccProject> project = buildGenericBaseline(tmp.path);
@@ -251,6 +257,8 @@ class CMakeGenericContextTest inherits CMakeBuildHelpersTestBase::GenericQccObje
                 && get_duration_microseconds(context_time - fileTime(bootstrap_stamp)) < 1000000,
             "the fixture publishes a sub-second qcc context transition");
         string same_second_rebuild = runBuild(project.root, buildCommand(build_dir));
+        assertEq(0, timeShifts(project.root), "with a build tool that sees a sub-second change, no build moved the "
+            "files of the case back");
         assertEq(1, occurrences(same_second_rebuild,
                 "compiling the group in one shared parse"),
             "a sub-second qcc context transition still forces one batch "
@@ -259,64 +267,5 @@ class CMakeGenericContextTest inherits CMakeBuildHelpersTestBase::GenericQccObje
             occurrences(same_second_rebuild, "qcc: script-context .qo"),
             "a sub-second qcc context transition compiles each source exactly "
                 "once: " + same_second_rebuild);
-    }
-
-    #! Returns why the build tool of the test does not see a change within the second of the build before it
-    /** A small project copies an input to an output; the input is changed, and the output is dated to the start of
-        the input's new second, which is the shape of testSameSecondContextTransition(): a build tool that sees the
-        change copies the input again
-
-        @return the reason, or NOTHING if the build tool sees the change
-
-        @throw SUB-SECOND-PROBE-ERROR the project cannot be configured or built
-    */
-    private *string subSecondChangeProblem() {
-        TmpDir tmp("qore-cmake-sub-second-probe-", NOTHING, cmakeTmpBase());
-        string src_dir = tmp.path + "/src";
-        string build_dir = tmp.path + "/build";
-        mkdir(src_dir);
-        write(src_dir + "/CMakeLists.txt",
-"cmake_minimum_required(VERSION 3.16)
-project(qore_sub_second_probe NONE)
-add_custom_command(OUTPUT \"${CMAKE_BINARY_DIR}/output.txt\"
-    COMMAND \"${CMAKE_COMMAND}\" -E copy \"${CMAKE_SOURCE_DIR}/input.txt\" \"${CMAKE_BINARY_DIR}/output.txt\"
-    DEPENDS \"${CMAKE_SOURCE_DIR}/input.txt\"
-    VERBATIM)
-add_custom_target(sub-second-probe ALL DEPENDS \"${CMAKE_BINARY_DIR}/output.txt\")
-");
-        string input = src_dir + "/input.txt";
-        string output = build_dir + "/output.txt";
-        write(input, "first\n");
-        string configure = run(sprintf("cmake -S %s -B %s", shellQuote(src_dir), shellQuote(build_dir)));
-        string cache = build_dir + "/CMakeCache.txt";
-        if (!is_file(cache)) {
-            throw "SUB-SECOND-PROBE-ERROR", sprintf("cannot configure the probe project: %s", configure);
-        }
-        string first = runBuild(tmp.path, buildCommand(build_dir));
-        if (!is_file(output) || read(output) != "first\n") {
-            throw "SUB-SECOND-PROBE-ERROR", sprintf("the probe project does not build: %s", first);
-        }
-        write(input, "second\n");
-        date input_time = fileTime(input);
-        if (input_time == 1970-01-01Z + seconds(get_epoch_seconds(input_time))) {
-            return sprintf("the file system of %y dated a file at a whole second, so the test cannot give two files "
-                "times inside one second", tmp.path);
-        }
-        # the fraction of a second is dropped
-        TestFileTime::set_file_times(input_time, output);
-        string second = runBuild(tmp.path, buildCommand(build_dir));
-        if (!is_file(output)) {
-            throw "SUB-SECOND-PROBE-ERROR", sprintf("the probe project's rebuild removed its output: %s", second);
-        }
-        if (read(output) == "second\n") {
-            return NOTHING;
-        }
-        string cache_text = read(cache);
-        *string make_program = (cache_text =~ x/^CMAKE_MAKE_PROGRAM:[A-Z]+=(.*)$/m)[0];
-        *string generator = (cache_text =~ x/^CMAKE_GENERATOR:INTERNAL=(.*)$/m)[0];
-        return sprintf("the build tool of the test (%s, CMake generator %y) does not see a change made within the "
-            "second of the build before it, as it compares whole seconds (GNU Make 3.81, the make of macOS, does, "
-            "qore#8152); this case needs one that compares sub-second times, such as GNU Make 4 or Ninja",
-            make_program ?? "<unknown>", generator ?? "<unknown>");
     }
 }

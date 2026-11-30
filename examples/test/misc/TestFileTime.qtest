@@ -93,6 +93,8 @@ class TestFileTimeTest inherits QUnit::Test {
         addTestCase("touch -d is handed the UTC time to the microsecond", \testExactCommand());
         addTestCase("files are set instants to the microsecond", \testExactTimes());
         addTestCase("a failure to set exact times raises an error", \testExactErrors());
+        addTestCase("times are set without creating files, and moved relative to their own",
+            \testNoCreateAndRelative());
         set_return_value(main());
     }
 
@@ -301,6 +303,14 @@ class TestFileTimeTest inherits QUnit::Test {
         for (int i = 0; i < count; ++i) {
             times += <FileTimes>{"when": 2026-01-01T00:00:00Z + microseconds(i), "paths": (tmp.path + "/n" + i,)};
         }
+        # set_exact_file_times() creates no file
+        foreach hash<FileTimes> t in (times) {
+            foreach string path in (t.paths) {
+                File f();
+                f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+                f.close();
+            }
+        }
         TestFileTime::set_exact_file_times(times);
         foreach string path in (first) {
             assertEq(1792888200 * 1000000 + 1, hstat(path).mtime.getEpochMicroseconds(), path);
@@ -317,14 +327,20 @@ class TestFileTimeTest inherits QUnit::Test {
         assertEq(first.size() + second.size() + many.size() + count, dir.list().size(), "no other file is created");
     }
 
-    #! an exact time that cannot be set raises an error, with what touch(1) reported
+    #! an exact time that cannot be set raises an error, with what touch(1) reported, and no file is created
     testExactErrors() {
         TmpDir tmp("qore-test-file-time-exact-errors-");
         string missing = tmp.path + "/no-such-dir/file";
+        string plain = tmp.path + "/plain";
+        TestFileTime::set_file_times(2026-10-25T01:30:00Z, plain);
         if (TestFileTime::exact_file_times(tmp.path)) {
-            assertThrows("TEST-FILE-TIME-ERROR", "touch\\(1\\) exit code [1-9][0-9]*: .*no-such-dir",
+            # a missing file is left missing
+            TestFileTime::set_exact_file_times((<FileTimes>{"when": 2026-10-25T01:30:00Z, "paths": (missing,
+                tmp.path + "/new")},));
+            assertFalse(is_file(tmp.path + "/new"), "set_exact_file_times() creates no file");
+            assertThrows("TEST-FILE-TIME-ERROR", "touch\\(1\\) exit code [1-9][0-9]*: .*plain/file",
                 \TestFileTime::set_exact_file_times(),
-                ((<FileTimes>{"when": 2026-10-25T01:30:00Z, "paths": (missing,)},),));
+                ((<FileTimes>{"when": 2026-10-25T01:30:00Z, "paths": (plain + "/file",)},),));
         }
         assertFalse(is_file(missing), "no file is created in a missing directory");
         assertThrows("TEST-FILE-TIME-ERROR", "no file is given", \TestFileTime::set_exact_file_times(),
@@ -333,5 +349,33 @@ class TestFileTimeTest inherits QUnit::Test {
             ((<FileTimes>{"when": 2s, "paths": (tmp.path + "/f",)},),));
         assertFalse(is_file(tmp.path + "/f"), "no file is created for a relative date");
         assertThrows("TEST-FILE-TIME-ERROR", "not a directory", \TestFileTime::exact_file_times(), missing);
+        assertThrows("TEST-FILE-TIME-ERROR", "not a directory", \TestFileTime::relative_file_times(), missing);
+    }
+
+    #! set_file_times() without creating files, and moving times relative to their own where touch(1) can
+    testNoCreateAndRelative() {
+        TmpDir tmp("qore-test-file-time-relative-");
+        string path = tmp.path + "/file";
+        TestFileTime::set_file_times(2026-10-25T01:30:00Z, (path, tmp.path + "/missing"), False);
+        assertFalse(is_file(path), "touch -c creates no file");
+        TestFileTime::set_file_times(2026-10-25T01:30:00Z, path);
+        TestFileTime::set_file_times(2026-03-29T01:00:00Z, (path, tmp.path + "/missing"), False);
+        assertEq(1774746000 * 1000000, hstat(path).mtime.getEpochMicroseconds(), "an existing file is set");
+        assertFalse(is_file(tmp.path + "/missing"), "a missing file is left missing");
+        bool relative = TestFileTime::relative_file_times(tmp.path);
+        Dir dir();
+        dir.chdir(tmp.path);
+        assertEq(("file",), dir.list(), "the check leaves no file behind");
+        if (!relative) {
+            testSkip("the touch(1) in the PATH does not move times relative to their own (GNU, busybox)");
+        }
+        if (TestFileTime::exact_file_times(tmp.path)) {
+            TestFileTime::set_exact_file_times((<FileTimes>{"when": 2026-03-29T01:00:00.250001Z, "paths": (path,)},));
+            int rc;
+            backquote("touch -A -01 -- " + TestFileTime::shell_quote(path), \rc);
+            assertEq(0, rc);
+            assertEq(1774745999 * 1000000 + 250001, hstat(path).mtime.getEpochMicroseconds(),
+                "the time is moved one second back and keeps its fraction");
+        }
     }
 }
