@@ -3846,9 +3846,13 @@ static bool qore_ir_rewrite_value_operands(QoreIRInstruction& inst,
         case QoreIROpcode::IteratorCreate:
         case QoreIROpcode::IteratorCreateIterate:
         case QoreIROpcode::IteratorCreateSelectors:
-        case QoreIROpcode::IteratorCreateSource: {
+        case QoreIROpcode::IteratorCreateSource:
+        // the iterable of a foldr's iterator is its operand (qore#8076)
+        case QoreIROpcode::IteratorCreateReverse: {
             auto& create = static_cast<QoreIRIteratorCreateInstruction&>(inst);
-            qore_ir_rewrite_value(create.iterable, replacements);
+            if (inst.opcode != QoreIROpcode::IteratorCreateReverse) {
+                qore_ir_rewrite_value(create.iterable, replacements);
+            }
             // the values that the frame's exit releases before the iterator follow their replacements
             // (QoreIRIteratorCreateInstruction::exit_release_values); a value replaced by another of them is released
             // once; compacted in place, so that the rewrite allocates nothing (see IteratorNext below)
@@ -8284,7 +8288,8 @@ static size_t qore_ir_prune_unreachable_blocks(QoreIRFunction& func) {
                 } else if (inst.opcode == QoreIROpcode::IteratorCreate
                         || inst.opcode == QoreIROpcode::IteratorCreateIterate
                         || inst.opcode == QoreIROpcode::IteratorCreateSelectors
-                        || inst.opcode == QoreIROpcode::IteratorCreateSource) {
+                        || inst.opcode == QoreIROpcode::IteratorCreateSource
+                        || inst.opcode == QoreIROpcode::IteratorCreateReverse) {
                     // the values that the frame's exit releases before the iterator (qore#7930), and the temporaries
                     // of a fold's expression, released before them (qore#7976), also of a fold over a fused pipeline,
                     // whose iterator can be created by any of them and whose expression a constant predicate can make

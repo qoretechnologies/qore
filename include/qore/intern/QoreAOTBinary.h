@@ -806,6 +806,15 @@ constexpr uint16_t QORE_AOT_EXIT_RELEASE_VALUES_VERSION = QORE_AOT_BATCH_AOT4_VE
 //! First format version whose serialized IR functions record the releases of the exception cleanup of their
 //! functional operators (see v55 above, qore#7975)
 constexpr uint16_t QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION = QORE_AOT_BATCH_AOT4_VERSION;
+//! First format version in which the reverse iterator of a foldr (IteratorCreateReverse, opcode 294) is written in
+//! the IteratorCreate group (45, QoreIRIteratorCreateInstruction) instead of the Base group, with a u32 iterable
+//! value id of 0 after its common fields (its iterable is its only operand), so that the exit release table of a
+//! serialized IR function can give its exit releases (the accumulator and the element of a foldr with no handler
+//! around it, and the temporaries of its expression), as for the iterator of a foldl (qore#8076)
+/** The reader takes the opcode only in the IteratorCreate group.  A placeholder for the shared format version of the
+    AOT5 batch (v56), which its assembler sets with the format note.
+*/
+constexpr uint16_t QORE_AOT_FOLDR_EXIT_RELEASE_VERSION = QORE_AOT_BATCH_AOT4_VERSION;
 //! The shared format version for the changes in batch AL (see v48 above).
 constexpr uint16_t QORE_AOT_BATCH_AL_VERSION = 48;
 //! The shared format version for the changes in batch AM (see v49 above).

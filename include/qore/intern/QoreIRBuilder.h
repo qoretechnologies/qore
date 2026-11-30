@@ -305,8 +305,9 @@ public:
     // Hash building (for hash map loops)
     QoreIRInstruction* createHashSetKeyValue(QoreIRValue hash, QoreIRValue key, QoreIRValue value,
         const QoreProgramLocation* loc = nullptr);
-    // Reverse iterator creation (for foldr)
-    QoreIRInstruction* createIteratorCreateReverse(QoreIRValue iterable,
+    //! Creates the reverse iterator of a foldr, whose iterable is its operand (see
+    //! QoreIRIteratorCreateInstruction, qore#8076)
+    QoreIRIteratorCreateInstruction* createIteratorCreateReverse(QoreIRValue iterable,
         const QoreProgramLocation* loc = nullptr);
     // Implicit argument opcodes
     QoreIRInstruction* createLoadImplicitArg(int offset, const QoreProgramLocation* loc = nullptr);

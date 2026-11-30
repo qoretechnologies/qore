@@ -4214,6 +4214,9 @@ DLLLOCAL void qore_ir_dbg_inline_site_states(int64& eligible, int64& suspended);
 
 //! Creates a FunctionalOperatorInterface from a list or iterable expression
 //! result contains a pointer to the iterator (as int64_t)
+/** The reverse iterator of a foldr (QoreIROpcode::IteratorCreateReverse) is one too, so that it has the exit lists of
+    a fold (qore#8076): its iterable is its only operand, and its iterable member is invalid.
+*/
 class QoreIRIteratorCreateInstruction : public QoreIRInstruction {
 public:
     QORE_IR_INST_CLASS(IteratorCreate)
@@ -4224,7 +4227,9 @@ public:
               iterator_func(n_iterator_func) {
     }
 
-    QoreIRValue iterable;               //!< List value or iterable expression result
+    //! List value or iterable expression result; invalid for QoreIROpcode::IteratorCreateReverse, whose iterable is
+    //! its operand
+    QoreIRValue iterable;
     FunctionalOperator* iterator_func;  //!< Optional functional operator for lazy evaluation
     //! Interpreter-only: a plain source borrow ends here, at the adjacent ReleasePlainLocalRead.
     bool interpreter_ends_source_borrow = false;

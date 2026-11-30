@@ -3,10 +3,10 @@
 %allow-weak-references
 # operators whose body raises an exception, with and without a handler in the function: the order in which their
 # accumulators, elements and sources are released must be that of the AST interpreter; see fold-release-order.qtest
-# (qore#7930, qore#7976, qore#7974, qore#8006, qore#8050).  With the argument "debug", the cases run with a debugger
-# attached, so that the functions of an AOT executable run their debug IR, the frames hold the values of their
-# returns, and the debugger dismisses the DIVISION-BY-ZERO of foldl_dismiss (the statement is left, and the function
-# goes on after it)
+# (qore#7930, qore#7976, qore#7974, qore#8006, qore#8050, qore#8076).  With the argument "debug", the cases run with
+# a debugger attached, so that the functions of an AOT executable run their debug IR, the frames hold the values of
+# their returns, and the debugger dismisses the DIVISION-BY-ZERO of foldl_dismiss (the statement is left, and the
+# function goes on after it)
 
 our list<string> log;
 
@@ -823,6 +823,22 @@ sub fx_either_h() {
         log += "inner catch";
     }
 }
+# a foldr with no handler in the function whose expression gives its accumulator and its element through Phis and
+# raises: its exit lists release them as a foldl's do, before the list's elements (qore#8076)
+sub rx_list() { auto r = foldr g(($3 ?? $1).n, ($3 ?? $2).n, "ja1"), ahl("ja"); }
+sub rx_tlist() { auto r = foldr g(($3 ?? $1).n, ($3 ?? $2).n, "jb1"), hl("jb"); }
+sub rx_elem() { auto r = foldr g($1.n, ($3 ?? $2).n, "jc1"), ahl("jc"); }
+sub rx_acc() { auto r = foldr g(($3 ?? $1).n, $2.n, "jd1"), ahl("jd"); }
+sub rx_first() { auto r = foldr g(($3 ?? $1).n, ($3 ?? $2).n, "je2"), ahl("je"); }
+sub rx_chain() { auto r = foldr g((($3 ?? $1) ?? $2).n, (($3 ?? $2) ?? $1).n, "jf1"), ahl("jf"); }
+sub rx_either() { auto r = foldr ge((($3 ?? $2) ?? $1).n, (($3 ?? $1) ?? $2).n, "jg2"), ahl("jg"); }
+sub rx_sel() { auto r = foldr g(($3 ?? $1).n, ($3 ?? $2).n, "jh1"), (select ahl("jh"), b($1, "none")); }
+# the temporaries of a foldr's expression, released before its accumulator and element (qore#7976, qore#8076)
+sub rx_call_temps() { auto r = foldr g(new H("a" + $2.n).n, new H("b" + $2.n).raise("bji2"), "none"), ahl("ji"); }
+sub rx_inner_src() { auto r = foldr g($1.n, (foldl g($1.n, $2.n, "jj2"), new LIt("jj")).n, "none"), ahl("jk"); }
+sub rx_nested() {
+    auto r = foldr g(($3 ?? $1).n, (foldr g(($3 ?? $1).n, ($3 ?? $2).n, "jl1"), ahl("jl")).n, "none"), ahl("jm");
+}
 # a raise in the fold's own frame, which the debugger dismisses
 sub foldl_dismiss() {
     int zero = 0;
@@ -861,6 +877,8 @@ const Cases = (
     "fx_it", "fx_elem", "fx_first", "fx_chain", "fx_list", "fx_tlist", "fx_lit", "fx_nested", "fx_inner_call", "fx_ctx",
     "fx_sel", "fx_h", "fx_first_h", "fx_list_h", "fx_chain_h", "fx_nested_h", "fx_inner_call_h", "fx_ctx_h",
     "fx_foldr_h", "fx_sel_h", "fx_either", "fx_either_h",
+    "rx_list", "rx_tlist", "rx_elem", "rx_acc", "rx_first", "rx_chain", "rx_either", "rx_sel", "rx_call_temps",
+    "rx_inner_src", "rx_nested",
     "foldl_dismiss",
 );
 

@@ -24171,9 +24171,12 @@ QoreIRValue QoreIRLowering::lowerFoldrNativeValue(const QoreFoldrOperatorNode* f
     // are the accumulator and the element (the virtual implicit context; see qore_ir_body_needs_implicit_context(),
     // lowerWithImplicitArgs(); qore#5691)
     QoreIRValue fold_result;
+    // true if the expression has a temp scope of its own, as the AST interpreter's fold evaluates it in a
+    // QoreStatementTempScope of the element
+    bool element_scoped = false;
     if (qore_ir_body_needs_implicit_context(foldr->getLeft(), 2)) {
         fold_result = lowerWithImplicitArgs(accum_val, element_val, QoreIRValue(), foldr->loc, nullptr, error,
-            [&]() { return lowerElementExpression(foldr->getLeft(), foldr->loc, error); });
+            [&]() { return lowerElementExpression(foldr->getLeft(), foldr->loc, error, &element_scoped); });
     } else {
         VirtualImplicitContext saved = virtual_implicit;
         virtual_implicit.arg0 = accum_val;
@@ -24181,7 +24184,7 @@ QoreIRValue QoreIRLowering::lowerFoldrNativeValue(const QoreFoldrOperatorNode* f
         virtual_implicit.element = QoreIRValue();
         virtual_implicit.active = true;
         virtual_implicit.runtime = false;
-        fold_result = lowerElementExpression(foldr->getLeft(), foldr->loc, error);
+        fold_result = lowerElementExpression(foldr->getLeft(), foldr->loc, error, &element_scoped);
         virtual_implicit = saved;
     }
     if (!fold_result.isValid()) {
@@ -24207,9 +24210,27 @@ QoreIRValue QoreIRLowering::lowerFoldrNativeValue(const QoreFoldrOperatorNode* f
     // initial accumulator, is in the slot of its own IteratorNext, a later accumulator is the value of the fold's
     // expression (a Phi, whose incoming values are released too), and the element is in the slot of the loop's
     // IteratorNext; the Phis of the expression that give them are released with them (qore#8050)
-    loop_cleanup.finish(iter_val, input_list, QoreIRValue(), QoreIRValue(), foldr->loc,
-        qore_ir_fold_exit_values(*builder.getFunction(), body_block, body_block_count, first_val, accum_val,
-            element_val), {first_val, accum_val});
+    std::vector<QoreIRValue> fold_values = qore_ir_fold_exit_values(*builder.getFunction(), body_block,
+        body_block_count, first_val, accum_val, element_val);
+    // the temporaries of the fold's expression, released before them (see lowerFoldlNative(), qore#7976); taken
+    // before the exception paths of the loop are added
+    std::vector<QoreIRValue> exit_release_temps;
+    if (!loop_cleanup.get() && element_scoped) {
+        std::vector<QoreIRValue> skip = fold_values;
+        skip.push_back(fold_result);
+        exit_release_temps = qore_ir_fold_body_temps(*builder.getFunction(), body_block, body_block_count, skip);
+    }
+    loop_cleanup.finish(iter_val, input_list, QoreIRValue(), QoreIRValue(), foldr->loc, fold_values,
+        {first_val, accum_val});
+    // with no exception cleanup of its own, the frame's exit releases the argument list, the accumulator and then the
+    // element, and before them the temporaries of the expression, before the iterator, as for a foldl (qore#8076)
+    if (!loop_cleanup.get()) {
+        iter_inst->exit_release_values = qore_ir_value_release_order(*builder.getFunction(), fold_values,
+            QoreIRValue());
+        if (!iter_inst->exit_release_values.empty()) {
+            iter_inst->exit_release_temps = std::move(exit_release_temps);
+        }
+    }
     qore_ir_move_loop_exit_blocks(builder.getFunction(), body_block_count, {exit_block});
 
     // Exit block: return accumulator (via phi from different sources)

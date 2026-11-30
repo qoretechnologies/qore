@@ -1131,9 +1131,12 @@ QoreIRInstruction* QoreIRBuilder::createHashSetKeyValue(QoreIRValue hash, QoreIR
     return inst;
 }
 
-QoreIRInstruction* QoreIRBuilder::createIteratorCreateReverse(QoreIRValue iterable,
+QoreIRIteratorCreateInstruction* QoreIRBuilder::createIteratorCreateReverse(QoreIRValue iterable,
         const QoreProgramLocation* loc) {
-    auto inst = append<QoreIRInstruction>(QoreIROpcode::IteratorCreateReverse);
+    // an iterator-create instruction, so that a foldr has the exit lists of a fold (qore#8076); its iterable is its
+    // operand, as before, not QoreIRIteratorCreateInstruction::iterable
+    auto inst = append<QoreIRIteratorCreateInstruction>(QoreIRValue());
+    inst->opcode = QoreIROpcode::IteratorCreateReverse;
     inst->loc = loc;
     inst->operands.push_back(iterable);
     inst->result = func->createValue();
