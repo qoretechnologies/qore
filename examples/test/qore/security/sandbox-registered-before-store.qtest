@@ -81,6 +81,43 @@ code sub host_ref_closure(reference<auto> r, HostBox o) {
     return auto sub () { r = 1; return o; };
 }
 
+#! a host object with a value and a number that refers to itself, so that it is in a recursive set
+class HostCycle {
+    public {
+        auto v;
+        int n = 0;
+        *HostCycle self_ref;
+    }
+
+    constructor() {
+        self_ref = self;
+    }
+}
+
+#! a filter of the host
+class HostFilter inherits LoggerFilter {
+    int eval(LoggerEvent event) {
+        return NEUTRAL;
+    }
+}
+
+#! the global variable through which cyclicLastReferenceTest() writes its holder
+our *HostDtorHolder last_ref_holder;
+#! True once the destructor of a HostDtorHolder ran
+our bool last_ref_dtor_ran;
+
+#! a host object whose destructor reads one of its members
+class HostDtorHolder {
+    public {
+        auto v;
+        int n = 7;
+    }
+
+    destructor() {
+        last_ref_dtor_ran = (n == 7);
+    }
+}
+
 #! the holder whose member the destructor of a HostDtor reads
 our *HostHolder dtor_holder;
 #! the value of the member that the destructor of a HostDtor read, or the exception it got
@@ -233,6 +270,13 @@ int sub decision_of(code c) {
         addTestCase("an object that holds nothing that the walk reads", \fastPathTest());
         addTestCase("a governed assignment of a member of an object that a failed store marked",
             \pendingMemberAssignTest());
+        addTestCase("a write to an object in a recursive set that waits", \cyclicWaitTest());
+        addTestCase("a governed write to an object in a recursive set that a failed store marked",
+            \cyclicPendingMemberTest());
+        addTestCase("a write that waits while the other references to the object are released",
+            \lastReferenceTest());
+        addTestCase("the setters of a registered logger mark what they store before they take its lock",
+            \loggerSettersTest());
         set_return_value(main());
     }
 
@@ -856,5 +900,161 @@ int sub decision_of(code c) {
         assertEq("changed", p.callFunction("set_n", "hobj", 5));
         assertEq(5, hobj.n);
         assertFalse(call_function("dbg_registered_pending", hobj), "read on demand");
+    }
+
+    cyclicWaitTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        # each write releases the object's lock to wait and takes it again; the reference that keeps the object while
+        # the lock is released is released after the lvalue's locks, as its release takes the lock of a recursive set
+        HostCycle h();
+        h.v = (new HostBox(),);
+        set_app_registry(key("cyclic-wait"), h);
+        assertTrue(SandboxManager::isRegisteredObject(h));
+        # a change computed from the member, which another thread changes meanwhile
+        HostBox n();
+        call_function("dbg_registration_walk_busy");
+        call_function("dbg_registered_write_wait_hook", sub () { runInThread(sub () { h.v = 5; }); });
+        on_exit call_function("dbg_registered_write_wait_hook");
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "changed meanwhile", sub () { h.v += (n,); });
+        assertEq(5, h.v);
+        # a change while another thread changes another member
+        HostBox n2();
+        h.v = ();
+        call_function("dbg_registration_walk_busy");
+        call_function("dbg_registered_write_wait_hook", sub () { runInThread(sub () { h.n = 3; }); });
+        h.v += (n2,);
+        assertTrue(h.v[0] == n2);
+        assertEq(3, h.n);
+        # a plain assignment while another thread changes the member
+        HostBox n3();
+        call_function("dbg_registration_walk_busy");
+        call_function("dbg_registered_write_wait_hook", sub () { runInThread(sub () { h.v = 6; }); });
+        h.v = (n3,);
+        assertTrue(h.v[0] == n3);
+        assertTrue(SandboxManager::isRegisteredObject(n3));
+        assertTrue(h.self_ref == h, "the cycle is intact");
+    }
+
+    cyclicPendingMemberTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        Program p = tenant();
+        HostHolder h();
+        h.v = 1;
+        set_app_registry(key("cyclic-pending"), h);
+        HostCycle hobj();
+        Logger lg("cyclic-pending");
+        p.callFunction("keep", "hobj", hobj);
+        # the host store fails for the logger, read first; hobj is left marked and unread (pending)
+        *hash<ExceptionInfo> err;
+        call_function("Qore::Logger::dbg_logger_with_lock", lg, sub () {
+            runInThread(sub () {
+                try {
+                    h.v = (hobj, lg);
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex;
+                }
+            });
+        });
+        assertEq("SANDBOX-REGISTRATION-ERROR", err.err);
+        assertTrue(call_function("dbg_registered_pending", hobj), "pending");
+        # the governed assignment releases the object's lock to read it on demand, and takes it again
+        assertEq("changed", p.callFunction("set_n", "hobj", 5));
+        assertEq(5, hobj.n);
+        assertFalse(call_function("dbg_registered_pending", hobj), "read on demand");
+        assertTrue(hobj.self_ref == hobj, "the cycle is intact");
+    }
+
+    lastReferenceTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        string k = key("last-reference");
+        {
+            HostDtorHolder h();
+            h.v = 1;
+            set_app_registry(k, h);
+            last_ref_holder = h;
+        }
+        last_ref_dtor_ran = False;
+        # while the write waits with the object's lock released, another thread releases every other reference to the
+        # object: the reference that the write keeps is the last one, and the destructor runs once the lvalue's locks
+        # are released
+        call_function("dbg_registration_walk_busy");
+        call_function("dbg_registered_write_wait_hook", sub () {
+            runInThread(sub () {
+                set_app_registry(k, NOTHING);
+                remove last_ref_holder;
+            });
+        });
+        on_exit call_function("dbg_registered_write_wait_hook");
+        HostBox n();
+        last_ref_holder.v = (n,);
+        assertTrue(last_ref_dtor_ran, "the destructor ran with no lock of the object held");
+        assertNothing(last_ref_holder);
+    }
+
+    #! runs \a c with a contents hook that records, for each object that a marking walk reads, whether the lock of
+    #! \a lobj (a logger or an appender) is free; returns the list of the results
+    private static list<bool> lockFreeDuring(object lobj, code c) {
+        list<bool> rv = ();
+        host_set_contents_hook(bool sub (object o) {
+            rv += call_function("Qore::Logger::dbg_logger_lock_free", lobj);
+            return False;
+        });
+        on_exit host_set_contents_hook();
+        c();
+        return rv;
+    }
+
+    loggerSettersTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        # no walk runs with the lock of the logger or of the appender held: a destructor that a walk runs, or code that
+        # it calls, can need that lock
+        Logger lg("setters");
+        set_app_registry(key("logger-setters"), lg);
+        assertTrue(SandboxManager::isRegisteredObject(lg));
+
+        # the appender is not opened: no file is written
+        LoggerAppenderFile a("setters", new LoggerLayoutPattern("%m"), "/dev/null");
+        list<bool> l = lockFreeDuring(lg, sub () { lg.addAppender(a); });
+        assertTrue(l.size() > 0, "addAppender(): the appender was read");
+        assertEq((), select l, !$1, "addAppender(): with the logger's lock free");
+        assertTrue(SandboxManager::isRegisteredObject(a));
+
+        Logger parent("setters-parent");
+        l = lockFreeDuring(lg, sub () { lg.setParent(parent); });
+        assertTrue(l.size() > 0, "setParent(): the parent was read");
+        assertEq((), select l, !$1, "setParent(): with the logger's lock free");
+        assertTrue(SandboxManager::isRegisteredObject(parent));
+
+        HostFilter f();
+        l = lockFreeDuring(a, sub () { a.addFilter(f); });
+        assertTrue(l.size() > 0, "addFilter(): the filter was read");
+        assertEq((), select l, !$1, "addFilter(): with the appender's lock free");
+        assertTrue(SandboxManager::isRegisteredObject(f));
+
+        LoggerLayoutPattern lp("%m");
+        l = lockFreeDuring(a, sub () { a.setLayout(lp); });
+        assertTrue(l.size() > 0, "setLayout(): the layout was read");
+        assertEq((), select l, !$1, "setLayout(): with the appender's lock free");
+        assertTrue(SandboxManager::isRegisteredObject(lp));
+
+        LoggerAppenderQueue aq();
+        l = lockFreeDuring(a, sub () { a.setQueue(aq); });
+        assertTrue(l.size() > 0, "setQueue(): the queue was read");
+        assertEq((), select l, !$1, "setQueue(): with the appender's lock free");
+        assertTrue(SandboxManager::isRegisteredObject(aq));
+
+        # the removals store the objects that the lists hold already, which are read
+        l = lockFreeDuring(a, sub () { a.removeFilter(f); });
+        assertEq((), select l, !$1, "removeFilter(): with the appender's lock free");
+        l = lockFreeDuring(lg, sub () { lg.removeAppender(a); });
+        assertEq((), select l, !$1, "removeAppender(): with the logger's lock free");
     }
 }

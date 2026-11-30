@@ -235,6 +235,16 @@ string sub create_holder(string key) {
 }
 
 #! attaches the value of one registered holder to another
+#! the tenant attaches the object that it kept under \a other to the object that it kept under \a key
+string sub assign_kept(string key, string other) {
+    return run(sub () { kept{key}.v = kept{other}; return 'changed'; });
+}
+
+#! the tenant merges a hash into the object that it kept
+string sub merge_into(string key, hash<auto> h) {
+    return run(sub () { kept{key} += h; return 'changed'; });
+}
+
 string sub move_value(string from, string to) {
     return run(sub () { kept{to}.v = kept{from}.v; return 'changed'; });
 }
@@ -466,6 +476,7 @@ public namespace %s {
         addTestCase("governed code changes a value while host code attaches it", \attachWindowTest());
         addTestCase("a merge that stores nothing marks nothing", \failedMergeTest());
         addTestCase("a merge into an object registered meanwhile", \mergeRegisteredMeanwhileTest());
+        addTestCase("a governed merge whose member another thread changes before the merge", \governedMergeRaceTest());
         addTestCase("the file of a registered appender", \fileTest());
         addTestCase("the setters of a registered file appender", \appenderFileTest());
         addTestCase("a lazy value built after the registration", \lazyTest());
@@ -665,6 +676,21 @@ public namespace %s {
         # the objects stay marked (fails closed): the tenant's later attaches are checked
         HostHolder h = p.getGlobalVariable("kept"){k};
         assertTrue(SandboxManager::isRegisteredObject(h));
+        # with their contents still to be read: h holds the tenant's object, which is not marked
+        assertTrue(call_function("dbg_registered_pending", h), "pending");
+        assertFalse(SandboxManager::isRegisteredObject(h.v), "the tenant's object is not marked");
+        # the tenant cannot attach h to another registered object, as what it holds is not marked
+        string k2 = key("mark-race-other");
+        registerIn(p, k2, "host_holder");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("assign_kept", k2, k));
+        assertNothing(cast<HostHolder>(get_app_registry(k2)).v);
+        # a host store that reaches h reads it, and marks the tenant's object that it holds
+        HostHolder r();
+        set_app_registry(key("mark-race-host"), r);
+        r.v = h;
+        assertTrue(SandboxManager::isRegisteredObject(h.v), "the tenant's object is marked");
+        assertFalse(call_function("dbg_registered_pending", h), "done");
+        # the tenant's later attaches to h are checked
         assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("assign_own_object", k));
     }
 
@@ -986,6 +1012,44 @@ public namespace %s {
         assertThrows("OBJECT-ALREADY-DELETED", sub () { dead += {"v": child}; });
         assertFalse(SandboxManager::isRegisteredObject(child), "a merge that stored nothing: the object");
         assertFalse(SandboxManager::isRegisteredObject(grand), "a merge that stored nothing: what it holds");
+
+        # a merge that the type of a member refuses after the values merged were marked: they stay marked
+        # (over-marking), as for a store that fails after the walk
+        HostHolder typed();
+        set_app_registry(key("failed-merge-type"), typed);
+        HostBox b();
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { typed += {"n": "not an int", "v": b}; });
+        assertEq(0, typed.n);
+        assertNothing(typed.v, "not stored");
+        assertTrue(SandboxManager::isRegisteredObject(b), "marked before the merge was refused");
+    }
+
+    governedMergeRaceTest() {
+%ifndef QoreDebug
+        testSkip("the registration hook is only available in debug builds");
+%endif
+        Program p = tenant();
+        string k = key("governed-merge-race");
+        registerIn(p, k, "host_holder");
+        HostHolder h = get_app_registry(k);
+        h.v = 1;
+        HostBox b();
+        set_app_registry(key("governed-merge-race-b"), b);
+        # the tenant's merge replaces plain data when it is checked; another thread stores a registered object in the
+        # member after that check and before the merge takes the object's write lock: the merge is checked again then,
+        # and refused, as it would detach the object
+        host_set_mark_hook(sub () {
+            Counter c(1);
+            code thread_code = sub () {
+                on_exit c.dec();
+                h.v = b;
+            };
+            background thread_code();
+            c.waitForZero();
+        });
+        on_exit host_set_mark_hook();
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("merge_into", k, {"v": 2}));
+        assertTrue(h.v == b, "the registered object is not detached");
     }
 
     mergeRegisteredMeanwhileTest() {
