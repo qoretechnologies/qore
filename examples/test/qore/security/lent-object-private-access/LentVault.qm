@@ -69,6 +69,11 @@ public class Vault {
         return secret ?? "";
     }
 
+    #! returns the secret: a getter for the class's hierarchy
+    private *string getRaw() {
+        return secret;
+    }
+
     #! returns the internal secret: a method of the class's own code
     private:internal string getInternalSecret() {
         return internal_secret;

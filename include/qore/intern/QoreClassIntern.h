@@ -34,6 +34,7 @@
 #define _QORE_QORECLASSINTERN_H
 
 #include <functional>
+#include <memory>
 #include <mutex>
 #include "qore/safe_dslist"
 #include "qore/intern/DeclSeq.h"
@@ -154,15 +155,17 @@ DLLLOCAL extern std::atomic<int64> qore_param_class_check_steps;
 */
 DLLLOCAL extern std::atomic<bool> qore_sandboxed_code_present;
 
-//! True once the code of a Program in the process is sandboxed (as qore_sandboxed_code_present) or the parse options
-//! of a Program restricted a functional domain that a host grant lends (the file system, the network, external
+//! True once the code of a Program in the process is sandboxed (as qore_sandboxed_code_present) or a class exists whose
+//! source Program restricted a functional domain that a host grant lends (the file system, the network, external
 //! information; qore#8007); never cleared
 /** Read without ordering by the hot paths that the owner rules of the non-public members and methods of objects hook
-    (qore_sandboxed_code_active()) before anything else of the rules is looked at (qore#6842, qore#7033, qore#7102,
-    qore#8007): a process in which no code is sandboxed and no Program ever restricted such a domain pays a load and a
-    branch for an access of a non-public member or method of another object than self, and nothing for one of self.
-    Set before the Program's flag or before its options are published, so that code that finds them finds this set
-    too.
+    (qore_sandboxed_code_active(), qore_owner_rules_active()) before anything else of the rules is looked at
+    (qore#6842, qore#7033, qore#7102, qore#8007): a process in which no code is sandboxed and no such class exists pays
+    a load and a branch for an access of a non-public member or method of another object than self, and nothing for
+    one of self.  Set by setSandboxedFlag() before the Program's flag, by a class that takes a lent-domain gate that is
+    set (qore_program_lent_gate(), as it is constructed), and by a Program that may have classes before it sets their
+    gate (SyncParseOptions::openLentGate()), so that code that finds them finds this set too; a Program whose options
+    restrict a lent domain but that declares no class does not set it.
 */
 DLLLOCAL extern std::atomic<bool> qore_owner_rules_present;
 
@@ -170,16 +173,40 @@ DLLLOCAL extern std::atomic<bool> qore_owner_rules_present;
 //! system, the network or external information; qore#8007)
 DLLLOCAL bool qore_program_restricts_lent_domain(const QoreProgram* pgm);
 
-//! Returns true once code in the process is sandboxed or restricted from a lent domain (qore_owner_rules_present):
-//! the gate of the owner rules of the non-public members and methods of objects
-/** A plain load (relaxed) and a test that is predicted not taken, for the hot paths that the owner rules hook
-    (qore#6842, qore#7033, qore#7102): the code of the rules is in functions of its own (out of line and cold).  The
-    code of a class that sandboxed code declared, and, for an object with lent state (qore_object_private::lent_state),
-    the code of a class that code restricted from a lent domain declared (qore#8007), are subject to them
+//! Returns the lent-domain gate of the classes of the Program (qore_class_private::lent_gate), or nullptr for no
+//! Program (qore#8007)
+/** The gate is shared by the options of the Program (SyncParseOptions::lent_gate), which set it before they publish
+    options that restrict a lent domain, and by every class whose source Program it is, which keeps it after the
+    Program has released the class
 */
-static inline bool qore_sandboxed_code_active() {
-    return __builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0);
+DLLLOCAL std::shared_ptr<std::atomic<bool>> qore_program_lent_gate(const QoreProgram* pgm);
+
+//! Returns true if the owner rules of the non-public members and methods of objects can apply to the code of the
+//! current class context of the thread (runtime_get_class()); see qore_owner_rules_active()
+/** Out of line and cold: called by qore_sandboxed_code_active() only once the process-wide gate is open
+*/
+DLLLOCAL bool qore_owner_rules_active_for_context();
+
+//! Returns true if the owner rules of the non-public members and methods of objects can apply to the code of the
+//! current class context of the thread: the gate of the owner rules for the hooks that take no class context
+/** A plain load (relaxed) and a test that is predicted not taken while no code in the process is sandboxed and no
+    class exists whose source Program restricted a lent domain (qore_owner_rules_present; qore#6842, qore#7033,
+    qore#7102): the code of the rules is in functions of their own (out of line and cold).  Once such a class exists
+    and no code is sandboxed, the gate is the class's (qore#8007): only the code of a class whose source Program ever restricted a lent domain is subject to
+    the rules, as the rule of objects with lent state decides from the class's own Program
+    (qore_object_private::lentStateDeniedIntern()), so that the code of the other classes does not take the checked
+    paths; while code is sandboxed, every class is.  The hooks that call it decide with the class context of the
+    thread (the code that makes the call or the access, before the call switches to the class context of the method)
+*/
+static QORE_INTERN_ALWAYS_INLINE bool qore_sandboxed_code_active() {
+    return __builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0)
+        && qore_owner_rules_active_for_context();
 }
+
+//! As qore_sandboxed_code_active(), for the code of the class \a class_ctx (qore#8007)
+/** Defined after qore_class_private
+*/
+static QORE_INTERN_ALWAYS_INLINE bool qore_owner_rules_active(const qore_class_private* class_ctx);
 
 //! Returns true once code in the process is sandboxed (qore_sandboxed_code_present): the gate of the rules that only
 //! sandboxed code is subject to (the ownership of objects, deletions, the reads of whole objects without a class
@@ -4097,6 +4124,19 @@ public:
     */
     std::atomic<bool> released_lent_restricted{false};
 
+    //! the lent-domain gate of the class (qore#8007): true once the parse options of its source Program restricted a
+    //! domain that a host grant lends; never cleared
+    /** Shared with the options of the source Program (qore_program_lent_gate()), which set it before they publish
+        such options, so that it is set for the classes declared before the Program was restricted, too, and kept by
+        the class once the Program released it (a superset of released_lent_restricted); nullptr for a class created
+        without a Program (whose code is not restricted: see qore_object_private::lentStateDeniedIntern()).  Copies
+        of the class share their source Program, and with it the gate: it is initialized here, from \a spgm (declared
+        before it), by every constructor.  Read by qore_owner_rules_active(): the rules of the non-public members and
+        methods of objects that the code of the class is subject to are checked only if it is set or code in the
+        process is sandboxed
+    */
+    std::shared_ptr<std::atomic<bool>> lent_gate{qore_program_lent_gate(spgm.load(std::memory_order_relaxed))};
+
     // if the souorce program should be dereference when the class is destroyed
     bool deref_source_program = true;
 
@@ -7937,6 +7977,20 @@ DLLLOCAL bool qore_class_eval_member_code_given_args(const qore_class_private& q
 //! parameters of a closure or of a reference to user code take over (issue #5882); defined in QoreClassGivenArgs.cpp
 DLLLOCAL QoreValue qore_invoke_call_ref_given_args(const ResolvedCallReferenceNode* ref, QoreListNode* args,
         ExceptionSink* xsink);
+
+static QORE_INTERN_ALWAYS_INLINE bool qore_owner_rules_active(const qore_class_private* class_ctx) {
+    assert(class_ctx);
+    if (!__builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0)) {
+        return false;
+    }
+    // the rules of sandboxed code apply to every class while code is sandboxed; else only the rule of the objects with
+    // lent state can apply, to the code of a class whose source Program restricted a lent domain
+    if (qore_sandboxed_code_present.load(std::memory_order_relaxed)) {
+        return true;
+    }
+    const std::atomic<bool>* gate = class_ctx->lent_gate.get();
+    return gate && gate->load(std::memory_order_relaxed);
+}
 
 class qore_class_private_holder {
     //! the class pointer (handle) to release, if the object was created with one

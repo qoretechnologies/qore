@@ -138,6 +138,11 @@ class Sub inherits LentVault::Vault {
     }
 }
 
+#! returns an object of the subclass, for the host
+object sub new_sub() {
+    return new Sub(\"tok-sub\");
+}
+
 #! the forms of the access
 const Forms = (
     \"read\", \"read_dynamic\", \"read_internal\", \"call\", \"write\", \"write_op\", \"reference\", \"subst\",
@@ -220,6 +225,8 @@ public class Sub inherits LentVault::Vault {
             switch (form) {
                 case \"read\": return v.secret =~ /tok-/ ? \"secret\" : \"\";
                 case \"call\": return v.getSecret() =~ /tok-/ ? \"secret\" : \"\";
+                # a private method that only returns a member, of another module's class: called (not inlined)
+                case \"getter\": return v.getRaw() =~ /tok-/ ? \"secret\" : \"\";
                 case \"write\": {
                     v.secret = \"tok-forged\";
                     return v.peek() == \"tok-forged\" ? \"forged\" : \"unchanged\";
@@ -259,15 +266,46 @@ public class Sub inherits LentVault::Vault {
     }
 }
 
-public hash<string, string> sub run_all(LentVault::Vault w, int count) {
+#! a class of the module whose final private getter the code of its subclass calls on an object of the module's class
+#! that the host created and lent
+public class Holder {
+    private {
+        *string secret;
+    }
+
+    constructor(string secret) {
+        self.secret = secret;
+    }
+
+    final private *string getRaw() {
+        return secret;
+    }
+}
+
+public class HolderSub inherits Holder {
+    constructor(string secret) : Holder(secret) {
+    }
+
+    static string getterOf(Holder h) {
+        try {
+            return h.getRaw() =~ /tok-/ ? \"secret\" : \"\";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
+
+public hash<string, string> sub run_all(LentVault::Vault w, Holder h, int count) {
     hash<string, string> rv;
     for (int i = 0; i < count; ++i) {
-        foreach string form in ((\"read\", \"call\", \"write\", \"write_op\", \"subst\", \"remove\", \"delete\",
-                \"slice\", \"hash\", \"format\")) {
+        foreach string form in ((\"read\", \"call\", \"getter\", \"write\", \"write_op\", \"subst\", \"remove\",
+                \"delete\", \"slice\", \"hash\", \"format\")) {
             rv{\"lent_\" + form} = Sub::access(form, w);
             rv{\"own_\" + form} = Sub::access(form, new Sub(\"tok-own\"));
         }
         rv.lent_instance_read = new Sub(\"tok-sub\").readOf(w);
+        rv.lent_holder_getter = HolderSub::getterOf(h);
+        rv.own_holder_getter = HolderSub::getterOf(new Holder(\"tok-own\"));
     }
     return rv;
 }
@@ -335,11 +373,21 @@ class LentObjectPrivateAccessTest inherits QUnit::Test {
             set_return_value(main());
             return;
         }
+        # the child of lateTest(): no Program of the process was restricted before
+        if (ENV.LENT_PRIVATE_ACCESS_LATE) {
+            foreach string mode in (keys ExecModes) {
+                addTestCase("late restrictions in " + mode, getLateTest(mode));
+            }
+            set_return_value(main());
+            return;
+        }
         foreach string mode in (keys ExecModes) {
             addTestCase("borrowers in " + mode, getModeTest(mode));
         }
         addTestCase("the host", \hostTest());
         addTestCase("native-compiled borrowers", \nativeTest());
+        addTestCase("borrowers restricted later in a new process", \lateTest());
+        addTestCase("a released borrower", \releasedTest());
         addTestCase("a restricted module", sub () { moduleTest(); });
         addTestCase("a restricted module compiled -O0", sub () { moduleTest(0); });
         addTestCase("a restricted module compiled -O3", sub () { moduleTest(3); });
@@ -351,15 +399,28 @@ class LentObjectPrivateAccessTest inherits QUnit::Test {
         return sub () { modeTest(mode); };
     }
 
+    #! returns the test of the borrowers restricted after their classes were declared in the given execution mode
+    private code getLateTest(string mode) {
+        return sub () { lateModeTest(mode); };
+    }
+
     #! returns the results of a borrower restricted with the given options, or sandboxed
-    private hash<string, string> borrow(string mode, int restrictions, bool sandboxed = False, *int count) {
-        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | restrictions);
+    /** @param late the restrictions are set once the borrower's code is parsed: its classes were declared by code that
+        was not restricted then
+    */
+    private hash<string, string> borrow(string mode, int restrictions, bool sandboxed = False, *int count,
+            bool late = False) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | (late ? 0 : restrictions));
         # a Program created at runtime does not take the execution mode of the command line
         p.setExecMode(ExecModes{mode});
         if (sandboxed) {
             p.setSandboxManager(new SandboxManager());
         }
         p.parse(BorrowerSource, "borrower");
+        if (late) {
+            p.setParseOptions(restrictions);
+            assertEq(restrictions, p.getParseOptions() & restrictions, mode + ": the borrower is restricted");
+        }
         # the host's object, which it lends to the borrower
         LentVault::Vault w("tok-secret");
         # a file provider for each form that the host confined to its root
@@ -461,6 +522,7 @@ class LentObjectPrivateAccessTest inherits QUnit::Test {
         foreach hash<auto> i in (LentRestrictions.pairIterator()) {
             assertEq(refused(), borrow(mode, i.value, False, count), mode + ": a borrower restricted from " + i.key);
         }
+        lateModeTest(mode, count);
         # a class that sandboxed code declares has no private access to the classes of trusted code at all (qore#6843)
         assertThrows("PARSE-EXCEPTION", "a class declared by sandboxed code cannot use the private declarations",
             \borrow(), (mode, 0, True), mode + ": a sandboxed borrower");
@@ -468,6 +530,33 @@ class LentObjectPrivateAccessTest inherits QUnit::Test {
         assertEq(allowed(), borrow(mode, PO_NO_PROCESS_CONTROL, False, count),
             mode + ": a borrower restricted from another domain");
         assertEq(allowed(), borrow(mode, 0, False, count), mode + ": an unrestricted borrower");
+    }
+
+    #! the borrowers restricted once their classes are declared: the rule follows the options that their Program has
+    lateModeTest(string mode, *int count) {
+        foreach hash<auto> i in (LentRestrictions.pairIterator()) {
+            assertEq(refused(), borrow(mode, i.value, False, count, True),
+                mode + ": a borrower restricted from " + i.key + " after its classes were declared");
+        }
+    }
+
+    #! the borrowers restricted once their classes are declared, in a child in which no Program was restricted before
+    lateTest() {
+        string out = backquote(sprintf("LENT_PRIVATE_ACCESS_LATE=1 '%s' --enable-debug '%s' 2>&1",
+            TestInterpreter::qore_interpreter(), get_script_path()));
+        assertRegex("Ran 4 test cases, 4 succeeded", out, "the borrowers restricted later");
+    }
+
+    #! the object of a borrower's subclass after the borrower's Program released its class: its code does not run
+    releasedTest() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_FILESYSTEM | PO_NO_NETWORK);
+        p.parse(BorrowerSource, "borrower");
+        object o = p.callFunction("new_sub");
+        LentVault::Vault w("tok-secret");
+        assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", \o.readOf(), w, "the restricted subclass's method");
+        delete p;
+        assertThrows("PROGRAM-ERROR", \o.readOf(), w, "the method of the released class");
+        assertEq("tok-secret", w.peek(), "the lent object is unchanged");
     }
 
     hostTest() {
@@ -527,10 +616,13 @@ class LentObjectPrivateAccessTest inherits QUnit::Test {
         }
         load_module(path);
         LentVault::Vault w("tok-secret");
-        hash<string, string> rv = call_function(name + "::run_all", w, 2);
+        # an object of the module's class that the host creates and lends
+        object h = create_object(name + "::Holder", "tok-secret");
+        hash<string, string> rv = call_function(name + "::run_all", w, h, 2);
         hash<string, string> expected = {
             "lent_read": "SANDBOX-OBJECT-ACCESS-ERROR",
             "lent_call": "SANDBOX-OBJECT-ACCESS-ERROR",
+            "lent_getter": "SANDBOX-OBJECT-ACCESS-ERROR",
             "lent_write": "SANDBOX-OBJECT-ACCESS-ERROR",
             "lent_write_op": "SANDBOX-OBJECT-ACCESS-ERROR",
             "lent_subst": "SANDBOX-OBJECT-ACCESS-ERROR",
@@ -540,8 +632,11 @@ class LentObjectPrivateAccessTest inherits QUnit::Test {
             "lent_hash": "public",
             "lent_format": "public",
             "lent_instance_read": "SANDBOX-OBJECT-ACCESS-ERROR",
+            "lent_holder_getter": "SANDBOX-OBJECT-ACCESS-ERROR",
+            "own_holder_getter": "secret",
             "own_read": "secret",
             "own_call": "secret",
+            "own_getter": "secret",
             "own_write": "forged",
             "own_write_op": "forged",
             "own_subst": "forged",

@@ -7023,6 +7023,11 @@ public:
         return pgm.priv->pwo.parse_options.loadShared();
     }
 
+    //! returns the lent-domain gate of the classes of the Program (qore#8007; see qore_program_lent_gate())
+    DLLLOCAL static std::shared_ptr<std::atomic<bool>> getLentGate(const QoreProgram& pgm) {
+        return pgm.priv->pwo.parse_options.lent_gate;
+    }
+
     //! returns the parse options in effect for the current thread: its scoped options of the Program, if any
     /** Read inline by the scanner for each token
     */

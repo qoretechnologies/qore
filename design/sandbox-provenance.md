@@ -371,7 +371,16 @@ calls of every execution mode refuse it, through the paths that already check sa
 either, so formatting in its method withholds the state. The gate of these hooks, `qore_sandboxed_code_active()`, reads
 `qore_owner_rules_present`, which `setSandboxedFlag()` and `qore_note_program_parse_options()` (for options that
 restrict a lent domain, before `SyncParseOptions::store()` publishes them) set: one load where no code was ever
-sandboxed or restricted from a lent domain. The rules of sandboxed code only (object ownership at creation, deletion,
+sandboxed or restricted from a lent domain. Once it is set and no code is sandboxed, the gate is the class's
+(`qore_owner_rules_active(class_ctx)`, and `qore_owner_rules_active_for_context()` for the hooks that take no class
+context, with the thread's class context, which is the one that the checks use): `qore_class_private::lent_gate`, a
+flag that the class shares with the options of its source Program (`SyncParseOptions::lent_gate`, created with a
+Program's options and set before they publish options that restrict a lent domain, never cleared). Every constructor of
+a class takes it from the class's `spgm` (a default member initializer, so the copies of a class share it with their
+source); a class declared before its Program was restricted has it set when the Program is, and a released class keeps
+it. So only the code of a class whose source Program ever restricted a lent domain takes the checked paths (the
+outlined method call, the dispatch of the getters and setters that AOT code inlines, the cold member checks); the code
+of every other class pays the gate's load and the class context's flag. The rules of sandboxed code only (object ownership at creation, deletion,
 whole-object reads without a class context) keep their own gate, `qore_sandbox_owner_rules_active()`
 (`qore_sandboxed_code_present`). Tests: examples/test/qore/security/lent-object-private-access.qtest.
 

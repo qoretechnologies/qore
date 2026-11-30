@@ -953,7 +953,7 @@ public:
             if (mi->access > Public && class_ctx) {
                 if constexpr (SW == SW_CHECK) {
                     // a load and a branch while no code in the process is sandboxed
-                    if (qore_sandboxed_code_active()
+                    if (qore_owner_rules_active(class_ctx)
                             && checkSandboxedMemberWrite(mem, class_ctx, xsink)) {
                         return -1;
                     }
@@ -1037,7 +1037,7 @@ public:
         @param class_ctx the class of the writing code, or nullptr (no access to non-public members)
     */
     DLLLOCAL bool sandboxedWriterDenied(const qore_class_private* class_ctx) const {
-        return class_ctx && qore_sandboxed_code_active()
+        return class_ctx && qore_owner_rules_active(class_ctx)
             && sandboxedWriterDeniedIntern(*class_ctx);
     }
 
@@ -1095,7 +1095,7 @@ public:
     */
     DLLLOCAL int checkSandboxedMemberRead(const char* mem, const qore_class_private* lookup_ctx,
             const qore_class_private* reader_ctx, ExceptionSink* xsink) const {
-        if (!reader_ctx || !qore_sandboxed_code_active()) {
+        if (!reader_ctx || !qore_owner_rules_active(reader_ctx)) {
             return 0;
         }
         return checkSandboxedMemberReadIntern(mem, lookup_ctx, *reader_ctx, xsink);
@@ -1113,7 +1113,9 @@ public:
         The code of a class that code restricted from a lent domain declared cannot call one of an object with lent
         state that is not of its class or of a subclass of it (lentStateDeniedIntern(), qore#8007).  A call of a
         public method, and one while no code in the process is sandboxed or restricted from a lent domain, costs a
-        compare and a load and a branch; must be called before the call switches to the method's class context
+        compare and a load and a branch; while no code is sandboxed, a call of a non-public method by the code of a
+        class whose source Program never restricted a lent domain is not checked further either
+        (qore_sandboxed_code_active()).  Must be called before the call switches to the method's class context
 
         @param obj the object of the call
         @param access the access of the method variant called
@@ -1123,7 +1125,9 @@ public:
     */
     DLLLOCAL static int checkSandboxedMethodCall(const QoreObject* obj, ClassAccess access, const char* mname,
             ExceptionSink* xsink) {
-        if (!qore_sandboxed_code_active() || access <= Public || !obj) {
+        // the process-wide gate first, then the class context's (qore_sandboxed_code_active()) for a non-public method
+        if (!__builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0) || access <= Public || !obj
+                || !qore_owner_rules_active_for_context()) {
             return 0;
         }
         return checkSandboxedMethodCallIntern(*obj, mname, xsink);
@@ -1147,7 +1151,8 @@ public:
         reads the public members only of an object that is not of its class or of a subclass of it
     */
     DLLLOCAL const qore_class_private* getWholeObjectReadContextHeld(const qore_class_private* class_ctx) const {
-        return class_ctx && qore_sandboxed_code_active() && heldReaderDeniedIntern(*class_ctx) ? nullptr : class_ctx;
+        return class_ctx && qore_owner_rules_active(class_ctx) && heldReaderDeniedIntern(*class_ctx) ? nullptr
+            : class_ctx;
     }
 
     //! see getWholeObjectReadContextHeld()
