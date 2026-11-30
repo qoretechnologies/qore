@@ -575,13 +575,14 @@ public class HttpAsyncSocketIoController {
     #! of the library only)
     /** For tests: the hook runs in the thread of the completion, after the completion has read the connection's entry
         and before it takes the lock to update it: when the headers of a streaming response (SSE) were sent, before
-        the stream starts (\c "stream-start"), and when a request's header was read, before the read of its body
-        starts (\c "body-read"), so that a test can have another thread remove the entry there, as the close of a
-        listener's connections or a stop of the controller does (qore#8044).  It is process-wide (it is called by
-        every controller in the process), so only trusted code with process control can set it, and the method exists
-        only in a debug build of the library
+        the stream starts (\c "stream-start"), and when the read-header operation of a connection (which reads the
+        connection's first request when the listener has no fast routes) has read a request's header, before the
+        request is handled, which registers the read of its body (\c "header-read"), so that a test can have another
+        thread remove the entry there, as the close of a listener's connections or a stop of the controller does
+        (qore#8044).  It is process-wide (it is called by every controller in the process), so only trusted code with
+        process control can set it, and the method exists only in a debug build of the library
 
-        @param hook the hook, called with the controller, where it is called (\c "stream-start" or \c "body-read")
+        @param hook the hook, called with the controller, where it is called (\c "stream-start" or \c "header-read")
         and the unique hash of the connection, or @ref nothing to remove it; an exception that it raises is ignored
 
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
@@ -5809,6 +5810,12 @@ public class HttpAsyncSocketIoController {
                     handleConnectionClosed(uh, cinfo);
                     break;
                 }
+                # test hook (a debug build of the library only): another thread can remove the entry here, which
+                # handleHeaderComplete() updates (qore#8044); not in handleHeaderComplete() itself, whose optimization
+                # the hook's call would cost on every request even where it is folded away
+                if (Option::HAVE_LIBRARY_DEBUGGING && dbg_conn_update_hook) {
+                    callConnectionUpdateHook("header-read", uh);
+                }
                 handleHeaderComplete(uh, cinfo, output);
                 break;
             }
@@ -6370,11 +6377,6 @@ public class HttpAsyncSocketIoController {
                     bool conn_close = (http_get_field(output.hdr, "connection") =~ /close/i);
                     AbstractPollOperation body_op = dispatch_sock.startPollReadHttpBody(cl, False,
                         conn_close);
-                    # test hook (a debug build of the library only): another thread can remove the entry here
-                    # (qore#8044)
-                    if (Option::HAVE_LIBRARY_DEBUGGING && dbg_conn_update_hook) {
-                        callConnectionUpdateHook("body-read", dispatch_uh);
-                    }
                     # Stay in controller tracking — socket is managed during body read
                     hash<HttpActiveConnectionInfo> new_cinfo;
                     {
