@@ -239,15 +239,20 @@ struct qore_list_private {
             return l;
         }
         QoreListNode* l = new QoreListNode;
-        // the storage is allocated before any entry is copied: the new list is released if it cannot be (qore#7950)
+        // the new list is released if the copy fails (std::bad_alloc), also when the copy of a typed entry fails after
+        // other entries were copied: its entries are this list's values or copies of them, which no other value
+        // holds, so releasing them runs no destructor of this list's values (qore#7950)
         try {
             l->priv->reserve(length);
+            for (size_t i = 0; i < length; ++i) {
+                l->priv->pushIntern(copy_strip_complex_types(entry[i]));
+            }
         } catch (...) {
-            l->deref(nullptr);
+            ExceptionSink xsink;
+            l->deref(&xsink);
+            // a destructor of a copied value, if one could run, would raise its exception here
+            xsink.clear();
             throw;
-        }
-        for (size_t i = 0; i < length; ++i) {
-            l->priv->pushIntern(copy_strip_complex_types(entry[i]));
         }
         copyFreedState(*l->priv);
         return l;
@@ -447,7 +452,15 @@ struct qore_list_private {
         if (__builtin_expect(length + 1 >= allocated, 0)) {
             growOrRaise(length + 1, nullptr);
         }
-        pushIntern(holder.release());
+        // the value is prepared before the entry is committed: a list or hash that a weak reference designates is
+        // replaced by a copy of its own (qore#7342), whose allocation can fail with std::bad_alloc; the value is
+        // released then (qore_weak_share_copy()), and the list is left unchanged (qore#7950)
+        QoreValue v = holder.release();
+        bool scan = qore_store_needs_scan(v);
+        entry[length++] = v;
+        if (scan) {
+            incScanCount(1);
+        }
         return 0;
     }
 
@@ -618,9 +631,20 @@ struct qore_list_private {
             return -1;
         }
         // the storage holds the entry: it is stored as initEntry() stores it, without growing the list; a list or hash
-        // that a weak reference designates is replaced by a copy of its own (qore#7342)
+        // that a weak reference designates is replaced by a copy of its own (qore#7342), whose allocation can fail
+        // with std::bad_alloc: the value is released then (qore_weak_share_copy()), the list is left unchanged, and
+        // the failure is raised in the sink, as that of the growth (qore#7950)
         QoreValue val = holder.release();
-        bool scan = qore_store_needs_scan(val);
+        bool scan;
+        try {
+            scan = qore_store_needs_scan(val);
+        } catch (std::bad_alloc&) {
+            if (!xsink) {
+                throw;
+            }
+            qore_raise_allocation_failure(xsink, "the copy of a container for a list");
+            return -1;
+        }
         entry[length++] = val;
         if (scan) {
             incScanCount(1);
