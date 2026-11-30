@@ -81,11 +81,16 @@ public class MongoDbDataProvider inherits DataProvider::AbstractDataProvider {
     }
 
     #! Creates the object from constructor options
+    /** @throw PERMISSION-DENIED a server URL is given and the calling code is restricted from the network (see
+        @ref sandbox_caller_domains, <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
+    */
     constructor(*hash<auto> options) {
         *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
         if (copts.client) {
             client = copts.client;
         } else if (copts.url) {
+            # the server is the creator's input; the builtin client judges the module's access (qore#6943)
+            check_creator_domain_access(DOM_NETWORK, "connecting to the MongoDB server of the 'url' option");
             client = new MongoClient(copts.url);
         } else {
             throw "CONSTRUCTOR-ERROR", "no 'client' or 'url' option passed; cannot create MongoDB client without "

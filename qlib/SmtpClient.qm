@@ -186,6 +186,9 @@ smtp.sendMessage(msg);@endcode
     @section smtpclient_relnotes SmtpClient Release Notes
 
     @subsection smtpclient_v2_2 SmtpClient 2.2
+    - the constructors of the client are in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted
+      from the network cannot create a client
+      (<a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     - the \c EHLO and \c HELO commands sent for code restricted from external information name \c localhost
       instead of the hostname (see @ref sandbox_ambient_host_data)
     - The \c send-email action accepts \c plain-body with a \c text/html body to send both representations
@@ -558,8 +561,13 @@ public class SmtpClient {
         for logging
         @param dbglog a closure for debugging/technical log messages; a single string argument will be passed to this
         code for logging
+
+        @note The constructor is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from
+            the network cannot create the client; a client that the host created and lent connects for the code that
+            it is lent to (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
-    constructor(string host, softint port, *code log, *code dbglog) {
+    constructor(string host, softint port, *code log, *code dbglog) [dom=NETWORK] {
         log_info = log;
         log_debug = dbglog;
 
@@ -587,8 +595,13 @@ SmtpClient smtp("smtptls://user@gmail.com:password@smtp.gmail.com", \log(), \log
         @throw SMTPCLIENT-UNKNOWN-PROTOCOL the protocol (scheme) given is unknown or unsupported
         @throw SMTPCLIENT-INVALID-AUTHENTICATION partial authentication credentials passed; the username or password
         is missing
+
+        @note The constructor is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from
+            the network cannot create the client; a client that the host created and lent connects for the code that
+            it is lent to (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
-    constructor(string url, *code log, *code dbglog) {
+    constructor(string url, *code log, *code dbglog) [dom=NETWORK] {
         log_info = log;
         log_debug = dbglog;
 
@@ -632,8 +645,13 @@ SmtpClient smtp("esmtptls://smtp.gmail.com", {
         well as credentials in the URL raises an exception rather than silently ignoring one of them.
 
         @since %SmtpClient 2.2
+
+        @note The constructor is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from
+            the network cannot create the client; a client that the host created and lent connects for the code that
+            it is lent to (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
-    constructor(string url, hash<auto> opts) {
+    constructor(string url, hash<auto> opts) [dom=NETWORK] {
         log_info = opts.log;
         log_debug = opts.dbglog;
 
