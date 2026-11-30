@@ -3836,19 +3836,20 @@ private:
             queue_check.reset(new QoreDetachedValueCheck(&queue_desc, true));
             queue_check->shareBudget(&steps);
         }
-        ExceptionSink xs;
+        // the copy of the contents is kept with the visited nodes until the walk is released, as the check keeps the
+        // addresses of what it visited (a list released here could be allocated again at the same address for the
+        // contents of the next queue, which the check would then take as visited); the entry first, so that a failed
+        // allocation leaves no reference behind
+        keep.push_back(QoreValue());
+        QoreListNode* values = visitor(pd);
         int rc;
-        {
-            ReferenceHolder<QoreListNode> values(visitor(pd), &xs);
-            if (!values) {
-                rc = -1;
-            } else {
-                rc = queue_check->check(QoreValue(*values), 0) ? 0 : 1;
-            }
-            // the copy of the contents is released here, before the sink is cleared: an exception of a destructor
-            // that the release runs is not the walk's, as for the other values that it reads
+        if (!values) {
+            keep.pop_back();
+            rc = -1;
+        } else {
+            keep.back() = QoreValue(values);
+            rc = queue_check->check(QoreValue(values), 0) ? 0 : 1;
         }
-        xs.clear();
         if (!rc) {
             return true;
         }

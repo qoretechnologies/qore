@@ -1016,10 +1016,8 @@ int sub decision_of(code c) {
         # values of a registration: two queues of 600,000 values each are too many
         list<HostQueue> ql = ();
         for (int i = 0; i < 2; ++i) {
-            list<int> l = ();
-            for (int j = 0; j < 600000; ++j) {
-                push l, j;
-            }
+            # a list of its own for each queue
+            list<int> l = map $1 + i * 1000000, xrange(600000);
             HostQueue q();
             q.push(l);
             push ql, q;
@@ -1030,11 +1028,7 @@ int sub decision_of(code c) {
             p.callFunction("call", sub () { set_app_registry(key("checked-bound-reg"), ql); }));
         # one queue of 600,000 values passes
         HostQueue q();
-        list<int> l = ();
-        for (int j = 0; j < 600000; ++j) {
-            push l, j;
-        }
-        q.push(l);
+        q.push(map $1, xrange(600000));
         HostHolder hobj();
         hobj.v = q;
         p.callFunction("keep", "checked-bound-one", hobj);
