@@ -28159,14 +28159,13 @@ static void dbg_fsio_hook(int fd) {
     }
 }
 
-//! Calls \a call while the network policy lookup of the thread finds no policy (issue #6913)
-/** A sandboxed Program is always governed by a network policy; this simulates a lookup that resolves none, which
-    must deny the socket operations of a sandboxed Program instead of allowing them
+//! Calls \a call while the policy lookups of the thread find no policy (issues #6913, #6942)
+/** A Program governed by a policy is always governed by one; this simulates a lookup that resolves none, which must
+    deny the file system, process, module and network access of the Program's code instead of allowing it
 */
-static QoreValue f_dbg_socket_drop_network_policy(const QoreListNode* params, RuntimeConfig& rc,
-        ExceptionSink* xsink) {
+static QoreValue f_dbg_sandbox_drop_policy(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     const ResolvedCallReferenceNode* call = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
-    QoreSocketDbgDropPolicyHelper drop;
+    QoreSandboxDbgDropPolicyHelper drop;
     return call->invoke(nullptr, xsink);
 }
 
@@ -42521,7 +42520,7 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_signal_reassign_release", f_dbg_signal_reassign_release, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "sig", stringTypeInfo, QORE_PARAM_NO_ARG,
         "name");
-    qns.addBuiltinVariant("dbg_socket_drop_network_policy", f_dbg_socket_drop_network_policy, QCF_NO_FLAGS,
+    qns.addBuiltinVariant("dbg_sandbox_drop_policy", f_dbg_sandbox_drop_policy, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, autoTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "call");
     qns.addBuiltinVariant("dbg_socket_start_send_to", f_dbg_socket_start_send_to, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 3, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", stringTypeInfo, QORE_PARAM_NO_ARG, "ip",

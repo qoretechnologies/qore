@@ -1365,6 +1365,11 @@ DLLLOCAL bool qore_program_has_policy_sandbox(QoreProgram* pgm);
 //! returns the current Program of the thread, or nullptr, also on a thread without thread data (a native thread)
 DLLLOCAL QoreProgram* qore_thread_current_program_if_any();
 
+#ifdef DEBUG
+//! makes the policy lookups of the thread find no policy (debug hooks, issues #6913, #6942); returns the old value
+DLLLOCAL bool qore_sandbox_dbg_set_drop_policy(bool drop);
+#endif
+
 //! returns the Program of the code that calls the library: the nearest Program on the call stack that is not a
 //! module's (the code of a module acts for its caller), or nullptr if there is none
 DLLLOCAL QoreProgram* qore_get_calling_program();

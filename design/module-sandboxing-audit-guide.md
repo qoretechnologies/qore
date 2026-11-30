@@ -199,6 +199,14 @@ application's sandbox even though the I/O executes in the module's program.
   the access. Interrupt checks and thread-slot reservations include all contributing managers.
 - If neither the Program stack nor active or inherited provenance contributes a manager, the helper resolves
   to false and the operation runs unrestricted.
+- A `Policy` lookup **fails closed** (issue #6942): when it resolves no manager while the current Program is
+  governed by a policy sandbox (`qore_program_has_policy_sandbox()`), it retries the lookup once and then returns a
+  deny-all manager, so every check made with it is refused instead of allowed.  Code that no policy sandbox governs
+  (also a Program created in a system-policy capability) and a library's module initialization
+  (`qore_module_init_library()`, as for sockets, #6913) still get no manager.  The
+  rule costs unrestricted code one relaxed load of a process-wide flag (`qore_sandboxed_code_active()`, set once code
+  in the process is sandboxed) on the null path.  Debug builds can drop the resolved policy of the calling thread with
+  `dbg_sandbox_drop_policy()` (`examples/test/qore/security/sandbox-policy-lookup-fail-closed.qtest`).
 - The explicit `QoreSandboxManagerHelper(QoreProgram* pgm)` constructor still means "this
   specific program" and does **not** walk the stack; use the no-arg form for I/O on behalf
   of user code.
@@ -654,7 +662,8 @@ is no unreadable state; a module that gets the policy another way and cannot rea
 
 ### Key Principle: Sandbox Manager May Be Absent
 
-When `QoreSandboxManagerHelper` evaluates to false, no sandboxing is active. Modules must:
+When `QoreSandboxManagerHelper` evaluates to false, no sandboxing is active (a `Policy` lookup for code governed by a
+policy sandbox never evaluates to false: it fails closed with a deny-all manager, see above). Modules must:
 - Check for this and use fast paths when no sandbox is present
 - Never fail or behave incorrectly when sandboxing is disabled
 
