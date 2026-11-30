@@ -5905,22 +5905,38 @@ int QuicSession::cancelStream(int64_t stream_id, uint64_t app_error_code, Except
         }
     }
 
+#ifdef DEBUG
+    // dbg_quic_next_cancel_resets_send_no_error(): only the sending side is reset, with H3_NO_ERROR, as by a peer
+    // that ends its response with RESET_STREAM(H3_NO_ERROR) before the FIN (issue #8105)
+    bool dbg_send_only = qore_dbg_quic_next_cancel_resets_send_no_error.exchange(false);
+    if (dbg_send_only) {
+        app_error_code = NGHTTP3_H3_NO_ERROR;
+    }
+#else
+    constexpr bool dbg_send_only = false;
+#endif
+
     // Notify HTTP/3 layer first (must happen before ngtcp2 shutdown)
     if (h3_conn_) {
         nghttp3_conn_shutdown_stream_write(h3_conn_, stream_id);
-        int rv = nghttp3_conn_shutdown_stream_read(h3_conn_, stream_id);
-        if (rv != 0 && rv != NGHTTP3_ERR_STREAM_NOT_FOUND) {
-            xsink->raiseException("QUIC-HTTP3-ERROR",
-                "nghttp3_conn_shutdown_stream_read failed: %s", nghttp3_strerror(rv));
-            return -1;
+        if (!dbg_send_only) {
+            int rv = nghttp3_conn_shutdown_stream_read(h3_conn_, stream_id);
+            if (rv != 0 && rv != NGHTTP3_ERR_STREAM_NOT_FOUND) {
+                xsink->raiseException("QUIC-HTTP3-ERROR",
+                    "nghttp3_conn_shutdown_stream_read failed: %s", nghttp3_strerror(rv));
+                return -1;
+            }
         }
     }
 
     // a cancelled body is not charged to its client any more (qore#7653)
     eraseBoundBody(stream_id);
 
-    // Shutdown stream at QUIC transport layer (sends RESET_STREAM + STOP_SENDING)
-    int rv = ngtcp2_conn_shutdown_stream(conn_, 0, stream_id, app_error_code);
+    // Shutdown stream at QUIC transport layer (sends RESET_STREAM + STOP_SENDING, or RESET_STREAM alone for the
+    // debug hook above)
+    int rv = dbg_send_only
+        ? ngtcp2_conn_shutdown_stream_write(conn_, 0, stream_id, app_error_code)
+        : ngtcp2_conn_shutdown_stream(conn_, 0, stream_id, app_error_code);
     if (rv != 0 && rv != NGTCP2_ERR_STREAM_NOT_FOUND) {
         xsink->raiseException("QUIC-ERROR",
             "ngtcp2_conn_shutdown_stream failed: %s", ngtcp2_strerror(rv));

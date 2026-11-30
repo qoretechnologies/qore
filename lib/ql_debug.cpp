@@ -37850,6 +37850,7 @@ QoreDbgStreamCreditStats qore_dbg_stream_credit_stats;
 std::atomic<int64_t> qore_dbg_h2_connection_window_updates[2] = {{0}, {0}};
 std::atomic<bool> qore_dbg_h2_default_connection_window{false};
 std::atomic<bool> qore_dbg_quic_small_client_stream_window{false};
+std::atomic<bool> qore_dbg_quic_next_cancel_resets_send_no_error{false};
 std::atomic<int> qore_dbg_h2_client_tls_write_waits_read{0};
 
 //! has the next TLS writes of HTTP/2 client sessions wait for SOCK_POLLIN without writing (qore#8058)
@@ -37874,6 +37875,20 @@ static QoreValue f_dbg_http2_client_tls_write_waits_read(const QoreListNode* par
 static QoreValue f_dbg_quic_small_client_stream_window(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     return qore_dbg_quic_small_client_stream_window.exchange(HARD_QORE_VALUE_BOOL(params, 0));
+}
+
+//! makes the next cancel of a QUIC stream in the process reset only its sending side, with H3_NO_ERROR
+/** The next QuicSession::cancelStream() (Socket::cancelQuicStream(), for example) sends RESET_STREAM with H3_NO_ERROR
+    and no STOP_SENDING, as a server that ends its response that way before the FIN of the stream, which no Qore API
+    sends otherwise (issue #8105).  The hook is disarmed by the cancel that it applies to.
+
+    @param on True to arm the hook, False to disarm it
+
+    @return the previous setting: True if the hook was armed and not applied
+*/
+static QoreValue f_dbg_quic_next_cancel_resets_send_no_error(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_quic_next_cancel_resets_send_no_error.exchange(HARD_QORE_VALUE_BOOL(params, 0));
 }
 
 //! keeps (or no longer keeps) the RFC 9113 default connection window (65535) in the HTTP/2 sessions created from now on
@@ -42322,6 +42337,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_quic_small_client_stream_window", f_dbg_quic_small_client_stream_window, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
+    qns.addBuiltinVariant("dbg_quic_next_cancel_resets_send_no_error", f_dbg_quic_next_cancel_resets_send_no_error,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
     qns.addBuiltinVariant("dbg_http2_default_connection_window", f_dbg_http2_default_connection_window, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
     qns.addBuiltinVariant("dbg_http2_client_tls_write_waits_read", f_dbg_http2_client_tls_write_waits_read,
