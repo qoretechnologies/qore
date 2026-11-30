@@ -1604,6 +1604,10 @@ int RunTimeResolvedMethodReferenceNode::checkObject(ExceptionSink* xsink) const 
     return 0;
 }
 
+int RunTimeResolvedMethodReferenceNode::checkObjectForFastCall(ExceptionSink* xsink) const {
+    return checkObject(xsink);
+}
+
 int RunTimeObjectMethodReferenceNode::checkObject(ExceptionSink* xsink) const {
     // the status is read inline, without the exported call of QoreObject::isValid() (#5692)
     if (obj && qore_object_private::get(*obj)->status == OS_DELETED) {
