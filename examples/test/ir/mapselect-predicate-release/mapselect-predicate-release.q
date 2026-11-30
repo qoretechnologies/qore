@@ -53,6 +53,38 @@ class Obj {
     string str() {
         return n;
     }
+
+    #! returns itself
+    Obj me() {
+        return self;
+    }
+
+    #! raises an exception for the objects whose names end in 2, returns itself for the others
+    Obj check2() {
+        if (n =~ /2$/) {
+            throw "PRED-ERROR", n;
+        }
+        return self;
+    }
+}
+
+#! an iterator that gives two objects: <prefix>1, <prefix>2
+class OIt inherits It {
+    constructor(string pp) : It(pp) {
+    }
+
+    auto getValue() {
+        return new Obj(p + i);
+    }
+}
+
+#! runs \a c, which raises an exception with no handler in its function, and logs the exception
+sub no_handler(code c) {
+    try {
+        c();
+    } catch (hash<ExceptionInfo> ex) {
+        Log += sprintf("catch %s %y", ex.err, ex.desc);
+    }
 }
 
 #! a predicate value that is an object for the elements that end in 1 and NOTHING (false) for the others
@@ -284,6 +316,270 @@ sub foreach_map_raises() {
     }
 }
 
+# the predicate's value combined with the Phis of the predicate that give the element (qore#8006): the predicate's
+# value is the element as a Phi (($2 ?? $1)), a Phi whose incoming value is such a Phi, a value that a method of such a
+# Phi gives, or a Phi of the element and an object of its own; an exception in the map expression or the predicate,
+# with and without a handler in the function, over an iterator, a typed list, a fused map stage, in a hash map-select
+# and in a fold: each value is released once, the predicate's value before the element
+
+#! the predicate is the element as a Phi, the map expression raises for the second element, over an iterator
+sub phi_elem_map_raises() {
+    try {
+        list r = map raise_on_2($1.str()), new OIt("pa"), ($2 ?? $1);
+        Log += sprintf("value %y", r);
+    } catch (hash<ExceptionInfo> ex) {
+        Log += sprintf("catch %s %y", ex.err, ex.desc);
+    }
+}
+
+#! the predicate is the element itself
+sub elem_map_raises() {
+    try {
+        list r = map raise_on_2($1.str()), new OIt("pv"), $1;
+        Log += sprintf("value %y", r);
+    } catch (hash<ExceptionInfo> ex) {
+        Log += sprintf("catch %s %y", ex.err, ex.desc);
+    }
+}
+
+#! as phi_elem_map_raises() with no handler in the function
+sub phi_elem_map_raises_nh_intern() {
+    list r = map raise_on_2($1.str()), new OIt("pb"), ($2 ?? $1);
+    Log += sprintf("value %y", r);
+}
+sub phi_elem_map_raises_nh() {
+    no_handler(\phi_elem_map_raises_nh_intern());
+}
+
+#! the predicate is a Phi of a new object and the element as a Phi; the map expression raises for the second element,
+#! for which the predicate gives the element
+sub nested_phi_map_raises() {
+    try {
+        list r = map raise_on_2($1.str()), new OIt("pc"), ($1.str() =~ /1$/ ? new Obj("pred-" + $1.str()) : ($2 ?? $1));
+        Log += sprintf("value %y", r);
+    } catch (hash<ExceptionInfo> ex) {
+        Log += sprintf("catch %s %y", ex.err, ex.desc);
+    }
+}
+
+#! as above, with the predicate's new object for the second element
+sub nested_phi_obj_map_raises() {
+    try {
+        list r = map raise_on_2($1.str()), new OIt("pd"), ($1.str() =~ /2$/ ? new Obj("pred-" + $1.str()) : ($2 ?? $1));
+        Log += sprintf("value %y", r);
+    } catch (hash<ExceptionInfo> ex) {
+        Log += sprintf("catch %s %y", ex.err, ex.desc);
+    }
+}
+
+#! the predicate is a Phi of the element and a new object
+sub ternary_elem_map_raises() {
+    try {
+        list r = map raise_on_2($1.str()), new OIt("pf"), ($1.str() =~ /1$/ ? $1 : new Obj("pred-" + $1.str()));
+        Log += sprintf("value %y", r);
+    } catch (hash<ExceptionInfo> ex) {
+        Log += sprintf("catch %s %y", ex.err, ex.desc);
+    }
+}
+
+#! the predicate's value is given by a method of the element as a Phi (the Phi is the receiver), and the map expression
+#! raises
+sub phi_receiver_map_raises() {
+    try {
+        list r = map raise_on_2($1.str()), new OIt("pg"), ($2 ?? $1).me();
+        Log += sprintf("value %y", r);
+    } catch (hash<ExceptionInfo> ex) {
+        Log += sprintf("catch %s %y", ex.err, ex.desc);
+    }
+}
+
+#! the predicate's method of the element as a Phi raises for the second element
+sub phi_receiver_pred_raises() {
+    try {
+        list r = map $1.str(), new OIt("ph"), ($2 ?? $1).check2();
+        Log += sprintf("value %y", r);
+    } catch (hash<ExceptionInfo> ex) {
+        Log += sprintf("catch %s %y", ex.err, ex.desc);
+    }
+}
+
+#! as above with no handler in the function
+sub phi_receiver_pred_raises_nh_intern() {
+    list r = map $1.str(), new OIt("pi"), ($2 ?? $1).check2();
+    Log += sprintf("value %y", r);
+}
+sub phi_receiver_pred_raises_nh() {
+    no_handler(\phi_receiver_pred_raises_nh_intern());
+}
+
+#! the predicate is a Phi of a local and the element as a Phi (the predicate's value is that Phi itself, whose incoming
+#! value is a Phi that gives the element), over an iterator and a typed list, and a Phi that gives only the element
+#! with no implicit argument
+sub local_phi_map_raises() {
+    *Obj o;
+    try {
+        list r = map raise_on_2($1.str()), new OIt("pw"), (o ?? ($2 ?? $1));
+        Log += sprintf("value %y", r);
+    } catch (hash<ExceptionInfo> ex) {
+        Log += sprintf("catch %s %y", ex.err, ex.desc);
+    }
+}
+sub local_phi_obj_map_raises() {
+    *Obj o = new Obj("local-px");
+    try {
+        list r = map raise_on_2($1.str()), new OIt("px"), (o ?? ($2 ?? $1));
+        Log += sprintf("value %y", r);
+    } catch (hash<ExceptionInfo> ex) {
+        Log += sprintf("catch %s %y", ex.err, ex.desc);
+    }
+    Log += "after";
+}
+sub typed_list_local_phi_map_raises() {
+    *Obj o;
+    try {
+        list<Obj> l = (new Obj("py1"), new Obj("py2"));
+        list r = map raise_on_2($1.str()), remove l, (o ?? ($2 ?? $1));
+        Log += sprintf("value %y", r);
+    } catch (hash<ExceptionInfo> ex) {
+        Log += sprintf("catch %s %y", ex.err, ex.desc);
+    }
+}
+sub elem_ternary_map_raises() {
+    try {
+        list r = map raise_on_2($1.str()), new OIt("pz"), ($1.n == "x" ? $1 : $1);
+        Log += sprintf("value %y", r);
+    } catch (hash<ExceptionInfo> ex) {
+        Log += sprintf("catch %s %y", ex.err, ex.desc);
+    }
+}
+
+#! a map-select over an iterator of objects whose predicate gives a new object (no Phi) and whose map expression raises
+sub obj_iterator_map_raises() {
+    try {
+        list r = map raise_on_2($1.str()), new OIt("qa"), new Obj("pred-" + $1.str());
+        Log += sprintf("value %y", r);
+    } catch (hash<ExceptionInfo> ex) {
+        Log += sprintf("catch %s %y", ex.err, ex.desc);
+    }
+}
+
+#! a map-select stage of a fused pipeline whose predicate is a local
+sub fused_local_map_raises() {
+    Obj o("local-qb");
+    try {
+        list r = map raise_on_2($1.str()), (map new Obj("m-" + $1), new It("qb")), o;
+        Log += sprintf("value %y", r);
+    } catch (hash<ExceptionInfo> ex) {
+        Log += sprintf("catch %s %y", ex.err, ex.desc);
+    }
+    Log += "after";
+}
+
+#! a map-select over a typed list of objects whose predicate is the element as a Phi, or a Phi of a new object and it
+sub typed_list_phi_map_raises() {
+    try {
+        list<Obj> l = (new Obj("pj1"), new Obj("pj2"));
+        list r = map raise_on_2($1.str()), remove l, ($2 ?? $1);
+        Log += sprintf("value %y", r);
+    } catch (hash<ExceptionInfo> ex) {
+        Log += sprintf("catch %s %y", ex.err, ex.desc);
+    }
+}
+sub typed_list_nested_phi_map_raises() {
+    try {
+        list<Obj> l = (new Obj("pk1"), new Obj("pk2"));
+        list r = map raise_on_2($1.str()), remove l,
+            ($1.str() =~ /2$/ ? new Obj("pred-" + $1.str()) : ($2 ?? $1));
+        Log += sprintf("value %y", r);
+    } catch (hash<ExceptionInfo> ex) {
+        Log += sprintf("catch %s %y", ex.err, ex.desc);
+    }
+}
+
+#! a map-select after a map stage (a fused pipeline) whose predicate is the stage's value as a Phi, or a Phi of a new
+#! object and it, with and without a handler
+sub fused_phi_map_raises() {
+    try {
+        list r = map raise_on_2($1.str()), (map new Obj("m-" + $1), new It("pl")), ($2 ?? $1);
+        Log += sprintf("value %y", r);
+    } catch (hash<ExceptionInfo> ex) {
+        Log += sprintf("catch %s %y", ex.err, ex.desc);
+    }
+}
+sub fused_nested_phi_map_raises() {
+    try {
+        list r = map raise_on_2($1.str()), (map new Obj("m-" + $1), new It("pm")),
+            ($1.str() =~ /2$/ ? new Obj("pred-" + $1.str()) : ($2 ?? $1));
+        Log += sprintf("value %y", r);
+    } catch (hash<ExceptionInfo> ex) {
+        Log += sprintf("catch %s %y", ex.err, ex.desc);
+    }
+}
+sub fused_phi_map_raises_nh_intern() {
+    list r = map raise_on_2($1.str()), (map new Obj("m-" + $1), new It("pn")), ($2 ?? $1);
+    Log += sprintf("value %y", r);
+}
+sub fused_phi_map_raises_nh() {
+    no_handler(\fused_phi_map_raises_nh_intern());
+}
+
+#! a hash map-select whose predicate is the element as a Phi and whose value expression raises, with and without a
+#! handler
+sub hash_phi_map_raises() {
+    try {
+        hash r = map {$1.str(): raise_on_2($1.str())}, new OIt("po"), ($2 ?? $1);
+        Log += sprintf("value %y", r);
+    } catch (hash<ExceptionInfo> ex) {
+        Log += sprintf("catch %s %y", ex.err, ex.desc);
+    }
+}
+sub hash_phi_map_raises_nh_intern() {
+    hash r = map {$1.str(): raise_on_2($1.str())}, new OIt("pq"), ($2 ?? $1);
+    Log += sprintf("value %y", r);
+}
+sub hash_phi_map_raises_nh() {
+    no_handler(\hash_phi_map_raises_nh_intern());
+}
+
+#! a fold over a map-select whose predicate is the element as a Phi (or a Phi of a new object and it): normally, the
+#! map expression raising with and without a handler, and the fold's expression raising
+sub fold_phi() {
+    string r = foldl $1 + $2, (map $1.str(), new OIt("pr"), ($2 ?? $1));
+    Log += sprintf("value %y", r);
+}
+sub fold_phi_map_raises() {
+    try {
+        int r = foldl $1 + $2, (map raise_on_2($1.str()), new OIt("ps"), ($2 ?? $1));
+        Log += sprintf("value %y", r);
+    } catch (hash<ExceptionInfo> ex) {
+        Log += sprintf("catch %s %y", ex.err, ex.desc);
+    }
+}
+sub fold_nested_phi_map_raises() {
+    try {
+        int r = foldl $1 + $2, (map raise_on_2($1.str()), new OIt("pp"),
+            ($1.str() =~ /2$/ ? new Obj("pred-" + $1.str()) : ($2 ?? $1)));
+        Log += sprintf("value %y", r);
+    } catch (hash<ExceptionInfo> ex) {
+        Log += sprintf("catch %s %y", ex.err, ex.desc);
+    }
+}
+sub fold_phi_map_raises_nh_intern() {
+    int r = foldl $1 + $2, (map raise_on_2($1.str()), new OIt("pt"), ($2 ?? $1));
+    Log += sprintf("value %y", r);
+}
+sub fold_phi_map_raises_nh() {
+    no_handler(\fold_phi_map_raises_nh_intern());
+}
+sub fold_expr_raises() {
+    try {
+        Obj r = foldl ($2.check2()), (map $1, new OIt("pu"), ($2 ?? $1));
+        Log += sprintf("value %y", r.str());
+    } catch (hash<ExceptionInfo> ex) {
+        Log += sprintf("catch %s %y", ex.err, ex.desc);
+    }
+}
+
 const Cases = (
     "issue": \issue(),
     "pred_false": \pred_false(),
@@ -309,6 +605,33 @@ const Cases = (
     "foreach_body_raises": \foreach_body_raises(),
     "foreach_break": \foreach_break(),
     "foreach_map_raises": \foreach_map_raises(),
+    "phi_elem_map_raises": \phi_elem_map_raises(),
+    "elem_map_raises": \elem_map_raises(),
+    "phi_elem_map_raises_nh": \phi_elem_map_raises_nh(),
+    "nested_phi_map_raises": \nested_phi_map_raises(),
+    "nested_phi_obj_map_raises": \nested_phi_obj_map_raises(),
+    "ternary_elem_map_raises": \ternary_elem_map_raises(),
+    "phi_receiver_map_raises": \phi_receiver_map_raises(),
+    "phi_receiver_pred_raises": \phi_receiver_pred_raises(),
+    "phi_receiver_pred_raises_nh": \phi_receiver_pred_raises_nh(),
+    "local_phi_map_raises": \local_phi_map_raises(),
+    "local_phi_obj_map_raises": \local_phi_obj_map_raises(),
+    "typed_list_local_phi_map_raises": \typed_list_local_phi_map_raises(),
+    "elem_ternary_map_raises": \elem_ternary_map_raises(),
+    "obj_iterator_map_raises": \obj_iterator_map_raises(),
+    "fused_local_map_raises": \fused_local_map_raises(),
+    "typed_list_phi_map_raises": \typed_list_phi_map_raises(),
+    "typed_list_nested_phi_map_raises": \typed_list_nested_phi_map_raises(),
+    "fused_phi_map_raises": \fused_phi_map_raises(),
+    "fused_nested_phi_map_raises": \fused_nested_phi_map_raises(),
+    "fused_phi_map_raises_nh": \fused_phi_map_raises_nh(),
+    "hash_phi_map_raises": \hash_phi_map_raises(),
+    "hash_phi_map_raises_nh": \hash_phi_map_raises_nh(),
+    "fold_phi": \fold_phi(),
+    "fold_phi_map_raises": \fold_phi_map_raises(),
+    "fold_nested_phi_map_raises": \fold_nested_phi_map_raises(),
+    "fold_phi_map_raises_nh": \fold_phi_map_raises_nh(),
+    "fold_expr_raises": \fold_expr_raises(),
 );
 
 # more than once, so that tiered execution compiles the functions

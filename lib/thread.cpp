@@ -293,6 +293,8 @@ size_t qore_thread_stack_limit = 0;
 
 constinit thread_local std::atomic<size_t> q_thread_stack_limit_tls{0};
 
+constinit thread_local std::atomic<size_t> q_thread_parse_stack_reserve_tls{QORE_PARSE_STACK_RESERVE};
+
 // default thread creation attribute
 QorePThreadAttr ta_default;
 
@@ -1548,6 +1550,8 @@ public:
     size_t stack_limit;
     //! the thread's q_thread_stack_limit_tls, once bound (see bindStackLimitTls())
     std::atomic<size_t>* stack_limit_tls = nullptr;
+    //! the thread's q_thread_parse_stack_reserve_tls, once bound (see bindStackLimitTls())
+    std::atomic<size_t>* parse_stack_reserve_tls = nullptr;
     //! the limit that the floor of a destructor at the stack limit replaced, and the floor (qore#6861)
     size_t destructor_floor_old_limit = 0;
     size_t destructor_floor_limit = 0;
@@ -2334,10 +2338,32 @@ public:
         }
     }
 
-    //! Binds the thread's TLS copy of the stack limit; called by the thread itself when its data is set
+    //! Binds the thread's TLS copies of the stack limit and of the parse stack reserve; called by the thread itself
+    //! when its data is set
     DLLLOCAL void bindStackLimitTls() {
         stack_limit_tls = &q_thread_stack_limit_tls;
         stack_limit_tls->store(stack_limit, std::memory_order_relaxed);
+        parse_stack_reserve_tls = &q_thread_parse_stack_reserve_tls;
+        setParseStackReserve();
+    }
+
+    //! Sets the thread's parse stack reserve in its TLS from the stack that it can use (see qore_parse_stack_reserve())
+    /** The stack that the thread can use is the stack between the position where its data was created and its stack
+        limit, not its stack size less its stack guard: the C library can take the static TLS of the process from the
+        top of a thread's stack (glibc does: a thread created with a 128KB stack gets a stack of about 148KB, whose top
+        20KB hold the TLS, so that its code has the 128KB less the guard).  Called when the TLS is bound and when the
+        stack size of the primary thread is enforced
+    */
+    DLLLOCAL void setParseStackReserve() {
+        if (!parse_stack_reserve_tls) {
+            return;
+        }
+#ifdef STACK_DIRECTION_DOWN
+        size_t usable = stack_start > stack_limit ? stack_start - stack_limit : 0;
+#else
+        size_t usable = stack_limit > stack_start ? stack_limit - stack_start : 0;
+#endif
+        parse_stack_reserve_tls->store(qore_parse_stack_reserve(usable), std::memory_order_relaxed);
     }
 
     //! Sets the stack limit of the primary thread when another runtime enforces a maximum stack size on it
@@ -2363,6 +2389,7 @@ public:
 #else
         setStackLimit(primary_stack_top + usable);
 #endif
+        setParseStackReserve();
         printd(5, "ThreadData::enforcePrimaryStackSize() max: %lld protected: %lld size: %lld usable: %lld\n",
             (int64)max_size, (int64)protected_size, (int64)size, (int64)usable);
     }
@@ -8210,8 +8237,15 @@ static int check_aot_native_frames(ThreadData* td, QoreProgram* pgm, int frame, 
         if (!loc || loc->getCallType() != CT_USER) {
             break;
         }
-        // the location where the caller (frame i + 1) runs
+        // the location where the caller (frame i + 1) runs: that of the call, or, for a call that a builtin function
+        // made (as call_function() does), that of the call of the outermost builtin function of the chain of builtin
+        // calls below it, which the caller made; the location of a call that a builtin function makes is that of
+        // builtin code, which would make the code of the caller look interpreted (qore#8030)
         run_loc = &loc->getLocation();
+        for (const QoreStackLocation* bloc = loc->getNext(); bloc && bloc->getCallType() == CT_BUILTIN;
+                bloc = bloc->getNext()) {
+            run_loc = &bloc->getLocation();
+        }
         if (qore_is_aot_native_call_frame(loc)) {
             if (i == frame) {
                 xsink->raiseException("AOT-FRAME-ERROR", "frame %d is a call of '%s' that AOT-compiled code made "
@@ -14680,6 +14714,17 @@ QoreParseOptions runtime_take_call_caller_parse_options(const QoreProgram*& code
     return runtime_take_call_caller_parse_options(thread_data.get(), code_pgm);
 }
 
+QoreParseOptions runtime_get_call_caller_parse_options(const QoreProgram*& code_pgm) {
+    ThreadData* td = thread_data.get();
+    // as runtime_take_call_caller_parse_options(), which a call that follows still takes it for
+    if (td->callback_caller_pgm && td->current_pgm == td->callback_from_pgm) {
+        code_pgm = td->callback_caller_pgm;
+        return qore_program_private::getParseOptions(*td->callback_caller_pgm);
+    }
+    code_pgm = td->current_pgm;
+    return runtime_get_effective_parse_options_for(td, td->current_pgm);
+}
+
 QoreParseOptions runtime_take_call_caller_parse_options(void* thread_data_ptr, const QoreProgram*& code_pgm) {
     ThreadData* td = static_cast<ThreadData*>(thread_data_ptr);
     assert(td == thread_data.get());
@@ -15308,6 +15353,25 @@ void RuntimeParseOptionsOverrideHelper::setCleared() {
     // grant (see GrantSnapshot) that counts them, or does not, finds none, and a later setting of restrictions inside
     // it differs from the empty ones and takes a new generation (see set()); this is the path of every call of user
     // code that is not module code, which costs no more than it did before qore#6844
+}
+
+bool runtime_suspend_module_own_access_override() {
+    QoreRuntimePoState& state = thread_data.get()->runtime_po_state;
+    if (!state.override_replace) {
+        return false;
+    }
+    // the other options of the override stay: they only narrow the options of the Program entered (see
+    // apply_runtime_po_override())
+    state.override_replace = false;
+    return true;
+}
+
+void runtime_resume_module_own_access_override() {
+    QoreRuntimePoState& state = thread_data.get()->runtime_po_state;
+    // every override set while the call ran has been restored
+    assert(!state.override_replace);
+    assert(state.override_mask);
+    state.override_replace = true;
 }
 
 void QoreThreadRuntimeParseOptions::refPrograms() {

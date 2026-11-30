@@ -109,6 +109,17 @@ class AbstractQoreNode;
 */
 DLLLOCAL bool qore_ir_local_may_hold_reference(const LocalVar* lv);
 
+//! returns true if a call of the method variant can run an override of it
+/** The declared return type of a method does not bind an override, which can return any value, so the result of such
+    a call has no type that the code can rely on (qore#8037); a static method, a final or \c private:internal one and
+    a method of a final class have no override
+
+    @param method the method, if known
+    @param variant the variant that the call resolved
+*/
+DLLLOCAL bool qore_ir_method_call_may_run_override(const QoreMethod* method,
+        const AbstractQoreFunctionVariant* variant);
+
 //! Returns true if \a lv is written anywhere in \a ir_func
 /** Combines the StoreLocal inventory with the lvalue-path, COW-container and weak-store
     inventories, which together cover every way IR can assign a local.
@@ -4214,6 +4225,9 @@ DLLLOCAL void qore_ir_dbg_inline_site_states(int64& eligible, int64& suspended);
 
 //! Creates a FunctionalOperatorInterface from a list or iterable expression
 //! result contains a pointer to the iterator (as int64_t)
+/** The reverse iterator of a foldr (QoreIROpcode::IteratorCreateReverse) is one too, so that it has the exit lists of
+    a fold (qore#8076): its iterable is its only operand, and its iterable member is invalid.
+*/
 class QoreIRIteratorCreateInstruction : public QoreIRInstruction {
 public:
     QORE_IR_INST_CLASS(IteratorCreate)
@@ -4224,14 +4238,17 @@ public:
               iterator_func(n_iterator_func) {
     }
 
-    QoreIRValue iterable;               //!< List value or iterable expression result
+    //! List value or iterable expression result; invalid for QoreIROpcode::IteratorCreateReverse, whose iterable is
+    //! its operand
+    QoreIRValue iterable;
     FunctionalOperator* iterator_func;  //!< Optional functional operator for lazy evaluation
     //! Interpreter-only: a plain source borrow ends here, at the adjacent ReleasePlainLocalRead.
     bool interpreter_ends_source_borrow = false;
     //! Values that the frame's exit on an exception releases, in this order, before the iterator while it is active
     //! (restore_on_exception_exit is QoreIRExceptionExitRestore::BeforeHandlers): the accumulator of a fold (its Phi
     //! and the Phi's incoming values) and then its element, as the AST interpreter's fold releases its argument list
-    //! before its functional iterator when the exception unwinds it (qore#7930)
+    //! before its functional iterator when the exception unwinds it (qore#7930); the element of a fold over a fused
+    //! pipeline, the value of its last stage, is the last value (qore#7974)
     /** They are not operands: the loop defines them after this instruction, so the exit releases the reference that
         the frame holds in their slots, if any, as ReleaseOwnedTemp releases a temporary.  Only a fold with no
         exception cleanup of its own has them: with a handler of the function around it, its cleanup releases them.
@@ -4248,6 +4265,11 @@ public:
         qore_ir_order_exception_release() gives for them in this order, as the frame's exit orders the temporaries of a
         statement; a value whose slot holds no reference of the frame is left out.  Only a fold with no exception cleanup of its own has them, as the
         exit_release_values.
+
+        A fold over a fused pipeline gives the inputs of its stages after the temporaries of its expression, each in a
+        scope of its own: the iterator's element and the values of the map stages that a later stage gets, as the
+        AST interpreter's functional iterator of a stage that raises an exception releases its input before the
+        fold's argument list (qore#7974).
     */
     std::vector<QoreIRValue> exit_release_temps;
 };

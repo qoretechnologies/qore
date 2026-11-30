@@ -3211,6 +3211,12 @@ static int tryLowerFunction(UserVariantBase* uvb, const char* name, QoreProgram*
     }
     // Classify locals as IR-only vs AST-visible for optimization
     ir_func->computeIROnlyLocals(sig && sig->selfid && private_locals);
+    // in a Program that allows the debugger, the code that the function calls (a callee, or a destructor that a
+    // release runs) can replace its locals and parameters by name with set_local_var_value(): the native code reads
+    // the variables that it keeps on the stack again after such code, as the JIT does (qore#7646, qore#8030); the
+    // variables that it keeps in native code are recorded for set_local_var_value() to refuse
+    // (recordAOTNativeLocals())
+    ir_func->reflective_frame = !private_locals;
     // a read of a plain local that the statement writes later is released after its last use (qore#5712)
     ir_func->releasePlainLocalReadsBeforeWrites();
     if (sig) {
@@ -3694,6 +3700,8 @@ static bool outlineInitExpression(QoreIRFunction* outer,
         h.ir_func = std::make_unique<QoreIRFunction>(helper_name);
         // the helper uses the outer function's slot map, and its slot symbols are named after the outer function
         h.ir_func->aot_symbol_owner = outer->getAOTSymbolOwner();
+        // the moved code runs in the outer function's frame, whose locals reflection can replace (qore#8030)
+        h.ir_func->reflective_frame = outer->reflective_frame;
         auto* h_block = h.ir_func->createBlock("entry");
         // Transfer ownership of each subgraph instruction to the helper.
         uint32_t helper_max_val_id = 0;
@@ -6121,6 +6129,8 @@ private:
         // unboxed where it is read, as the IR forwards it (qore#7372); the helper had none, and its native code
         // borrowed such a value from a boxed local that a later write released before its use (qore#6379)
         helper->value_facts_owner = fn;
+        // the code of the region runs in the coordinator's frame, whose locals reflection can replace (qore#8030)
+        helper->reflective_frame = fn->reflective_frame;
         helper->return_type_info = nullptr;  // helpers return NOTHING
         helper->specialization_receiver_type_info = fn->specialization_receiver_type_info;
         helper->specialization_type_param_instantiation =
@@ -25849,7 +25859,12 @@ static bool codegenModuleSplit(llvm::Module& module, int jobs, const std::string
                         if (!s.empty() && keep_macho_global.count(s)) {
                             macho_globals.push_back(std::move(s));
                         }
-                    } else if (!s.empty() && !keep_global.count(s)) {
+                    } else if (!s.empty() && !keep_global.count(s)
+                            && !(*fl & llvm::object::SymbolRef::SF_Weak)) {
+                        // a weak symbol that is not in the module is one that the code generator adds in a
+                        // COMDAT group, such as the DW.ref.__gxx_personality_v0 of the landing pads of C++
+                        // unwinding; SplitModule promotes none to weak, and another object that defines the
+                        // group references the definition kept from it, so it stays global (qore#8077)
                         to_localize.push_back(std::move(s));
                     }
                 }

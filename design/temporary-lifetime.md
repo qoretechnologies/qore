@@ -332,9 +332,15 @@ pipeline and of a `foreach` statement over one, and is released after the map ex
 before the element or the stage's input (or at once, when the predicate is false), as the AST interpreter's
 functional map-select iterator releases its holder; each path releases it once, as before (qore#8049).  An exception
 that the map expression raises releases it first in the operator's exception cleanup (over a list, an iterator or as
-a stage of a fused pipeline or of a `foreach` statement), before the element.  An operator with no exception cleanup
-(no handler of the function encloses it) leaves it, and the values that map stages gave, to the frame's exit, which
-releases them after the operator's iterator, while the AST interpreter releases them before it (qore#8085).
+a stage of a fused pipeline or of a `foreach` statement), before the element.  Over a list or an iterator, the
+cleanup first releases the Phis of the predicate that give the element (`($2 ?? $1)`, which the AST interpreter holds
+no reference of its own to, qore#8006), then the predicate's value, the element and the map's value, each once: a
+predicate's value that is one of those Phis is released with them, and one that is a Phi with such a Phi as an
+incoming value (`o ?? ($2 ?? $1)` with a local `o`) does not release that Phi again
+(`qore_ir_map_select_cleanup_predicate()`, the released values of `qore_ir_value_release_order()`).  An operator with
+no exception cleanup (no handler of the function encloses it) leaves it, and the values that map stages gave, to the
+frame's exit, which releases them after the operator's iterator, while the AST interpreter releases them before it
+(qore#8085).
 
 An exception that leaves the operator releases, in the AST interpreter's order, the element, the values that map
 expressions gave last (only those that can hold an object: native code keeps a released value in a cleanup slot on

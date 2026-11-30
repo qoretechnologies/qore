@@ -2788,9 +2788,16 @@ static bool hasCleanupEntry(const IRCleanupSlots& cleanup, uint32_t id) {
     of a statement (qore_ir_order_exception_release() with \a release_groups, qore#7976).  A value that a
     weak-reference load holds (weak_load_temp_slots) is left to the release of the temporaries, which ends its
     weak-load entry too, as ReleaseOwnedTemp leaves it (a frame goes on running after a dismissal)
+
+    @param dismissed the instruction whose exception a debugger dismissed, or nullptr: when its exception target is a
+    block that only releases values (ReleaseOwnedTemp of an exception cleanup) and leaves the function (a synthetic
+    Rethrow with no handler: the block of the predicates that check the element of a fold over a fused pipeline), the
+    dismissal, which leaves the statement without running the block, releases its values first, as the block would
+    have released them before the frame's exit (qore#7974)
 */
 static __attribute__((noinline, cold)) void releaseStatementIterators(IRCallFrame& f, bool foreach, uint64_t first,
-        IRValueSlots& values, const std::vector<uint32_t>& release_groups, ExceptionSink* xsink) {
+        IRValueSlots& values, const std::vector<uint32_t>& release_groups, ExceptionSink* xsink,
+        const QoreIRInstruction* dismissed = nullptr) {
     std::unordered_map<FunctionalOperatorInterface*, IRActiveIterator>& iters = f.active_iterators;
     std::vector<std::pair<uint64_t, FunctionalOperatorInterface*>> released;
     for (const auto& entry : iters) {
@@ -2818,6 +2825,24 @@ static __attribute__((noinline, cold)) void releaseStatementIterators(IRCallFram
         f.locals_slot_cache.releaseHeldReturn(rv, xsink);
         rv.discard(xsink);
     };
+    if (dismissed && dismissed->exception_target && !released.empty()) {
+        const auto& insts = dismissed->exception_target->instructions;
+        const QoreIRThrowInstruction* rethrow = insts.empty() || insts.back()->opcode != QoreIROpcode::Rethrow
+            ? nullptr : qore_ir_inst_cast<const QoreIRThrowInstruction*>(insts.back().get());
+        bool releases_only = rethrow && rethrow->synthetic && !rethrow->exception_target;
+        for (size_t i = 0, e = insts.size(); releases_only && i + 1 < e; ++i) {
+            releases_only = insts[i]->opcode == QoreIROpcode::ReleaseOwnedTemp && insts[i]->exception_cleanup_release
+                && !insts[i]->operands.empty();
+        }
+        if (releases_only) {
+            for (size_t i = 0, e = insts.size(); i + 1 < e; ++i) {
+                uint32_t id = insts[i]->operands[0].id;
+                if (releasable(id)) {
+                    release(id);
+                }
+            }
+        }
+    }
     std::vector<uint32_t> temp_ids;
     std::vector<size_t> order;
     for (auto& [seq, iter] : released) {
@@ -4645,9 +4670,19 @@ static bool buildValueUseCounts(const QoreIRFunction& func,
             if (!create) {
                 continue;
             }
+            // the values that IteratorNext gives (the first element too); in a list with none, the element of a fold
+            // over a fused pipeline whose last stage is a map, the last value (qore#7974)
+            bool element_given = false;
             for (const QoreIRValue& v : create->exit_release_values) {
                 if (v.isValid() && v.id < counts.size() && def_inst[v.id]
                         && def_inst[v.id]->opcode == QoreIROpcode::IteratorNext) {
+                    ++counts[v.id];
+                    element_given = true;
+                }
+            }
+            if (!element_given && !create->exit_release_values.empty()) {
+                const QoreIRValue& v = create->exit_release_values.back();
+                if (v.isValid() && v.id < counts.size()) {
                     ++counts[v.id];
                 }
             }
@@ -10946,7 +10981,7 @@ static QORE_INTERN_NOINLINE __attribute__((cold)) bool qore_ir_dismiss_call(Qore
                 dc.xsink, entry);
             if (!f.active_iterators.empty()) {
                 releaseStatementIterators(f, false, e->first_iterator, values,
-                    dc.func.interpreter_exception_release_groups, dc.xsink);
+                    dc.func.interpreter_exception_release_groups, dc.xsink, dc.inst);
                 releaseStatementIterators(f, true, e->first_iterator, values,
                     dc.func.interpreter_exception_release_groups, dc.xsink);
             }

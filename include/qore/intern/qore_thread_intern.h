@@ -63,6 +63,36 @@ class RuntimeConfig;
 #define QORE_STACK_GUARD (1024 * 8)
 #endif // QORE_STACK_GUARD
 
+//! Returns the parse stack reserve of a thread that can use the given stack above its stack limit
+/** A quarter of the stack, at most QORE_PARSE_STACK_RESERVE, and at least QORE_PARSE_STACK_MIN_RESERVE and what the
+    stack guard lacks of QORE_PARSE_STACK_MIN_MARGIN.  The stack guard below the stack limit (QORE_STACK_GUARD), which
+    is the same in every thread, keeps the thread from overflowing its stack: the native code that runs past the limit
+    before a check stops it needs the same stack in every thread.  The reserve makes a parse stop with its parse error
+    before the stack that it uses between two of its checks reaches the limit, so a smaller thread has a smaller one:
+    a fixed reserve as large as the largest one left a thread whose stack was not larger than the guard and that
+    reserve together (144KB on x86_64 and aarch64), such as a thread with musl's default stack size of 128KB, no stack
+    to parse any code (qore#8032).  Where the guard is small (ppc64, sparc, parisc), the reserve is the largest one, so
+    that the native code between two checks of a parse has QORE_PARSE_STACK_MIN_MARGIN below the position where the
+    parse stops in every thread
+
+    @param usable the stack in bytes that the thread can use above its stack limit (see
+    ThreadData::setParseStackReserve())
+*/
+constexpr size_t qore_parse_stack_reserve(size_t usable) {
+    size_t floor = QORE_STACK_GUARD < QORE_PARSE_STACK_MIN_MARGIN - QORE_PARSE_STACK_MIN_RESERVE
+        ? QORE_PARSE_STACK_MIN_MARGIN - QORE_STACK_GUARD : QORE_PARSE_STACK_MIN_RESERVE;
+    if (floor > QORE_PARSE_STACK_RESERVE) {
+        floor = QORE_PARSE_STACK_RESERVE;
+    }
+    size_t reserve = usable / 4;
+    if (reserve > QORE_PARSE_STACK_RESERVE) {
+        return QORE_PARSE_STACK_RESERVE;
+    }
+    return reserve < floor ? floor : reserve;
+}
+static_assert(qore_parse_stack_reserve(0) >= QORE_PARSE_STACK_MIN_RESERVE);
+static_assert(qore_parse_stack_reserve(SIZE_MAX) == QORE_PARSE_STACK_RESERVE);
+
 // the part of the stack guard that a destructor can use when it runs at the stack limit (see destructor_stack_floor)
 #if defined(__x86_64) || defined(__aarch64__)
 // measured (qore#6861): the call path of a destructor needs up to 6.5 KB (IR/JIT debug build; AST 3.1 KB, AOT 2.6 KB),
@@ -803,6 +833,10 @@ DLLLOCAL QoreParseOptions runtime_take_call_caller_parse_options();
 //! as runtime_take_call_caller_parse_options(), and returns the Program of the code making the call in \a code_pgm
 DLLLOCAL QoreParseOptions runtime_take_call_caller_parse_options(const QoreProgram*& code_pgm);
 DLLLOCAL QoreParseOptions runtime_take_call_caller_parse_options(void* thread_data_ptr, const QoreProgram*& code_pgm);
+//! returns the options and the Program (\a code_pgm) that runtime_take_call_caller_parse_options() would return,
+//! without taking the Program that a callback is called for: for an operation that is decided as a call is but makes
+//! none, such as a member access served by builtin code (qore#8026)
+DLLLOCAL QoreParseOptions runtime_get_call_caller_parse_options(const QoreProgram*& code_pgm);
 
 //! returns the parse options of \a pgm with the active runtime parse options override applied
 /** for a call that has already switched to the Program it runs in; \a pgm is the calling Program
@@ -2528,6 +2562,54 @@ DLLLOCAL bool runtime_module_call_override_in_effect(const QoreProgram* module_p
 
 //! runtime_module_call_override_in_effect() for the data of the current thread, \a td
 DLLLOCAL bool runtime_module_call_override_in_effect(ThreadData* td, const QoreProgram* module_pgm);
+
+//! Makes the options that module code takes from its own Program (QORE_MODULE_OWN_ACCESS_OPTIONS) those of the code
+//! again while a call enters a Program that is not a module's from another Program (qore#8053)
+/** The override of module code gives the options of QORE_MODULE_OWN_ACCESS_OPTIONS the value of the module's Program
+    (QoreRuntimePoState::override_replace) whatever options it is applied to.  A call that module code makes to a
+    method of a class of another Program that is not a module's (a builtin method of a class that the Program owns,
+    directly or through a call reference) enters that Program and runs with its options, which must keep their
+    restrictions of those options: the call is decided against them as when code that is not module code makes it.
+    The override is kept otherwise, so that its other options only narrow those of the Program; user code that the
+    call runs sets the override of its own code as before (qore_set_user_call_runtime_po_override()).
+
+    Called before the parse options of the entered Program are set (swap_runtime_parse_options()), which applies the
+    override to them.
+
+    @return true if the override replaced those options; runtime_resume_module_own_access_override() must then be
+    called when the call leaves the Program, after its runtime parse options have been restored
+*/
+DLLLOCAL bool runtime_suspend_module_own_access_override();
+
+//! Restores the replacement of the options that module code takes from its own Program that
+//! runtime_suspend_module_own_access_override() suspended
+DLLLOCAL void runtime_resume_module_own_access_override();
+
+//! Suspends the replacement of the options that module code takes from its own Program while in scope
+/** For a decision made against the options of a Program that is not a module's without entering it, which must keep
+    its restrictions of those options as a call that enters it does (runtime_suspend_module_own_access_override();
+    qore#8026): runtime_get_effective_parse_options_for() then applies the override to its options without replacing
+    them.  The runtime parse options of the thread are not recomputed, so no other override may be set while it is
+    in scope.
+*/
+class RuntimeModuleOwnAccessSuspendHelper {
+public:
+    DLLLOCAL RuntimeModuleOwnAccessSuspendHelper() : suspended(runtime_suspend_module_own_access_override()) {
+    }
+
+    DLLLOCAL ~RuntimeModuleOwnAccessSuspendHelper() {
+        if (suspended) {
+            runtime_resume_module_own_access_override();
+        }
+    }
+
+    DLLLOCAL RuntimeModuleOwnAccessSuspendHelper(const RuntimeModuleOwnAccessSuspendHelper&) = delete;
+    DLLLOCAL RuntimeModuleOwnAccessSuspendHelper& operator=(const RuntimeModuleOwnAccessSuspendHelper&) = delete;
+
+private:
+    //! true if the replacement was in effect and is restored when the helper goes out of scope
+    const bool suspended;
+};
 
 //! The run-time parse options of a thread and the override that they were computed with (ThreadData)
 /** Declared here, so that RuntimeParseOptionsOverrideHelper restores it inline in every build: it runs on every call
@@ -6195,6 +6277,14 @@ DLLLOCAL int check_stack(ExceptionSink* xsink);
 */
 DLLLOCAL extern constinit thread_local std::atomic<size_t> q_thread_stack_limit_tls;
 
+//! The parse stack reserve of the current thread (see qore_parse_stack_reserve())
+/** Set from the stack that the thread can use when its data is bound (ThreadData::setParseStackReserve()), so that
+    q_thread_parse_stack_reserve_exceeded() is two TLS reads and a comparison inline; atomic and constant-initialized
+    for the reasons of q_thread_stack_limit_tls.  Its initial value is the largest reserve, for a thread whose data
+    has not set it, which has no stack limit (q_thread_stack_limit_tls is 0)
+*/
+DLLLOCAL extern constinit thread_local std::atomic<size_t> q_thread_parse_stack_reserve_tls;
+
 //! Returns true if the current thread's stack is smaller than the default thread stack size
 /** The default thread stack size is the size that new Qore threads are created with: STACK_SIZE unless
     set_default_thread_stack_size() changed it, read with q_thread_get_stack_size().  The stack size of the current
@@ -6227,6 +6317,20 @@ DLLLOCAL inline bool q_thread_stack_reserve_exceeded(size_t reserve) {
 #else
     return pos + reserve > limit;
 #endif
+#else
+    return false;
+#endif
+}
+
+//! Returns true if less than the current thread's parse stack reserve remains above its stack limit
+/** For parse initialization, module loads and the walks of the code made while it is parsed: they stop with the
+    parse error QORE_PARSE_STACK_ERR while the reserve remains.  The reserve depends on the stack size of the thread
+    (see qore_parse_stack_reserve()).  Always false for a thread with no stack limit, and where the stack is not
+    managed.
+*/
+DLLLOCAL inline bool q_thread_parse_stack_reserve_exceeded() {
+#ifdef QORE_MANAGE_STACK
+    return q_thread_stack_reserve_exceeded(q_thread_parse_stack_reserve_tls.load(std::memory_order_relaxed));
 #else
     return false;
 #endif

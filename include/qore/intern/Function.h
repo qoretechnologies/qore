@@ -1259,6 +1259,9 @@ protected:
     //! only when it is needed; destroyed before the receiver's frame (a base class), also when a constructor exits
     //! with a C++ exception
     QoreBuiltinOriginFrame builtin_origin_frame;
+    //! true if the call entered a Program that is not a module's from module code and suspended the replacement of
+    //! the options that module code takes from its own Program (see runtime_suspend_module_own_access_override())
+    bool resume_module_own_access = false;
     //! QCEF_DEFER_DOMAIN_PO and the QRFV_* filter of the variants that the call can select (see
     //! QoreFunction::runtimeFindVariant()); with QCEF_DEFER_DOMAIN_PO, the switch of the runtime parse options to
     //! the called Program is deferred until *after* argument evaluation, variant resolution and the

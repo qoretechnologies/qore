@@ -389,7 +389,7 @@ private:
     (see design/qore-module-structure.md)
 */
 static int qore_module_load_check_stack(ExceptionSink& xsink) {
-    if (!q_thread_stack_reserve_exceeded(QORE_PARSE_STACK_RESERVE)) {
+    if (!q_thread_parse_stack_reserve_exceeded()) {
         return 0;
     }
     // the error is located at the directive of the nearest module load in progress made by a parse directive with a
@@ -5088,10 +5088,19 @@ int QoreModuleManager::checkShadowingLoad(ExceptionSink& xsink, const char* path
         return -1;
     }
     if (!library.empty()) {
+        // where the module comes from, as the module is judged not library code (see isTrustedModulePath()): a
+        // directory that the code added to its own module path and a path that a parse directive of a restricted
+        // target gives are its choice wherever they point, also when that is a directory of the module path or
+        // another spelling of one (qore#7908); any other path that is not library code is outside the module path
+        const char* where = (found_in && found_in->tenant_path)
+            ? "from a module directory that it added to its module path itself"
+            : ((!found_in && qore_module_path_is_target_directive_choice())
+                ? "by a path that a parse directive of its own gives"
+                : "outside the module path");
         xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(feature), "cannot load module '%s' from "
             "path '%s': code that a sandbox governs or whose functional domains are restricted cannot load a module "
-            "outside the module path under the name of module '%s' in the module path, which it would replace for "
-            "every later user", feature, qore_msg_path(path).c_str(), qore_msg_path(library.c_str()).c_str());
+            "%s under the name of module '%s' in the module path, which it would replace for every later user",
+            feature, qore_msg_path(path).c_str(), where, qore_msg_path(library.c_str()).c_str());
         return -1;
     }
     tenant_chosen = true;

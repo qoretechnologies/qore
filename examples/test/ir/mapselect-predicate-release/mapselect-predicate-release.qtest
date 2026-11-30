@@ -20,7 +20,12 @@
     boolean, before the map expression ran, so that a temporary of the map expression (the source of a select) was
     released after it; the AST interpreter keeps the predicate's value until the element has been decided on.  An
     exception that the map expression raises releases the predicate's value before the element also in a map-select
-    over an iterator or a typed list of objects.
+    over an iterator or a typed list of objects.  With the Phis of the predicate that give the element (qore#8006), the
+    exception cleanup releases those Phis, the predicate's value, the element and the map's value, each once: the cases
+    whose predicate is the element as a Phi (<tt>($2 ?? $1)</tt>), a Phi of a local or a new object and such a Phi, a
+    value given by a method of such a Phi or a Phi of the element and a new object, with exceptions in the predicate and
+    in the map expression, with and without a handler, over iterators, typed lists and map stages, in a hash map-select
+    and in a fold check it.
 
     mapselect-predicate-release.q runs each case three times and logs the releases of its objects.  Its output with the
     AST interpreter is checked, and it must be the same in every other execution mode, on the IR tier and as AOT
@@ -63,6 +68,38 @@ class MapSelectPredicateReleaseTest inherits QUnit::Test {
                 " rel obj m-e2; catch MAP-ERROR \"m-e2\"",
             "foreach_break: rel obj pred-e1; body m-e1; rel it e; rel obj m-e1; after",
             "foreach_map_raises: rel obj pred-e1; body 1; rel obj pred-e2; rel it e; catch MAP-ERROR \"e2\"",
+            "phi_elem_map_raises: rel obj pa1; rel obj pa2; rel it pa; catch MAP-ERROR \"pa2\"",
+            "elem_map_raises: rel obj pv1; rel obj pv2; rel it pv; catch MAP-ERROR \"pv2\"",
+            "phi_elem_map_raises_nh: rel obj pb1; rel obj pb2; rel it pb; catch MAP-ERROR \"pb2\"",
+            "nested_phi_map_raises: rel obj pred-pc1; rel obj pc1; rel obj pc2; rel it pc; catch MAP-ERROR \"pc2\"",
+            "nested_phi_obj_map_raises: rel obj pd1; rel obj pred-pd2; rel obj pd2; rel it pd; catch MAP-ERROR \"pd2\"",
+            "ternary_elem_map_raises: rel obj pf1; rel obj pred-pf2; rel obj pf2; rel it pf; catch MAP-ERROR \"pf2\"",
+            "phi_receiver_map_raises: rel obj pg1; rel obj pg2; rel it pg; catch MAP-ERROR \"pg2\"",
+            "phi_receiver_pred_raises: rel obj ph1; rel obj ph2; rel it ph; catch PRED-ERROR \"ph2\"",
+            "phi_receiver_pred_raises_nh: rel obj pi1; rel obj pi2; rel it pi; catch PRED-ERROR \"pi2\"",
+            "local_phi_map_raises: rel obj pw1; rel obj pw2; rel it pw; catch MAP-ERROR \"pw2\"",
+            "local_phi_obj_map_raises: rel obj px1; rel obj px2; rel it px; catch MAP-ERROR \"px2\"; after;"
+                " rel obj local-px",
+            "typed_list_local_phi_map_raises: rel obj py1; rel obj py2; catch MAP-ERROR \"py2\"",
+            "elem_ternary_map_raises: rel obj pz1; rel obj pz2; rel it pz; catch MAP-ERROR \"pz2\"",
+            "obj_iterator_map_raises: rel obj pred-qa1; rel obj qa1; rel obj pred-qa2; rel obj qa2; rel it qa;"
+                " catch MAP-ERROR \"qa2\"",
+            "fused_local_map_raises: rel obj m-qb1; rel obj m-qb2; rel it qb; catch MAP-ERROR \"m-qb2\"; after;"
+                " rel obj local-qb",
+            "typed_list_phi_map_raises: rel obj pj1; rel obj pj2; catch MAP-ERROR \"pj2\"",
+            "typed_list_nested_phi_map_raises: rel obj pred-pk2; rel obj pk1; rel obj pk2; catch MAP-ERROR \"pk2\"",
+            "fused_phi_map_raises: rel obj m-pl1; rel obj m-pl2; rel it pl; catch MAP-ERROR \"m-pl2\"",
+            "fused_nested_phi_map_raises: rel obj m-pm1; rel obj pred-m-pm2; rel obj m-pm2; rel it pm;"
+                " catch MAP-ERROR \"m-pm2\"",
+            "fused_phi_map_raises_nh: rel obj m-pn1; rel obj m-pn2; rel it pn; catch MAP-ERROR \"m-pn2\"",
+            "hash_phi_map_raises: rel obj po1; rel obj po2; rel it po; catch MAP-ERROR \"po2\"",
+            "hash_phi_map_raises_nh: rel obj pq1; rel obj pq2; rel it pq; catch MAP-ERROR \"pq2\"",
+            "fold_phi: rel obj pr1; rel obj pr2; rel it pr; value \"pr1pr2\"",
+            "fold_phi_map_raises: rel obj ps1; rel obj ps2; rel it ps; catch MAP-ERROR \"ps2\"",
+            "fold_nested_phi_map_raises: rel obj pp1; rel obj pred-pp2; rel obj pp2; rel it pp;"
+                " catch MAP-ERROR \"pp2\"",
+            "fold_phi_map_raises_nh: rel obj pt1; rel obj pt2; rel it pt; catch MAP-ERROR \"pt2\"",
+            "fold_expr_raises: rel obj pu1; rel obj pu2; rel it pu; catch PRED-ERROR \"pu2\"",
         );
     }
 
