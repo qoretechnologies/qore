@@ -7359,6 +7359,11 @@ public class HttpAsyncSocketIoController {
                     "HTTP/1.x stream send error for %y: %s: %s", uh, ex.err, ex.desc);
                 try { is.unassignThread(); } catch () {}
                 try { sock.close(); } catch () {}
+                # the stream's code can have deleted the target (see below, qore#8116)
+                if (!target) {
+                    endStreamedResponseOfDeletedTarget(uh, sock, linfo, cx, after_send, False);
+                    return;
+                }
                 notifyResponseSent(target, after_send, False);
                 return;
             }
@@ -7367,7 +7372,7 @@ public class HttpAsyncSocketIoController {
             # the stream's code (read() runs Qore code in this thread) can have deleted the target, which is no value
             # for its class type then (qore#7760): the response was sent, and the connection ends cleanly (qore#8116)
             if (!target) {
-                endStreamedResponseOfDeletedTarget(uh, sock, linfo, cx, after_send);
+                endStreamedResponseOfDeletedTarget(uh, sock, linfo, cx, after_send, True);
                 return;
             }
             notifyResponseSent(target, after_send, True);
@@ -7686,37 +7691,41 @@ public class HttpAsyncSocketIoController {
         }
     }
 
-    #! Ends an HTTP/1.x connection whose response this handler-pool thread sent itself, and whose target was deleted
-    #! meanwhile (qore#8116)
+    #! Ends an HTTP/1.x connection whose response this handler-pool thread sent itself, or failed to send, and whose
+    #! target was deleted meanwhile (qore#8116)
     /** An InputStream response that the I/O thread cannot send is sent by the handler-pool thread, whose stream code
-        can delete the target.  The response was sent completely: it is reported as sent (the after_send callback runs
-        once, as it must), and the connection, which cannot be kept without its target, is closed with a lingering
-        close, so that the client gets the whole response: an immediate close with unread data from the client (a
-        pipelined request, for example) resets the connection, which can cut the response off.  A target that answers
-        nothing (Priv::DeletedTargetRefusal) takes the deleted one's place in the report and in the connection's
-        entry, as neither can have no target.  A method of its own, so that the path of the response has no code for
-        this case; raises no exception
+        can delete the target.  The result of the response is reported (the after_send callback runs once, as it
+        must).  A response that was sent completely ends the connection, which cannot be kept without its target, with
+        a lingering close, so that the client gets the whole response: an immediate close with unread data from the
+        client (a pipelined request, for example) resets the connection, which can cut the response off; the socket of
+        a response that failed was closed already.  A target that answers nothing (Priv::DeletedTargetRefusal) takes
+        the deleted one's place in the report and in the connection's entry, as neither can have no target.  A method
+        of its own, so that the path of the response has no code for this case; raises no exception
 
         @param uh the connection's unique hash
         @param sock the connection's socket
         @param linfo the connection (hash<HttpActiveConnectionInfo>)
         @param cx the connection's context
         @param after_send the holder of the result's after_send callback, if it has one
+        @param sent @ref True if the response was sent, @ref False if its send failed (the socket was closed then)
     */
     private:internal endStreamedResponseOfDeletedTarget(string uh, Socket sock, auto linfo, hash<auto> cx,
-            *Priv::HttpAfterSendHolder after_send) {
+            *Priv::HttpAfterSendHolder after_send, bool sent) {
         *HttpAsyncTarget target;
         try {
-            log(LoggerLevel::DEBUG, "the async target of %y was deleted after its response was sent: the connection "
+            log(LoggerLevel::DEBUG, "the async target of %y was deleted while its response was sent: the connection "
                 "is closed", uh);
             target = new Priv::DeletedTargetRefusal(self);
-            notifyResponseSent(target, after_send, True);
+            notifyResponseSent(target, after_send, sent);
         } catch (hash<ExceptionInfo> ex) {
             try {
-                log(LoggerLevel::ERROR, "cannot report the response of %y, whose async target was deleted, as sent: "
-                    "%s: %s", uh, ex.err, ex.desc);
+                log(LoggerLevel::ERROR, "cannot report the result of the response of %y, whose async target was "
+                    "deleted: %s: %s", uh, ex.err, ex.desc);
             } catch () {
             }
+        }
+        if (!sent) {
+            return;
         }
         try {
             if (target) {
@@ -8780,8 +8789,8 @@ public class HttpAsyncSocketIoController {
         answer the request.  As for an HTTP/3 request (see Priv::DeletedTargetRefusal, qore#8016), the request is
         answered with 503 (Service Unavailable), which ends its stream, and is logged; the connection's other streams
         go on: the connection's entry takes a target that refuses their requests in the place of the deleted one
-        (Priv::DeletedTargetRefusal), as the entry, whose target is read for each request and when the connection's
-        reading is resumed, cannot have a deleted target (qore#8116).  The listener's accepts are stopped by its next
+        (Priv::DeletedTargetRefusal), as an entry with a deleted target cannot be read for the connection's next
+        request or for the resume of its reading (qore#8116).  The listener's accepts are stopped by its next
         accept, which takes the deleted target (qore#8011).  A method of its own, so that its code is out of the path
         of every request; its own code raises no exception
 
