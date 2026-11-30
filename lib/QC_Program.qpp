@@ -1736,7 +1736,11 @@ const WARN_NONEXHAUSTIVE_SWITCH = QP_WARN_NONEXHAUSTIVE_SWITCH;
     exception (@ref no-child-restrictions "%no-child-restrictions", @ref allow-injection "%allow-injection",
     @ref allow-debugger "%allow-debugger", @ref enable-debug "%enable-debug", \c %allow-reparse and
     @ref allow-opaque-references "%allow-opaque-references"): of the positive options, only
-    @ref allow-weak-references "%allow-weak-references", which changes only the syntax of code, can be set.  A
+    @ref allow-weak-references "%allow-weak-references", which changes only the syntax of code, can be set, also when
+    the module's Program has the option already.  Nor does the module's Program get such an option from the
+    %Program that it takes its options from (the library code that loads it, or a container) unless every
+    %Program whose restrictions count has it, and a compiled module whose own options give such a capability is not
+    loaded (\c PARSE-EXCEPTION), as its source is refused.  A
     module that code with restrictions has loaded that way
     (also by module or library code that it gives the path or the source) is its own: it cannot take the name of a
     module of the module path.
