@@ -1049,19 +1049,27 @@ public:
     */
     DLLLOCAL std::unique_ptr<Http2StreamInfo> takeStreamingHeadersReadyCopy();
 
-    //! Takes what a non-CONNECT streaming stream that is closing has received and not delivered yet
-    /** Called by the client's stream completion callback for a stream that the peer reset: the reset closes the
-        stream in the read that received it, before the read pass delivers the header (takeStreamingHeadersReadyCopy())
-        and the data (takeStreamData()) received with it, and the record of the stream is removed then (qore#8130).
+    //! Takes what a streaming stream or an extended CONNECT tunnel that is closing has received and not delivered yet
+    /** Called by the client's stream completion callback for a stream that the peer reset (or that a GOAWAY excluded):
+        the close of the stream in the read that received it comes before the read pass delivers the header
+        (takeStreamingHeadersReadyCopy(), takeHeadersReadyConnectStreamCopy()) and the data (takeStreamData())
+        received with it.  The record of a non-CONNECT stream is removed then (qore#8130); that of a client's CONNECT
+        tunnel is kept, but the read pass would deliver its header and data after its error, which ends the tunnel's
+        action, so that they were lost, and its end a second time (qore#8139).
+
+        The header of a CONNECT tunnel is marked dispatched when it is taken, as by
+        takeHeadersReadyConnectStreamCopy(), and its end emitted, as by takeStreamingEndStream(): the caller queues
+        the error that ends the tunnel after what is taken here, so the read pass delivers nothing more for it.
 
         Serialized with the other uses of the stream's record by the session mutex @c m.
 
         @param stream_id the stream
         @param headers set to a copy of the stream's record (status code and headers, without the body) if its
-        header has not been delivered (the record is marked @c headers_streamed), else left empty
+        header has not been delivered (the record is marked @c headers_streamed, or @c dispatched for a CONNECT
+        tunnel), else left empty
         @param body receives the data that has not been delivered; the record's body is left empty
 
-        @return true if a non-CONNECT streaming stream with that ID was found
+        @return true if a streaming stream or a CONNECT tunnel with that ID was found
     */
     DLLLOCAL bool takeStreamingUndelivered(int32_t stream_id, std::unique_ptr<Http2StreamInfo>& headers,
             std::vector<char>& body);
