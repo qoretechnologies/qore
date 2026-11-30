@@ -3100,9 +3100,12 @@ int Http2Session::onDataChunkRecvCallback(nghttp2_session* session, uint8_t flag
             printd(1, "onDataChunkRecvCallback: body too large (%zu > " QLLD ") stream %d\n",
                 stream->body.size(), stream->max_body_size, stream_id);
             if (stream->is_connect) {
-                // tunnel data is not a request body that is answered; the tunnel is reset
+                // tunnel data is not a request body that is answered; the tunnel is reset with ENHANCE_YOUR_CALM, as
+                // the peer went over the limit: the tunnel was accepted and data was exchanged on it, so
+                // REFUSED_STREAM, which tells the peer that the stream was not processed and can be opened again as
+                // it was (RFC 9113 section 8.7), would be wrong (issue #8113)
                 nghttp2_submit_rst_stream(session, NGHTTP2_FLAG_NONE, stream_id,
-                    NGHTTP2_REFUSED_STREAM);
+                    NGHTTP2_ENHANCE_YOUR_CALM);
                 stream->body.clear();
                 // the discarded chunk is credited here on both sides: the server credits arriving data below, which
                 // this return skips, so its connection window lost the chunk with every oversized tunnel (issue
