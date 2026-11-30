@@ -7298,6 +7298,16 @@ static thread_local int64 missing_return_coercion_error_count = 0;
 int64 qore_rt_dbg_missing_return_coercion_error_count() {
     return missing_return_coercion_error_count;
 }
+
+//! Debug-only: the number of static method calls that this thread made through the runtime call helpers
+//! (qore_rt_call_static_method_direct_impl()), which build the full call context on every call (qore#5697)
+static thread_local int64 static_method_runtime_calls = 0;
+
+//! Debug-only: returns the number of static method calls that this thread made through the runtime call helpers
+//! instead of the fast entry of the method; for the tests that check that native code called the fast entry
+int64 qore_rt_dbg_static_method_runtime_call_count() {
+    return static_method_runtime_calls;
+}
 #endif
 
 // applies the declared return type to a missing return value like the caller of a standard entry does, which locates
@@ -27642,6 +27652,9 @@ static uint64_t qore_rt_call_static_method_direct_impl(const QoreMethod* method,
         uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink,
         const QoreTypeInfo* receiver_type_info,
         const QoreTypeParamInstantiation* explicit_type_param_instantiation) {
+#if defined(DEBUG) && !defined(QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT)
+    ++static_method_runtime_calls;
+#endif
     // a call that gives the references of its temporary arguments releases them in the callee's frame (issue
     // #5882)
     if (arg_cleanups) {
