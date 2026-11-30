@@ -59,6 +59,8 @@
 #include <unordered_set>
 #include <unistd.h>
 
+#include <openssl/evp.h>
+
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/qore_list_private.h"
 #include "qore/intern/QoreNamespaceIntern.h"
@@ -28283,10 +28285,40 @@ static bool applyAOTModernSourceDefault(QoreParseOptions& po,
 //! identities are therefore unsafe: `lib/qorus.ql` and `bin/qorus.qr`
 //! both used to emit `qorus.qo` plus `qore_qorus_qorus_*` symbols, so one
 //! fragment silently replaced the other.  Use the canonical source path
-//! instead; callers that generate aggregators must mirror this exact
-//! sanitization.
-static std::string scriptBatchSourceId(const std::string& target_canon) {
-    return sanitizeCIdentifier(target_canon);
+//! instead; callers that generate aggregators (qcc's get_batch_object_path(),
+//! QORE_QCC_SOURCE_ID() in cmake/QoreMacros.cmake) must use this same rule.
+//!
+//! The identity is bounded, as it names files: a long source path would
+//! otherwise give a file name longer than the file system allows (NAME_MAX,
+//! qore#8136).
+bool qore_aot_script_source_id(const std::string& canonical_path, std::string& id, std::string& error) {
+    std::string sanitized = sanitizeCIdentifier(canonical_path);
+    if (sanitized.size() <= QORE_AOT_SOURCE_ID_MAX) {
+        id = std::move(sanitized);
+        return true;
+    }
+    unsigned char digest[EVP_MAX_MD_SIZE];
+    unsigned digest_len = 0;
+    if (!EVP_Digest(canonical_path.data(), canonical_path.size(), digest, &digest_len, EVP_sha256(), nullptr)
+            || digest_len * 2 < QORE_AOT_SOURCE_ID_HASH_HEX) {
+        error = "cannot compute the SHA-256 digest of source path '" + canonical_path + "'";
+        return false;
+    }
+    static const char hex[] = "0123456789abcdef";
+    std::string rv = "_h";
+    rv.reserve(QORE_AOT_SOURCE_ID_MAX);
+    for (size_t i = 0; i < QORE_AOT_SOURCE_ID_HASH_HEX / 2; ++i) {
+        rv.push_back(hex[digest[i] >> 4]);
+        rv.push_back(hex[digest[i] & 0xf]);
+    }
+    rv.push_back('_');
+    // the end of the path, which holds the file name
+    assert(rv.size() < QORE_AOT_SOURCE_ID_MAX);
+    size_t tail = QORE_AOT_SOURCE_ID_MAX - rv.size();
+    rv.append(sanitized, sanitized.size() - tail, tail);
+    assert(rv.size() == QORE_AOT_SOURCE_ID_MAX);
+    id = std::move(rv);
+    return true;
 }
 
 //! Phase 4 slice 10d: emit per-file script register entry symbols
@@ -30764,7 +30796,10 @@ static bool emitScriptQoFromParsedProgram(QoreProgram* qpgm,
     qore_llvm_initialize_targets();
 
     llvm::LLVMContext ctx;
-    std::string mod_name_san = scriptBatchSourceId(target_canon);
+    std::string mod_name_san;
+    if (!qore_aot_script_source_id(target_canon, mod_name_san, error)) {
+        return false;
+    }
     auto module = std::make_unique<llvm::Module>(
         "qore_aot_script_" + mod_name_san, ctx);
 
@@ -31914,7 +31949,11 @@ bool QoreAOT::compileScriptFilesBatch(
                 XXH64(e.source.data(), e.source.size(), 0)});
         }
         e.source = stripIncludeDirectives(e.source);
-        e.out_path = out_dir + "/" + scriptBatchSourceId(e.canon) + ".qo";
+        std::string source_id;
+        if (!qore_aot_script_source_id(e.canon, source_id, error)) {
+            return false;
+        }
+        e.out_path = out_dir + "/" + source_id + ".qo";
         if (!dep_dir.empty()) {
             e.depfile_path = dep_dir + "/" + fileBasenameKeepExt(e.out_path) + ".d";
         }
@@ -33098,7 +33137,10 @@ bool QoreAOT::compileScriptAggregate(
                     return false;
                 }
                 const SrcEntry& e = entries[i];
-                std::string source_id = scriptBatchSourceId(e.canon);
+                std::string source_id;
+                if (!qore_aot_script_source_id(e.canon, source_id, error)) {
+                    return false;
+                }
                 native_register_symbols.push_back("qore_" + source_id + "_" + source_id
                     + "_script_native_register");
             }
