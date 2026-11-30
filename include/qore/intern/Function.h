@@ -2371,10 +2371,6 @@ public:
     //! Returns true if all body locals are IR-only (can skip instantiation in fast call path)
     DLLLOCAL bool areAllBodyLocalsIROnly() const;
 
-    //! Returns the AST-visible (filtered) body locals for JIT fast call path
-    //! (excludes IR-only locals that are never accessed by AST callbacks)
-    DLLLOCAL const std::vector<LocalVar*>& getASTVisibleBodyLocals() const;
-
     //! Returns true if this variant has a cached AOT function
     DLLLOCAL bool hasCachedAOT() const {
         return cached_aot_fn != nullptr;
