@@ -1,0 +1,390 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/1.1, HTTP/2 (TLS) and HTTP/3 (QUIC) requests whose async target is deleted while the async I/O controller dispatches them
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qore#8091: a request whose async target was deleted after the request's preparation got a 500 (Internal Server
+    Error) or a 503 whose submission failed with errors of the deleted target, or no response at all: an HTTP/1.1
+    connection was closed, and an HTTP/2 or HTTP/3 stream whose handler-pool task found no target got nothing, so that
+    its client waited for its timeout.  Such a request is now answered with the refusal of a deleted target (503,
+    Service Unavailable; see qore#8016), and its stream, or its HTTP/1.1 connection, ends.
+
+    The target is deleted at each point between the request's preparation and its response: in the preparation, which
+    returns no result, so that the task is submitted with the deleted target; after the task was submitted, before it
+    takes its target (the controller's submission test hook); and in the task, when the target's dispatch context is
+    saved, before the request's handler runs.  The tests synchronize on the target's calls, never on time; timeouts
+    only bound a failing run.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class HttpServerDeletedTargetRequestsTest
+
+#! Upper bound for any wait that a regression turns into a hang
+const HangTimeout = 30s;
+
+#! The errors that mean that a deleted object was used
+const DeletedObjectErrors = "ALREADY-DELETED|TYPE-ERROR|OVERLOAD-ERROR";
+
+#! Answers every request
+class OkHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! receives the path of each request that the handler runs
+        Queue handled();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        handled.push(hdr.path);
+        return makeResponse(200, "ok", {"Content-Type": MimeTypeText});
+    }
+}
+
+#! A controller whose submission of a handler-pool task can delete the request's target first
+class DeletingController inherits HttpAsyncSocketIoController {
+    private {
+        #! the target that the next submission of the thread #delete_tid deletes
+        *HttpAsyncTarget delete_target;
+        #! the thread whose next submission deletes #delete_target
+        int delete_tid;
+        #! receives the case when #delete_target is deleted
+        *Queue deleted;
+        Mutex lck();
+    }
+
+    constructor(AsyncSocketIoController ctrl, *LoggerInterface logger, hash<auto> opts)
+            : HttpAsyncSocketIoController(ctrl, logger, opts) {
+    }
+
+    #! The next submission of a task of the calling thread deletes the target
+    deleteAtNextSubmission(HttpAsyncTarget target, Queue deleted) {
+        AutoLock al(lck);
+        delete_target = target;
+        delete_tid = gettid();
+        self.deleted = deleted;
+    }
+
+    #! The task's handoff takes the target, which is deleted before the task is submitted: the task finds no target
+    private submitHandlerTask(ThreadPool pool, code task, *object cancel_data) {
+        *HttpAsyncTarget t;
+        *Queue q;
+        {
+            AutoLock al(lck);
+            if (delete_target && delete_tid == gettid()) {
+                t = remove delete_target;
+                q = remove deleted;
+            }
+        }
+        if (t) {
+            delete t;
+            q.push("/queued");
+        }
+        HttpAsyncSocketIoController::submitHandlerTask(pool, remove task, cancel_data);
+    }
+}
+
+#! Forwards to the server's async target; deletes itself at the point that the request's path names
+class DeletingTarget inherits HttpAsyncTarget {
+    public {
+        HttpAsyncTarget d;
+        #! receives the path of the request when the target has deleted itself
+        Queue deleted();
+    }
+
+    private {
+        DeletingController ctrl;
+        #! set when the next dispatch context to save deletes the target
+        bool delete_in_save;
+    }
+
+    constructor(HttpAsyncTarget d, DeletingController ctrl) {
+        self.d = d;
+        self.ctrl = ctrl;
+    }
+
+    hash<HttpRequestResultInfo> onHttpRequest(hash<HttpConnectionInfo> info) {
+        return d.onHttpRequest(info);
+    }
+
+    #! No request is handled inline: each one is prepared and runs on the handler pool
+    *hash<HttpRequestResultInfo> tryInlineRequest(hash<HttpConnectionInfo> info) {
+    }
+
+    *hash<HttpRequestResultInfo> prepareHttpRequest(hash<HttpConnectionInfo> info) {
+        switch (info.hdr.path) {
+            case "/prepare": {
+                # the target is deleted in the preparation, which returns no result: the request's task is submitted
+                # with the deleted target
+                Queue q = deleted;
+                delete self;
+                q.push("/prepare");
+                return;
+            }
+            case "/queued":
+                # the request's task is submitted, then the target is deleted before the task takes it
+                ctrl.deleteAtNextSubmission(self, deleted);
+                break;
+            case "/save":
+                # the target is deleted in its task, when its dispatch context is saved
+                delete_in_save = True;
+                break;
+        }
+        return d.prepareHttpRequest(info);
+    }
+
+    cancelPreparedHttpRequest(hash<HttpConnectionInfo> info) {
+        d.cancelPreparedHttpRequest(info);
+    }
+
+    onIdleTimeout(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+        d.onIdleTimeout(sock, listener, cx);
+    }
+
+    onError(Socket sock, hash<ExceptionInfo> ex, *HttpServer::HttpListenerInterface listener, *hash<auto> cx) {
+        d.onError(sock, ex, listener, cx);
+    }
+
+    onSseDisconnect(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+        d.onSseDisconnect(sock, listener, cx);
+    }
+
+    onWebSocketFrame(Socket sock, hash<WebSocketFrameInfo> frame, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+        d.onWebSocketFrame(sock, frame, listener, cx);
+    }
+
+    onWebSocketClose(Socket sock, int code, string reason, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+        d.onWebSocketClose(sock, code, reason, listener, cx);
+    }
+
+    auto saveDispatchContext() {
+        if (remove delete_in_save) {
+            # the context is saved, then the target is deleted: the request's handler would run with the deleted
+            # target
+            HttpAsyncTarget dd = d;
+            Queue q = deleted;
+            auto rv = dd.saveDispatchContext();
+            delete self;
+            q.push("/save");
+            return rv;
+        }
+        return d.saveDispatchContext();
+    }
+
+    restoreDispatchContext(auto save_data) {
+        d.restoreDispatchContext(save_data);
+    }
+}
+
+#! Keeps every message that is logged
+class MessageLog inherits LoggerAppenderWithLayout {
+    private {
+        list<string> msgs = ();
+        Mutex lck();
+    }
+
+    constructor() : LoggerAppenderWithLayout("message-log", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    #! Returns the messages that match the given pattern
+    list<string> matching(string pattern) {
+        AutoLock al(lck);
+        return select msgs, regex($1, pattern);
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG) {
+            return;
+        }
+        AutoLock al(lck);
+        push msgs, string(params);
+    }
+}
+
+#! A server whose async target is a DeletingTarget and whose controller is a DeletingController
+class TestServer inherits HttpServer {
+    public {
+        DeletingTarget dt;
+    }
+
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+        asyncIo.stop();
+        DeletingController ctrl(AsyncSocketIo::getGlobalAsyncIoController(), opts.logger,
+            {"quic_drain_timeout": opts.drain_timeout});
+        asyncIo = ctrl;
+        asyncIo.start();
+        asyncTarget = dt = new DeletingTarget(asyncTarget, ctrl);
+    }
+}
+
+class HttpServerDeletedTargetRequestsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HTTP server: requests whose async target is deleted before their response", "1.0",
+            \ARGV) {
+        foreach string proto in (("h1", "h2", "h3")) {
+            addTestCase(proto + ": the target is deleted in the request's preparation; the request is refused",
+                \deletedTargetTest(), (proto, "prepare"));
+            addTestCase(proto + ": the target is deleted after the request's task was submitted; the request is "
+                "refused", \deletedTargetTest(), (proto, "queued"));
+            addTestCase(proto + ": the target is deleted in the request's task before its handler runs; the request "
+                "is refused", \deletedTargetTest(), (proto, "save"));
+        }
+        set_return_value(main());
+    }
+
+    #! Stops the server, whose target was deleted
+    private static stopServer(HttpServer srv) {
+        try {
+            srv.stop();
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+
+    #! Reads from the socket until it is closed; returns the error that ends the read
+    private static string readToEnd(Socket s) {
+        while (True) {
+            try {
+                s.recvBinary(65536, HangTimeout);
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err;
+            }
+        }
+    }
+
+    #! Makes an HTTP/2 or HTTP/3 request; returns the response, or the exception of the request
+    private static hash<auto> request(string proto, string url, string path) {
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": proto,
+            "accept_all_certs": True,
+            "logger": new Logger("deleted-target-requests-client", LoggerLevel::getLevelError()),
+            "request_timeout": HangTimeout,
+            "connect_timeout": HangTimeout,
+        });
+        on_exit mgr.closeAll();
+        try {
+            return mgr.request(url, "GET", path);
+        } catch (hash<ExceptionInfo> ex) {
+            return {"error": ex.err + ": " + ex.desc};
+        }
+    }
+
+    #! A request whose target is deleted before its response is refused (qore#8091)
+    /** @param proto \c "h1", \c "h2" or \c "h3"
+        @param point where the target is deleted: \c "prepare", \c "queued" or \c "save" (see the paths of
+        DeletingTarget::prepareHttpRequest())
+    */
+    deletedTargetTest(string proto, string point) {
+        if (proto == "h3" && !Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available");
+        }
+        MessageLog mlog();
+        Logger logger("deleted-target-requests", LoggerLevel::getLevelInfo());
+        logger.addAppender(mlog);
+        OkHandler h();
+        TestServer srv(<HttpServerOptionInfo>{
+            "logger": logger,
+        });
+        on_exit HttpServerDeletedTargetRequestsTest::stopServer(srv);
+        srv.setHandler("ok", "", NOTHING, h);
+        srv.setDefaultHandler("ok", h);
+        srv.waitForAsyncIo();
+        # the target's Queue, which the deleted target no longer gives
+        Queue deleted = srv.dt.deleted;
+        string path = "/" + point;
+
+        hash<auto> resp;
+        switch (proto) {
+            case "h1": {
+                int port = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+                Socket sock();
+                on_exit sock.close();
+                sock.connect("127.0.0.1:" + port, HangTimeout);
+                sock.send(sprintf("GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", path));
+                try {
+                    resp = sock.readHTTPHeader(HangTimeout);
+                    # the connection is closed after the response
+                    resp.end = HttpServerDeletedTargetRequestsTest::readToEnd(sock);
+                } catch (hash<ExceptionInfo> ex) {
+                    resp = {"error": ex.err + ": " + ex.desc};
+                }
+                break;
+            }
+            case "h2": {
+                int port = srv.addListener(<HttpListenerOptionInfo>{
+                    "node": "127.0.0.1",
+                    "service": 0,
+                    "cert": new SSLCertificate(TestCertificates::CertPem),
+                    "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                    "enable_h3": False,
+                }).port;
+                resp = HttpServerDeletedTargetRequestsTest::request("h2", "https://127.0.0.1:" + port, path);
+                break;
+            }
+            case "h3": {
+                int port;
+                try {
+                    port = srv.addQuicListener(<HttpListenerOptionInfo>{
+                        "node": "127.0.0.1",
+                        "cert": new SSLCertificate(TestCertificates::CertPem),
+                        "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                    }).port;
+                } catch (hash<ExceptionInfo> ex) {
+                    testSkip(sprintf("no HTTP/3 listener: %s: %s", ex.err, ex.desc));
+                }
+                resp = HttpServerDeletedTargetRequestsTest::request("h3", "https://127.0.0.1:" + port, path);
+                break;
+            }
+        }
+
+        assertEq(path, deleted.get(HangTimeout), "the target was deleted");
+        assertEq(503, resp.status_code, sprintf("the request is refused: %y", resp.error ?? resp));
+        if (proto == "h1") {
+            assertEq("SOCKET-CLOSED", resp.end, "the connection is closed after the response");
+        }
+        assertEq(0, h.handled.size(), "the request's handler does not run");
+        # the refusal is logged once; an HTTP/3 listener stops accepting (qore#8016)
+        if (proto == "h3") {
+            assertEq(1, mlog.matching("^the async target of listener .* was deleted: the listener accepts no new "
+                "connections").size(), "the stop of the listener's accepts is logged once");
+        } else {
+            assertEq(1, mlog.matching("^the async target of .* was deleted: the request is refused").size(),
+                "the refusal is logged once");
+        }
+
+        HttpServerDeletedTargetRequestsTest::stopServer(srv);
+        # the request is not answered as a failure, and no deleted object is used
+        assertEq((), mlog.matching(DeletedObjectErrors + "|Internal Server Error|not handled|missing target"
+            + "|Failed to (submit|cancel)"), "the request is refused, and no deleted object is used");
+    }
+}
