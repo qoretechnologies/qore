@@ -152,10 +152,6 @@ struct QuicStreamInfo {
     //! server: true once the stream of a CONNECT tunnel has closed (QuicSession::streamCloseCallback()); its record is
     //! released when its dispatch returns (qore#7786)
     bool tunnel_closed = false;
-    //! server: true once the server has asked the client to stop sending on the stream (STOP_SENDING with
-    //! H3_NO_ERROR, QuicSession::stopReadingStreamLocked()): the client's RESET_STREAM with H3_NO_ERROR that answers
-    //! it ends the client's half as asked, and is not reported as an abandonment of the stream (qore#7786)
-    bool stop_sending_sent = false;
 
     //! True after headers-only dispatch (stream stays in map for DATA accumulation)
     bool dispatched = false;
@@ -2397,6 +2393,18 @@ private:
     */
     // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_set<int64_t> released_open_streams_;
+
+    //! server: the streams whose client the server asked to stop sending (STOP_SENDING with H3_NO_ERROR,
+    //! stopReadingStreamLocked())
+    /** The client's RESET_STREAM with H3_NO_ERROR that answers it ends the client's half as asked, and is not reported
+        as an abandonment of the stream (qore#7786).  Kept beyond the stream's entry in @ref streams_, which the
+        server erases when its handler is done with the request (cleanupStream()), before the answer arrives: the
+        answer was reported then, and the streaming response on the stream was ended for it (issue #8113).  Released
+        when ngtcp2 closes the stream (streamCloseCallback()); a subset of @ref open_bidi_streams_, so bounded the same
+        way.  Protected by mtx_.
+    */
+    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
+    std::unordered_set<int64_t> stop_sending_streams_;
 
     //! Peer-initiated stream reset info, persisted beyond streams_.erase()
     /** The application error code of the peer's reset of a stream, or H3_NO_ERROR for a STOP_SENDING without an

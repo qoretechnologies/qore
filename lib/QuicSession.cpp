@@ -5590,11 +5590,9 @@ void QuicSession::stopReadingStreamLocked(int64_t stream_id) {
     if (h3_conn_) {
         nghttp3_conn_shutdown_stream_read(h3_conn_, stream_id);
     }
-    {
-        auto sit = streams_.find(stream_id);
-        if (sit != streams_.end()) {
-            sit->second->stop_sending_sent = true;
-        }
+    // only a stream that ngtcp2 has open can be answered (and is released when ngtcp2 closes it)
+    if (open_bidi_streams_.count(stream_id)) {
+        stop_sending_streams_.insert(stream_id);
     }
     if (conn_) {
         int rv = ngtcp2_conn_shutdown_stream_read(conn_, 0, stream_id, NGHTTP3_H3_NO_ERROR);
@@ -6007,6 +6005,7 @@ QoreHashNode* QuicSession::dbgGetStreamRecordCounts() const {
     set("streams", streams_.size());
     set("open_bidi_streams", open_bidi_streams_.size());
     set("released_open_streams", released_open_streams_.size());
+    set("stop_sending_streams", stop_sending_streams_.size());
     set("peer_reset_streams", peer_reset_streams_.size());
     set("pending_peer_reset_reports", pending_peer_reset_reports_.size());
     set("response_send_watches", response_send_watches_.size());
@@ -6398,6 +6397,7 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
         {
             std::lock_guard<std::recursive_mutex> lock(session->mtx_);
             session->open_bidi_streams_.erase(stream_id);
+            session->stop_sending_streams_.erase(stream_id);
             // the application released the stream before ngtcp2 closed it: a reset that arrived since is not needed
             if (session->released_open_streams_.erase(stream_id)) {
                 session->peer_reset_streams_.erase(stream_id);
@@ -7706,8 +7706,8 @@ void QuicSession::recordPeerStreamReset(int64_t stream_id, uint64_t app_error_co
     auto it = streams_.find(stream_id);
     // a reset without an error that answers the server's STOP_SENDING ends the client's half as the server asked:
     // the stream was not abandoned, so it is not reported (its persistent session is not closed for it, qore#7786)
-    bool answers_stop_sending = it != streams_.end() && it->second->stop_sending_sent
-        && app_error_code == NGHTTP3_H3_NO_ERROR;
+    bool answers_stop_sending = is_server_ && app_error_code == NGHTTP3_H3_NO_ERROR
+        && stop_sending_streams_.count(stream_id);
     if (it != streams_.end()) {
         it->second->peer_stop_sending = true;
         it->second->peer_close_error_code = app_error_code;
@@ -7794,7 +7794,12 @@ int QuicSession::streamResetCallback(ngtcp2_conn* /* conn */, int64_t stream_id,
         if (it != session->streams_.end()) {
             it->second->peer_reset_received = true;
             it->second->peer_reset_error_code = app_error_code;
-            reset_send = !session->is_server_ && !it->second->fin_written;
+        }
+        // a request stream of this client (a client-initiated bidirectional stream, RFC 9000 section 2.1); its entry
+        // can be gone already, as that of a streaming response whose end was delivered: its side is reset then too,
+        // which ngtcp2 skips when everything sent on it, its FIN included, has been acknowledged
+        if (!session->is_server_ && (stream_id & 0x03) == 0) {
+            reset_send = it == session->streams_.end() || !it->second->fin_written;
         }
     }
     // RFC 9114 §4.1.2: a reset QUIC stream abandons the HTTP/3 message on it.
