@@ -1,9 +1,10 @@
 #!/usr/bin/env qore
 # Copyright (c) 2026 Qore Technologies, s.r.o. -- SPDX-License-Identifier: MIT
 # pseudo-method calls of objects whose class has no method of the name, through call sites that also get objects of
-# classes that define a method, a member or methodGate() of the name (qore#8144); prints the results, which are the
-# same in every execution mode; with PSEUDO_COUNT=1, also the number of calls of a loop of each call site that
-# looked up a method of the name and found none (only the debug library counts them)
+# classes that define a method, a member or methodGate() of the name (qore#8144, qore#8160 for the IR interpreter and
+# JIT code); prints the results, which are the same in every execution mode; with PSEUDO_COUNT=1, also the number of
+# calls of a loop of each call site that looked up a method of the name and found none (only the debug library counts
+# them)
 %modern
 
 class Plain {
@@ -59,6 +60,20 @@ bool sub objectHasMethod(object o, string m) {
     return o.hasCallableMethod(m);
 }
 
+# a call site in a try block (an instruction of its own in IR)
+string sub tryClassName(object o) {
+    try {
+        return o.className();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# a call site with a temporary argument, whose reference the call gives to the callee
+bool sub objectHasMethodTemp(object o, string m) {
+    return o.hasCallableMethod(m + "");
+}
+
 auto sub objectOther(object o) {
     return o.noPseudoMethod();
 }
@@ -93,6 +108,61 @@ int sub countSocketHash(Socket s, int n) {
     return missingCount() - before;
 }
 
+int sub countTryClassName(object o, int n) {
+    int before = missingCount();
+    for (int i = 0; i < n; ++i) {
+        tryClassName(o);
+    }
+    return missingCount() - before;
+}
+
+int sub countHasMethodTemp(object o, int n) {
+    int before = missingCount();
+    for (int i = 0; i < n; ++i) {
+        objectHasMethodTemp(o, "className");
+    }
+    return missingCount() - before;
+}
+
+# a call site whose function crosses the tier-up threshold (QORE_JIT_THRESHOLD) during the loop below, while the
+# classes alternate: its first calls run on the IR tier, the next ones in native code, with the same site cache
+string sub tierClassName(object o) {
+    return o.className();
+}
+
+hash<auto> sub tierRun() {
+    list<object> objs = (new Plain(), new OwnClassName(), new Socket(), new SubSocket());
+    list<string> expected = ("Plain", "own", "Socket", "sub-socket-class");
+    int bad = 0;
+    int before = missingCount();
+    for (int i = 0; i < 400; ++i) {
+        int j = i % objs.size();
+        if (tierClassName(objs[j]) != expected[j]) {
+            ++bad;
+        }
+    }
+    return {"bad": bad, "missing": missingCount() - before};
+}
+
+# the same with a Socket receiver, whose pseudo-method the parse resolves
+string sub tierSocketClassName(Socket s) {
+    return s.className();
+}
+
+hash<auto> sub tierSocketRun() {
+    list<Socket> socks = (new Socket(), new SubSocket());
+    list<string> expected = ("Socket", "sub-socket-class");
+    int bad = 0;
+    int before = missingCount();
+    for (int i = 0; i < 400; ++i) {
+        int j = i % socks.size();
+        if (tierSocketClassName(socks[j]) != expected[j]) {
+            ++bad;
+        }
+    }
+    return {"bad": bad, "missing": missingCount() - before};
+}
+
 list<string> results;
 sub check(string label, auto value) {
     results += sprintf("%s: %y", label, value);
@@ -120,9 +190,19 @@ for (int round = 0; round < 2; ++round) {
     check("sub-socket class " + round, socketClassName(sub_sock));
     check("plain hasCallableMethod " + round, objectHasMethod(plain, "className"));
     check("own hasCallableMethod " + round, objectHasMethod(own, "className"));
+    check("plain try className " + round, tryClassName(plain));
+    check("own try className " + round, tryClassName(own));
+    check("sub-socket try className " + round, tryClassName(sub_sock));
+    check("plain hasCallableMethod temp " + round, objectHasMethodTemp(plain, "className"));
+    check("own hasCallableMethod temp " + round, objectHasMethodTemp(own, "className"));
     check("gate other " + round, otherOf(gate));
     check("plain other " + round, otherOf(plain));
 }
+
+hash<auto> tier = tierRun();
+check("tier mismatches", tier.bad);
+hash<auto> tier_socket = tierSocketRun();
+check("tier socket mismatches", tier_socket.bad);
 
 # a member that can hold code is chosen by its value: code is called, anything else reaches the pseudo-method
 member.className = string sub () { return "member-code"; };
@@ -184,4 +264,12 @@ if (ENV.PSEUDO_COUNT == "1") {
     printf("count object again: %d\n", countObjectClassName(new Plain(), 100));
     printf("count socket first: %d\n", countSocketHash(new Socket(), 100));
     printf("count socket again: %d\n", countSocketHash(new Socket(), 100));
+    printf("count try first: %d\n", countTryClassName(new Plain(), 100));
+    printf("count try again: %d\n", countTryClassName(new Plain(), 100));
+    printf("count temp first: %d\n", countHasMethodTemp(new Plain(), 100));
+    printf("count temp again: %d\n", countHasMethodTemp(new Plain(), 100));
+    printf("count tier: %d\n", tier.missing);
+    printf("count tier socket: %d\n", tier_socket.missing);
+    # a class that defines the method: no call looks up a method and finds none
+    printf("count own again: %d\n", countObjectClassName(new OwnClassName(), 100));
 }
