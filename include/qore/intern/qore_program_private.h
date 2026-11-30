@@ -2166,7 +2166,10 @@ public:
         that code can do; the other positive options give capabilities (\c PO_NO_CHILD_PO_RESTRICTIONS,
         \c PO_ALLOW_INJECTION, \c PO_ALLOW_DEBUGGER, \c PO_ENABLE_DEBUG, \c PO_ALLOW_REPARSE) or allow references
         that the garbage collector does not follow (\c ALLOW_OPAQUE_REFERENCES), which the code that loads the
-        module may not have
+        module may not have.  \c PO_ALLOW_REPARSE stays a capability here, although restrictForCreator() keeps it
+        for an independent or evaluation Program of restricted code: it allows more code to be parsed into a Program
+        whose restrictions are locked for the restricted code, and only the Program that QoreRepl creates for itself
+        needs it; no holder parses more code into the Program of a module (qore#7860, qore#8122)
     */
     DLLLOCAL static const QoreParseOptions& moduleLockMaySet() {
         static const QoreParseOptions may_set = QoreParseOptions(PO_ALLOW_WEAK_REFERENCES);
