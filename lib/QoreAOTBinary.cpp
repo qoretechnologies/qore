@@ -23566,6 +23566,8 @@ void applyModulePathListsToProgram(QoreProgram* pgm,
     // applyModulePathDirective() records them when they are parsed (qore#7908); a directory is marked before it is
     // added, so that it is never searched unmarked
     const bool tenant = !pp->library_module && qore_program_code_is_untrusted(pgm);
+    // another thread can search the module path for the Program or copy its lists meanwhile
+    AutoLocker al(pp->module_path_lock);
     for (const std::string& p : prepended) {
         if (!has(pp->prepended_module_paths, p)) {
             if (tenant) {

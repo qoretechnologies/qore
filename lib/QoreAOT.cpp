@@ -2355,8 +2355,12 @@ static bool appendModulePathListSections(QoreAOTBinaryWriter& writer,
     if (!pp) {
         return true;
     }
-    serializeModulePathLists(writer, pp->prepended_module_paths,
-        pp->appended_module_paths, feature_flags);
+    {
+        // read under the Program's lock, as everywhere after the Program is created
+        AutoLocker al(pp->module_path_lock);
+        serializeModulePathLists(writer, pp->prepended_module_paths,
+            pp->appended_module_paths, feature_flags);
+    }
     // the time zone that the code sets with %set-time-zone (qore#6270)
     // a directive for a load as library code only is not recorded if a conditional on a parse option can restrict
     // locale control again where the module is loaded (it fails closed; qore#6351)
@@ -27581,20 +27585,23 @@ static void aotAppendModuleDirList(std::vector<std::string>& paths,
 static void aotCollectEffectiveModuleDirs(std::vector<std::string>& paths,
         const qore_program_private* pp) {
     std::unordered_set<std::string> seen;
+    // copies taken under the Program's lock, as everywhere after the Program is created
+    std::vector<std::string> prepended, appended;
     if (pp) {
-        for (const std::string& p : pp->prepended_module_paths) {
-            aotAppendUniquePath(paths, seen, p);
-        }
+        AutoLocker al(pp->module_path_lock);
+        prepended = pp->prepended_module_paths;
+        appended = pp->appended_module_paths;
+    }
+    for (const std::string& p : prepended) {
+        aotAppendUniquePath(paths, seen, p);
     }
     aotAppendModuleDirList(paths, seen, QoreEnvironmentValue("QORE_MODULE_DIR").c_str());
     aotAppendUniquePath(paths, seen, qore_user_module_ver_dir);
     aotAppendUniquePath(paths, seen, qore_module_ver_dir);
     aotAppendUniquePath(paths, seen, qore_user_module_dir);
     aotAppendUniquePath(paths, seen, qore_module_dir);
-    if (pp) {
-        for (const std::string& p : pp->appended_module_paths) {
-            aotAppendUniquePath(paths, seen, p);
-        }
+    for (const std::string& p : appended) {
+        aotAppendUniquePath(paths, seen, p);
     }
 }
 
@@ -29050,8 +29057,12 @@ static bool buildAOTModuleInfoRecord(const QoreAOTModuleInfo& mod_info, QoreProg
     }
     // the module's own module path directives, which its initialization searches as well (the module path lists that
     // appendModulePathListSections() stores for it): the loader finds the modules it checks with them
-    info.prepended_module_paths = pp->prepended_module_paths;
-    info.appended_module_paths = pp->appended_module_paths;
+    {
+        // read under the Program's lock, as everywhere after the Program is created
+        AutoLocker al(pp->module_path_lock);
+        info.prepended_module_paths = pp->prepended_module_paths;
+        info.appended_module_paths = pp->appended_module_paths;
+    }
     // the options that the module's directives gave the modules that they loaded, in directive order, for its
     // dependencies: the loader loads them in that order with these options, as the source does (qore#6406)
     // a module that declares functional domains also records the modules that it requested before its header, in

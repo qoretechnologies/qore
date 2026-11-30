@@ -880,6 +880,24 @@ public:
         are not in the set
     */
     std::set<std::string> tenant_module_paths;
+    //! the lock of prepended_module_paths, appended_module_paths and tenant_module_paths
+    /** A parse directive adds to the lists while another thread can search the module path for the Program (a module
+        load at run time) or copy them (a Program or module Program that takes them): every access after the Program is
+        created takes it.  A leaf lock: no other lock is taken while it is held (qore#7908)
+    */
+    mutable QoreThreadLock module_path_lock;
+
+    //! returns true if \a dir is in tenant_module_paths, under module_path_lock
+    DLLLOCAL bool isTenantModulePath(const std::string& dir) const {
+        AutoLocker al(module_path_lock);
+        return tenant_module_paths.find(dir) != tenant_module_paths.end();
+    }
+
+    //! returns a copy of tenant_module_paths, taken under module_path_lock
+    DLLLOCAL std::set<std::string> getTenantModulePaths() const {
+        AutoLocker al(module_path_lock);
+        return tenant_module_paths;
+    }
 
     // parse lock, making parsing actions atomic and thread-safe, also for runtime thread attachment
     mutable QoreThreadLock plock;

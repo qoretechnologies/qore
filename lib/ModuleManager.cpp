@@ -4446,10 +4446,10 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
     };
     // true for a directory that code that is not trusted added to the module path of the Program searched (see
     // QoreModuleFoundIn::tenant_path; qore#7908)
-    const std::set<std::string>* tenant_dirs = ctx_pgm
-        ? &qore_program_private::get(*ctx_pgm)->tenant_module_paths : nullptr;
-    auto is_tenant_module_dir = [tenant_dirs] (const std::string& dir) -> bool {
-        return tenant_dirs && tenant_dirs->find(dir) != tenant_dirs->end();
+    // (read under the Program's lock: a parse in it can add to them meanwhile)
+    const qore_program_private* tenant_pgm = ctx_pgm ? qore_program_private::get(*ctx_pgm) : nullptr;
+    auto is_tenant_module_dir = [tenant_pgm] (const std::string& dir) -> bool {
+        return tenant_pgm && tenant_pgm->isTenantModulePath(dir);
     };
     // true for a module found in such a directory (QoreModuleFoundIn::tenant_path), except in a directory that is also
     // a directory of the process-wide module path by the same spelling and that is the directory of library code in
