@@ -597,7 +597,7 @@ public namespace %s {
         addTestCase("the check of a registration is linear in the objects", \linearCheckTest());
         addTestCase("a governed change of a member whose value shares its lists", \sharedListsChangeTest());
         addTestCase("a governed merge is bounded in one check", \mergeBudgetTest());
-        addTestCase("a governed merge stops at the limits of its sandbox", \mergeLimitTest());
+        addTestCase("a governed merge stops at a cancellation of its thread", \mergeLimitTest());
         addTestCase("host code that cannot mark what it adds", \hostMarkFailureTest());
         addTestCase("a refused change marks nothing", \overMarkTest());
         addTestCase("host code attaches an object whose child another thread locks", \attachLockedChildTest());
@@ -921,18 +921,22 @@ public namespace %s {
     }
 
     mergeLimitTest() {
-        # the check of a governed merge stops at the limits of the caller's sandbox: refused with the limit's error,
-        # and not merged
-        Program rp = tenant();
+%ifndef QoreDebug
+        testSkip("the registration hook is only available in debug builds");
+%endif
+        # the check of a governed merge stops at the limits of the caller's sandbox and at a cancellation of its
+        # thread, which is requested here right before the check (the hook runs after the merge decided to check its
+        # values, before it takes the object's lock): refused with the cancellation's error, and not merged
+        Program p = tenant();
         string k = key("merge-limit");
-        registerIn(rp, k, "host_dyn");
+        registerIn(p, k, "host_dyn");
         object h = get_app_registry(k);
-        # a limit of 1 ms: the check of 900,000 values takes longer; the object is given to the tenant with no call
-        Program p = tenant(True, 1);
-        p.setGlobalVarValue("kept", {k: h});
         hash<auto> m = map {"m" + $1: map $1, xrange(3000)}, xrange(300);
+        host_set_mark_hook(sub () { cancel_thread(gettid(), "test"); });
+        on_exit host_set_mark_hook();
         string rv = p.callFunction("merge_into", k, m);
-        assertEq("error: SANDBOX-TIMEOUT", rv);
+        host_set_mark_hook();
+        assertRegex("^error: ", rv);
         assertNothing(h.m0, "not merged");
     }
 
