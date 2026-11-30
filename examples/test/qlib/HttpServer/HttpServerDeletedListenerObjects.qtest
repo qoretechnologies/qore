@@ -40,6 +40,10 @@
     RUNTIME-OVERLOAD-ERROR, and the controller's drain and stop raised RUNTIME-TYPE-ERROR on it: the listener now stops
     accepting, which is logged once, and it can be removed by its hash.
 
+    qore#8092, qore#8043: a listening socket deleted after an accept operation's step had asked to wait for it, and
+    before the async I/O thread registered the wait, made the registration raise OBJECT-ALREADY-DELETED, which the
+    controller logged as an exception left pending, and the accept never completed; the accepts now end by themselves.
+
     The tests synchronize on the target's calls and on the log messages of the server, never on time; timeouts only
     bound a failing run.
 */
@@ -306,6 +310,9 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
             "and the controller stops", \deletedListeningSocketTest(), "drain");
         addTestCase("controller: the listening socket is deleted; the controller stops with the listener registered",
             \deletedListeningSocketTest(), "stop");
+        # qore#8092, qore#8043
+        addTestCase("controller: the listening socket is deleted after an accept asked to wait for it; the accepts end "
+            "by themselves, and no exception is left pending", \listeningSocketDeletedBeforeWaitTest());
         set_return_value(main());
     }
 
@@ -735,6 +742,65 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
             return (ex.err == "SOCKET-CONNECT-ERROR" && ex.desc =~ /refused/i) ? "refused" : ex.err + ": " + ex.desc;
         }
         return "connected";
+    }
+
+    #! A listening socket deleted after an accept operation's step asked to wait for it, and before the I/O thread
+    #! registered the wait, ends the listener's accepts (qore#8092, qore#8043)
+    /** The registration raised OBJECT-ALREADY-DELETED, which was left pending and logged by the controller, and the
+        accept was not registered, so that it never completed.  The socket's destructor gives up its private data, then
+        closes the socket on the accept's I/O thread and waits for it: the I/O thread registers the wait in between.
+        The I/O thread waits before the registration with a test hook (dbg_async_io_pause_wait_registration(), debug
+        builds of the library only), and the test deletes the socket in a thread of its own and ends the pause once the
+        close waits for the I/O thread
+    */
+    listeningSocketDeletedBeforeWaitTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_async_io_pause_wait_registration() is only registered in a library-debug build");
+        }
+        MessageLog mlog("was deleted: the listener accepts no new connections");
+        Logger logger("deleted-listener-objects", LoggerLevel::getLevelInfo());
+        logger.addAppender(mlog);
+        # the errors of the controller's callbacks and I/O threads are logged by the global controller
+        *LoggerInterface prev_logger = AsyncIoController::getLogger();
+        AsyncIoController::setLogger(logger);
+        on_exit AsyncIoController::setLogger(prev_logger);
+
+        HttpAsyncSocketIoController ctrl(AsyncSocketIo::getGlobalAsyncIoController(), logger);
+        ctrl.start();
+        on_exit ctrl.stop();
+        OkTarget target();
+        Socket ls();
+        ls.bind("localhost:0");
+        ls.listen();
+        string lhash = ls.uniqueHash();
+
+        # the I/O thread pauses before it registers the wait of the first accept of the listener that asks to wait
+        call_function("dbg_async_io_pause_wait_registration", "accept:" + lhash + ":");
+        # the pause ends also if the test fails, so that the I/O thread does not wait until the process exits
+        on_exit call_function("dbg_async_io_pause_wait_registration");
+        ctrl.addListener(ls, target);
+        assertTrue(call_function("dbg_async_io_wait_wait_registration_paused", HangTimeout),
+            "an accept of the listener asked to wait for its listening socket");
+        # the socket is deleted in a thread of its own: its destructor waits for the paused I/O thread
+        Counter deleted(1);
+        background sub () {
+            on_exit deleted.dec();
+            delete ls;
+        }();
+        assertTrue(call_function("dbg_async_io_wait_wait_registration_close", HangTimeout),
+            "the destructor of the listening socket waits for the I/O thread");
+        assertTrue(call_function("dbg_async_io_pause_wait_registration"), "the registration waited");
+        assertEq(0, deleted.waitForZero(HangTimeout), "the listening socket is deleted");
+
+        # the accepts end with the deletion of the socket, by themselves: the stop of the listener's accepts is logged
+        assertRegex("^the listening socket of listener \"" + lhash + "\" was deleted", mlog.signals.get(HangTimeout),
+            "the stop of the listener's accepts is logged");
+        call_object_method(ctrl, "removeListener", lhash);
+        ctrl.stop();
+        assertEq(1, mlog.matching("listening socket of listener .* was deleted").size(),
+            "the stop of the listener's accepts is logged once");
+        assertEq((), mlog.matching(DeletedObjectErrors + "|onComplete exception|discarding an exception"),
+            "no exception is left pending, and no deleted object is used");
     }
 
     #! The listener of a controller whose listening socket was deleted stops accepting and is removed (qore#8017)
