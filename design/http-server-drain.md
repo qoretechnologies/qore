@@ -411,7 +411,10 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
   with the task's cancel data, runs its body (`HttpTaskHandoff::runForDeletedTarget()`, which takes the pool's active
   count before it takes the work item out of the handoff, so that it is released within it, as in a task, qore#7792)
   and handles the exception. A task whose runner raised before `runHandlerPoolTask()` (a deleted controller) has no
-  pool identity installed then: its work item is released with the task, without running. A task that runs costs
+  pool identity installed then: its work item is released with the task, without running. The callback runs after
+  the task's own count has ended and takes the count again, so a stop in another task of the pool that waits for the
+  count (`peers.waitForZero()`) can return in between, before such a refusal runs; the work item is still released
+  in the worker, within the count. A task that runs costs
   nothing for this but the cancel data: no `try` and no `on_exit` before the save (moving `runHandlerBody()`'s
   `on_exit` before the save cost +247 Ir per HTTP/2 and HTTP/3 request). A save that raises for a target that exists
   still skips the body, whose request gets no response; its connection is counted by the drain, which waits for it
