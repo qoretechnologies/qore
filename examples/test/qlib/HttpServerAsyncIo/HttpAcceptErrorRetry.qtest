@@ -575,10 +575,10 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
     }
 
     absentTest() {
-        checkDebug();
+        # a result whose listener has no entry is closed, whether the result names the registration of the listener
+        # that was removed or none (the legacy call), and nothing is published; the hook of the accept completion
+        # (debug builds only) is not reached: the result is closed before the connection is completed
         foreach int reg in (0, 1) {
-            # a result whose listener is absent when it is handled; an entry holds the key when the connection is
-            # published (the test hook runs in that window), whether or not the result named a registration
             RecordingAcceptServer srv(<HttpServerOptionInfo>{});
             on_exit srv.stop();
             hash<auto> s = start(srv);
@@ -588,40 +588,15 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
             on_exit ctrl.real_complete = False;
 
             ctrl.removeListener(old.listener);
-            call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetAcceptHook",
-                sub (HttpAsyncSocketIoController c, string uh) {
-                    if (c === ctrl) {
-                        ctrl.addListener(old.listener, old.target, old.ssl, old.cert, old.key, old.http_version);
-                    }
-                });
-            on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetAcceptHook");
-
             hash<auto> pair = socketPair();
             on_exit pair.client.close();
             ctrl.handleAcceptResult(<SocketPollResultInfo>{"spop": new FakeAcceptOp(pair.server)}, old.listener,
                 old.target, old.ssl, old.cert, old.key, old.http_version, old.owner,
                 reg ? old.registration : 0);
             assertFalse(pair.server.isOpen(), sprintf("the connection is closed (registration %d)", reg));
-            assertEq(0, ctrl.getConnectionCount(), "it is not published under a registration of another listener "
-                "entry");
-            ctrl.removeListener(old.listener);
+            assertEq(0, ctrl.getConnectionCount(), sprintf("no connection entry after the removal of the listener "
+                "(registration %d)", reg));
         }
-
-        # the key stays absent: the connection is closed as well, and nothing is published
-        RecordingAcceptServer srv2(<HttpServerOptionInfo>{});
-        on_exit srv2.stop();
-        hash<auto> s2 = start(srv2);
-        RecordingAcceptController ctrl2 = s2.ctrl;
-        ctrl2.real_complete = True;
-        on_exit ctrl2.real_complete = False;
-        ctrl2.removeListener(s2.args.listener);
-        hash<auto> pair2 = socketPair();
-        on_exit pair2.client.close();
-        ctrl2.handleAcceptResult(<SocketPollResultInfo>{"spop": new FakeAcceptOp(pair2.server)}, s2.args.listener,
-            s2.args.target, s2.args.ssl, s2.args.cert, s2.args.key, s2.args.http_version, s2.args.owner,
-            s2.args.registration);
-        assertFalse(pair2.server.isOpen(), "closed while the key stays absent");
-        assertEq(0, ctrl2.getConnectionCount(), "no connection entry after the removal of the listener");
     }
 
     matchedThenRemovedTest() {
