@@ -64,6 +64,10 @@ Adding new exported functions, or new types that old modules do not use, needs n
 
 `QoreExternalConstant::getDomain()` adds a nonvirtual accessor for reflection under API 2.3 (#7506).
 
+`QoreReflectionCaller::allowsClassDomain()` and a `QoreReflectionCallCheckHelper` constructor that takes the class
+add a nonvirtual member function and a constructor for reflection under API 2.3 (#8073); the existing constructor and
+the layout of both classes are unchanged.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that

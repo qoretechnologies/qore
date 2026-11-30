@@ -815,6 +815,25 @@ public:
     */
     DLLEXPORT bool allowsDomain(int64 domain, const QoreProgram* target, bool* caller_refused = nullptr) const;
 
+    //! Returns true if the caller, the target Program and the Program that owns a class allow a functional domain
+    /** As allowsDomain(), for the code of a class: the Program that owns the class (its source Program, or the
+        Program whose namespace a builtin class without one was added to) runs the code of the class, and its options
+        apply to a call of it as well, also when it is not the target Program (the class of an object reached through
+        a reflection object of another Program, or of no Program).  A class that no Program owns (a builtin class of
+        the library or of a binary module) is checked as by allowsDomain().
+
+        @param domain the functional domain bits (\c QDOM_*)
+        @param cls the class whose code is called
+        @param target the Program the reflection object belongs to, or nullptr
+        @param caller_refused if non-null, set as by allowsDomain() (only meaningful when the function returns false)
+        @param xsink for the release of the reference to the class's source Program, if one was taken; must not be
+        nullptr
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT bool allowsClassDomain(int64 domain, const QoreClass* cls, const QoreProgram* target,
+            bool* caller_refused, ExceptionSink* xsink) const;
+
     //! Returns the runtime parse-option override that forces the caller's restrictions through a call
     /** The mask covers every functional domain the caller restricts and every explicitly-allowed domain the caller
         lacks; the value restricts the former and leaves the latter unallowed.  Applied as a runtime override
@@ -1062,6 +1081,18 @@ class DLLEXPORT QoreReflectionCallCheckHelper {
 public:
     //! Sets the runtime parse options for checking a call into \a target on behalf of \a caller
     DLLEXPORT QoreReflectionCallCheckHelper(const QoreReflectionCaller& caller, const QoreProgram* target);
+
+    //! Sets the runtime parse options for checking a call of the code of the class \a cls into \a target
+    /** As the other constructor; in addition, if \a cls is owned by \a target without a source Program (a builtin
+        class added to the namespace of \a target at run time) and the caller runs in another Program, the runtime
+        parse options are switched to those of \a target, with the caller's restrictions applied, as a direct call of
+        a method of the class from another Program switches them: the reflection API enters \a target before the
+        call, so the call itself makes no such switch.
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT QoreReflectionCallCheckHelper(const QoreReflectionCaller& caller, const QoreProgram* target,
+            const QoreClass* cls);
 
     //! Restores the runtime parse options
     DLLEXPORT ~QoreReflectionCallCheckHelper();

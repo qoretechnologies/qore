@@ -197,6 +197,20 @@ static int64 reflection_denied_domains(const QoreReflectionCaller& caller, int64
     return denied;
 }
 
+//! returns the functional domains of \a dom that the caller, the target Program or the Program that owns \a cls
+//! does not allow
+static int64 reflection_denied_class_domains(const QoreReflectionCaller& caller, int64 dom, const QoreClass* cls,
+        const QoreProgram* target, ExceptionSink* xsink) {
+    int64 denied = 0;
+    for (int i = 0; i < 64; ++i) {
+        int64 bit = static_cast<int64>(1ULL << i);
+        if ((dom & bit) && !caller.allowsClassDomain(bit, cls, target, nullptr, xsink)) {
+            denied |= bit;
+        }
+    }
+    return denied;
+}
+
 int reflection_check_variant_call(const QoreReflectionCaller& caller, const QoreExternalVariant* variant,
         const char* cname, const char* fname, const QoreProgram* target, ExceptionSink* xsink) {
     // a method variant that is not public, used by a caller to which member access applies
@@ -207,14 +221,28 @@ int reflection_check_variant_call(const QoreReflectionCaller& caller, const Qore
         }
     }
     bool caller_refused = false;
-    if (caller.allowsDomain(variant->getDomain(), target, &caller_refused)) {
-        return caller.checkClassCallAccess(variant->getClass(), target, xsink);
+    // the variant of a method is also checked against the Program that owns its class, which runs its code, as a
+    // direct call is: that Program need not be the one of the reflection object (the class of an object that has no
+    // Program or that another Program created)
+    const QoreClass* vcls = variant->getClass();
+    bool allowed = vcls ? caller.allowsClassDomain(variant->getDomain(), vcls, target, &caller_refused, xsink)
+        : caller.allowsDomain(variant->getDomain(), target, &caller_refused);
+    if (*xsink) {
+        return -1;
+    }
+    if (allowed) {
+        return caller.checkClassCallAccess(vcls, target, xsink);
+    }
+    int64 denied = vcls ? reflection_denied_class_domains(caller, variant->getDomain(), vcls, target, xsink)
+        : reflection_denied_domains(caller, variant->getDomain(), target);
+    if (*xsink) {
+        return -1;
     }
     // the message of a call resolved at run time when the calling code's restrictions refuse the variant
     xsink->raiseException("INVALID-FUNCTION-ACCESS", "%s do not allow access to %s '%s%s%s(%s)'; functional domain: "
         "%s", caller_refused ? "parse options" : "the parse options of the Program it was found in",
-        cname ? "method" : "function", cname ? cname : "", cname ? "::" : "", fname, variant->getSignatureText(),
-        q_describe_functional_domains(reflection_denied_domains(caller, variant->getDomain(), target)).c_str());
+        cname ? "method" : "function", cname ? cname : "", cname ? "::" : "", fname,
+        variant->getSignatureText(), q_describe_functional_domains(denied).c_str());
     return -1;
 }
 

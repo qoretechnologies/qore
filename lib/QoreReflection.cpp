@@ -837,6 +837,41 @@ bool QoreReflectionCaller::allowsDomain(int64 domain, const QoreProgram* target,
     return true;
 }
 
+bool QoreReflectionCaller::allowsClassDomain(int64 domain, const QoreClass* cls, const QoreProgram* target,
+        bool* caller_refused, ExceptionSink* xsink) const {
+    assert(xsink);
+    if (!allowsDomain(domain, target, caller_refused)) {
+        return false;
+    }
+    if (!cls || !domain) {
+        return true;
+    }
+    // the Program that owns the class, as for a call of its code (see qore_class_private::ownedByProgram() and
+    // qore_get_method_pgm_context()): the source Program, held for the check, or else the Program of the namespace
+    // of a class that is not the copy of a class of another namespace, unless the source Program has released it
+    const qore_class_private* qc = qore_class_private::get(*cls);
+    QoreSourceProgramHolder holder(qc, xsink);
+    const QoreProgram* owner = holder.get();
+    // the source Program is being deleted: its options cannot be read and the code of the class cannot run, so the
+    // check fails closed
+    if (!owner && holder.sourceDeleted()) {
+        if (caller_refused) {
+            *caller_refused = false;
+        }
+        return false;
+    }
+    if (!owner && !qc->ns_copy && !qc->released_spgm_id.load() && qc->ns) {
+        owner = qc->ns->getProgram();
+    }
+    if (!owner || owner == target || qore_parse_options_allow_domain(owner->getParseOptions(), domain)) {
+        return true;
+    }
+    if (caller_refused) {
+        *caller_refused = false;
+    }
+    return false;
+}
+
 void QoreReflectionCaller::getCallRestrictionOverride(QoreParseOptions& mask, QoreParseOptions& value) const {
     // the restricting domains the caller sets (force them restricted) and the explicitly-allowed domains the caller
     // lacks (force them unallowed)
@@ -1076,17 +1111,72 @@ int QoreReflectionCaller::checkModuleExport(bool visible, const char* kind, cons
     return -1;
 }
 
+namespace {
+//! the state of a QoreReflectionCallCheckHelper
+struct QoreReflectionCallCheckPriv {
+    //! the caller's restrictions, as a runtime override; restores the thread's runtime parse options as well
+    RuntimeParseOptionsOverrideHelper override;
+    //! the parse options of the thread's RuntimeConfig to restore, if restore_rc is set
+    QoreParseOptions old_rc_po;
+    bool restore_rc = false;
+
+    QoreReflectionCallCheckPriv(const QoreParseOptions& mask, const QoreParseOptions& value)
+            : override(mask, value) {
+    }
+};
+
+//! returns true if a call of a method of \a cls through a reflection object of \a target, which the reflection API
+//! has entered, does not switch to the options of \a target, which owns the class and so runs its code
+/** The class is owned by \a target through its namespace, without a source Program: a method call switches to the
+    Program of the class only if it is not the current Program (see qore_get_method_pgm_context()), which \a target
+    is then.  A class with a source Program is called in it, which switches to its options.
+*/
+bool qore_reflection_call_stays_in_owner(const QoreClass* cls, const QoreProgram* target) {
+    if (!cls || !target) {
+        return false;
+    }
+    const qore_class_private* qc = qore_class_private::get(*cls);
+    return !qc->spgm.load() && qc->ownedByProgramForCall(target);
+}
+}
+
 QoreReflectionCallCheckHelper::QoreReflectionCallCheckHelper(const QoreReflectionCaller& caller,
-        const QoreProgram* target) {
-    (void)target;
+        const QoreProgram* target) : QoreReflectionCallCheckHelper(caller, target, nullptr) {
+}
+
+QoreReflectionCallCheckHelper::QoreReflectionCallCheckHelper(const QoreReflectionCaller& caller,
+        const QoreProgram* target, const QoreClass* cls) {
     // force the caller's restrictions as a runtime override: apply_runtime_po_override re-applies it after the
     // Program-context switch a method call makes, so the domain check and the call body see the caller's
     // restrictions on top of the target Program's options
     QoreParseOptions mask, value;
     caller.getCallRestrictionOverride(mask, value);
-    priv = new RuntimeParseOptionsOverrideHelper(mask, value);
+    std::unique_ptr<QoreReflectionCallCheckPriv> p(new QoreReflectionCallCheckPriv(mask, value));
+    // the reflection API has entered the target Program already, so a call of a method of a class that the target
+    // Program owns without a source Program makes no switch to its options, and a variant selected at run time would
+    // be decided against the caller's options only: the options are switched to those of the target Program here, as
+    // a direct call of the method from another Program switches them (CodeEvaluationHelper::initImpl()), with the
+    // caller's restrictions applied by the override.  A call from code of the target Program itself keeps the options
+    // in effect for it, as a direct call there does.
+    if (target != caller.getProgram() && qore_reflection_call_stays_in_owner(cls, target)) {
+        QoreParseOptions tpo = qore_program_private::getParseOptions(*target);
+        RuntimeConfig& rc = rc_get_current_ref();
+        p->old_rc_po = rc.getParseOptions();
+        rc.setParseOptions(tpo);
+        p->restore_rc = true;
+        // the thread's options are restored with the override (RuntimeParseOptionsOverrideHelper restores its state)
+        const AbstractStatement* old_stmt;
+        const QoreProgramLocation* old_loc;
+        QoreParseOptions old_po;
+        swap_runtime_parse_options(tpo, old_stmt, old_loc, old_po);
+    }
+    priv = p.release();
 }
 
 QoreReflectionCallCheckHelper::~QoreReflectionCallCheckHelper() {
-    delete static_cast<RuntimeParseOptionsOverrideHelper*>(priv);
+    QoreReflectionCallCheckPriv* p = static_cast<QoreReflectionCallCheckPriv*>(priv);
+    if (p->restore_rc) {
+        rc_get_current_ref().setParseOptions(p->old_rc_po);
+    }
+    delete p;
 }
