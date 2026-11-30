@@ -644,8 +644,32 @@ static QoreValue evalAndRef(AbstractQoreNode* node, ExceptionSink* xsink) {
 // exception as unhandled. A successful call result must also be released if argument cleanup raises.
 static QoreValue evalTmpCallAndRef(AbstractFunctionCallNode* node, ExceptionSink* xsink) {
     QoreValue result = evalAndRef(node, xsink);
+    // the values are released in their order, as the release of the list releases them; a list of buildArgList()
+    // that the called code did not keep goes back to the thread's spare lists (qore#8056)
     if (QoreListNode* args = node->takeArgs()) {
-        args->deref(xsink);
+        thread_release_call_args(args, xsink);
+    }
+    if (xsink && *xsink) {
+        result.discard(xsink);
+        return QoreValue();
+    }
+    return result;
+}
+
+//! Calls a function through its call node with the evaluated arguments \a args (buildArgList(),
+//! buildArgListFromIROperands()), which it releases when the call has returned, as evalTmpCallAndRef() releases those
+//! of a copy of the node made with them
+/** Without the copy, which allocates, and with an argument list that goes back to the thread's spare lists, the call of
+    a function whose variant is matched at run time allocates nothing (qore#8056).  Out of line: the frame of
+    QoreIRInterpreter::execute() is on the stack at every level of a recursion of IR code.
+*/
+static QORE_INTERN_NOINLINE QoreValue evalTmpFunctionCall(const FunctionCallNode& call, QoreListNode* args,
+        ExceptionSink* xsink) {
+    QoreValue result;
+    {
+        // also released when a C++ exception unwinds the call
+        QoreCallArgsHolder holder(args, xsink);
+        result = call.evalWithTmpArgs(args, rc_get_current_ref(), xsink);
     }
     if (xsink && *xsink) {
         result.discard(xsink);
@@ -2573,12 +2597,17 @@ static QoreValue makePluginArgsList(const std::vector<QoreIRValue>& operands,
 static QoreListNode* buildArgListFromIROperands(
         const std::vector<QoreIRValue>& operands,
         size_t first, size_t end,
-        const IRValueSlots& values) {
+        const IRValueSlots& values, bool spare_list = false) {
     if (first >= end) {
         return nullptr;
     }
-    QoreListNode* arg_list = qore_list_private::newReserved(autoTypeInfo, end - first);
-    qore_list_private* priv = qore_list_private::get(*arg_list);
+    // with spare_list, the list of a call that releases it with thread_release_call_args() when it has returned goes
+    // back to the thread's spare lists (see buildArgList(); qore#8056); a list that is kept with a node that another
+    // thread evaluates (a background expression) is a new one
+    // held until it is returned: the reservation can fail with std::bad_alloc; the list holds no value then
+    QoreCallArgsHolder arg_list(spare_list ? thread_take_call_args() : new QoreListNode(autoTypeInfo), nullptr);
+    qore_list_private* priv = qore_list_private::get(**arg_list);
+    priv->reserve(end - first);
     for (size_t i = first; i < end; ++i) {
         QoreValue val = getIRValue(values, operands[i]);
         if (val.needsRef()) {
@@ -2586,18 +2615,228 @@ static QoreListNode* buildArgListFromIROperands(
         }
         priv->pushIntern(val);
     }
-    return arg_list;
+    return arg_list.release();
 }
+
+//! The storage of a thread for the temporary arrays of the IR interpreter's calls (qore#5728)
+/** The arrays of a call with many arguments (the NaN-boxed arguments, the counts of the slots given as arguments)
+    are taken here and given back when the call ends, so that a call allocates nothing once the thread has made one
+    of its size: a call that allocated them on the heap made its cost depend on the state of the allocator.
+
+    The storage is a stack: an array is taken on top of the arrays taken before it, and given back by resetting the
+    stack to the mark taken before it (IRCallScratchArray), so a call made while an array is taken (a call made by a
+    destructor that releases an argument, a nested or recursive call) takes its arrays on top of it and gives them back
+    before the array below it is given back.  The arrays are in blocks that never move: a block is added when the
+    blocks do not have the room for an array, so an array keeps its address until it is given back.
+*/
+class IRCallScratch {
+public:
+    //! the place of the top of the stack: the block of the next array and the words used in it
+    struct Mark {
+        size_t block;
+        size_t used;
+    };
+
+    DLLLOCAL IRCallScratch() = default;
+    IRCallScratch(const IRCallScratch&) = delete;
+    IRCallScratch& operator=(const IRCallScratch&) = delete;
+
+    //! returns the top of the stack, to which reset() gives back the arrays taken after it
+    DLLLOCAL Mark mark() const {
+        return {cur, used};
+    }
+
+    //! takes an array of \a n words on top of the stack, valid until the stack is reset to a mark taken before it
+    /** @throw std::bad_alloc if a block cannot be allocated; the stack is then unchanged
+    */
+    DLLLOCAL uint64_t* take(size_t n) {
+        assert(n);
+        if (cur < blocks.size() && blocks[cur].size - used >= n) {
+            uint64_t* p = blocks[cur].data.get() + used;
+            used += n;
+            return p;
+        }
+        return takeNewBlock(n);
+    }
+
+    //! gives back the arrays taken after \a m was taken
+    /** When the stack is empty again and its blocks hold more than MaxKeptWords, the blocks after the first are freed
+        (and the first as well if it is larger), so that a deep recursion of calls of many arguments does not keep its
+        storage for the rest of the thread's life.  The storage is trimmed only when the stack is empty: a thread whose
+        outermost frame keeps an array taken for its whole life keeps the blocks, and code that recurses past
+        MaxKeptWords again and again from an empty stack allocates them again each time, once per outermost call
+    */
+    DLLLOCAL void reset(const Mark& m) {
+        assert(m.block < cur || (m.block == cur && m.used <= used));
+        cur = m.block;
+        used = m.used;
+        if (__builtin_expect(!cur && !used && total_words > MaxKeptWords, 0)) {
+            trim();
+        }
+    }
+
+private:
+    struct Block {
+        std::unique_ptr<uint64_t[]> data;
+        size_t size = 0;
+    };
+    //! the first block's size in words, and the least size of a block
+    static constexpr size_t MinBlockSize = 256;
+    //! the words that the blocks keep when the stack is empty (1 MB)
+    static constexpr size_t MaxKeptWords = 128 * 1024;
+
+    //! the blocks; those after the block of the top of the stack (cur) hold no array that is taken
+    std::vector<Block> blocks;
+    //! the index of the block of the top of the stack
+    size_t cur = 0;
+    //! the words used in blocks[cur]
+    size_t used = 0;
+    //! the words of all blocks
+    size_t total_words = 0;
+
+    //! frees the blocks when the stack is empty: all but the first, and the first too if it is larger than MaxKeptWords
+    DLLLOCAL QORE_INTERN_NOINLINE void trim() {
+        assert(!cur && !used);
+        blocks.resize(blocks[0].size > MaxKeptWords ? 0 : 1);
+        total_words = blocks.empty() ? 0 : blocks[0].size;
+    }
+
+    //! takes the array in the next block, which is added or replaced by a larger one if it does not have the room
+    DLLLOCAL QORE_INTERN_NOINLINE uint64_t* takeNewBlock(size_t n) {
+        // the block of the top of the stack is used when nothing in it is taken, otherwise the next one; neither holds
+        // an array that is taken, so it can be replaced
+        size_t k = (cur < blocks.size() && !used) ? cur : (blocks.empty() ? 0 : cur + 1);
+        assert(k <= blocks.size());
+        if (k == blocks.size() || blocks[k].size < n) {
+            size_t size = std::max(n, k ? blocks[k - 1].size * 2 : MinBlockSize);
+            // allocated before the stack is changed, so that a failure leaves it unchanged
+            std::unique_ptr<uint64_t[]> data(new uint64_t[size]);
+            if (k == blocks.size()) {
+                blocks.emplace_back();
+            }
+            total_words = total_words - blocks[k].size + size;
+            blocks[k].data = std::move(data);
+            blocks[k].size = size;
+        }
+        cur = k;
+        used = n;
+        return blocks[k].data.get();
+    }
+};
+
+// not a thread_local object with a destructor (qore#5778), as TlFramePool
+struct IRCallScratchTag {};
+typedef QoreThreadLocalObject<IRCallScratch, IRCallScratchTag> TlCallScratch;
+
+//! An array taken from the thread's IRCallScratch, given back when the object is destroyed (qore#5728)
+/** Given back on every path, an exception included; an object that took nothing gives nothing back.  The objects
+    must be destroyed in the reverse order of the arrays that they took, as locals of C++ frames are
+*/
+class IRCallScratchBuffer {
+public:
+    DLLLOCAL IRCallScratchBuffer() = default;
+
+    DLLLOCAL ~IRCallScratchBuffer() {
+        if (scratch) {
+            scratch->reset(m);
+        }
+    }
+
+    IRCallScratchBuffer(const IRCallScratchBuffer&) = delete;
+    IRCallScratchBuffer& operator=(const IRCallScratchBuffer&) = delete;
+
+    //! takes an array of \a n words; the object must not have taken one
+    /** @return the array, which data() returns afterwards
+
+        @throw std::bad_alloc if the storage cannot grow; nothing is then taken
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE uint64_t* take(size_t n) {
+        assert(!scratch);
+        IRCallScratch& s = TlCallScratch::get();
+        IRCallScratch::Mark mk = s.mark();
+        // the storage is set only once the array is taken: a failure gives nothing back
+        p = s.take(n);
+        m = mk;
+        scratch = &s;
+        return p;
+    }
+
+    //! returns the array taken; an array must have been taken
+    DLLLOCAL uint64_t* data() const {
+        assert(scratch);
+        return p;
+    }
+
+private:
+    //! the thread's scratch storage, if an array was taken from it; the only member that an object that takes
+    //! nothing sets, so that a call that needs no array costs a store and a test
+    IRCallScratch* scratch = nullptr;
+    //! the array taken; set by take()
+    uint64_t* p;
+    //! the top of the scratch storage before the array was taken; set by take()
+    IRCallScratch::Mark m;
+};
+
+//! An array of \a n words for a call: in the object up to \a SMALL words, otherwise in the thread's IRCallScratch
+/** Given back when the object is destroyed, on every path, an exception included (qore#5728).  An array in the object
+    costs a store and a test more than a plain array on the stack: the object keeps the thread's storage only when it
+    took the array from it, and the mark only then
+*/
+template <size_t SMALL>
+class IRCallScratchArray {
+public:
+    //! \a n can be negative, for no words
+    DLLLOCAL explicit IRCallScratchArray(int64_t n) {
+        if (__builtin_expect(n > static_cast<int64_t>(SMALL), 0)) {
+            takeScratch(static_cast<size_t>(n));
+        } else {
+            p = buf;
+        }
+    }
+
+    DLLLOCAL ~IRCallScratchArray() {
+        if (__builtin_expect(scratch != nullptr, 0)) {
+            scratch->reset(m);
+        }
+    }
+
+    IRCallScratchArray(const IRCallScratchArray&) = delete;
+    IRCallScratchArray& operator=(const IRCallScratchArray&) = delete;
+
+    DLLLOCAL uint64_t* data() {
+        return p;
+    }
+
+private:
+    uint64_t buf[SMALL];
+    uint64_t* p;
+    //! the thread's scratch storage, if the array was taken from it
+    IRCallScratch* scratch = nullptr;
+    //! the top of the scratch storage before the array was taken; set only when it was taken
+    IRCallScratch::Mark m;
+
+    DLLLOCAL QORE_INTERN_NOINLINE void takeScratch(size_t n) {
+        IRCallScratch& s = TlCallScratch::get();
+        IRCallScratch::Mark mk = s.mark();
+        // the storage is set only once the array is taken: a failure gives nothing back
+        p = s.take(n);
+        m = mk;
+        scratch = &s;
+    }
+};
+
+//! the arguments of a call of up to this number are in the C++ frame of the call
+static constexpr int QORE_IR_CALL_ARG_STACK_MAX = 8;
+
+//! The NaN-boxed arguments of a call: in the C++ frame of the call up to QORE_IR_CALL_ARG_STACK_MAX arguments
+typedef IRCallScratchArray<QORE_IR_CALL_ARG_STACK_MAX> IRCallArgArray;
 
 //! The arguments of a call as NaN-boxed values read from their slots, which keep their references (issue #7267)
 class IRSelfCallArgs {
 public:
     DLLLOCAL IRSelfCallArgs(const IRValueSlots& values, const std::vector<QoreIRValue>& operands)
-            : nargs(static_cast<int>(operands.size())) {
-        if (nargs > SmallBufSize) {
-            heap.reset(new uint64_t[nargs]);
-            args = heap.get();
-        }
+            : nargs(static_cast<int>(operands.size())), arg_array(nargs) {
+        uint64_t* args = arg_array.data();
         for (int i = 0; i < nargs; ++i) {
             args[i] = toBits(getIRValue(values, operands[i]));
         }
@@ -2608,7 +2847,7 @@ public:
 
     //! returns the arguments, or nullptr if there are none
     DLLLOCAL uint64_t* get() {
-        return nargs ? args : nullptr;
+        return nargs ? arg_array.data() : nullptr;
     }
 
     DLLLOCAL int size() const {
@@ -2616,11 +2855,9 @@ public:
     }
 
 private:
-    static constexpr int SmallBufSize = 8;
     int nargs;
-    uint64_t buf[SmallBufSize];
-    uint64_t* args = buf;
-    std::unique_ptr<uint64_t[]> heap;
+    //! the arguments; a call of many arguments takes them from the thread's scratch storage (qore#5728)
+    IRCallArgArray arg_array;
 };
 
 //! Returns the node as a CallReferenceCallNode if it is a named call through a call reference, otherwise nullptr
@@ -4101,11 +4338,17 @@ static void updateLocalVarFromLvalue(
 }
 #endif // QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
 
+//! Returns a new list of the evaluated arguments of a call
+/** The list is one of the thread's spare implicit argument lists if it has one (thread_take_call_args()): a call that
+    releases it with thread_release_call_args() once it has returned (evalTmpCallAndRef()) allocates no list for its
+    arguments (qore#8056); a list released otherwise is freed as any other.
+*/
 static QoreListNode* buildArgList(const IRValueSlots& values,
         const std::vector<QoreIRValue>& operands, size_t start_index, ExceptionSink* xsink) {
-    // the list's storage is allocated before it takes references of its own (qore#7466)
-    QoreListNode* args = qore_list_private::newReserved(autoTypeInfo, operands.size() - start_index);
-    qore_list_private* priv = qore_list_private::get(*args);
+    // held until it is returned: the reservation can fail with std::bad_alloc
+    QoreCallArgsHolder args(thread_take_call_args(), xsink);
+    qore_list_private* priv = qore_list_private::get(**args);
+    priv->reserve(operands.size() - start_index);
     for (size_t i = start_index; i < operands.size(); ++i) {
         QoreValue val = getIRValue(values, operands[i]);
         QoreValue stored = val.needsRef() ? val.refSelf() : val;
@@ -4113,7 +4356,7 @@ static QoreListNode* buildArgList(const IRValueSlots& values,
         // (e.g., hash<string, bool> -> hash<auto>) from arguments
         priv->pushIntern(stored);
     }
-    return args;
+    return args.release();
 }
 
 #ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
@@ -5677,7 +5920,10 @@ static inline __attribute__((always_inline)) void releaseGivenCallArgs(uint64_t*
     without a reference of its own, until release(), which releases a reference that the call did not release and
     clears the slots, when the call returns.
 
-    Nothing is allocated or initialized for a call that gives nothing.
+    Nothing is initialized for a call that gives nothing.  The buffers of a call of more than SMALL arguments are taken
+    from the thread's scratch storage (IRCallScratch) when the object is created, also for a call that gives nothing,
+    so that they are below any array that the caller takes while it gives the arguments; nothing is allocated once the
+    thread has made a call of that size (qore#5728).
 */
 class IRGivenCallArgs {
 public:
@@ -5685,6 +5931,12 @@ public:
 
     DLLLOCAL __attribute__((always_inline)) IRGivenCallArgs(int n_nargs, ExceptionSink* n_xsink)
             : nargs(n_nargs), xsink(n_xsink) {
+        // the buffers of a call of many arguments are taken now, before any array that the caller takes from the
+        // thread's scratch storage while it gives the arguments, which it gives back first (qore#5728)
+        if (__builtin_expect(nargs > SMALL, 0)) {
+            static_assert(sizeof(uint64_t*) == sizeof(uint64_t) && sizeof(QoreValue*) == sizeof(uint64_t));
+            heap.take(static_cast<size_t>(nargs) * 3);
+        }
     }
 
     //! a call that gives nothing costs a test
@@ -5732,8 +5984,9 @@ private:
     uint64_t small_owned[SMALL];
     uint64_t* small_cleanups[SMALL];
     QoreValue* small_slots[SMALL];
-    //! the owned values, the cleanup slots and the argument slots of a call with more than SMALL arguments, if any
-    uint64_t* heap;
+    //! the owned values, the cleanup slots and the argument slots of a call with more than SMALL arguments, taken
+    //! from the thread's scratch storage; given back after the destructor released what the call did not release
+    IRCallScratchBuffer heap;
 
     DLLLOCAL QORE_INTERN_NOINLINE void releaseIntern() {
         for (int i = 0; i < nargs; ++i) {
@@ -5745,12 +5998,9 @@ private:
         releaseGivenCallArgs(cleanups, nargs, xsink);
     }
 
-    //! releases what the call did not release and frees the buffers
+    //! releases what the call did not release; the buffers are given back with the object
     DLLLOCAL QORE_INTERN_NOINLINE void finish() {
         releaseIntern();
-        if (heap) {
-            delete[] heap;
-        }
     }
 
     DLLLOCAL void init() {
@@ -5758,14 +6008,13 @@ private:
             owned = small_owned;
             cleanups = small_cleanups;
             slots = small_slots;
-            heap = nullptr;
         } else {
-            // one allocation: the owned values, the cleanup slots, then the argument slots
-            static_assert(sizeof(uint64_t*) == sizeof(uint64_t) && sizeof(QoreValue*) == sizeof(uint64_t));
-            heap = new uint64_t[nargs * 3];
-            owned = heap;
-            cleanups = reinterpret_cast<uint64_t**>(heap + nargs);
-            slots = reinterpret_cast<QoreValue**>(heap + nargs * 2);
+            // one array, taken by the constructor: the owned values, the cleanup slots, then the argument slots
+            uint64_t* words = heap.data();
+            assert(words);
+            owned = words;
+            cleanups = reinterpret_cast<uint64_t**>(words + nargs);
+            slots = reinterpret_cast<QoreValue**>(words + nargs * 2);
         }
         for (int i = 0; i < nargs; ++i) {
             owned[i] = 0;
@@ -8641,28 +8890,15 @@ static bool tryExecuteInterpreterInlineIRClosure(QoreValue ref_val, QoreProgram*
     return true;
 }
 
-static void countCallArgOccurrences(const IRValueSlots& values,
-        const std::vector<QoreIRValue>& operands, size_t start_index,
-        const std::vector<uint32_t>& value_use_counts,
-        std::unordered_map<uint32_t, uint32_t>& occurrences) {
-    occurrences.clear();
-    occurrences.reserve(operands.size() - start_index);
-    for (size_t i = start_index; i < operands.size(); ++i) {
-        QoreIRValue operand = operands[i];
-        if (operand.isValid() && operand.id < values.size()
-                && operand.id < value_use_counts.size()) {
-            ++occurrences[operand.id];
-        }
-    }
-}
-
-//! Up to this number of arguments, a call's arguments are counted by scanning them, which allocates nothing
+//! Up to this number of arguments, a call's arguments are counted by scanning them
 /** A call checks and releases the slots of its arguments on every call (see hasLastUseCallArgSlots() and
-    consumeLastUseCallArgSlots()); a hash map of the occurrences cost an allocation per call
+    consumeLastUseCallArgSlots()); a call of more arguments counts them in a sorted array (IRCallArgCounts), as the
+    scan takes a time quadratic in their number.  Neither allocates once the thread has made a call of the size
+    (qore#5728): a hash map of the occurrences cost an allocation per argument and per call.
 */
 static constexpr size_t QORE_IR_CALL_ARG_SCAN_MAX = 16;
 
-//! returns true if \a operand is a slot whose uses are counted (see countCallArgOccurrences())
+//! returns true if \a operand is a slot whose uses are counted (see hasLastUseCallArgSlots())
 static inline bool isCountedCallArg(const IRValueSlots& values, const std::vector<uint32_t>& value_use_counts,
         QoreIRValue operand) {
     return operand.isValid() && operand.id < values.size() && operand.id < value_use_counts.size();
@@ -8678,6 +8914,80 @@ static inline uint32_t countCallArgId(const std::vector<QoreIRValue>& operands, 
     }
     return rv;
 }
+
+//! The number of times that each slot whose uses are counted is an argument of a call (qore#5728)
+/** For a call of more than QORE_IR_CALL_ARG_SCAN_MAX arguments: an array of the slots' ids, each with its number of
+    occurrences, sorted by id, taken from the thread's scratch storage (IRCallScratch) and given back when the object
+    is destroyed, on every path; a call made while it is taken (by a destructor that the release of an argument runs)
+    takes its own arrays above it.  An entry's count is set to 0 once it has been taken (see take()).
+*/
+class IRCallArgCounts {
+public:
+    DLLLOCAL IRCallArgCounts(const IRValueSlots& values, const std::vector<QoreIRValue>& operands,
+            size_t start_index, const std::vector<uint32_t>& value_use_counts) {
+        assert(operands.size() > start_index);
+        // an entry is the id in the high 32 bits and the count in the low 32 bits, so that the entries sort by id
+        uint64_t* e = buf.take(operands.size() - start_index);
+        size_t n = 0;
+        for (size_t i = start_index, end = operands.size(); i < end; ++i) {
+            if (isCountedCallArg(values, value_use_counts, operands[i])) {
+                e[n++] = static_cast<uint64_t>(operands[i].id) << 32;
+            }
+        }
+        std::sort(e, e + n);
+        // one entry for each id, with its count
+        size_t u = 0;
+        for (size_t i = 0; i < n;) {
+            uint64_t id_bits = e[i];
+            uint32_t count = 0;
+            for (; i < n && e[i] == id_bits; ++i) {
+                ++count;
+            }
+            e[u++] = id_bits | count;
+        }
+        entries = e;
+        size = u;
+    }
+
+    //! returns the number of occurrences of \a id, a counted argument of the call, and sets it to 0
+    /** @return the number, or 0 if it was taken before
+    */
+    DLLLOCAL uint32_t take(uint32_t id) {
+        uint64_t* p = find(id);
+        uint32_t count = static_cast<uint32_t>(*p);
+        *p = static_cast<uint64_t>(id) << 32;
+        return count;
+    }
+
+    //! returns the number of entries, one for each slot
+    DLLLOCAL size_t entryCount() const {
+        return size;
+    }
+
+    //! returns the id of the slot of entry \a i
+    DLLLOCAL uint32_t id(size_t i) const {
+        assert(i < size);
+        return static_cast<uint32_t>(entries[i] >> 32);
+    }
+
+    //! returns the number of occurrences of the slot of entry \a i
+    DLLLOCAL uint32_t count(size_t i) const {
+        assert(i < size);
+        return static_cast<uint32_t>(entries[i]);
+    }
+
+private:
+    IRCallScratchBuffer buf;
+    uint64_t* entries = nullptr;
+    size_t size = 0;
+
+    DLLLOCAL uint64_t* find(uint32_t id) {
+        uint64_t key = static_cast<uint64_t>(id) << 32;
+        uint64_t* p = std::lower_bound(entries, entries + size, key);
+        assert(p != entries + size && (*p >> 32) == id);
+        return p;
+    }
+};
 
 //! releases the slot of an argument whose last use is the call (see consumeLastUseCallArgSlots())
 static inline void releaseLastUseCallArgSlot(IRValueSlots& values, IRCleanupSlots& cleanup, uint32_t id,
@@ -8722,6 +9032,28 @@ static inline void giveLastUseCallArgSlot(IRValueSlots& values, IRCleanupSlots& 
     given.give(pos, slot);
 }
 
+//! giveLastUseCallArgSlots() for a call of more than QORE_IR_CALL_ARG_SCAN_MAX arguments, out of line (qore#5728)
+static QORE_IR_COLD_NOINLINE void giveLastUseCallArgSlotsCounted(IRValueSlots& values, IRCleanupSlots& cleanup,
+        const std::vector<QoreIRValue>& operands, size_t start_index,
+        const std::vector<uint32_t>& value_use_counts,
+        const std::unordered_map<uint32_t, int32_t>* borrowed_slots, const std::vector<int32_t>& borrowed_temps,
+        IRGivenCallArgs& given) {
+    IRCallArgCounts counts(values, operands, start_index, value_use_counts);
+    // last argument first: an argument given twice is given at its last position, where it is found first
+    for (size_t i = operands.size(); i > start_index; --i) {
+        QoreIRValue operand = operands[i - 1];
+        if (!isCountedCallArg(values, value_use_counts, operand)) {
+            continue;
+        }
+        uint32_t occurrences_in_args = counts.take(operand.id);
+        if (!occurrences_in_args || value_use_counts[operand.id] != occurrences_in_args) {
+            continue;
+        }
+        giveLastUseCallArgSlot(values, cleanup, operand.id, static_cast<int>(i - 1 - start_index), borrowed_slots,
+            borrowed_temps, given);
+    }
+}
+
 //! Gives the references of the arguments whose last use is the call to the call (see consumeLastUseCallArgSlots())
 /** The arguments must have been read from their slots before; an argument given twice is given at its last position
 */
@@ -8751,25 +9083,33 @@ static void giveLastUseCallArgSlots(IRValueSlots& values, IRCleanupSlots& cleanu
         }
         return;
     }
-    std::unordered_map<uint32_t, uint32_t> occurrences;
-    countCallArgOccurrences(values, operands, start_index, value_use_counts, occurrences);
-    for (size_t i = operands.size(); i > start_index; --i) {
-        QoreIRValue operand = operands[i - 1];
-        auto it = operand.isValid() ? occurrences.find(operand.id) : occurrences.end();
-        if (it == occurrences.end()) {
-            continue;
-        }
-        uint32_t id = operand.id;
-        uint32_t occurrences_in_args = it->second;
-        occurrences.erase(it);
-        if (value_use_counts[id] != occurrences_in_args) {
-            continue;
-        }
-        giveLastUseCallArgSlot(values, cleanup, id, static_cast<int>(i - 1 - start_index), borrowed_slots,
-            borrowed_temps, given);
-    }
+    giveLastUseCallArgSlotsCounted(values, cleanup, operands, start_index, value_use_counts, borrowed_slots,
+        borrowed_temps, given);
 }
 #endif
+
+//! consumeLastUseCallArgSlots() for a call of more than QORE_IR_CALL_ARG_SCAN_MAX arguments, out of line (qore#5728)
+static QORE_IR_COLD_NOINLINE void consumeLastUseCallArgSlotsCounted(IRValueSlots& values, IRCleanupSlots& cleanup,
+        const std::vector<QoreIRValue>& operands, size_t start_index,
+        const std::vector<uint32_t>& value_use_counts,
+        const std::unordered_map<uint32_t, int32_t>* borrowed_slots, const std::vector<int32_t>& borrowed_temps,
+        ExceptionSink* xsink) {
+    IRCallArgCounts counts(values, operands, start_index, value_use_counts);
+    // last argument first, as the AST interpreter releases the parameters that took the arguments over when the
+    // callee returns (an argument given twice is released at its last position, where it is found first)
+    for (size_t i = operands.size(); i > start_index; --i) {
+        QoreIRValue operand = operands[i - 1];
+        if (!isCountedCallArg(values, value_use_counts, operand)) {
+            continue;
+        }
+        // released once
+        uint32_t occurrences_in_args = counts.take(operand.id);
+        if (!occurrences_in_args || value_use_counts[operand.id] != occurrences_in_args) {
+            continue;
+        }
+        releaseLastUseCallArgSlot(values, cleanup, operand.id, borrowed_slots, borrowed_temps, xsink);
+    }
+}
 
 static void consumeLastUseCallArgSlots(IRValueSlots& values, IRCleanupSlots& cleanup,
         const std::vector<QoreIRValue>& operands, size_t start_index,
@@ -8797,28 +9137,24 @@ static void consumeLastUseCallArgSlots(IRValueSlots& values, IRCleanupSlots& cle
         }
         return;
     }
-    std::unordered_map<uint32_t, uint32_t> occurrences;
-    countCallArgOccurrences(values, operands, start_index, value_use_counts, occurrences);
-    // last argument first, as the AST interpreter releases the parameters that took the arguments over when the
-    // callee returns (an argument given twice is released at its last position)
-    for (size_t i = operands.size(); i > start_index; --i) {
-        QoreIRValue operand = operands[i - 1];
-        auto it = operand.isValid() ? occurrences.find(operand.id) : occurrences.end();
-        if (it == occurrences.end()) {
-            continue;
-        }
-        uint32_t id = operand.id;
-        uint32_t occurrences_in_args = it->second;
-        // released once
-        occurrences.erase(it);
-        if (value_use_counts[id] != occurrences_in_args) {
-            continue;
-        }
-        releaseLastUseCallArgSlot(values, cleanup, id, borrowed_slots, borrowed_temps, xsink);
-    }
+    consumeLastUseCallArgSlotsCounted(values, cleanup, operands, start_index, value_use_counts, borrowed_slots,
+        borrowed_temps, xsink);
 }
 
 #ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
+//! hasLastUseCallArgSlots() for a call of more than QORE_IR_CALL_ARG_SCAN_MAX arguments, out of line (qore#5728)
+static QORE_IR_COLD_NOINLINE bool hasLastUseCallArgSlotsCounted(const IRValueSlots& values,
+        const std::vector<QoreIRValue>& operands, size_t start_index, const std::vector<uint32_t>& value_use_counts) {
+    IRCallArgCounts counts(values, operands, start_index, value_use_counts);
+    for (size_t i = 0, e = counts.entryCount(); i < e; ++i) {
+        uint32_t id = counts.id(i);
+        if (value_use_counts[id] == counts.count(i) && values[id].needsRef()) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool hasLastUseCallArgSlots(const IRValueSlots& values, const std::vector<QoreIRValue>& operands,
         size_t start_index, const std::vector<uint32_t>& value_use_counts) {
     if (operands.size() - start_index <= QORE_IR_CALL_ARG_SCAN_MAX) {
@@ -8842,17 +9178,7 @@ static bool hasLastUseCallArgSlots(const IRValueSlots& values, const std::vector
         }
         return false;
     }
-    std::unordered_map<uint32_t, uint32_t> occurrences;
-    countCallArgOccurrences(values, operands, start_index, value_use_counts, occurrences);
-    for (const auto& [id, occurrences_in_args] : occurrences) {
-        if (value_use_counts[id] != occurrences_in_args) {
-            continue;
-        }
-        if (values[id].needsRef()) {
-            return true;
-        }
-    }
-    return false;
+    return hasLastUseCallArgSlotsCounted(values, operands, start_index, value_use_counts);
 }
 
 //! Takes the value of an operand out of its slot when the instruction is its only use and the slot holds a reference
@@ -9381,10 +9707,10 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
                 }
             }
             QoreListNode* arg_list = buildArgListFromIROperands(inv->operands, 0,
-                inv->operands.size(), values);
+                inv->operands.size(), values, true);
             if (xsink && *xsink) {
                 if (arg_list) {
-                    arg_list->deref(xsink);
+                    thread_release_call_args(arg_list, xsink);
                 }
                 return QoreValue();
             }
@@ -9404,8 +9730,7 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
                         RuntimeNamedFunctionCallNode clone(*call, arg_list);
                         res = evalTmpCallAndRef(&clone, xsink);
                     } else {
-                        FunctionCallNode clone(*call, arg_list);
-                        res = evalTmpCallAndRef(&clone, xsink);
+                        res = evalTmpFunctionCall(*call, arg_list, xsink);
                     }
                     used_operands = true;
                 } else if (auto* crc = qore_get_call_reference_call_node(inv->expr.getInternalNode());
@@ -9447,7 +9772,7 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
                 }
             }
             if (!used_operands && arg_list) {
-                arg_list->deref(xsink);
+                thread_release_call_args(arg_list, xsink);
             }
             if (used_operands) {
                 return res;
@@ -9541,9 +9866,11 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
             object_type_info = qore_substitute_type_params_if_needed(object_type_info);
             // Build NaN-boxed arg array from pre-computed IR operands
             int nargs = static_cast<int>(inv->operands.size());
-            constexpr int SMALL_BUF = 8;
-            uint64_t nb_buf[SMALL_BUF];
-            uint64_t* nb_args = nargs <= SMALL_BUF ? nb_buf : new uint64_t[nargs];
+            // many arguments are in the thread's scratch storage, given back on every path (qore#5728)
+            uint64_t nb_args_buf[QORE_IR_CALL_ARG_STACK_MAX];
+            IRCallScratchBuffer nb_args_scratch;
+            uint64_t* nb_args = nargs <= QORE_IR_CALL_ARG_STACK_MAX
+                ? nb_args_buf : nb_args_scratch.take(static_cast<size_t>(nargs));
             for (int i = 0; i < nargs; ++i) {
                 nb_args[i] = toBits(getIRValue(values, inv->operands[i]));
             }
@@ -9560,7 +9887,6 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
                     priv->pushIntern(val);
                 }
             }
-            if (nargs > SMALL_BUF) delete[] nb_args;
             // the argument list took references of its own: it holds the last ones of the arguments given to the
             // call, which the constructor moves into its parameters, as the AST interpreter does
             bool tmp_args = false;
@@ -9851,9 +10177,11 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
                         : qore_rt_call_closure_1(ref_bits, arg0, xsink));
                 }
                 // N-arg path: use stack buffer for small arg counts
-                constexpr int SMALL_BUF = 8;
-                uint64_t small_buf[SMALL_BUF];
-                uint64_t* args = nargs <= SMALL_BUF ? small_buf : new uint64_t[nargs];
+                // many arguments are in the thread's scratch storage, given back on every path (qore#5728)
+                uint64_t args_buf[QORE_IR_CALL_ARG_STACK_MAX];
+                IRCallScratchBuffer args_scratch;
+                uint64_t* args = nargs <= QORE_IR_CALL_ARG_STACK_MAX
+                    ? args_buf : args_scratch.take(static_cast<size_t>(nargs));
                 for (int i = 0; i < nargs; ++i) {
                     args[i] = toBits(getIRValue(values, inv->operands[i + 1]));
                 }
@@ -9865,9 +10193,6 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
                 uint64_t result_bits = inline_done ? 0 : (GIVEN
                     ? qore_rt_call_closure_fast_consume_args(ref_bits, args, arg_cleanups, nargs, xsink)
                     : qore_rt_call_closure_fast(ref_bits, args, nargs, xsink));
-                if (nargs > SMALL_BUF) {
-                    delete[] args;
-                }
                 return inline_done ? inline_result : fromBits(result_bits);
             }
             return raiseIRAstFallback(xsink, "invoke", func, block, ip, inv, op, inv->expr);
@@ -11297,9 +11622,11 @@ static QORE_IR_INLINE_SITE void irCallClosure(Given& given, IRValueSlots& values
                 : qore_rt_call_closure_1(ref_bits, arg0, xsink));
         }
     } else {
-        constexpr int SMALL_BUF = 8;
-        uint64_t small_buf[SMALL_BUF];
-        uint64_t* args = nargs <= SMALL_BUF ? small_buf : new uint64_t[nargs];
+        // many arguments are in the thread's scratch storage, given back on every path (qore#5728)
+        uint64_t args_buf[QORE_IR_CALL_ARG_STACK_MAX];
+        IRCallScratchBuffer args_scratch;
+        uint64_t* args = nargs <= QORE_IR_CALL_ARG_STACK_MAX
+            ? args_buf : args_scratch.take(static_cast<size_t>(nargs));
         for (int i = 0; i < nargs; ++i) {
             args[i] = toBits(getIRValue(values, inst->operands[i + 1]));
         }
@@ -11311,9 +11638,6 @@ static QORE_IR_INLINE_SITE void irCallClosure(Given& given, IRValueSlots& values
                 ? qore_rt_call_closure_fast_consume_args(ref_bits, args, given.get(), nargs,
                     xsink)
                 : qore_rt_call_closure_fast(ref_bits, args, nargs, xsink));
-        }
-        if (nargs > SMALL_BUF) {
-            delete[] args;
         }
     }
 }
@@ -11331,7 +11655,7 @@ static QORE_IR_INLINE_SITE void irCallDirect(Given& given, IRValueSlots& values,
         bool& inline_may_invalidate_external_caches, ExceptionSink* xsink) {
     constexpr bool GIVEN = Given::GIVEN;
     if (explicit_inst) {
-        ReferenceHolder<QoreListNode> arg_list(
+        QoreCallArgsHolder arg_list(
             buildArgList(values, direct_inst->operands, 0,
                 xsink), xsink);
         // the argument list took references of its own: it holds the last ones, which the call
@@ -17929,9 +18253,11 @@ load_local_done:
                     qore_substitute_type_params_if_needed(no_inst->object_type_info);
                 // Build NaN-boxed arg array from pre-computed IR operand values
                 int nargs = static_cast<int>(no_inst->operands.size());
-                constexpr int SMALL_BUF = 8;
-                uint64_t nb_buf[SMALL_BUF];
-                uint64_t* nb_args = nargs <= SMALL_BUF ? nb_buf : new uint64_t[nargs];
+                // many arguments are in the thread's scratch storage, given back on every path (qore#5728)
+                uint64_t nb_args_buf[QORE_IR_CALL_ARG_STACK_MAX];
+                IRCallScratchBuffer nb_args_scratch;
+                uint64_t* nb_args = nargs <= QORE_IR_CALL_ARG_STACK_MAX
+                    ? nb_args_buf : nb_args_scratch.take(static_cast<size_t>(nargs));
                 for (int i = 0; i < nargs; ++i) {
                     nb_args[i] = toBits(getIRValue(values, no_inst->operands[i]));
                 }
@@ -17948,7 +18274,6 @@ load_local_done:
                     rv = qore_rt_new_object_nb(qc, variant, object_type_info, nb_args, nargs, xsink);
                 }
                 qore_ir_clear_call_site(rl_cache.loc_ptr);
-                if (nargs > SMALL_BUF) delete[] nb_args;
                 if (xsink && *xsink) {
                     // a constructed object whose given argument raised an exception when it was released
                     fromBits(rv).discard(xsink);
@@ -23176,7 +23501,7 @@ load_local_done:
                         // The call's arguments are released before its exception check: a destructor that raises
                         // must discard the result before the next instruction can take it as a return value (#6093).
                         {
-                            ReferenceHolder<QoreListNode> arg_list(
+                            QoreCallArgsHolder arg_list(
                                 buildArgList(values, direct_inst->operands, 0, xsink), xsink);
                             if (xsink && *xsink) {
                                 return returnAfterUnhandledException();
@@ -23216,9 +23541,11 @@ load_local_done:
                     }
 
                     // Build NaN-boxed args array from operands
-                    constexpr int SMALL_BUF = 8;
-                    uint64_t nb_buf[SMALL_BUF];
-                    uint64_t* nanboxed_args = nargs <= SMALL_BUF ? nb_buf : new uint64_t[nargs];
+                    // many arguments are in the thread's scratch storage, given back on every path (qore#5728)
+                    uint64_t nanboxed_args_buf[QORE_IR_CALL_ARG_STACK_MAX];
+                    IRCallScratchBuffer nanboxed_args_scratch;
+                    uint64_t* nanboxed_args = nargs <= QORE_IR_CALL_ARG_STACK_MAX
+                        ? nanboxed_args_buf : nanboxed_args_scratch.take(static_cast<size_t>(nargs));
                     for (int i = 0; i < nargs; ++i) {
                         nanboxed_args[i] = toBits(getIRValue(values, direct_inst->operands[i]));
                     }
@@ -23239,7 +23566,6 @@ load_local_done:
                             used_inline_ir, inline_may_invalidate_external_caches, xsink);
                     }
 
-                    if (nargs > SMALL_BUF) { delete[] nanboxed_args; }
                     if (xsink && *xsink) {
                         res.discard(xsink);
                         return returnAfterUnhandledException();
@@ -23275,7 +23601,7 @@ load_local_done:
                             static_inst->operands, 0, xsink);
                         if (xsink && *xsink) {
                             if (arg_list) {
-                                arg_list->deref(xsink);
+                                thread_release_call_args(arg_list, xsink);
                             }
                             return returnAfterUnhandledException();
                         }
@@ -23284,7 +23610,7 @@ load_local_done:
                             borrowed_temp_remaining, xsink);
                         if (xsink && *xsink) {
                             if (arg_list) {
-                                arg_list->deref(xsink);
+                                thread_release_call_args(arg_list, xsink);
                             }
                             return returnAfterUnhandledException();
                         }
@@ -23311,9 +23637,11 @@ load_local_done:
                         ++ip;
                         break;
                     }
-                    constexpr int SMALL_BUF = 8;
-                    uint64_t nb_buf[SMALL_BUF];
-                    uint64_t* nanboxed_args = nargs <= SMALL_BUF ? nb_buf : new uint64_t[nargs];
+                    // many arguments are in the thread's scratch storage, given back on every path (qore#5728)
+                    uint64_t nanboxed_args_buf[QORE_IR_CALL_ARG_STACK_MAX];
+                    IRCallScratchBuffer nanboxed_args_scratch;
+                    uint64_t* nanboxed_args = nargs <= QORE_IR_CALL_ARG_STACK_MAX
+                        ? nanboxed_args_buf : nanboxed_args_scratch.take(static_cast<size_t>(nargs));
                     for (int i = 0; i < nargs; ++i) {
                         nanboxed_args[i] = toBits(getIRValue(values, static_inst->operands[i]));
                     }
@@ -23343,7 +23671,6 @@ load_local_done:
                         irCallStaticDirect(no_given, static_inst, pgm, rl_cache, receiver_type_info, explicit_inst,
                             nanboxed_args, nargs, res, used_inline_ir, inline_may_invalidate_external_caches, xsink);
                     }
-                    if (nargs > SMALL_BUF) { delete[] nanboxed_args; }
                     if (xsink && *xsink) {
                         res.discard(xsink);
                         return returnAfterUnhandledException();
@@ -23452,7 +23779,7 @@ load_local_done:
                     QoreListNode* arg_list = buildArgList(values, inst->operands, arg_start, xsink);
                     if (xsink && *xsink) {
                         if (arg_list) {
-                            arg_list->deref(xsink);
+                            thread_release_call_args(arg_list, xsink);
                         }
                         return returnAfterUnhandledException();
                     }
@@ -23460,7 +23787,7 @@ load_local_done:
                         value_use_counts, &weak_load_temp_slots, borrowed_temp_remaining, xsink);
                     if (xsink && *xsink) {
                         if (arg_list) {
-                            arg_list->deref(xsink);
+                            thread_release_call_args(arg_list, xsink);
                         }
                         return returnAfterUnhandledException();
                     }
@@ -23472,8 +23799,7 @@ load_local_done:
                                 RuntimeNamedFunctionCallNode clone(*call, arg_list);
                                 res = evalTmpCallAndRef(&clone, xsink);
                             } else {
-                                FunctionCallNode clone(*call, arg_list);
-                                res = evalTmpCallAndRef(&clone, xsink);
+                                res = evalTmpFunctionCall(*call, arg_list, xsink);
                             }
                             used_operands = true;
                         } else if (auto* crc = qore_ir_named_call_reference_call(call_expr.getInternalNode())) {
@@ -23520,14 +23846,13 @@ load_local_done:
                                 RuntimeNamedFunctionCallNode clone(*call, arg_list);
                                 res = evalTmpCallAndRef(&clone, xsink);
                             } else {
-                                FunctionCallNode clone(*call, arg_list);
-                                res = evalTmpCallAndRef(&clone, xsink);
+                                res = evalTmpFunctionCall(*call, arg_list, xsink);
                             }
                             used_operands = true;
                         }
                     }
                     if (!used_operands && arg_list) {
-                        arg_list->deref(xsink);
+                        thread_release_call_args(arg_list, xsink);
                     }
                 }
                 if (!used_operands) {
@@ -23654,9 +23979,11 @@ load_local_done:
                 // Fast path: bypass QoreListNode when variant is resolved
                 if (direct_inst->variant) {
                     int nargs = static_cast<int>(direct_inst->operands.size());
-                    constexpr int SMALL_BUF = 8;
-                    uint64_t nb_buf[SMALL_BUF];
-                    uint64_t* nanboxed_args = nargs <= SMALL_BUF ? nb_buf : new uint64_t[nargs];
+                    // many arguments are in the thread's scratch storage, given back on every path (qore#5728)
+                    uint64_t nanboxed_args_buf[QORE_IR_CALL_ARG_STACK_MAX];
+                    IRCallScratchBuffer nanboxed_args_scratch;
+                    uint64_t* nanboxed_args = nargs <= QORE_IR_CALL_ARG_STACK_MAX
+                        ? nanboxed_args_buf : nanboxed_args_scratch.take(static_cast<size_t>(nargs));
                     for (int i = 0; i < nargs; ++i) {
                         nanboxed_args[i] = toBits(getIRValue(values, direct_inst->operands[i]));
                     }
@@ -23675,7 +24002,6 @@ load_local_done:
                         irCallMethodDirect(no_given, direct_inst, self, pgm, nanboxed_args, nargs, res, used_inline_ir,
                             inline_may_invalidate_external_caches, xsink);
                     }
-                    if (nargs > SMALL_BUF) { delete[] nanboxed_args; }
                     if (xsink && *xsink) {
                         res.discard(xsink);
                         return returnAfterUnhandledException();
@@ -23780,9 +24106,11 @@ load_local_done:
                 // Fast path: bypass QoreListNode when variant is resolved
                 if (invoke_inst->variant) {
                     int nargs = static_cast<int>(invoke_inst->operands.size());
-                    constexpr int SMALL_BUF = 8;
-                    uint64_t nb_buf[SMALL_BUF];
-                    uint64_t* nanboxed_args = nargs <= SMALL_BUF ? nb_buf : new uint64_t[nargs];
+                    // many arguments are in the thread's scratch storage, given back on every path (qore#5728)
+                    uint64_t nanboxed_args_buf[QORE_IR_CALL_ARG_STACK_MAX];
+                    IRCallScratchBuffer nanboxed_args_scratch;
+                    uint64_t* nanboxed_args = nargs <= QORE_IR_CALL_ARG_STACK_MAX
+                        ? nanboxed_args_buf : nanboxed_args_scratch.take(static_cast<size_t>(nargs));
                     for (int i = 0; i < nargs; ++i) {
                         nanboxed_args[i] = toBits(getIRValue(values, invoke_inst->operands[i]));
                     }
@@ -23801,7 +24129,6 @@ load_local_done:
                         irInvokeMethodDirect(no_given, invoke_inst, self, pgm, nanboxed_args, nargs, res,
                             used_inline_ir, inline_may_invalidate_external_caches, xsink);
                     }
-                    if (nargs > SMALL_BUF) { delete[] nanboxed_args; }
                     if (invoke_inst->has_ref_args) {
                         cleanupLocalCaches();
                     } else {
@@ -23945,9 +24272,11 @@ load_local_done:
 
                 // Build NaN-boxed args array from operands[1..n-1]
                 int nargs = static_cast<int>(direct_inst->operands.size()) - 1;
-                constexpr int SMALL_BUF = 8;
-                uint64_t nb_buf[SMALL_BUF];
-                uint64_t* nanboxed_args = nargs <= SMALL_BUF ? nb_buf : new uint64_t[nargs];
+                // many arguments are in the thread's scratch storage, given back on every path (qore#5728)
+                uint64_t nanboxed_args_buf[QORE_IR_CALL_ARG_STACK_MAX];
+                IRCallScratchBuffer nanboxed_args_scratch;
+                uint64_t* nanboxed_args = nargs <= QORE_IR_CALL_ARG_STACK_MAX
+                    ? nanboxed_args_buf : nanboxed_args_scratch.take(static_cast<size_t>(nargs));
                 for (int i = 0; i < nargs; ++i) {
                     nanboxed_args[i] = toBits(getIRValue(values, direct_inst->operands[i + 1]));
                 }
@@ -23965,7 +24294,6 @@ load_local_done:
                     irDotEvalMethodDirect(no_given, direct_inst, base, pgm, explicit_inst, nanboxed_args, nargs, res,
                         called_external, xsink);
                 }
-                if (nargs > SMALL_BUF) { delete[] nanboxed_args; }
 
                 if (xsink && *xsink) {
                     res.discard(xsink);
@@ -24014,9 +24342,11 @@ load_local_done:
 
                 // Build NaN-boxed args array from operands[1..n-1]
                 int nargs = static_cast<int>(de_invoke_inst->operands.size()) - 1;
-                constexpr int SMALL_BUF = 8;
-                uint64_t nb_buf[SMALL_BUF];
-                uint64_t* nanboxed_args = nargs <= SMALL_BUF ? nb_buf : new uint64_t[nargs];
+                // many arguments are in the thread's scratch storage, given back on every path (qore#5728)
+                uint64_t nanboxed_args_buf[QORE_IR_CALL_ARG_STACK_MAX];
+                IRCallScratchBuffer nanboxed_args_scratch;
+                uint64_t* nanboxed_args = nargs <= QORE_IR_CALL_ARG_STACK_MAX
+                    ? nanboxed_args_buf : nanboxed_args_scratch.take(static_cast<size_t>(nargs));
                 for (int i = 0; i < nargs; ++i) {
                     nanboxed_args[i] = toBits(getIRValue(values, de_invoke_inst->operands[i + 1]));
                 }
@@ -24034,7 +24364,6 @@ load_local_done:
                     irInvokeDotEvalMethodDirect(no_given, de_invoke_inst, base, pgm, explicit_inst, nanboxed_args,
                         nargs, res, called_external, xsink);
                 }
-                if (nargs > SMALL_BUF) { delete[] nanboxed_args; }
 
                 // Method call runs in its own frame and cannot modify caller's locals
                 // Only invalidate if we actually called external code

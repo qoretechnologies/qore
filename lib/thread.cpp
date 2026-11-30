@@ -1530,6 +1530,31 @@ public:
     //! the number of lists in spare_implicit_argv
     unsigned spare_implicit_argv_count = 0;
 
+    //! returns true if a spare implicit argument list can be kept
+    DLLLOCAL bool canKeepSpareImplicitArgv() const {
+        return spare_implicit_argv_count < QORE_THREAD_SPARE_IMPLICIT_ARGV;
+    }
+
+    //! keeps an empty implicit argument list for reuse; canKeepSpareImplicitArgv() must be true
+    DLLLOCAL void keepSpareImplicitArgv(QoreListNode* argv) {
+        assert(canKeepSpareImplicitArgv());
+        spare_implicit_argv[spare_implicit_argv_count++] = argv;
+#ifdef DEBUG
+        qore_dbg_spare_lists.fetch_add(1, std::memory_order_relaxed);
+#endif
+    }
+
+    //! takes a spare implicit argument list, or returns nullptr if the thread has none
+    DLLLOCAL QoreListNode* takeSpareImplicitArgv() {
+        if (!spare_implicit_argv_count) {
+            return nullptr;
+        }
+#ifdef DEBUG
+        qore_dbg_spare_lists.fetch_sub(1, std::memory_order_relaxed);
+#endif
+        return spare_implicit_argv[--spare_implicit_argv_count];
+    }
+
     // this data structure is stored in the current Program object on a per-thread basis
     ThreadLocalProgramData* tlpd = nullptr;
 
@@ -1948,9 +1973,9 @@ public:
         delete pcs;
         delete trlist;
         // the spare implicit argument lists are empty: their release runs no code
-        while (spare_implicit_argv_count) {
+        while (QoreListNode* argv = takeSpareImplicitArgv()) {
             ExceptionSink xsink;
-            spare_implicit_argv[--spare_implicit_argv_count]->deref(&xsink);
+            argv->deref(&xsink);
             assert(!xsink);
         }
         // the program call stack and the thread resource list hold no Qore code to run, and the members destroyed
@@ -6554,8 +6579,7 @@ void thread_set_implicit_args(QoreListNode* argv) {
 
 //! Returns an empty list for the implicit arguments of the thread: one of its spare lists, or a new one
 static QoreListNode* thread_take_implicit_argv(ThreadData* td) {
-    if (td->spare_implicit_argv_count) {
-        QoreListNode* argv = td->spare_implicit_argv[--td->spare_implicit_argv_count];
+    if (QoreListNode* argv = td->takeSpareImplicitArgv()) {
         qore_list_private::prepareReuse(*argv);
         return argv;
     }
@@ -6634,14 +6658,50 @@ void thread_pop_implicit_args(QoreListNode* old_argv, ExceptionSink* xsink) {
     if (qore_list_private::releaseForReuse(*argv, xsink)) {
         assert(argv->reference_count() == 1);
         assert(argv->empty());
-        if (td->spare_implicit_argv_count < QORE_THREAD_SPARE_IMPLICIT_ARGV) {
-            td->spare_implicit_argv[td->spare_implicit_argv_count++] = argv;
+        if (td->canKeepSpareImplicitArgv()) {
+            td->keepSpareImplicitArgv(argv);
             return;
         }
         // the spare lists are full (code that the destructors ran can have filled them): the empty list is freed,
         // which runs no code
     }
     argv->deref(xsink);
+}
+
+// documented in qore_thread_intern.h
+QoreListNode* thread_take_call_args() {
+    ThreadData* td = thread_data.get();
+    if (QoreListNode* args = td->takeSpareImplicitArgv()) {
+        qore_list_private::prepareReuse(*args);
+        return args;
+    }
+    // held until it is returned: the reservation below can fail with std::bad_alloc
+    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), nullptr);
+    qore_list_private* p = qore_list_private::get(**args);
+    p->implicit_argv = true;
+    // the storage that a spare list keeps (LIST_PAD + 1 entries, see qore_list_private::releaseForReuse(); the storage
+    // of one entry and its padding): a call of up to LIST_PAD arguments reserves no more, so that its list goes back to
+    // the spare lists
+    p->reserve(1);
+    assert(p->allocated == LIST_PAD + 1);
+    return args.release();
+}
+
+// documented in qore_thread_intern.h
+void thread_release_call_args(QoreListNode* args, ExceptionSink* xsink) {
+    // the values are released before the list goes to the spare lists, so that code that their destructors run takes
+    // another spare list or a new one if it needs one
+    if (qore_list_private::releaseForReuse(*args, xsink)) {
+        assert(args->reference_count() == 1);
+        assert(args->empty());
+        ThreadData* td = thread_data.get();
+        if (td->canKeepSpareImplicitArgv()) {
+            td->keepSpareImplicitArgv(args);
+            return;
+        }
+        // the spare lists are full: the empty list is freed, which runs no code
+    }
+    args->deref(xsink);
 }
 
 bool runtime_in_object_method(const char* name, const QoreObject* o) {
@@ -9517,7 +9577,7 @@ bool qore_caller_is_untrusted() {
 
 static int qore_caller_program_creation_restrictions_intern(QoreParseOptions& restrictions, bool& lock,
         bool loader_decision, bool lock_state = true, QoreProgramCreationExemptionList* exempt = nullptr,
-        bool module_code = false, QoreParseOptions* full = nullptr);
+        bool module_code = false, QoreParseOptions* full = nullptr, QoreParseOptions* positive = nullptr);
 
 bool qore_caller_is_untrusted_module_loader() {
     // code with functional-domain restrictions on the call stack, also below module or library code that loads a
@@ -10859,14 +10919,23 @@ static bool qore_dbg_fail_program_creation_restriction(bool lock_state) {
     Programs left out and those that the records counted leave out (QoreProgramCreationRecord::full; qore#8023); without
     \a exempt, for a record whose resolution failed, nothing is left out and nothing is looked up: \a restrictions is
     then \a full, and the walk cannot fail
+    @param positive if not nullptr, set to the positive options that every Program whose restrictions count has (all
+    of them if none counts); a restriction that comes from code that is not one Program (a record, the provenance of
+    an object or call reference, a caller that a parse hid, the restrictions that module code runs with) gives none,
+    as the positive options of its code are not known (fails closed; qore#8119); this includes what such a source
+    gives \a full only (the restrictions that a record that holds leaves out): a Program that a record exempts does
+    not narrow \a positive, but its record is not one Program
 */
 static int qore_caller_program_creation_restrictions_intern(QoreParseOptions& restrictions, bool& lock,
         bool loader_decision, bool lock_state, QoreProgramCreationExemptionList* exempt, bool module_code,
-        QoreParseOptions* full) {
+        QoreParseOptions* full, QoreParseOptions* positive) {
     restrictions = QoreParseOptions();
     lock = false;
     if (full) {
         *full = QoreParseOptions();
+    }
+    if (positive) {
+        *positive = QoreParseOptions::POSITIVE_OPTIONS;
     }
     ThreadData* td = thread_data.get();
     // before the library is initialized, only the embedding application runs
@@ -10900,8 +10969,9 @@ static int qore_caller_program_creation_restrictions_intern(QoreParseOptions& re
         // added, later; and for a record of module code, the restrictions of a Program whose calls of module code
         // pass them on count, as for the module code that it calls itself; qore#7039)
         // (and for a record, the restrictions left out are added to \a full, which counts them when the record does
-        // not hold; qore#8023)
-        auto add = [&rv, &rc, &restricting, td, exempt, module_code, full, leave_out_none] (const QoreProgram* pgm,
+        // not hold; qore#8023; a Program whose restrictions are left out does not narrow \a positive; qore#8119)
+        auto add = [&rv, &rc, &restricting, td, exempt, module_code, full, leave_out_none, positive] (
+                const QoreProgram* pgm,
                 const QoreParseOptions& pgm_restrictions) {
             if (!pgm || rc < 0 || qore_program_is_library_module(pgm)) {
                 return;
@@ -10928,24 +10998,38 @@ static int qore_caller_program_creation_restrictions_intern(QoreParseOptions& re
                 }
             }
             rv |= dom;
+            if (positive) {
+                *positive &= qore_program_private::getParseOptions(*pgm) & QoreParseOptions::POSITIVE_OPTIONS;
+            }
+        };
+        // restrictions that come from code that is not one Program: the positive options of its code are not known
+        auto add_unknown = [&rv, &restricting, positive] (const QoreParseOptions& r) {
+            if (positive && (r & restricting)) {
+                *positive = QoreParseOptions();
+            }
+            rv |= r;
         };
         // the restrictions that a record gives (its own if it holds, otherwise \a fallback and all that it found); for
         // a record, the exemptions of a record that holds are added to the new record's, and all that it found to
-        // \a full (qore#8023); a record whose resolution failed counts all of them
-        auto add_record = [&rv, exempt, full, leave_out_none] (const QoreProgramCreationRecord& rec,
-                const QoreParseOptions& fallback) {
+        // \a full (qore#8023); a record whose resolution failed counts all of them; a record is not one Program, so
+        // whatever it gives, also to \a full only, gives no positive option (qore#8119)
+        auto add_record = [&add_unknown, &restricting, exempt, full, leave_out_none, positive] (
+                const QoreProgramCreationRecord& rec, const QoreParseOptions& fallback) {
             if (leave_out_none) {
-                rv |= fallback | rec.full | rec.restrictions;
+                add_unknown(fallback | rec.full | rec.restrictions);
             } else if (rec.holds()) {
-                rv |= rec.restrictions;
+                add_unknown(rec.restrictions);
                 if (full) {
                     *full |= fallback | rec.full;
+                }
+                if (positive && ((fallback | rec.full) & restricting)) {
+                    *positive = QoreParseOptions();
                 }
                 if (exempt && rec.exempt) {
                     exempt->insert(exempt->end(), rec.exempt->begin(), rec.exempt->end());
                 }
             } else {
-                rv |= fallback | rec.full;
+                add_unknown(fallback | rec.full);
             }
         };
         auto add_pgm = [&add] (const QoreProgram* pgm) {
@@ -10992,7 +11076,7 @@ static int qore_caller_program_creation_restrictions_intern(QoreParseOptions& re
             // those that a Program that that code would create takes, if recorded, as for that code itself (the
             // code of a Program that may lift the restrictions of its children keeps that in the threads that it
             // starts; qore#7039), otherwise all of its restrictions (fails closed)
-            rv |= td->runtime_po_state.caller_restrictions;
+            add_unknown(td->runtime_po_state.caller_restrictions);
             add_record(td->thread_program_creation, td->thread_caller_restrictions | td->thread_lent_to_restrictions);
         }
         // the code of an object or call reference that restricted code created (qore#6520); not that of the code that
@@ -11011,7 +11095,7 @@ static int qore_caller_program_creation_restrictions_intern(QoreParseOptions& re
             if (mib && h->getBarrierDepth() < td->module_init_barriers.size()) {
                 break;
             }
-            rv |= h->getCallerRestrictions();
+            add_unknown(h->getCallerRestrictions());
         }
         if (rc < 0) {
             return -1;
@@ -11040,6 +11124,12 @@ static int qore_caller_program_creation_restrictions_intern(QoreParseOptions& re
 
 int qore_caller_program_creation_restrictions(QoreParseOptions& restrictions, bool& lock) {
     return qore_caller_program_creation_restrictions_intern(restrictions, lock, false);
+}
+
+int qore_caller_program_creation_restrictions(QoreParseOptions& restrictions, bool& lock,
+        QoreParseOptions& positive) {
+    return qore_caller_program_creation_restrictions_intern(restrictions, lock, false, true, nullptr, false, nullptr,
+        &positive);
 }
 
 //! returns true if the calling code is sandboxed, as qore_caller_is_sandboxed() resolves it, but under a host grant
@@ -14440,19 +14530,32 @@ void qore_thread_test_set_alloc_fails(bool fails) {
 bool qore_thread_test_alloc_fails() {
     return qore_thread_test_alloc_fail;
 }
+
+//! Debug-only: set while qore_thread_add_exit_cleanup() fails with an allocation failure in this thread
+static thread_local bool qore_thread_test_exit_cleanup_fail = false;
+
+void qore_thread_test_set_exit_cleanup_fails(bool fails) {
+    qore_thread_test_exit_cleanup_fail = fails;
+}
 #endif
 
-bool qore_thread_add_exit_cleanup(void (*fn)(void*), void* data) {
+int qore_thread_add_exit_cleanup(void (*fn)(void*), void* data) {
     ThreadData* td = thread_data.get();
     if (!td) {
-        return false;
+        return 1;
     }
+#ifdef DEBUG
+    if (qore_thread_test_exit_cleanup_fail) {
+        return -1;
+    }
+#endif
     try {
         td->exit_cleanups.emplace_back(fn, data);
     } catch (...) {
-        return false;
+        // only an allocation can fail here
+        return -1;
     }
-    return true;
+    return 0;
 }
 
 bool qore_thread_program_teardown_enter() {
