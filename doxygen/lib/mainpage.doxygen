@@ -38,6 +38,7 @@
 
     - @subpage embedding
     - @subpage qore_data
+    - @subpage qpp_reference
     - @subpage builtin_functions
     - @subpage class_implementation
     - @subpage qore_modules
