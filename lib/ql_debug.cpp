@@ -1014,6 +1014,13 @@ static QoreValue f_dbg_environment_lookups(const QoreListNode* params, RuntimeCo
     return static_cast<int64>(qore_env_lookup_count.load(std::memory_order_relaxed));
 }
 
+//! Returns the number of private data lookups of objects that raised an exception so far, as for a deleted object or
+//! one of another class (qore#8116)
+static QoreValue f_dbg_object_raised_private_data_lookups(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return static_cast<int64>(qore_raised_private_data_lookup_count.load(std::memory_order_relaxed));
+}
+
 //! Returns the number of resolutions of the type of an AOT instanceof so far (qore#7416)
 static QoreValue f_dbg_aot_instanceof_resolves(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -41650,6 +41657,8 @@ void init_debug_functions(QoreNamespace& qns) {
         "found_dir", stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "found_rel");
     qns.addBuiltinVariant("dbg_environment_lookups", f_dbg_environment_lookups, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_object_raised_private_data_lookups", f_dbg_object_raised_private_data_lookups,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_aot_instanceof_resolves", f_dbg_aot_instanceof_resolves, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_aot_instanceof_one_set", f_dbg_aot_instanceof_one_set, QCF_NO_FLAGS,
