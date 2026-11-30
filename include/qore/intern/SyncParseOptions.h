@@ -257,12 +257,28 @@ public:
     restrictions of a sandboxed caller, the origin of objects and call references, those of the code that started a
     thread), so while it is false, no code on any thread is restricted, and a call of a method of a lent object needs no
     capability frame (see ProgramThreadCountContextHelper::set())
+
+    Ordering: it must be visible no later than any restriction that a thread can observe, as checks test it first and
+    skip the rest while it is false (qore#8023).  Every writer that publishes restrictions sets it first: the options
+    of a Program before they are stored (SyncParseOptions::store(), and the constructor of ProgramParseWarnOptions),
+    and the restrictions that a parse directive or a module header adds to the parsing thread's scoped options of a
+    Program before they are applied (qore_program_private::changeIfNotLocked() and linkModuleHeaderFrame()).  A reader
+    that sees the restrictions through the options (acquired after the writer's release store) then sees the flag set;
+    everything else recorded from them (the restrictions of a sandboxed caller, of the code that started a thread, the
+    origin and creation records of objects and call references) is derived from options read after it was set
 */
 DLLLOCAL extern std::atomic<bool> qore_program_restrictions_seen;
 
 //! returns true if the given options of a Program restrict a functional domain; sets qore_program_restrictions_seen
 //! if they do
 DLLLOCAL bool qore_note_program_parse_options(const QoreParseOptions& po);
+
+//! notes the given options of a Program (qore_note_program_parse_options()) and returns them, for an initializer that
+//! must note them before it stores them (qore#8023)
+DLLLOCAL inline const QoreParseOptions& qore_noted_program_parse_options(const QoreParseOptions& po) {
+    qore_note_program_parse_options(po);
+    return po;
+}
 
 class SyncParseOptions {
 public:
@@ -454,12 +470,15 @@ private:
 #endif
         // the insertion is never under way when the process is copied by fork() (issue #6177)
         qore_note_parse_options_stored(po);
+        // the restrictions of a Program's options are noted before the options are published: a thread that sees the
+        // new options must see qore_program_restrictions_seen set, or the checks that test it first would miss them
+        // (qore#8023); noting them early costs only the slow path if the options are then not stored
+        if (program_options) {
+            noteProgramOptions(po);
+        }
         {
             std::lock_guard<std::mutex> lg(qore_parse_options_values_mutex);
             cur.store(&*values.insert(po).first, std::memory_order_release);
-        }
-        if (program_options) {
-            noteProgramOptions(po);
         }
     }
 };
@@ -475,7 +494,9 @@ struct ProgramParseWarnOptions {
         parse_options.trackProgramRestrictions();
     }
 
-    DLLLOCAL ProgramParseWarnOptions(const QoreParseOptions& po) : parse_options(po) {
+    //! (the restrictions are noted before the options are stored, see qore_program_restrictions_seen)
+    DLLLOCAL ProgramParseWarnOptions(const QoreParseOptions& po)
+            : parse_options(qore_noted_program_parse_options(po)) {
         parse_options.trackProgramRestrictions();
     }
 
