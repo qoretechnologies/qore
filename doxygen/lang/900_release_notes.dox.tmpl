@@ -482,10 +482,10 @@
     @ref Qore::get_app_registry() "get_app_registry()" requires \c PROCESS, a parse error under \c PO_NO_PROCESS_CONTROL
     (@ref sandbox_process_wide_registries; <a href="https://github.com/qoretechnologies/qore/issues/6749">issue 6749</a>).
 
-    @par Sandboxed Code Cannot Change the Process-Wide Registries of Standard Modules
-    The registries of schemes, location handlers, lookups, resolvers, serializers, codecs, schemas, types and YAML tag
-    handlers of the standard modules refuse registrations, replacements and removals from sandboxed code, also when it
-    has the \c PROCESS_CONTROL domain (see @ref sandbox_module_state;
+    @par Restricting Sandboxes Prevent Changes to the Process-Wide Registries of Standard Modules
+    Standard module registries for schemes, location handlers, lookups, resolvers, serializers, codecs, schemas,
+    types and YAML tags refuse changes by code restricted by its sandbox, even with the \c PROCESS_CONTROL domain
+    (see @ref sandbox_module_state and @ref sandbox_process_wide_registries for trusted governed callers;
     <a href="https://github.com/qoretechnologies/qore/issues/6747">issue 6747</a>).
     @par Code That Is Not Trusted Loads Native Code Only From the Module Path
     A binary module (also a module compiled with \c qcc) from outside the process-wide module path is not loaded for
@@ -690,11 +690,6 @@
     options and @ref Qore::Program::replaceParseOptions() "Program::replaceParseOptions()" can no longer remove the
     restrictions of a locked child Program, and an independent Program of restricted code takes and locks that code's
     restrictions; see @ref locked_parse_options.
-
-    @par A Deleted Object Keeps Its Class for Overload Selection
-    A deleted object now selects a variant by its class in every execution mode, at parse time and at run time (see
-    @ref overloading_deleted_objects); it matched no class type when the variant was resolved at run time, so such a
-    call raised \c RUNTIME-OVERLOAD-ERROR or selected another variant, depending on the mode and the call form.
 
     @par Undefined or Invalid Types in cast<>() of NOTHING Are Parse Errors
     A @ref cast "cast<>()" of a literal or constant @ref nothing to an or-nothing type or under
@@ -1632,6 +1627,11 @@
     send @ref Qore::Program::issueModuleCmd() "module commands" to another Program; trusting sandboxes keep interrupts,
     limits and I/O policies (@ref sandbox_manager_classes; <a href="https://github.com/qoretechnologies/qore/issues/7737">issue 7737</a>).
 
+    @par Builtin Objects Retain Their Creator's Restrictions
+    Objects of builtin classes, including binary module classes, record the restrictions of the code that creates or
+    copies them. A builtin method that checks its caller applies those restrictions when trusted code calls it under
+    @ref Qore::SandboxManager::callWithSystemPolicy() "callWithSystemPolicy()" (issue #7039).
+
     @par Process-Wide Registrations by Trusted (Governed) Code
     Code that a trusted (governed) sandbox governs registers process-wide values that it creates in
     @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()" in the registries of the library and of
@@ -2130,10 +2130,10 @@
     library code whether it may resolve ambient data or credentials of the host for its caller (see
     @ref sandbox_ambient_host_data; <a href="https://github.com/qoretechnologies/qore/issues/6844">issue 6844</a>).
 
-    @par Process-Wide Registries Refuse Sandboxed Code
+    @par Process-Wide Registries Refuse Changes by Code Restricted by Its Sandbox
     Process-wide callback, hook and handler registries, the async I/O controller settings, the module blacklist and
     options and the factory, child data provider and SSH provider registries of the standard modules refuse changes by
-    sandboxed code (\c SANDBOX-REGISTRATION-ERROR; see @ref sandbox_process_wide_registries; issues <a href="https://github.com/qoretechnologies/qore/issues/6743">6743</a>,
+    code restricted by its sandbox (\c SANDBOX-REGISTRATION-ERROR; see @ref sandbox_process_wide_registries; issues <a href="https://github.com/qoretechnologies/qore/issues/6743">6743</a>,
     <a href="https://github.com/qoretechnologies/qore/issues/6836">6836</a>, <a href="https://github.com/qoretechnologies/qore/issues/6744">6744</a>).
 
     @par Sandbox Enforcement Levels
@@ -3369,9 +3369,12 @@
       as a class created from Java by the \c jni module) gets the ancestors that the parent class gets afterwards,
       so that its objects are instances of them and keep their private data
       (<a href="https://github.com/qoretechnologies/qore/issues/7614">issue 7614</a>)
-    - an import of a class with @ref Qore::Program::importClass() "Program::importClass()" that fails to allocate
-      memory no longer leaks the parts of the copy made, and leaves the source class unchanged
-      (<a href="https://github.com/qoretechnologies/qore/issues/7708">issue 7708</a>)
+    - if allocation fails while @ref Qore::Program::importClass() "Program::importClass()" imports a class or while
+      %Qore copies the classes of a %Program's namespace, it releases the copies made and leaves the source unchanged
+      (<a href="https://github.com/qoretechnologies/qore/issues/7708">issue 7708</a>, issues #7840 and #7841)
+    - a concurrent class import copies a consistent value and initialization state for each
+      @ref static_class_variables "static class variable", including one whose initializer is running
+      (issues #7843 and #7876)
     - @ref Qore::Serializable "Serializable" did not apply the member access of the classes declared by trusted code to
       sandboxed code, which could read and set their non-public state through serialization (see
       @ref sandbox_serialization; <a href="https://github.com/qoretechnologies/qore/issues/7146">issue 7146</a>)
@@ -3933,7 +3936,7 @@
       handler leaves on a server thread (its persistence, its close notification and its user thread context) is
       kept for that handler only, so that a handler of another tenant that runs on the same thread later neither sees
       nor uses it (see @ref httputil1_6 and @ref http1_7; issue #6847)
-    - @ref httpserverutilintro "HttpServerUtil" module: a request to a handler whose authenticator was deleted fails
+    - @ref httpserverutilintro "HttpServerUtil" module: a request to a handler whose authenticator was deleted after the handler was created fails
       closed with an error response instead of being served without authentication, in every handler family (see
       @ref HttpServer::AbstractHttpRequestHandler::authenticateRequest() "AbstractHttpRequestHandler::authenticateRequest()";
       issue #7903)
@@ -3995,6 +3998,8 @@
     - the parse of a class hierarchy with diamonds (a class inherited through more than one path) visits each
       ancestor of a class once, so that a chain of a few dozen diamonds no longer takes exponential time to parse (see
       @ref inheritance; issue #6499)
+    - when parsing a deep @ref inheritance "class hierarchy" reaches the stack limit, the parser avoids repeated
+      walks of the same ancestors while reporting the error (issue #7964)
     - the creation of an object of a class whose hierarchy reaches a class without a constructor through more than
       one path walks the base classes of that class once, not once per path, which took exponential time in a chain
       of diamonds (see @ref inheritance; issue #6513)
