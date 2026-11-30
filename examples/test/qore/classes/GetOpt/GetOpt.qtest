@@ -26,6 +26,7 @@ class Test inherits QUnit::Test {
         addTestCase("usage text", \usageTest());
         addTestCase("usage text wrapping", \usageWrapTest());
         addTestCase("usage text width", \usageWidthTest());
+        addTestCase("a short string as a description", \shortStringDescriptionTest());
         set_return_value(main());
     }
 
@@ -227,5 +228,13 @@ class Test inherits QUnit::Test {
             "return g.getUsage(); }", "usage-width");
         GetOpt w({"x": {"spec": "x", "description": strmul("word ", 30)}});
         assertEq(w.getUsage(80), p.callFunction("usage"));
+    }
+
+    #! a description held as an inline short string (up to 6 bytes, as the JIT and AOT code give a string such as the
+    #! result of type()) is read as a string: it has no string node (qore#7038)
+    shortStringDescriptionTest() {
+        string d = "x".type();
+        GetOpt g({"a": {"spec": "a", "description": d}, "b": {"spec": "b", "description": "abc"}});
+        assertEq("  -a  string\n  -b  abc\n", g.getUsage(40));
     }
 }
