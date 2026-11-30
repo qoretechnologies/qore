@@ -2036,12 +2036,8 @@ public class HttpAsyncSocketIoController {
         }
 
         auto save = target.saveDispatchContext();
+        # the handoff is created with its body, and only this runner takes it
         *code<nothing()> body = handoff.take().body;
-        if (!exists body) {
-            target.restoreDispatchContext(save);
-            runIncompleteHandlerTask();
-            return;
-        }
         on_exit {
             Priv::running_dispatch = NOTHING;
             # a target that the request deleted (qore#7996) is no value: it has no context to restore
