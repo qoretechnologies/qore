@@ -13581,7 +13581,10 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
                 }
                 if (inst->result.isValid()) {
                     definition_blocks[inst->result.id] = block_id;
-                    definitions[inst->result.id] = inst.get();
+                    // the update after a hoist relies on it
+                    [[maybe_unused]] bool defined_once =
+                        definitions.insert_or_assign(inst->result.id, inst.get()).second;
+                    assert(defined_once);
                 }
             }
         }

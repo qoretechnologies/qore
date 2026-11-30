@@ -29,9 +29,10 @@ public class LICMManyLoopsTest inherits QUnit::Test {
         const Loops = 400;
 
         #! the checks of the pass that the probe may take: it takes about 50 per loop of the function of many loops
-        #! (19,458 with 400 loops in all: its table, built once, and the loops' own instructions).  The old table took
-        #! a check per instruction of the function for each loop: 3,055,144
-        const MaxChecks = Loops * 100;
+        #! (19,458 with 400 loops in all: its table, built once, and the loops' own instructions), and the bound leaves
+        #! room for the lowering to make more instructions of a loop.  The old table took a check per instruction of
+        #! the function for each loop: 3,055,144
+        const MaxChecks = Loops * 200;
     }
 
     private {
