@@ -66,8 +66,9 @@
     QoreNumberNode::getDecimalString() (#6837), qore_get_caller_program_id() and qore_get_caller_program() with
     their feature macro QORE_HAVE_CALLER_PROGRAM (#6852), qore_get_builtin_call_site_program() with its feature macro
     _QORE_HAS_BUILTIN_CALL_SITE_PROGRAM (#7028), qore_program_get_creator_sandbox() with its feature macro
-    _QORE_HAS_PROGRAM_CREATOR_SANDBOX (#7028), QoreHttpClientObject::setHttpFieldsAtTopLevel() and
-    getHttpFieldsAtTopLevel() (#6761), QoreSandboxManager::setIsolationDomain(), getIsolationDomain() and
+    _QORE_HAS_PROGRAM_CREATOR_SANDBOX (#7028), the feature macro _QORE_HAS_LENT_STATE_SERIALIZATION of the rule
+    that withholds the non-public state of lent objects from code restricted from a lent domain (#7983),
+    QoreHttpClientObject::setHttpFieldsAtTopLevel() and getHttpFieldsAtTopLevel() (#6761), QoreSandboxManager::setIsolationDomain(), getIsolationDomain() and
     qore_caller_isolation_domain() with their feature macro QORE_HAVE_ISOLATION_DOMAINS (#6536; the state of the
     isolation domain is in the private implementation, so the layout of QoreSandboxManager is unchanged), and
     QoreObject::setInternalMemberValue() and QoreObject::getReferencedInternalMemberValue() (#6839),
