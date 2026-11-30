@@ -132,7 +132,13 @@ orders (`QoreModuleManager::checkShadowingLoad()`):
   the Programs and module Programs that take the lists copy, and the directories that the host's code added are not:
   the search marks a module found there (`QoreModuleFoundIn::tenant_path`), which `isTrustedModulePath()` never
   treats as library code, wherever the directory points (a subdirectory or another spelling of a library directory;
-  a library directory that the code adds itself makes the library modules found there by name refused to it);
+  a library directory that the code adds itself makes the library modules found there by name refused to it).  The
+  one exception is a directory of the process-wide module path that it adds by the same spelling, for a name whose
+  module is found first there among the directories of library code (`findTrustedModule()`, compared by canonical
+  path): the module found is then the library module of the name, the one that every other user gets, so the search
+  does not mark it, and a dependency that the code's own module finds through its own module path directive in the
+  process-wide module path is library code; the same directory for a name that another library directory has first
+  stays the code's choice (`tenant-dir-library-dependency.qtest`);
 - a path that a parse directive of such a target's source gives (`%requires <path>`, `%try-module <path>`;
   `QoreModuleManager::parseLoadModule()` records the directive's Program for the load) is the target's choice in the
   same way (`qore_module_path_is_target_directive_choice()`); a path that trusted code gives `Program::loadModule()`
