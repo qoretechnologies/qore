@@ -6,6 +6,7 @@
 # never suppressed (see examples/test/qore/misc/valgrind-suppressions.qtest, which checks that a read of a value that
 # was never written and a use-after-free in Qore's code, and a value that was never written that Qore's code passes to
 # an LLVM call, are still reported).
+# examples/test/cmake/test_valgrind_suppression_symbols.py checks the libqore fun: frames against the debug build.
 #
 # LLVM 21 (libLLVM.so.21.1, Ubuntu's build, arm64), with valgrind 3.22.0 (also with --expensive-definedness-checks=yes):
 # every optimized JIT compile reports "Conditional jump or move depends on uninitialised value(s)" in the two frames
