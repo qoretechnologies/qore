@@ -207,6 +207,9 @@ DLLLOCAL void qore_dbg_set_registration_mark_hook(ResolvedCallReferenceNode* hoo
 //! Sets the code that the governed registration checks of the calling thread run after each walk after the first,
 //! until it is cleared (tests, qore#7882)
 DLLLOCAL void qore_dbg_set_registration_second_walk_hook(ResolvedCallReferenceNode* hook);
+//! Sets the code that the registration checks of the calling thread run with each object whose members they have read,
+//! before they check them, until it is cleared (tests, qore#7882)
+DLLLOCAL void qore_dbg_set_registration_check_hook(ResolvedCallReferenceNode* hook);
 //! Sets the code that the marking walk of registered objects of the calling thread runs with each object that it
 //! marked, before it reads what the object holds (DEBUG builds; qore#7882)
 DLLLOCAL void qore_dbg_set_registration_contents_hook(ResolvedCallReferenceNode* hook);

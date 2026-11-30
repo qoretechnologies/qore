@@ -152,6 +152,16 @@ sub host_set_mark_hook(*code c) {
 %endif
 }
 
+#! the code that the registration checks of the thread run with each object whose members they have read (debug
+#! builds)
+sub host_set_check_hook(*code c) {
+%ifdef QoreDebug
+    call_function("dbg_registration_check_hook", c);
+%else
+    throw "DEBUG-BUILTIN-ERROR", "dbg_registration_check_hook() is only available in debug builds";
+%endif
+}
+
 #! the code that the next governed registration check of the thread runs after its second walk (debug builds)
 sub host_set_second_walk_hook(*code c) {
 %ifdef QoreDebug
@@ -312,6 +322,34 @@ string sub register_growing(string key) {
         return 'registered';
     } catch (hash<ExceptionInfo> ex) {
         return ex.err + ': ' + ex.desc;
+    }
+}
+
+#! the tenant publishes a lazy value of detached objects (w -> (a, c, b)); while the check of the published value
+#! reads it, the tenant replaces the hash that a holds once the check has read it (the check's copy is then its last
+#! reference), and stores a new hash with its own object in b, which the check reads after
+string sub lazy_replaced_value() {
+    TBox t();
+    HostHolder a = detached(sub () { return host_holder(); });
+    HostHolder b = detached(sub () { return host_holder(); });
+    HostHolder c = detached(sub () { return host_holder(); });
+    HostHolder w = detached(sub () { return host_holder(); });
+    a.v = {"x": 1};
+    w.v = (a, c, b);
+    LazySharedValue lv(auto sub () { return w; });
+    host_set_check_hook(sub (object o) {
+        if (o == a) {
+            a.v = 2;
+        } else if (o == c) {
+            b.v = {"t": t};
+        }
+    });
+    on_exit host_set_check_hook();
+    try {
+        auto r = lv.get();
+        return sprintf('published: %s', r.v[2].v.t.className());
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
     }
 }
 
@@ -519,6 +557,7 @@ public namespace %s {
         addTestCase("a change between the walk and the mark of a registration", \markRaceTest());
         addTestCase("an object attached between the walks of a registration", \lateAttachTest());
         addTestCase("a value that keeps changing while a registration checks it", \keepsChangingTest());
+        addTestCase("a value replaced while the registration check reads its object", \replacedValueTest());
         addTestCase("host code that cannot mark what it adds", \hostMarkFailureTest());
         addTestCase("a refused change marks nothing", \overMarkTest());
         addTestCase("host code attaches an object whose child another thread locks", \attachLockedChildTest());
@@ -563,7 +602,7 @@ public namespace %s {
         Program p(PO_NEW_STYLE);
         foreach string f in (("host_new", "host_holder", "host_scoped", "host_queue", "host_appender_queue",
                 "host_appender", "host_file_logger", "host_lazy", "host_registry_get", "host_set_v",
-                "host_set_mark_hook", "host_set_second_walk_hook")) {
+                "host_set_mark_hook", "host_set_second_walk_hook", "host_set_check_hook")) {
             p.importFunction(f);
         }
         p.importClass("HostHolder");
@@ -779,6 +818,16 @@ public namespace %s {
         assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("assign_kept", k2, k));
         assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("assign_kept", k2, k + "-x"));
         assertNothing(cast<HostHolder>(get_app_registry(k2)).v);
+    }
+
+    replacedValueTest() {
+%ifndef QoreDebug
+        testSkip("the registration hooks are only available in debug builds");
+%endif
+        Program p = tenant();
+        # the check keeps its copy of each value that it read until it ends, so that the new hash, which can have the
+        # address of the one released, is checked: the tenant's object in it is refused
+        assertEq("SHARED-INIT-ERROR", p.callFunction("lazy_replaced_value"));
     }
 
     keepsChangingTest() {

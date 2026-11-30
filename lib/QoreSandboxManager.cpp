@@ -3239,6 +3239,12 @@ namespace {
     holds too many values, when the members of an object cannot be read now, and for a value whose target it cannot
     judge (a reference, a weak reference to a hash or list)
 */
+#ifdef DEBUG
+//! the code that the registration check of the thread runs with each object whose members it has read, before it
+//! checks them, until it is cleared (tests, qore#7882)
+thread_local ResolvedCallReferenceNode* qore_dbg_registration_check_hook = nullptr;
+#endif
+
 class QoreDetachedValueCheck {
 public:
     //! the deepest nesting that is checked
@@ -3354,6 +3360,37 @@ private:
         }
     };
 
+    //! the copies of the values that the check read (the members of objects, the values of private data, the values
+    //! that closures captured), referenced until the check is destroyed: the check keeps the addresses of what it
+    //! visited, and a copy released before then could be the last reference to a value that another thread replaced
+    //! meanwhile, whose address a later value could then have, which the check would take as visited (qore#7882)
+    ValueList held;
+
+    //! moves the values of \a v to held, and returns the index of the first one there; may throw std::bad_alloc (the
+    //! values are then left in \a v)
+    size_t hold(std::vector<QoreValue>& v) {
+        size_t start = held.values.size();
+        held.values.reserve(start + v.size());
+        for (QoreValue& i : v) {
+            held.values.push_back(i);
+            i = QoreValue();
+        }
+        v.clear();
+        return start;
+    }
+
+    //! checks the values held from index \a start to \a end
+    bool checkHeld(size_t start, size_t end, size_t depth) {
+        for (size_t k = start; k < end; ++k) {
+            // copied: a nested check can add to held, which can move its elements
+            QoreValue v = held.values[k];
+            if (!check(v, depth)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     std::string* desc;
     //! true to check what objects, closures and the private data of builtin classes hold (the registration checks and
     //! the detached build of a lazy value); false for the publication of a lazy value that no trusted (governed)
@@ -3442,10 +3479,22 @@ private:
         if (qore_object_private::get(*obj)->getMemberValuesForCheck(members.values, &pdl.data, false)) {
             return failObject(obj, " whose members cannot be read now");
         }
-        for (const QoreValue& m : members.values) {
-            if (!check(m, depth + 1)) {
-                return false;
-            }
+#ifdef DEBUG
+        // a test changes the object here, after its members were read (another thread could do so meanwhile)
+        if (qore_dbg_registration_check_hook && deep) {
+            ExceptionSink xs;
+            ReferenceHolder<ResolvedCallReferenceNode> hook(qore_dbg_registration_check_hook->refRefSelf(), &xs);
+            ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), &xs);
+            args->push(obj->refSelf(), &xs);
+            hook->execValue(*args, &xs).discard(&xs);
+            args = nullptr;
+            hook = nullptr;
+            xs.clear();
+        }
+#endif
+        size_t start = hold(members.values);
+        if (!checkHeld(start, held.values.size(), depth + 1)) {
+            return false;
         }
         // the private data of a builtin class is checked only through its rule: value-free, or the values that its
         // visitor gives; the private data of a class without a rule can hold anything and is refused (fails closed)
@@ -3468,19 +3517,21 @@ private:
                 continue;
             }
             visited_pd.push_back(i.second);
-            // an exception of a destructor that a released value runs is not the check's
-            ExceptionSink xs;
-            ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
-            ReferenceHolder<QoreListNode> values(visitor(i.second), &xs);
+            // the list is held with the other copies until the check is destroyed (see held); the entry first, so that
+            // a failed allocation leaves no reference behind
+            held.values.push_back(QoreValue());
+            QoreListNode* values = visitor(i.second);
             if (!values) {
+                held.values.pop_back();
                 return failPrivateData(obj, i.first);
             }
+            held.values.back() = QoreValue(values);
             // the contents of a queue are channel data, not part of the graph: checked, never marked (qore#7882)
             bool channel = i.first == CID_QUEUE;
             if (channel) {
                 ++no_collect;
             }
-            ConstListIterator li(*values);
+            ConstListIterator li(values);
             bool ok = true;
             while (li.next()) {
                 if (!check(li.getValue(), depth + 1)) {
@@ -3557,10 +3608,9 @@ private:
             if (closure->getCapturedValuesForCheck(captured.values)) {
                 return fail("a closure whose captured values cannot be read now");
             }
-            for (const QoreValue& c : captured.values) {
-                if (!check(c, depth + 1)) {
-                    return false;
-                }
+            size_t start = hold(captured.values);
+            if (!checkHeld(start, held.values.size(), depth + 1)) {
+                return false;
             }
         }
         // the callback that a capability or bound callback calls
@@ -4989,6 +5039,15 @@ int qore_check_process_wide_registration_of(const char* what, const QoreValue* v
 }
 
 #ifdef DEBUG
+void qore_dbg_set_registration_check_hook(ResolvedCallReferenceNode* hook) {
+    if (qore_dbg_registration_check_hook) {
+        ExceptionSink xsink;
+        qore_dbg_registration_check_hook->deref(&xsink);
+        xsink.clear();
+    }
+    qore_dbg_registration_check_hook = hook;
+}
+
 void qore_dbg_set_registration_second_walk_hook(ResolvedCallReferenceNode* hook) {
     if (qore_dbg_registration_second_walk_hook) {
         ExceptionSink xsink;
