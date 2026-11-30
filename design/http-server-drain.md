@@ -405,8 +405,10 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
   body from the handoff only after the save, so a save that raises leaves it there, and the handler pool's task error
   callback (`ThreadPool::setTaskErrorCallback()`, set once in `Priv::HttpHandlerPool`'s constructor to the static
   `HttpHandlerPool::taskError()`), which the pool calls in the worker only for a task that raises an exception, with
-  the task's cancel data (its handoff), runs it (`HttpHandlerHandoff::runForDeletedTarget()`, within the pool's active
-  count) and handles the exception. A task that runs costs nothing for this: no `try` and no `on_exit` before the
+  the task's cancel data (its handoff), runs it (`HttpHandlerHandoff::runForDeletedTarget()`, which takes the pool's
+  active count before it takes the body and the target out of the handoff, so that they are released within it, as
+  in a task, qore#7792) and handles the exception. A task whose runner raised before `runHandlerPoolTask()` (a
+  deleted controller) has no pool identity installed then: its body is released with the task, without running. A task that runs costs nothing for this: no `try` and no `on_exit` before the
   save (moving `runHandlerBody()`'s `on_exit` before the save cost +247 Ir per HTTP/2 and HTTP/3 request). A save that
   raises for a target that exists still skips the body, whose request gets no response; its connection is counted by
   the drain, which waits for it until the drain timeout (not a hang). The bodies of HTTP/1.1 dispatches are never run

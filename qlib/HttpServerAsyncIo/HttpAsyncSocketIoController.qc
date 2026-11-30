@@ -9325,38 +9325,47 @@ class HttpHandlerHandoff {
 
     #! Runs the body that a task left here because its target was deleted (qore#8116)
     /** Called by the pool's task error callback (HttpHandlerPool::taskError()) in the worker of a task of
-        HttpAsyncSocketIoController::submitToHandlerPool() that raised an exception: a body that is still here was not
-        taken, as the task's saveDispatchContext() call raised the exception.  If the target was deleted (it is no
-        value for its class type then, qore#7760), the body runs without the target's dispatch context, as
-        HttpAsyncSocketIoController::runIncompleteHandlerTask() runs it (keep in step), within the active count of the
-        worker's pool, so that the body of a request answers it with the refusal of a deleted target; otherwise the
-        body is released without running, and the exception is reported, as before
+        HttpAsyncSocketIoController::submitToHandlerPool() that raised an exception.  A body that is still here was not
+        taken: the task's saveDispatchContext() call raised the exception, or the task raised it before (its runner
+        could not call the controller, which was deleted).  The work is done within the active count of the worker's
+        pool, as the task's own, so that the body and the target are released there (qore#7792), and only if the task
+        reached HttpAsyncSocketIoController::runHandlerPoolTask(), whose pool identity is still installed in the worker
+        then (thread-local data is cleared after the task's data is released): otherwise the body is released with the
+        task, without running, as before.  If the target was deleted (it is no value for its class type then,
+        qore#7760), the body runs without the target's dispatch context, as
+        HttpAsyncSocketIoController::runIncompleteHandlerTask() runs it (keep in step), so that the body of a request
+        answers it with the refusal of a deleted target, and the task's exception, whatever it is, is handled, as an
+        HTTP/1.1 dispatch does for the failed save of a deleted target (it is no error of the task: the refusal is
+        logged); otherwise the body is released without running, and the exception is reported, as before
 
         @return @ref True if the body ran, so that the task's exception is handled
     */
     bool runForDeletedTarget() {
-        *code<nothing()> b = remove body;
-        if (!b) {
-            return False;
-        }
-        *HttpServerAsyncIo::HttpAsyncTarget t = remove target;
-        if (t) {
-            return False;
-        }
-        # as HttpAsyncSocketIoController::runHandlerPoolTask(): the pool's identity is still installed in the worker
         *HttpHandlerPool pool = cast<*HttpHandlerPool>(running_handler_pool);
-        *Counter count;
-        if (pool) {
-            count = pool.active;
-            count.inc();
-            handler_task_count = count;
+        if (!exists body || !pool) {
+            return False;
         }
+        # as HttpAsyncSocketIoController::runHandlerPoolTask()
+        Counter count = pool.active;
+        count.inc();
+        handler_task_count = count;
         on_exit {
             running_dispatch = NOTHING;
             if (handler_task_count) {
                 handler_task_count = NOTHING;
                 count.dec();
             }
+        }
+        # a call of its own, so that the body and the target are released when it returns, within the count
+        return runTakenForDeletedTarget();
+    }
+
+    #! Takes the work item, and runs its body if its target was deleted; see runForDeletedTarget()
+    private bool runTakenForDeletedTarget() {
+        *code<nothing()> b = remove body;
+        *HttpServerAsyncIo::HttpAsyncTarget t = remove target;
+        if (t || !b) {
+            return False;
         }
         b();
         return True;

@@ -900,7 +900,8 @@ tp.submit(sub () { req.run(); }, NOTHING, req);
       callback
 
     If the callback returns a value that is @ref True as a boolean (see @ref Qore::boolean(auto) "boolean()") and raises
-    no exception, the task's exception is handled: it is not reported.  Otherwise, the task's exception is reported as
+    no exception, the task's exception is handled: it is not reported, nor are any further exceptions that the task
+    raised with it (the destructors run when its frames were left, for example), which the callback does not get.  Otherwise, the task's exception is reported as
     an unhandled exception of the worker thread (on standard error), as for a pool without the callback, and an
     exception that the callback raises is reported after it; the worker then runs the pool's next task as usual.
 

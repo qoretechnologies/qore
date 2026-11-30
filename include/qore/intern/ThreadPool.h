@@ -181,7 +181,7 @@ public:
         released; the callback runs with the context of the task's submission, as cancel() does, and gets the task's
         callable, its cancel data and the exception's information (an ExceptionInfo hash).  It runs with a sink of its
         own: if it returns a value that is true as a boolean and raises no exception, the task's exception is handled
-        and removed from \a xsink; otherwise it stays there, and the callback's exceptions are added after it, so that
+        and removed from \a xsink, with any further exceptions of the task; otherwise it stays there, and the callback's exceptions are added after it, so that
         the worker reports them all as the unhandled exceptions of the task.
 
         @param pool_cb the pool's task error callback
