@@ -80,10 +80,6 @@ class PrimaryStackEnvironmentTest inherits QUnit::Test {
         #! the stack size that %Qore assumes for the primary thread if its stack has no size limit
         const UnlimitedStackSize = 8 * 1024 * 1024;
 
-        #! the errors that the parse of the worker can fail with when only the mapped part of the stack is used
-        const NoProcStackError = "(PARSE-STACK-LIMIT-EXCEEDED|STACK-LIMIT-EXCEEDED" +
-            "|IR-COMPILATION-ERROR: .*nested too deeply)";
-
         #! the shell command that replaces \c /proc with an empty file system in a mount namespace of its own
         const HideProc = "mount -t tmpfs none /proc";
     }
@@ -155,14 +151,13 @@ class PrimaryStackEnvironmentTest inherits QUnit::Test {
         checkStack("unlimited", UnlimitedStackSize, (0, MediumChunks));
     }
 
-    #! without /proc, the stack is not relied on to grow, and a stack overflow still raises a stack error
-    /** On Linux, without \c /proc, the top of the stack is found from the program's file name at the top of the stack
-        (\c AT_EXECFN), but the kernel's stack guard gap is not known (its command line cannot be read), and any
-        mapping below the stack, however far, could stop the stack's growth: only the part of the stack that is mapped
-        is used, so the recursion, or the parse of the worker, fails with a stack error at a much smaller depth than
-        with \c /proc, and the process does not crash.  The worker runs in a user and mount namespace of its own
-        (\c unshare) with an empty \c /proc; the case is skipped where the namespace cannot be created, as in a
-        container that does not allow it.
+    #! the stack limit lies at the end of the stack also when the stack's mapping cannot be read
+    /** On Linux, the top of the stack is the end of its mapping in \c /proc/self/maps; without \c /proc, it is found
+        from the program's file name at the top of the stack (\c AT_EXECFN), and the size limit below it is an
+        estimate, as the kernel's stack guard gap is not known: code runs, from a script or the command line, and a
+        stack overflow raises \c STACK-LIMIT-EXCEEDED.  The worker runs in a user and mount
+        namespace of its own (\c unshare) with an empty \c /proc; the case is skipped where the namespace cannot be
+        created, as in a container that does not allow it.
     */
     noProcTest() {
         if (PlatformOS != "Linux") {
@@ -181,29 +176,20 @@ class PrimaryStackEnvironmentTest inherits QUnit::Test {
         if (large > MediumChunks) {
             push chunks, large;
         }
+        checkStack(kib.toString(), kib * 1024, chunks, True);
+
+        # code given on the command line runs, and a stack overflow raises STACK-LIMIT-EXCEEDED
+        string code = "int sub r(int n) { return r(n + 1) + 1; } try { r(0); } catch (hash<ExceptionInfo> ex) { " +
+            "printf(\"%s\\n\", ex.err); }";
         foreach string mode in (ExecModeHarness::ExecModes) {
-            # the depth with /proc
-            *hash<WorkerResult> base = runWorker(mode, kib.toString(), 0, sprintf("8192 KB stack (%s)", mode));
-            if (!base) {
-                continue;
-            }
-            foreach int n in (chunks) {
-                string label = sprintf("no /proc, 8192 KB stack, %d bytes of padding (%s)", n * PadChunkSize, mode);
-                hash<ExecModeHarness::ModeRunResult> rv = ExecModeHarness::run_command(workerCommand(mode,
-                    kib.toString(), n, True));
-                # a signal gives an exit status of 128 + the signal (SIGSEGV: 139)
-                assertTrue(rv.rc < 128, sprintf("%s: exit status %d (output: %s)", label, rv.rc, rv.out));
-                *string depth = (rv.stdout =~ x/^DEPTH: ([0-9]+)$/m)[0];
-                if (depth) {
-                    assertEq(0, rv.rc, sprintf("%s: exit status (output: %s)", label, rv.out));
-                    assertRegex("(?m)^ERROR: STACK-LIMIT-EXCEEDED$", rv.stdout, label);
-                    # only the mapped part of the stack is used
-                    assertLt(base.depth / 4, depth.toInt(), label + ": the depth");
-                } else {
-                    # the parse of the worker failed with a stack error
-                    assertRegex(NoProcStackError, filterNoProcNotes(rv.out), label);
-                }
-            }
+            string label = sprintf("no /proc, qore -ne (%s)", mode);
+            string cmd = sprintf("ulimit -s %d && %s --enable-debug --exec-mode=%s -ne %s", kib, quote(qore_bin), mode,
+                quote(code));
+            hash<ExecModeHarness::ModeRunResult> rv = ExecModeHarness::run_command(sprintf("unshare -r -m sh -c %s",
+                quote(HideProc + " && " + cmd)));
+            assertEq(0, rv.rc, sprintf("%s: exit status (output: %s)", label, rv.out));
+            assertEq("STACK-LIMIT-EXCEEDED\n", rv.stdout, label);
+            assertEq("", filterNoProcNotes(rv.stderr), label + ": stderr");
         }
     }
 
@@ -291,8 +277,19 @@ class PrimaryStackEnvironmentTest inherits QUnit::Test {
         @return the results, or @ref nothing if the run failed (with a failed assertion)
     */
     private *hash<WorkerResult> runWorker(string mode, string limit, int chunks, string label, *bool hide_proc) {
-        hash<ExecModeHarness::ModeRunResult> rv = ExecModeHarness::run_command(workerCommand(mode, limit, chunks,
-            hide_proc));
+        list<string> exports;
+        for (int i = 0; i < chunks; ++i) {
+            push exports, sprintf("QORE_TEST_PAD_%d=\"$P\"", i);
+        }
+        string cmd = sprintf("ulimit -s %s && P=\"$(cat %s)\"", limit, quote(pad_file));
+        if (exports) {
+            cmd += " && export " + exports.join(" ");
+        }
+        cmd += sprintf(" && %s --enable-debug --exec-mode=%s %s", quote(qore_bin), mode, quote(worker));
+        if (hide_proc) {
+            cmd = sprintf("unshare -r -m sh -c %s", quote(HideProc + " && " + cmd));
+        }
+        hash<ExecModeHarness::ModeRunResult> rv = ExecModeHarness::run_command(cmd);
         # a signal gives an exit status of 128 + the signal (SIGSEGV: 139)
         assertEq(0, rv.rc, sprintf("%s: exit status (output: %s)", label, rv.out));
         hash<string, string> results;
@@ -317,23 +314,6 @@ class PrimaryStackEnvironmentTest inherits QUnit::Test {
             "err": results.ERROR,
             "depth": results.DEPTH.toInt(),
         };
-    }
-
-    #! returns the shell command that runs the worker with the given stack size limit and padding
-    private string workerCommand(string mode, string limit, int chunks, *bool hide_proc) {
-        list<string> exports;
-        for (int i = 0; i < chunks; ++i) {
-            push exports, sprintf("QORE_TEST_PAD_%d=\"$P\"", i);
-        }
-        string cmd = sprintf("ulimit -s %s && P=\"$(cat %s)\"", limit, quote(pad_file));
-        if (exports) {
-            cmd += " && export " + exports.join(" ");
-        }
-        cmd += sprintf(" && %s --enable-debug --exec-mode=%s %s", quote(qore_bin), mode, quote(worker));
-        if (hide_proc) {
-            cmd = sprintf("unshare -r -m sh -c %s", quote(HideProc + " && " + cmd));
-        }
-        return cmd;
     }
 
     #! returns the standard error output without the notes that a run without \c /proc gives by design

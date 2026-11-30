@@ -1276,12 +1276,13 @@ int size = get_stack_size();
     stack size limit of the process (\c RLIMIT_STACK, <tt>ulimit -s</tt>), or 8MB if the stack has no size limit,
     even if less of the stack is mapped so far, as the main thread's stack is extended automatically up to that
     limit; it is less if the stack cannot grow that far (a mapping lies below it, less the kernel's stack guard gap,
-    or the system reports a smaller stack), or if its growth cannot be verified: on Linux without \c /proc, or where
-    the kernel's command line, which sets the stack guard gap, cannot be read, only the part of the stack that is
-    already mapped is used, which usually leaves the thread's code no stack, so that it fails with a stack error; a
-    stack size limit of 0 leaves the thread's code no stack; if a program initialized the library in another
-    thread, this returns the size of that thread's stack; once a runtime that enforces the initial thread's stack
-    size, such as a JVM, has been started, this returns the stack size that the runtime lets the thread use
+    or the system reports a smaller stack); where the kernel's command line, which sets the stack guard gap, cannot
+    be read, the room above a mapping below the stack is a bounded estimate (the gap is assumed to be the larger of
+    the kernel's default gap and an eighth of the distance to the mapping); on Linux without \c /proc, the size is an
+    estimate: the size limit, bounded by a mapping found below the stack; a stack size limit of 0 leaves the thread's
+    code no stack; if a program initialized the library in another thread, this returns the size of that thread's
+    stack; once a runtime that enforces the initial thread's stack size, such as a JVM, has been started, this
+    returns the stack size that the runtime lets the thread use
 
     @note the arguments, the environment and the auxiliary vector of the process are at the top of the main
     thread's stack and count against its size limit, so the initial thread's stack limit, at which

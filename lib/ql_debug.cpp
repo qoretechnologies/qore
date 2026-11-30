@@ -41255,7 +41255,7 @@ static QoreValue f_dbg_jit_force_deopt(const QoreListNode* params, RuntimeConfig
 // defined in thread.cpp
 DLLLOCAL int q_dbg_stack_guard_gap(const char* cmdline, size_t page_size, size_t& gap);
 DLLLOCAL int q_dbg_primary_stack_bounds(const char* maps, size_t maps_len, size_t pos, size_t& size,
-    bool main_thread, size_t gap, bool gap_known, size_t attr_base, size_t attr_top, size_t& top);
+    bool main_thread, size_t gap, bool gap_known, size_t page_size, size_t attr_base, size_t attr_top, size_t& top);
 DLLLOCAL size_t q_dbg_primary_stack_size_limit(bool have, uint64_t cur, bool infinite);
 
 //! returns the stack guard gap in bytes that the given Linux kernel command line sets, or nothing where it is not
@@ -41289,6 +41289,7 @@ static QoreValue f_dbg_primary_stack_bounds(const QoreListNode* params, RuntimeC
         gap_known ? gap_value.getAsBigInt() : 0,
         HARD_QORE_VALUE_INT(params, 5),
         HARD_QORE_VALUE_INT(params, 6),
+        HARD_QORE_VALUE_INT(params, 7),
     };
     for (int64 a : args) {
         if (a < 0) {
@@ -41299,8 +41300,8 @@ static QoreValue f_dbg_primary_stack_bounds(const QoreListNode* params, RuntimeC
     size_t size = static_cast<size_t>(args[1]);
     size_t top = 0;
     if (q_dbg_primary_stack_bounds(maps->c_str(), maps->size(), static_cast<size_t>(args[0]), size,
-            HARD_QORE_VALUE_BOOL(params, 3), static_cast<size_t>(args[2]), gap_known, static_cast<size_t>(args[3]),
-            static_cast<size_t>(args[4]), top)) {
+            HARD_QORE_VALUE_BOOL(params, 3), static_cast<size_t>(args[2]), gap_known, static_cast<size_t>(args[5]),
+            static_cast<size_t>(args[3]), static_cast<size_t>(args[4]), top)) {
         return QoreValue();
     }
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(bigIntTypeInfo), xsink);
@@ -41351,10 +41352,10 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntOrNothingTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "cmdline", bigIntTypeInfo, QORE_PARAM_NO_ARG,
         "page_size");
     qns.addBuiltinVariant("dbg_primary_stack_bounds", f_dbg_primary_stack_bounds, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
-        hashOrNothingTypeInfo, 7, stringTypeInfo, QORE_PARAM_NO_ARG, "maps", bigIntTypeInfo, QORE_PARAM_NO_ARG, "pos",
+        hashOrNothingTypeInfo, 8, stringTypeInfo, QORE_PARAM_NO_ARG, "maps", bigIntTypeInfo, QORE_PARAM_NO_ARG, "pos",
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "size", boolTypeInfo, QORE_PARAM_NO_ARG, "main_thread",
         bigIntOrNothingTypeInfo, QORE_PARAM_NO_ARG, "gap", bigIntTypeInfo, QORE_PARAM_NO_ARG, "attr_base",
-        bigIntTypeInfo, QORE_PARAM_NO_ARG, "attr_top");
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "attr_top", bigIntTypeInfo, QoreValue((int64)0), "page_size");
     qns.addBuiltinVariant("dbg_primary_stack_size_limit", f_dbg_primary_stack_size_limit, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 3, boolTypeInfo, QORE_PARAM_NO_ARG, "have", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "cur", boolTypeInfo, QORE_PARAM_NO_ARG, "infinite");

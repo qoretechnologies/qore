@@ -93,12 +93,6 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
-    @par The Initial Thread Uses Only the Stack Whose Bounds Are Verified
-    On Linux without \c /proc, or where the kernel's command line cannot be read, the initial thread uses only the
-    part of its stack that is already mapped, which usually leaves its code no stack, so that it fails with a stack
-    error; so does a stack size limit of 0 (see get_stack_size();
-    <a href="https://github.com/qoretechnologies/qore/issues/8031">issue 8031</a>).
-
     @par Code Restricted from External Information Cannot Change the Environment
     @ref Qore::setenv() "setenv()", @ref Qore::unsetenv() "unsetenv()" and setting the process-information variables
     of another %Program raise \c SANDBOX-ACCESS-ERROR for code restricted with
@@ -3230,7 +3224,7 @@
       <a href="https://github.com/qoretechnologies/qore/issues/8029">issue 8029</a>)
     - a stack overflow in the initial thread raises \c STACK-LIMIT-EXCEEDED with a large environment, and where a
       program initialized the library in a thread with its own stack storage; it crashed the process, as the stack
-      limit was not derived from the verified bounds of the stack (see get_stack_size();
+      limit was not derived from the bounds of the stack (see get_stack_size();
       <a href="https://github.com/qoretechnologies/qore/issues/8031">issue 8031</a>)
     - an @ref ftppollerintro "FtpPoller" poller skips a subdirectory of a polled directory by its type in the
       server's listing; on a server that gives the modification time of a directory, it polled it as a file, which

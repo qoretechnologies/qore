@@ -53,8 +53,8 @@ hashdecl EmbeddingResult {
 #! Tests the stack limit of the thread that initializes the library in a program that embeds it (qore#8031)
 /** The stack limit of the thread that initializes the library is derived only from bounds of its stack that are
     verified: the top of the main thread's stack and the room below it, from its mapping and the kernel's stack guard
-    gap (its command line); without \c /proc, the gap is not known, so only the part of the main thread's stack that
-    is mapped is used, from the program's file name at the top of the stack down; the bounds that a thread's
+    gap (its command line); without \c /proc, an estimate: the size limit below the program's file name at the top
+    of the stack, bounded by a mapping found below the stack; the bounds that a thread's
     attributes give for another thread, whose stack can be storage that the program provides in a mapping that has no
     mapping right below it.  Where the stack cannot grow any more, the stack is exhausted: the library initializes,
     and the code that the thread runs fails with a stack error.  The fixture initializes the library:
@@ -87,10 +87,6 @@ class PrimaryStackEmbeddingTest inherits QUnit::Test {
 
         #! the most that q_thread_stack_remaining() may give in the caller of the initialization on an exhausted stack
         const ExhaustedRemainingMax = 16 * 1024;
-
-        #! the most that q_thread_stack_remaining() may give without /proc: the mapped part of the stack, less the
-        #! stack guard
-        const NoProcRemainingMax = 512 * 1024;
 
         #! the errors that the recursion, or the parse of its code, fails with on a stack that is exhausted
         const StackError = "^(PARSE: )?(PARSE-STACK-LIMIT-EXCEEDED|STACK-LIMIT-EXCEEDED)$";
@@ -177,11 +173,6 @@ class PrimaryStackEmbeddingTest inherits QUnit::Test {
                 if (!shallow || !deep) {
                     continue;
                 }
-                if (hide_proc) {
-                    checkNoProc(shallow, label + ", shallow");
-                    checkNoProc(deep, label);
-                    continue;
-                }
                 assertEq("STACK-LIMIT-EXCEEDED", shallow.err, label + ", shallow");
                 assertEq("STACK-LIMIT-EXCEEDED", deep.err, label);
                 # the native frames take their share of the stack
@@ -231,13 +222,6 @@ class PrimaryStackEmbeddingTest inherits QUnit::Test {
         }
     }
 
-    #! without /proc, the stack guard gap of the kernel is not known, so the stack cannot be relied on to grow: only
-    #! its mapped part is used, which leaves little or no stack, and the code fails with a stack error
-    private checkNoProc(hash<EmbeddingResult> r, string label) {
-        assertLt(NoProcRemainingMax, r.remaining, label + ": remaining");
-        assertRegex(StackError, r.err, label);
-    }
-
     #! a mapping lies below the main thread's stack, within the stack size limit: the stack limit is above it
     mappingBelowTest() {
         if (PlatformOS != "Linux") {
@@ -248,10 +232,6 @@ class PrimaryStackEmbeddingTest inherits QUnit::Test {
                 string label = sprintf("mapping below%s (%s)", hide_proc ? ", no /proc" : "", mode);
                 *hash<EmbeddingResult> r = run(mode, "mapping-below " + MappingBelowKb, label, hide_proc);
                 if (!r) {
-                    continue;
-                }
-                if (hide_proc) {
-                    checkNoProc(r, label);
                     continue;
                 }
                 assertEq("STACK-LIMIT-EXCEEDED", r.err, label);
