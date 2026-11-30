@@ -26,6 +26,7 @@ public class WebSocketUtilTest inherits QUnit::Test {
         addTestCase("Extension corner cases and negative tests", \extensionNegativeTests());
         addTestCase("ws_get_frame_size tests", \wsGetFrameSizeTests());
         addTestCase("close frames that are not valid", \closeFrameTests());
+        addTestCase("socket text frames use UTF-8", \textFrameEncoding());
         set_return_value(main());
     }
 
@@ -123,6 +124,33 @@ public class WebSocketUtilTest inherits QUnit::Test {
         h = ws_read_message(c, 10s);
         assertEq(4999, h.close);
         assertEq("ok", h.msg);
+    }
+
+    textFrameEncoding() {
+        Socket listener();
+        listener.bind("localhost:0");
+        listener.listen();
+        background doSend(ws_encode_message(<c3a9>, WSOP_Text, True)
+            + ws_encode_message(<ff>, WSOP_Text) + ws_encode_message(binary(), WSOP_Text)
+            + ws_encode_message(<e2>, WSOP_Text, False, False) + ws_encode_message(<82ac>, WSOP_Continuation)
+            + ws_encode_message(<ff>, WSOP_Text, False, True, WS_RSV1)
+            + ws_encode_message(<ff>, WSOP_Binary), listener.getSocketInfo().port);
+        Socket c = listener.accept(10s);
+        on_exit c.close();
+        c.setEncoding("ISO-8859-1");
+
+        string text = ws_read_message(c, 10s).msg;
+        assertEq("UTF-8", text.encoding());
+        assertEq("é", text);
+        assertThrows("WEBSOCKET-INVALID-PAYLOAD", "not valid UTF-8", \ws_read_message(), (c, 10s));
+        string empty = ws_read_message(c, 10s).msg;
+        assertEq("", empty);
+        assertEq("UTF-8", empty.encoding());
+        # A code point can span fragments, and an extension can transform the wire bytes.
+        assertEq(<e2>, binary(ws_read_message(c, 10s).msg));
+        assertEq(<82ac>, ws_read_message(c, 10s).msg);
+        assertEq(<ff>, binary(ws_read_message(c, 10s).msg));
+        assertEq(<ff>, ws_read_message(c, 10s).msg);
     }
 
     rsvBitTests() {
