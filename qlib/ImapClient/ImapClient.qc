@@ -173,6 +173,10 @@ ImapClient imap("imaps://imap.example.com", {
             the network cannot create the client; a client that the host created and lent connects for the code that
             it is lent to (see @ref sandbox_caller_domains,
             <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
+
+        @throw PERMISSION-DENIED the target is a UNIX domain socket and the calling code is restricted from the file
+            system (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
     constructor(string url, *hash<auto> opts) [dom=NETWORK] {
         logger = remove opts.logger;
@@ -205,6 +209,11 @@ ImapClient imap("imaps://imap.example.com", {
             connect = sprintf("%s:%d", hurl.host, hurl.port);
         } else {
             connect = hurl.host;
+        }
+        # a UNIX domain socket is a file: not for a creator restricted from the file system (qore#6943)
+        if (connect =~ /^\// && SandboxManager::isCallerRestricted(DOM_FILESYSTEM)) {
+            throw "PERMISSION-DENIED", sprintf("the UNIX domain socket %y cannot be used: the calling code is "
+                "restricted from the FILESYSTEM functional domain", connect);
         }
 
         *string username = getString(opts, "username");
