@@ -300,7 +300,7 @@ public class GitHubRestConnection inherits RestClient::RestConnection {
                     "default_value": GitHubRestClientBase::DefaultPingPath,
                 }),
                 "token": connection_option_override(RestConnection::ConnectionScheme.options."token", {
-                    "display_name": "Access Token",
+                    "display_name": "Access token",
                     "short_desc": "A GitHub personal access token",
                     "desc": "A GitHub personal access token, sent as a bearer token.\n\n"
                         "**To obtain one:** **Settings > Developer settings > Personal access tokens**. A "

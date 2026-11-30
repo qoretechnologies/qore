@@ -583,7 +583,7 @@ public class AssemblyAiRestConnection inherits RestClient::RestConnection {
                     ),
                 },
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "AssemblyAI API key (sent as bare Authorization header)",
                     "type": "string",
                     "desc": "The AssemblyAI API key — sent as the bare `Authorization` "

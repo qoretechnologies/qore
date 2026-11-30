@@ -16,7 +16,7 @@
           "message": "Clé d'abonnement Azure Document Intelligence — envoyée dans l'en-tête `Ocp-Apim-Subscription-Key`."
         },
         "connection.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDbGllbnQ.scheme.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "Subscription Key",
+          "source": "Subscription key",
           "message": "Clé d'abonnement"
         },
         "connection.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDbGllbnQ.scheme.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Jeton d'accès pour `https://cognitiveservices.azure.com/.default`. Utilisez-le à la place d'une clé d'abonnement et remplacez-le avant son expiration."
         },
         "connection.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDbGllbnQ.scheme.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDb25uZWN0aW9u.option.ZW50cmFfdG9rZW4.display_name": {
-          "source": "Entra Bearer Token",
+          "source": "Entra bearer token",
           "message": "Jeton porteur Entra"
         },
         "connection.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDbGllbnQ.scheme.QXp1cmVEb2N1bWVudEludGVsbGlnZW5jZVJlc3RDb25uZWN0aW9u.option.ZW50cmFfdG9rZW4.short_desc": {

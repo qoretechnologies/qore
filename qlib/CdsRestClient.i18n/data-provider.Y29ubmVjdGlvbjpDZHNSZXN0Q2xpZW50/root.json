@@ -16,8 +16,8 @@
           "message": "A connection to a Microsoft CDS (Common Data Services) REST server"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
           "source": "Sets the API version for CDS",
@@ -28,8 +28,8 @@
           "message": "Sets the API version for CDS"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.display_name": {
-          "source": "API Profile",
-          "message": "API Profile"
+          "source": "API profile",
+          "message": "API profile"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.short_desc": {
           "source": "Sets the API profile for the CDS API to use",
@@ -52,8 +52,8 @@
           "message": "Set REST client options for the Dynamics 365 Business Central API"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.display_name": {
-          "source": "Instance Type",
-          "message": "Instance Type"
+          "source": "Instance type",
+          "message": "Instance type"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.short_desc": {
           "source": "Business Central instance type",

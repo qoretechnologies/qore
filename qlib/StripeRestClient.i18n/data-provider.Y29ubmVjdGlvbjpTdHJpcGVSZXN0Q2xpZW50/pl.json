@@ -16,7 +16,7 @@
           "message": "Klucz tajny Stripe (`sk_live_…` lub `sk_test_…`) lub klucz ograniczony (`rk_live_…` lub `rk_test_…`), wysyłany jako token typu bearer.\n\n**Aby go uzyskać:**\n1. Zaloguj się do panelu Stripe\n2. Przejdź do Deweloperzy > Klucze API\n3. Odsłoń klucz tajny lub utwórz klucz ograniczony ograniczony do zasobów potrzebnych tej integracji\n\n**Uwaga:** klucz w trybie testowym widzi tylko dane testowe, co czyni go odpowiednim wyborem podczas tworzenia integracji. Pozostaw puste, gdy uwierzytelniasz się za pomocą przepływu OAuth2 Stripe Connect."
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klucz API"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Identyfikator konta Stripe Connect (`acct_…`), którego każdy żądanie przez to połączenie działa w imieniu, wysyłany jako nagłówek `Stripe-Account`.\n\nPozostaw puste, gdy integracja działa w imieniu własnego konta. Ustaw, gdy platforma zarządza jednym połączonym kontem przez to połączenie; platforma zarządzająca wieloma kontami powinna pozostawić je puste i podawać konto na żądanie."
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.c3RyaXBlX2FjY291bnQ.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Połączone konto"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.c3RyaXBlX2FjY291bnQ.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Wersja interfejsu API Stripe wysyłana w nagłówku `Stripe-Version` z każdym żądaniem.\n\nStripe zmienia strukturę odpowiedzi między wersjami, dlatego żądania są przypisane do konkretnej wersji, a nie następują domyślnej wersji konta. Domyślna wersja to ta, którą opisują działania aplikacji **Stripe**.\n\n**Zmiana tej wartości nie jest obsługiwana**: ustawienie połączenia na inną wersję powoduje rozbieżność między deklarowanymi typami odpowiedzi a rzeczywistymi danymi zwracanymi przez Stripe."
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.c3RyaXBlX3ZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Wersja API"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.c3RyaXBlX3ZlcnNpb24.short_desc": {

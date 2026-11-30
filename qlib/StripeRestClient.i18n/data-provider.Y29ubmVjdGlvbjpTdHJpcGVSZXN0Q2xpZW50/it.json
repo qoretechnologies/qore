@@ -16,7 +16,7 @@
           "message": "Una chiave segreta di Stripe (`sk_live_…` o `sk_test_…`) o una chiave limitata (`rk_live_…` o `rk_test_…`), inviata come token Bearer.\n\n**Per ottenerla:**\n1. Accedi al pannello di controllo di Stripe\n2. Vai su Sviluppatori > Chiavi API\n3. Visualizza la chiave segreta o crea una chiave limitata alle risorse necessarie a questa integrazione\n\n**Nota:** una chiave in modalità di test vede solo dati di prova, il che la rende la scelta giusta durante la creazione di un'integrazione. Lasciala vuota quando ti autentichi tramite il flusso OAuth2 di Stripe Connect."
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Chiave API"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.short_desc": {
@@ -28,7 +28,7 @@
           "message": "L'ID di un account Stripe Connect (`acct_…`) su cui ogni richiesta tramite questa connessione agisce in rappresentanza, inviato come intestazione `Stripe-Account`.\n\nLascia questo campo vuoto per un'integrazione che lavora con il tuo account. Impostalo quando una piattaforma gestisce un account connesso tramite questa connessione; una piattaforma che gestisce molti account dovrebbe invece lasciarlo vuoto e fornire l'account per ogni richiesta."
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.c3RyaXBlX2FjY291bnQ.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Account connesso"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.c3RyaXBlX2FjY291bnQ.short_desc": {
@@ -40,7 +40,7 @@
           "message": "La versione dell'API Stripe inviata come intestazione `Stripe-Version` con ogni richiesta.\n\nStripe modifica le strutture delle risposte tra le versioni, quindi le richieste sono fissate a una versione esplicitamente anziché seguire il valore predefinito dell'account. Il valore predefinito qui è la versione descritta dalle azioni dell'applicazione **Stripe**.\n\n**Il cambiamento di questa impostazione non è supportato**: puntare la connessione a una versione diversa fa sì che i tipi di risposta dichiarati non corrispondano a quanto restituito effettivamente da Stripe."
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.c3RyaXBlX3ZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Versione API"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.c3RyaXBlX3ZlcnNpb24.short_desc": {

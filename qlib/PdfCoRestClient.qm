@@ -215,7 +215,7 @@ public class PdfCoRestConnection inherits RestClient::RestConnection {
                     "default_value": PdfCoRestClientBase::DefaultData,
                 }),
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "PDF.co API key",
                     "type": "string",
                     "desc": "The PDF.co API key used for authentication.\n\n"

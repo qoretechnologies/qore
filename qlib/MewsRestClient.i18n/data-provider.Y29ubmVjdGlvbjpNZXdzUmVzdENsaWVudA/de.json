@@ -16,7 +16,7 @@
           "message": "Der Mews-Clientwert für Anfragen"
         },
         "connection.TWV3c1Jlc3RDbGllbnQ.scheme.TWV3c1Jlc3RDb25uZWN0aW9u.option.Y2xpZW50.display_name": {
-          "source": "Mews Client",
+          "source": "Mews client",
           "message": "Mews-Client"
         },
         "connection.TWV3c1Jlc3RDbGllbnQ.scheme.TWV3c1Jlc3RDb25uZWN0aW9u.option.Y2xpZW50.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Der Mews-Client-Token für den Zugriff auf die angegebene Mews-Instanz"
         },
         "connection.TWV3c1Jlc3RDbGllbnQ.scheme.TWV3c1Jlc3RDb25uZWN0aW9u.option.Y2xpZW50X3Rva2Vu.display_name": {
-          "source": "Mews Client Token",
+          "source": "Mews client token",
           "message": "Mews-Client-Token"
         },
         "connection.TWV3c1Jlc3RDbGllbnQ.scheme.TWV3c1Jlc3RDb25uZWN0aW9u.option.Y2xpZW50X3Rva2Vu.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Der Mews-Konto-Token für den Zugriff auf die angegebene Mews-Instanz"
         },
         "connection.TWV3c1Jlc3RDbGllbnQ.scheme.TWV3c1Jlc3RDb25uZWN0aW9u.option.YWNjZXNzX3Rva2Vu.display_name": {
-          "source": "Mews Account Token",
+          "source": "Mews account token",
           "message": "Mews-Konto-Token"
         },
         "connection.TWV3c1Jlc3RDbGllbnQ.scheme.TWV3c1Jlc3RDb25uZWN0aW9u.option.YWNjZXNzX3Rva2Vu.short_desc": {

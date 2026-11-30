@@ -24,7 +24,7 @@
           "message": "Hash sklepu identyfikujący Twój sklep BigCommerce. Możesz go znaleźć w panelu administracyjnym BigCommerce w sekcji Ustawienia > Konta API > Ścieżka API (np. https://api.bigcommerce.com/stores/<store_hash>/v3)"
         },
         "connection.QmlnQ29tbWVyY2VSZXN0Q2xpZW50.scheme.QmlnQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.c3RvcmVfaGFzaA.display_name": {
-          "source": "Store Hash",
+          "source": "Store hash",
           "message": "Hash sklepu"
         },
         "connection.QmlnQ29tbWVyY2VSZXN0Q2xpZW50.scheme.QmlnQ29tbWVyY2VSZXN0Q29ubmVjdGlvbg.option.c3RvcmVfaGFzaA.short_desc": {

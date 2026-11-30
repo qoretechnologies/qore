@@ -16,7 +16,7 @@
           "message": "Una clave de API de Constant Contact o token de acceso usado para autenticación con token Bearer como alternativa a OAuth2"
         },
         "connection.Q29uc3RhbnRDb250YWN0UmVzdENsaWVudA.scheme.Q29uc3RhbnRDb250YWN0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key / Access Token",
+          "source": "API key / access token",
           "message": "Clave de API / Token de acceso"
         },
         "connection.Q29uc3RhbnRDb250YWN0UmVzdENsaWVudA.scheme.Q29uc3RhbnRDb250YWN0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

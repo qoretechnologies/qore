@@ -68,7 +68,7 @@
           "message": "根據帳戶位置或合規要求選擇 JotForm API 域名：\n\n- **標準**：適用於全球使用者（預設）\n- **歐盟**：適用於歐盟資料存放（GDPR 合規）\n- **HIPAA**：適用於符合 HIPAA 規範的醫療資料"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.display_name": {
-          "source": "API Domain",
+          "source": "API domain",
           "message": "API 域名"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpX2RvbWFpbg.short_desc": {
@@ -80,7 +80,7 @@
           "message": "用於驗證的 JotForm API 金鑰。\n\n**取得 API 金鑰的方法：**\n1. 登入您的 JotForm 帳戶至 https://www.jotform.com\n2. 前往設定（齒輪圖示）＞ API\n3. 點選「建立新金鑰」或複製現有金鑰\n\n**注意：** 請妥善保管您的 API 金鑰，切勿公開分享。"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.Sm90Zm9ybVJlc3RDbGllbnQ.scheme.Sm90Zm9ybVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

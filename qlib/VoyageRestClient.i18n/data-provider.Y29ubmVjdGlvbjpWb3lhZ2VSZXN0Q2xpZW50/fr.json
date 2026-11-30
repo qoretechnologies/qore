@@ -16,7 +16,7 @@
           "message": "Version de l'API à utiliser"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Version de l'API"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
@@ -28,7 +28,7 @@
           "message": "La clé API Voyage AI utilisée pour l’authentification ; envoyée comme en-tête `Authorization: Bearer`.\n\nObtenez votre clé API depuis le [Tableau de bord Voyage AI](https://dash.voyageai.com/)"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clé d'API"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Le modèle d’embedding Voyage AI utilisé par les clients d’embedding lorsque cette connexion est sélectionnée pour les embeddings ; envoyé comme paramètre `model` vers l’endpoint `/embeddings`.\n\nValeurs d’exemple : `voyage-4-large` (meilleure qualité), `voyage-4` (équilibre), `voyage-4-lite` (le plus rapide ; par défaut), `voyage-code-3` (code source)"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.ZW1iZWRkaW5nLW1vZGVs.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "Modèle d'embedding"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.ZW1iZWRkaW5nLW1vZGVs.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Le nombre maximum de requêtes d’embedding par minute que les clients d’embedding dans un même processus envoient pour cette clé API et ce modèle ; les requêtes excédentaires attendent au lieu d’échouer avec HTTP 429.\n\nLorsqu’il n’est pas défini, 95 % de la limite publiée pour le niveau 1 de Voyage (2 000 requêtes par minute) est utilisée. Définissez-le pour un niveau de débit supérieur, ou pour attribuer une part à chaque processus lorsque plusieurs processus utilisent la même clé API"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVxdWVzdHMtcGVyLW1pbnV0ZQ.display_name": {
-          "source": "Embedding Requests Per Minute",
+          "source": "Embedding requests per minute",
           "message": "Demandes d'embeddings par minute"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVxdWVzdHMtcGVyLW1pbnV0ZQ.short_desc": {
@@ -64,7 +64,7 @@
           "message": "Modèle de réclassement Voyage AI utilisé par les clients de réclassement lorsque cette connexion est sélectionnée pour le réclassement ; envoyé en tant que paramètre `model` vers l'endpoint `/rerank`.\n\nLes modèles de réclassement forment une famille distincte des modèles d'embeddings et ne peuvent pas être utilisés de manière interchangeable.\n\nValeurs d'exemple : `rerank-2.5` (meilleure qualité), `rerank-2.5-lite` (le plus rapide ; par défaut), `rerank-2` (génération précédente)"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLW1vZGVs.display_name": {
-          "source": "Reranking Model",
+          "source": "Reranking model",
           "message": "Modèle de rérangage"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLW1vZGVs.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Nombre maximal de demandes de réclassement par minute que les clients de réclassement dans un même processus envoient pour cette clé API et ce modèle de réclassement ; les demandes excédentaires attendent au lieu d'échouer avec une erreur HTTP 429.\n\nLorsqu'elle n'est pas définie, on utilise 95 % de la limite publiée pour le niveau 1 de Voyage (2 000 demandes par minute). Les modèles de réclassement sont limités séparément des modèles d'embeddings"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLXJlcXVlc3RzLXBlci1taW51dGU.display_name": {
-          "source": "Reranking Requests Per Minute",
+          "source": "Reranking requests per minute",
           "message": "Demandes de réclassement par minute"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLXJlcXVlc3RzLXBlci1taW51dGU.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Nombre maximal de jetons de réclassement par minute que les clients de réclassement dans un même processus envoient pour cette clé API et ce modèle de réclassement.\n\nLorsqu'elle n'est pas définie, on utilise 95 % de la limite publiée pour le niveau 1 du modèle (4 millions de jetons par minute pour les modèles `-lite`, 2 millions pour les autres)"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLXRva2Vucy1wZXItbWludXRl.display_name": {
-          "source": "Reranking Tokens Per Minute",
+          "source": "Reranking tokens per minute",
           "message": "Jetons de réévaluation par minute"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.cmVyYW5rLXRva2Vucy1wZXItbWludXRl.short_desc": {
@@ -100,7 +100,7 @@
           "message": "Nombre maximal de jetons d'embedding par minute que les clients d'embedding dans un même processus peuvent envoyer pour la clé API et le modèle de cette connexion ; les requêtes excédant la limite sont mises en attente au lieu d'échouer avec une erreur HTTP 429.\n\nSi non définie, 95 % de la limite publiée pour le niveau 1 de Voyage est utilisée (par exemple 16 millions de jetons par minute pour `voyage-4-lite`, 8 millions pour `voyage-4`, et 3 millions pour `voyage-4-large`). Définissez-la pour un niveau de taux plus élevé, ou pour attribuer une part à chaque processus lorsque plusieurs processus utilisent la même clé API"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.dG9rZW5zLXBlci1taW51dGU.display_name": {
-          "source": "Embedding Tokens Per Minute",
+          "source": "Embedding tokens per minute",
           "message": "Jetons d'embedding par minute"
         },
         "connection.Vm95YWdlUmVzdENsaWVudA.scheme.Vm95YWdlUmVzdENvbm5lY3Rpb24.option.dG9rZW5zLXBlci1taW51dGU.short_desc": {

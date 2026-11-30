@@ -16,7 +16,7 @@
           "message": "Nastaví tajný kľúč aplikácie Zeyos"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.option.YXBwc2VjcmV0.display_name": {
-          "source": "Zeyos App Secret",
+          "source": "Zeyos app secret",
           "message": "Tajný kľúč aplikácie Zeyos"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.option.YXBwc2VjcmV0.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Nastaví názov inštancie Zeyos (prvý segment cesty URI)"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.option.aW5zdGFuY2U.display_name": {
-          "source": "Zeyos Instance",
+          "source": "Zeyos instance",
           "message": "Inštancia Zeyos"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.option.aW5zdGFuY2U.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Nastaví identifikátor Zeyos; ak nie je poskytnutý, použije sa náhodný reťazec identifikátora"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.option.aWRlbnRpZmllcg.display_name": {
-          "source": "Zeyos Identifier",
+          "source": "Zeyos identifier",
           "message": "Identifikátor Zeyos"
         },
         "connection.WmV5b3NSZXN0Q2xpZW50.scheme.WmV5b3NSZXN0Q29ubmVjdGlvbg.option.aWRlbnRpZmllcg.short_desc": {

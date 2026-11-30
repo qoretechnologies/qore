@@ -236,7 +236,7 @@ public class PineconeRestConnection inherits RestClient::RestConnection {
             "base_scheme_map": {"https": "pinecone"},
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "The Pinecone API key",
                     "type": "string",
                     "desc": "The Pinecone API key, sent as the `Api-Key` header (NOT "
@@ -451,7 +451,7 @@ public class PineconeAdminRestConnection inherits RestClient::RestConnection {
                     }),
                 "oauth2_client_secret": connection_option_override(
                     RestConnection::ConnectionScheme.options.oauth2_client_secret, {
-                        "display_name": "Client Secret",
+                        "display_name": "Client secret",
                         "preselected": True,
                         "sensitive": True,
                         "desc": "The secret issued when the service account is created or rotated.",
