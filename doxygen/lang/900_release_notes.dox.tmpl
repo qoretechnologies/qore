@@ -1579,6 +1579,11 @@
     the caller's application under its restrictions (see @ref sandbox_call_context;
     <a href="https://github.com/qoretechnologies/qore/issues/6245">issue 6245</a>).
 
+    @par Thread Variables
+    @ref Qore::get_thread_vars() "get_thread_vars()" and @ref Qore::set_thread_var_value() "set_thread_var_value()"
+    read and set the current thread's values of the top-level local and \c thread_local variables of a %Program
+    (<a href="https://github.com/qoretechnologies/qore/issues/2685">issue 2685</a>).
+
     @par Machine-readable FTP listings
     @ref Qore::FtpClient::getFeatures() "FtpClient::getFeatures()", @ref Qore::FtpClient::mlsd() "mlsd()", and
     @ref Qore::FtpClient::mlst() "mlst()" expose server capabilities and machine-readable file facts.

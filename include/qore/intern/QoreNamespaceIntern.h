@@ -550,6 +550,15 @@ public:
         nsl.getGlobalVars(h);
     }
 
+    //! adds the thread_local variables of the namespace and its subnamespaces with their namespace-qualified names
+    //! (qore#2685)
+    DLLLOCAL void getThreadVars(std::vector<std::pair<std::string, Var*>>& vars) const {
+        std::string path;
+        getPath(path);
+        var_list.getThreadVars(path, vars);
+        nsl.getThreadVars(vars);
+    }
+
     DLLLOCAL void clearConstants(QoreListNode& l);
     DLLLOCAL void clearData(ExceptionSink* xsink);
     DLLLOCAL void deleteData(ExceptionSink* xsink);
@@ -3021,6 +3030,12 @@ public:
         QoreHashNode* rv = new QoreHashNode(autoTypeInfo);
         qore_ns_private::getGlobalVars(*rv);
         return rv;
+    }
+
+    //! returns the thread_local variables of the Program with their namespace-qualified names (qore#2685)
+    DLLLOCAL void getThreadVars(std::vector<std::pair<std::string, Var*>>& vars) const {
+        RuntimeNamespaceReadLocker rnl(*this);
+        qore_ns_private::getThreadVars(vars);
     }
 
     DLLLOCAL void commitModule(QoreModuleContext& qmc) {

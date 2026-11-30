@@ -2027,6 +2027,12 @@ void QoreNamespaceList::getGlobalVars(QoreHashNode& h) const {
         i->second->priv->getGlobalVars(h);
 }
 
+void QoreNamespaceList::getThreadVars(std::vector<std::pair<std::string, Var*>>& vars) const {
+    for (nsmap_t::const_iterator i = nsmap.begin(), e = nsmap.end(); i != e; ++i) {
+        i->second->priv->getThreadVars(vars);
+    }
+}
+
 /*
 static void showNSL(QoreNamespaceList* nsl) {
     printd(5, "showNSL() dumping %p\n", nsl);
