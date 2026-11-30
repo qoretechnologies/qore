@@ -99,6 +99,7 @@ public class HappyEyeballsRace {
     /** @param tmpdir the directory of the hosts file
     */
     constructor(string tmpdir) {
+%ifdef QoreDebug
         hosts_path = sprintf("%s/qore-he-race-hosts-%d", tmpdir, getpid());
         File f();
         f.open2(hosts_path, O_CREAT | O_WRONLY | O_TRUNC);
@@ -107,6 +108,9 @@ public class HappyEyeballsRace {
         prev_hosts = call_function("dbg_cares_set_hosts_file", hosts_path);
         hosts_set = True;
         resetCounters();
+%else
+        throw "HAPPY-EYEBALLS-RACE-ERROR", skipReason();
+%endif
     }
 
     #! Closes the silent ports and restores the previous hosts file
@@ -123,6 +127,7 @@ public class HappyEyeballsRace {
             }
         }
         silent = ();
+%ifdef QoreDebug
         if (hosts_set) {
             hosts_set = False;
             call_function("dbg_cares_set_hosts_file", prev_hosts);
@@ -131,6 +136,7 @@ public class HappyEyeballsRace {
             } catch () {
             }
         }
+%endif
     }
 
     #! Makes a port of the given loopback address that does not answer a connection request
@@ -233,11 +239,19 @@ public class HappyEyeballsRace {
 
     #! Resets the attempt counters
     static resetCounters() {
+%ifdef QoreDebug
         call_function("dbg_happy_eyeballs_counters_reset");
+%else
+        throw "HAPPY-EYEBALLS-RACE-ERROR", skipReason();
+%endif
     }
 
     #! Returns the attempt counters (see the debug function dbg_happy_eyeballs_counters())
     static hash<auto> getCounters() {
+%ifdef QoreDebug
         return call_function("dbg_happy_eyeballs_counters");
+%else
+        throw "HAPPY-EYEBALLS-RACE-ERROR", skipReason();
+%endif
     }
 }
