@@ -212,8 +212,10 @@ public class HttpAsyncSocketIoController {
         */
         hash<auto> removed_listeners;
 
-        #! True while \c removed_listeners may have an entry whose listener exists; read before the lock is taken on
-        #! every submission, so that a server that has removed no listener (or none that still exists) pays nothing
+        #! True while \c removed_listeners may have an entry whose listener exists, or while the controller is stopped
+        #! (from stop() until start()), as a stop removes the entries of all connections (qore#8128); read before the
+        #! lock is taken on every submission and dispatch, so that a server that has removed no listener (or none that
+        #! still exists) pays nothing
         bool have_removed_listeners;
 
         #! True after stop() has been called; prevents new listeners from being added
@@ -625,6 +627,11 @@ public class HttpAsyncSocketIoController {
             if (has_been_stopped) {
                 drain_conns = new Counter();
                 dispatch_count = new Counter();
+            }
+            # the entries that the stop removed are gone, and its completions have run (see stopIntern()): the
+            # removal checks are needed again only for the listeners removed before (qore#8128)
+            if (has_been_stopped) {
+                have_removed_listeners = boolean(removed_listeners);
             }
             has_been_stopped = False;
             # Recreate handler pool if it was stopped (stop() doesn't recreate to avoid
@@ -1265,6 +1272,11 @@ public class HttpAsyncSocketIoController {
             }
             stopping = True;
             has_been_stopped = True;
+            # the entries of all connections are removed below: a completion that read the entry of its connection
+            # before, and registers the connection again or dispatches its request after, finds it gone, as for a
+            # connection of a removed listener (see connectionRefusedUnlocked() and dispatchRefusedUnlocked(),
+            # qore#8128)
+            have_removed_listeners = True;
             listener_keys = keys listeners;
             if (connections) {
                 conn_keys = keys connections;
@@ -4115,12 +4127,15 @@ public class HttpAsyncSocketIoController {
         return True;
     }
 
-    #! Refuses the dispatch of a request of a listener whose connections were closed: the socket is closed
-    #! (qore#7692); the lock must be held; only called while #have_removed_listeners is set
-    private bool dispatchRefusedUnlocked(*HttpServer::HttpListenerInterface listener, Socket sock) {
-        if (!listenerClosedUnlocked(listener)) {
+    #! Refuses the dispatch of a request whose connection's entry is gone (the controller stopped after the entry was
+    #! read: qore#8128) or of a listener whose connections were closed (qore#7692): the entry is removed and the socket
+    #! is closed; the lock must be held; only called while #have_removed_listeners is set, so that the request path
+    #! pays only that test
+    private bool dispatchRefusedUnlocked(string uh, *HttpServer::HttpListenerInterface listener, Socket sock) {
+        if (connections.hasKey(uh) && !listenerClosedUnlocked(listener)) {
             return False;
         }
+        remove connections{uh};
         try { sock.close(); } catch () {}
         return True;
     }
@@ -5461,7 +5476,8 @@ public class HttpAsyncSocketIoController {
                 remove removed_listeners{k};
             }
         }
-        have_removed_listeners = boolean(removed_listeners);
+        # a stopped controller keeps the checks until it is started again (qore#8128)
+        have_removed_listeners = has_been_stopped || boolean(removed_listeners);
     }
 
     #! Shared implementation for submitConnectionOp / submitConnectionOpUnlocked
@@ -6432,12 +6448,13 @@ public class HttpAsyncSocketIoController {
             if (draining) {
                 dispatch_cinfo.drain_token = connections{dispatch_uh}.drain_token;
             }
-            remove connections{dispatch_uh};
-            # a request of a listener whose connections were closed is not dispatched (qore#7692)
-            if (have_removed_listeners && dispatchRefusedUnlocked(cinfo.listener, cinfo.sock)) {
+            # a request whose connection's entry is gone (a stop of the controller removed it after it was read for
+            # this dispatch, qore#8128), or of a listener whose connections were closed (qore#7692), is not dispatched
+            if (have_removed_listeners && dispatchRefusedUnlocked(dispatch_uh, cinfo.listener, cinfo.sock)) {
                 m.writeUnlock();
                 return;
             }
+            remove connections{dispatch_uh};
             # the dispatch is counted by its listener, whose stop waits for it (qore#7692); read from the
             # parameter, not from the locals that the request's closure captures, whose access costs more.  A
             # deleted Counter is no value for its class type (qore#7760): its assignment raises an exception, as
@@ -7080,12 +7097,13 @@ public class HttpAsyncSocketIoController {
             if (draining) {
                 dispatch_cinfo.drain_token = connections{dispatch_uh}.drain_token;
             }
-            remove connections{dispatch_uh};
-            # a request of a listener whose connections were closed is not dispatched (qore#7692)
-            if (have_removed_listeners && dispatchRefusedUnlocked(cinfo.listener, cinfo.sock)) {
+            # a request whose connection's entry is gone (a stop of the controller removed it after it was read for
+            # this dispatch, qore#8128), or of a listener whose connections were closed (qore#7692), is not dispatched
+            if (have_removed_listeners && dispatchRefusedUnlocked(dispatch_uh, cinfo.listener, cinfo.sock)) {
                 m.writeUnlock();
                 return;
             }
+            remove connections{dispatch_uh};
             # the dispatch is counted by its listener, whose stop waits for it (qore#7692); read from the
             # parameter, not from the locals that the request's closure captures, whose access costs more.  A
             # deleted Counter is no value for its class type (qore#7760): its assignment raises an exception, as
