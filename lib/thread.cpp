@@ -1491,6 +1491,9 @@ public:
     QoreListNode* spare_implicit_argv[QORE_THREAD_SPARE_IMPLICIT_ARGV];
     //! the number of lists in spare_implicit_argv
     unsigned spare_implicit_argv_count = 0;
+    //! an empty argument list with storage for more than LIST_PAD arguments kept for reuse (see
+    //! thread_take_call_args())
+    QoreListNode* spare_call_args_large = nullptr;
 
     // this data structure is stored in the current Program object on a per-thread basis
     ThreadLocalProgramData* tlpd = nullptr;
@@ -1830,6 +1833,12 @@ public:
         while (spare_implicit_argv_count) {
             ExceptionSink xsink;
             spare_implicit_argv[--spare_implicit_argv_count]->deref(&xsink);
+            assert(!xsink);
+        }
+        if (spare_call_args_large) {
+            ExceptionSink xsink;
+            spare_call_args_large->deref(&xsink);
+            spare_call_args_large = nullptr;
             assert(!xsink);
         }
         // the program call stack and the thread resource list hold no Qore code to run, and the members destroyed
@@ -6463,38 +6472,68 @@ void thread_pop_implicit_args(QoreListNode* old_argv, ExceptionSink* xsink) {
 }
 
 // documented in qore_thread_intern.h
-QoreListNode* thread_take_call_args() {
+QoreListNode* thread_take_call_args(size_t nargs) {
     ThreadData* td = thread_data.get();
-    if (td->spare_implicit_argv_count) {
-        QoreListNode* args = td->spare_implicit_argv[--td->spare_implicit_argv_count];
+    if (nargs <= LIST_PAD) [[likely]] {
+        if (td->spare_implicit_argv_count) {
+            QoreListNode* args = td->spare_implicit_argv[--td->spare_implicit_argv_count];
+            qore_list_private::prepareReuse(*args);
+            return args;
+        }
+        // held until it is returned: the reservation below can fail with std::bad_alloc
+        ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), nullptr);
+        qore_list_private* p = qore_list_private::get(**args);
+        p->implicit_argv = true;
+        // the storage that a spare list keeps (LIST_PAD + 1 entries, see qore_list_private::releaseForReuse(); the
+        // storage of one entry and its padding): a call of up to LIST_PAD arguments reserves no more, so that its list
+        // goes back to the spare lists
+        p->reserve(1);
+        assert(p->allocated == LIST_PAD + 1);
+        return args.release();
+    }
+    // a call of more arguments than a small spare list holds takes the larger spare list, whose storage is kept up to
+    // QORE_THREAD_CALL_ARGS_LARGE_MAX entries
+    if (td->spare_call_args_large) {
+        QoreListNode* args = td->spare_call_args_large;
+        td->spare_call_args_large = nullptr;
         qore_list_private::prepareReuse(*args);
         return args;
     }
-    // held until it is returned: the reservation below can fail with std::bad_alloc
-    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), nullptr);
-    qore_list_private* p = qore_list_private::get(**args);
-    p->implicit_argv = true;
-    // the storage that a spare list keeps (LIST_PAD + 1 entries, see qore_list_private::releaseForReuse(); the storage
-    // of one entry and its padding): a call of up to LIST_PAD arguments reserves no more, so that its list goes back to
-    // the spare lists
-    p->reserve(1);
-    assert(p->allocated == LIST_PAD + 1);
-    return args.release();
+    // a new list, which the call grows to its size; it is kept as the larger spare list when the call returns
+    QoreListNode* args = new QoreListNode(autoTypeInfo);
+    qore_list_private::get(*args)->implicit_argv = true;
+    return args;
 }
 
 // documented in qore_thread_intern.h
 void thread_release_call_args(QoreListNode* args, ExceptionSink* xsink) {
     // the values are released before the list goes to the spare lists, so that code that their destructors run takes
     // another spare list or a new one if it needs one
-    if (qore_list_private::releaseForReuse(*args, xsink)) {
+    if (qore_list_private::releaseForReuse(*args, xsink, QORE_THREAD_CALL_ARGS_LARGE_MAX)) {
         assert(args->reference_count() == 1);
         assert(args->empty());
         ThreadData* td = thread_data.get();
-        if (td->spare_implicit_argv_count < QORE_THREAD_SPARE_IMPLICIT_ARGV) {
-            td->spare_implicit_argv[td->spare_implicit_argv_count++] = args;
-            return;
+        size_t allocated = qore_list_private::get(*args)->allocated;
+        if (allocated == LIST_PAD + 1) [[likely]] {
+            if (td->spare_implicit_argv_count < QORE_THREAD_SPARE_IMPLICIT_ARGV) {
+                td->spare_implicit_argv[td->spare_implicit_argv_count++] = args;
+                return;
+            }
+        } else if (allocated > LIST_PAD + 1) {
+            // the larger spare list: code that the destructors ran can have set it meanwhile, and the list with the
+            // larger storage is kept, so that calls of different numbers of arguments do not replace it in turn
+            QoreListNode* old = td->spare_call_args_large;
+            if (!old || qore_list_private::get(*old)->allocated < allocated) {
+                td->spare_call_args_large = args;
+                if (!old) {
+                    return;
+                }
+                // the list replaced is empty: its release runs no code
+                args = old;
+            }
         }
-        // the spare lists are full: the empty list is freed, which runs no code
+        // the spare lists are full (or the storage of the list is smaller than a spare list's, after a failed
+        // reservation): the empty list is freed, which runs no code
     }
     args->deref(xsink);
 }
