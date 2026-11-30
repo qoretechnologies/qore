@@ -343,6 +343,35 @@ class NativeModuleFarmTest(unittest.TestCase):
                             "QORE_DB_CONNSTR_ORACLE_SYS", "QORE_DB_CONNSTR_FIREBIRD"):
                     self.assertNotIn(f"db: {var}=", end)
 
+    def test_api_transition_db_driver_of_another_module(self):
+        """A driver served by a module of another name: jdbc is the jni module's, sybase is also served by freetds; the
+        variable is unset when the serving module is left out and kept when a build of it is exposed (canoe/qore's
+        review: QORE_DB_CONNSTR_FIREBIRD=jdbc:firebird:... through Jaybird).  The type is matched as it is: DBI driver
+        names are case-sensitive"""
+        db_env = {"QORE_DB_CONNSTR_FIREBIRD": "jdbc:firebird://host/db", "QORE_DB_CONNSTR_SYBASE": "sybase:u/p@db%host"}
+        cases = (
+            # (modules, variables still set, notice)
+            (("jni-api-2.0.qmod", "freetds-api-2.0.qmod", "yaml-api-2.1.qmod"), "",
+             "QORE_DB_CONNSTR_FIREBIRD (jdbc) QORE_DB_CONNSTR_SYBASE (sybase)"),
+            (("jni-api-2.0.qmod", "jni-api-2.1.qmod", "freetds-api-2.1.qmod", "xml-api-2.0.qmod"),
+             "db: QORE_DB_CONNSTR_FIREBIRD=jdbc:firebird://host/db\ndb: QORE_DB_CONNSTR_SYBASE=sybase:u/p@db%host\n",
+             None),
+        )
+        for i, (files, kept, unset) in enumerate(cases):
+            with self.subTest(case=i):
+                mods = self.module_dir(f"mods{i}", files)
+                for f in self.farm.iterdir():
+                    f.unlink()
+                result = self.run_farm_db(self.fake_qore("2.1"), mods, db_env, transition="1")
+                self.assertEqual(0, result.returncode, result.stderr)
+                start, end = result.stdout.split("done\n")
+                self.assertTrue(end.endswith(kept + "end\n"), end)
+                if unset:
+                    self.assertIn("(variable unset): " + unset + "\n", start)
+                    self.assertIn("(variable unset): " + unset + "\n", end)
+                else:
+                    self.assertNotIn("database tests not run", result.stdout)
+
     def test_stale_db_driver_fails_without_transition(self):
         """Outside QORE_CI_NATIVE_MODULE_API_TRANSITION mode a DBI driver without a build for the loaded module API
         still fails the job, and no QORE_DB_CONNSTR* variable is unset"""

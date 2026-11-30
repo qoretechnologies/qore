@@ -218,10 +218,11 @@ qore_ci_native_module_farm() {
     return 0
 }
 
-# Unsets the QORE_DB_CONNSTR* variables whose DBI driver (the datasource string's type, before the first ':') is one of
-# the modules left out (qore_ci_nmf_missing), for qore_ci_native_module_farm in QORE_CI_NATIVE_MODULE_API_TRANSITION
+# Unsets the QORE_DB_CONNSTR* variables whose DBI driver (the datasource string's type, before the first ':') is served
+# only by modules left out (qore_ci_nmf_missing), for qore_ci_native_module_farm in QORE_CI_NATIVE_MODULE_API_TRANSITION
 # mode; sets qore_ci_nmf_db to "<variable> (<driver>) ..." for those unset.  Keeps the caller's IFS and pathname
-# expansion setting.
+# expansion setting.  The unset reaches the tests only because the scripts call qore_ci_native_module_farm in the shell
+# that runs them (sourced, not in a $(...) subshell or a pipeline).
 qore_ci_nmf_unset_db() {
     qore_ci_nmf_db=
     qore_ci_nmf_ifs_set=${IFS+set}
@@ -233,12 +234,39 @@ qore_ci_nmf_unset_db() {
         eval "qore_ci_nmf_val=\${${qore_ci_nmf_var}:-}"
         qore_ci_nmf_drv=${qore_ci_nmf_val%%:*}
         [ -n "${qore_ci_nmf_drv}" ] && [ "${qore_ci_nmf_drv}" != "${qore_ci_nmf_val}" ] || continue
-        case " ${qore_ci_nmf_missing} " in
-            *" ${qore_ci_nmf_drv} "*)
-                unset "${qore_ci_nmf_var}"
-                qore_ci_nmf_db="${qore_ci_nmf_db:+${qore_ci_nmf_db} }${qore_ci_nmf_var} (${qore_ci_nmf_drv})"
-                ;;
+        # the native modules that can serve the driver (the type is matched as it is: DBI driver names are
+        # case-sensitive): the jdbc driver is the jni module's, the sybase driver is also served by the freetds module
+        # (of the same source), every other driver by the module of its name
+        case "${qore_ci_nmf_drv}" in
+            jdbc) qore_ci_nmf_mods=jni ;;
+            sybase) qore_ci_nmf_mods="sybase freetds" ;;
+            *) qore_ci_nmf_mods=${qore_ci_nmf_drv} ;;
         esac
+        # left out: a module that serves it is left out, and none that serves it is exposed in the farm
+        qore_ci_nmf_left=
+        qore_ci_nmf_served=
+        # split at the spaces (the variable loop splits at newlines)
+        IFS=' '
+        set -- ${qore_ci_nmf_mods}
+        IFS='
+'
+        for qore_ci_nmf_mod in "$@"; do
+            case " ${qore_ci_nmf_missing} " in
+                *" ${qore_ci_nmf_mod} "*) qore_ci_nmf_left=1 ;;
+            esac
+            set +f
+            for qore_ci_nmf_qmod in "${qore_ci_nmf_farm}/${qore_ci_nmf_mod}"-api-*.qmod; do
+                if [ "$(basename "${qore_ci_nmf_qmod}" | sed 's/-api-[^-]*\.qmod$//')" = "${qore_ci_nmf_mod}" ] \
+                    && { [ -e "${qore_ci_nmf_qmod}" ] || [ -L "${qore_ci_nmf_qmod}" ]; }; then
+                    qore_ci_nmf_served=1
+                fi
+            done
+            set -f
+        done
+        if [ -n "${qore_ci_nmf_left}" ] && [ -z "${qore_ci_nmf_served}" ]; then
+            unset "${qore_ci_nmf_var}"
+            qore_ci_nmf_db="${qore_ci_nmf_db:+${qore_ci_nmf_db} }${qore_ci_nmf_var} (${qore_ci_nmf_drv})"
+        fi
     done
     if [ -n "${qore_ci_nmf_ifs_set}" ]; then
         IFS=$qore_ci_nmf_ifs
