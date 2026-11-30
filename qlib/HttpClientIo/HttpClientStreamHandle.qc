@@ -1706,11 +1706,13 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
 
         A stream ends with either the \c "end_stream" hash or the \c "error" hash, after the data received before
         it; the \c "error" hash tells a truncated stream from a complete one, also for an HTTP/2 or HTTP/3 extended
-        CONNECT tunnel: \c HTTP2-STREAM-RESET (the server reset the HTTP/2 stream with \c RST_STREAM, whatever the
-        error code, before \c END_STREAM; \c RST_STREAM(NO_ERROR) after \c END_STREAM leaves the stream complete,
-        RFC 9113 section 8.1), \c HTTP2-STREAM-REFUSED (the server refused the stream, also with a \c GOAWAY frame
-        whose last stream ID excludes it), \c QUIC-STREAM-RESET (the server reset the HTTP/3 stream, whatever the
-        error code, before its \c FIN), or an error of the connection.
+        CONNECT tunnel: \c HTTP2-STREAM-RESET (the server reset the HTTP/2 stream with \c RST_STREAM before
+        \c END_STREAM, whatever the error code, or with an error code other than \c NO_ERROR before the end of the
+        stream was delivered; \c RST_STREAM(NO_ERROR) after \c END_STREAM leaves the stream complete, RFC 9113
+        section 8.1), \c HTTP2-STREAM-REFUSED (the server refused the stream, also with a \c GOAWAY frame whose last
+        stream ID excludes it), \c QUIC-STREAM-RESET (the server reset the HTTP/3 stream, whatever the error code,
+        before its \c FIN), \c HTTP3-REQUEST-REJECTED (the server reset the HTTP/3 stream with
+        \c H3_REQUEST_REJECTED), or an error of the connection.
 
         @param timeout_ms timeout for waiting for data; if not specified, blocks indefinitely
 
@@ -1824,7 +1826,8 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
         that the server ended (HTTP/2 \c END_STREAM, also when the server then resets the stream with
         \c RST_STREAM(NO_ERROR), or the \c FIN of an HTTP/3 stream) pushes \c NOTHING alone; a stream that ended
         otherwise pushes an untyped hash with the keys \c err and \c desc and no \c type, and then \c NOTHING:
-        \c HTTP2-STREAM-RESET, \c HTTP2-STREAM-REFUSED, \c QUIC-STREAM-RESET or an error of the connection, as for
+        \c HTTP2-STREAM-RESET, \c HTTP2-STREAM-REFUSED, \c QUIC-STREAM-RESET, \c HTTP3-REQUEST-REJECTED or an error
+        of the connection, as for
         @ref readData().  A stream queue registration of the same Queue on an HTTP/2 connection
         (\c registerStreamQueue()) adds no end of its own; when the connection fails, it adds a hash with \c error and
         \c end_stream set before the frame state's error.
