@@ -86,15 +86,19 @@ public class RawHttp2Listener {
     }
 
     #! Accepts a connection and completes the connection preface
-    /** @throw RAW-HTTP2-TIMEOUT no connection was accepted in time
+    /** @param to the timeout for the connection and the preface
+        @param enable_connect_protocol if True, the server's SETTINGS enable the extended CONNECT method
+        (SETTINGS_ENABLE_CONNECT_PROTOCOL, RFC 8441 section 3), so that the client can open WebSocket tunnels
+
+        @throw RAW-HTTP2-TIMEOUT no connection was accepted in time
     */
-    RawHttp2Connection accept(timeout to = 10s) {
+    RawHttp2Connection accept(timeout to = 10s, bool enable_connect_protocol = False) {
         *Socket s = sock.accept(to);
         if (!s) {
             throw "RAW-HTTP2-TIMEOUT", sprintf("no connection was accepted within %y", to);
         }
         RawHttp2Connection conn(s);
-        conn.handshake(to);
+        conn.handshake(to, enable_connect_protocol);
         return conn;
     }
 
@@ -115,12 +119,17 @@ public class RawHttp2Connection {
     }
 
     #! Reads the client connection preface and sends the server's SETTINGS
-    handshake(timeout to = 10s) {
+    /** @param to the timeout for the preface
+        @param enable_connect_protocol if True, the SETTINGS enable the extended CONNECT method
+        (SETTINGS_ENABLE_CONNECT_PROTOCOL, RFC 8441 section 3)
+    */
+    handshake(timeout to = 10s, bool enable_connect_protocol = False) {
         string preface = sock.recvBinary(24, to).toString();
         if (preface != "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n") {
             throw "RAW-HTTP2-PROTOCOL-ERROR", sprintf("unexpected connection preface: %y", preface);
         }
-        sendFrame(FrameSettings, 0, 0);
+        # SETTINGS_ENABLE_CONNECT_PROTOCOL (0x8) = 1
+        sendFrame(FrameSettings, 0, 0, enable_connect_protocol ? <000800000001> : binary());
     }
 
     #! Reads the next frame; SETTINGS and PING frames of the client are acknowledged as they are read

@@ -124,14 +124,15 @@ class HttpServerHttp2ConnectBodyCreditTest inherits QUnit::Test {
         stream.sendData(ws_encode_message(binary(strmul("x", Chunk)), WSOP_Binary, True));
         # the server resets the tunnel when it gets the data, which is the next event of the stream; without the fix,
         # the data of the sixth tunnel never reached the server, and the next event was the server's WebSocket ping
-        # (its heartbeat), 20 seconds later
+        # (its heartbeat), 20 seconds later; the reset (REFUSED_STREAM) reaches the reader as an error, not as the end
+        # of the tunnel (issue #8105)
         string event;
         try {
             auto d = stream.readData(HangGuard);
-            event = (d.typeCode() == NT_HASH && d.end_stream && !d.body) ? "end" : sprintf("data: %y", d);
+            event = (d.typeCode() == NT_HASH && d.error) ? d.error.err : sprintf("data: %y", d);
         } catch (hash<ExceptionInfo> ex) {
             event = ex.err;
         }
-        assertEq("end", event, sprintf("tunnel %d: the server resets the tunnel", i));
+        assertEq("HTTP2-STREAM-REFUSED", event, sprintf("tunnel %d: the server resets the tunnel", i));
     }
 }
