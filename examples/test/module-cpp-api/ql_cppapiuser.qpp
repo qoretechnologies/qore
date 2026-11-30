@@ -673,6 +673,16 @@ bool cpp_api_program_has_sandbox() [flags=RET_VALUE_ONLY] {
     return static_cast<bool>(sm);
 }
 
+//! adds a directory to the process-wide module path as an embedding host does after the library is initialized
+/** With ModuleManager::addModuleDir(), which ignores a caller that is sandboxed or restricted: the directory is not a
+    directory of library code, which are those of the module path when the library is initialized
+
+    @param dir the directory to add
+*/
+nothing cpp_api_add_module_dir(string dir) [dom=MODULES] {
+    ModuleManager::addModuleDir(dir->c_str());
+}
+
 //! adds a namespace to the root namespace of a loaded user module's Program, as a binary module does at runtime
 /** Takes the module Program's parse ownership, as module-jni does when it attaches its \c Jni namespace to a Program
     the first time the Program's Java classes are used, and adds a new namespace through the public
