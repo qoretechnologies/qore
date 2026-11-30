@@ -2306,6 +2306,15 @@ public:
     //! Materializes the context of a lazily registered native AOT function; see ensureAOTContext()
     DLLLOCAL bool materializeAOTContext(const char* name, ExceptionSink* xsink) const;
 
+    //! Materializes the context of a lazily registered native AOT function for execCachedFunction() and returns it
+    /** @return the context, or nullptr if it cannot be materialized (with an exception in \a xsink)
+
+        Out of line and cold: execCachedFunction() is inlined into the method dispatchers, whose inline budget a call
+        with its arguments there exceeded, which made them call execCachedFunction() out of line (qore#7936)
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD QoreAOTContext* materializeAOTContextForCall(ExceptionSink* xsink)
+            const;
+
     //! Returns true if the variant has a cached JIT or AOT function ready for fast dispatch
     //! always inlined: it is called on the fast path of every compiled method call
     DLLLOCAL __attribute__((always_inline)) bool hasCachedFunction() const {
@@ -2321,10 +2330,14 @@ public:
     DLLLOCAL uint64_t execCachedFunction(ExceptionSink* xsink, bool& invalidated) const {
         invalidated = false;
         if (cached_aot_fn) {
-            if (!ensureAOTContext(nullptr, xsink)) {
-                return 0;
-            }
+            // the context, once materialized, stays until the function is registered again: only its load is inline
             QoreAOTContext* ctx = cached_aot_ctx.load(std::memory_order_acquire);
+            if (__builtin_expect(!ctx, 0)) {
+                ctx = materializeAOTContextForCall(xsink);
+                if (!ctx) {
+                    return 0;
+                }
+            }
             // C++ EH prototype: the AOT code body is now emitted with
             // invoke/landingpad EH under QORE_AOT_EH=1. Per-function landing
             // pads resume the in-flight exception so it propagates up through
