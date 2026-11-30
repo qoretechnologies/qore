@@ -139,6 +139,13 @@ public namespace TestFileTime {
         return sprintf("TZ=%s touch -d %s", TouchZone, touch_date(when));
     }
 
+    #! The most files that set_exact_file_times() gives one touch(1)
+    public const MaxTouchFiles = 64;
+
+    #! The most bytes of commands that set_exact_file_times() gives one shell, below Linux's limit of one argument
+    #! (128 KiB, MAX_ARG_STRLEN)
+    public const MaxScriptSize = 32768;
+
     #! Instants and the files whose times are set to them
     public hashdecl FileTimes {
         #! the instant
@@ -175,22 +182,35 @@ public namespace TestFileTime {
         does not accept a fraction of a second, see exact_file_times()); the message includes what touch(1) reported
     */
     public sub set_exact_file_times(list<hash<FileTimes>> times) {
+        # the commands, each with at most MaxTouchFiles files
         list<string> cmds = ();
         foreach hash<FileTimes> t in (times) {
             if (!t.paths) {
                 throw "TEST-FILE-TIME-ERROR", sprintf("no file is given for %y", t.when);
             }
-            # "--": a file name that starts with "-" is not an option
-            cmds += touch_exact_command(t.when) + " -- " + (map shell_quote($1), t.paths).join(" ");
+            string touch = touch_exact_command(t.when);
+            for (int start = 0; start < t.paths.size(); start += MaxTouchFiles) {
+                list<string> paths = t.paths[start..(min(start + MaxTouchFiles, t.paths.size()) - 1)];
+                # "--": a file name that starts with "-" is not an option
+                cmds += touch + " -- " + (map shell_quote($1), paths).join(" ");
+            }
         }
-        # a shell for a bounded number of commands at a time
-        for (int start = 0; start < cmds.size(); start += 64) {
-            string script = cmds[start..(min(start + 64, cmds.size()) - 1)].join(" && ");
+        # a shell for commands of at most MaxScriptSize bytes together (one argument of sh -c), or for one command
+        int start = 0;
+        while (start < cmds.size()) {
+            int end = start + 1;
+            int size = cmds[start].size();
+            while (end < cmds.size() && size + cmds[end].size() + 4 <= MaxScriptSize) {
+                size += cmds[end].size() + 4;
+                ++end;
+            }
+            string script = cmds[start..(end - 1)].join(" && ");
             int rc;
             string output = backquote("{ " + script + "; } 2>&1", \rc);
             if (rc) {
                 throw "TEST-FILE-TIME-ERROR", sprintf("touch(1) exit code %d: %s", rc, trim(output));
             }
+            start = end;
         }
     }
 }

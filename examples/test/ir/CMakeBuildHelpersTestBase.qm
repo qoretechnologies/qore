@@ -126,6 +126,8 @@ public class CMakeBuildTest inherits QUnit::Test {
         hash<string, int> time_shifts = {};
         #! True if touch(1) sets the times of the files of the cases to the microsecond, once determined
         *bool exact_file_times;
+        #! when the first build of each case started, by the directory of the case
+        hash<string, date> case_starts = {};
     }
 
     #! Finds the Qore under test, the package configuration (QoreConfig.cmake) that belongs to it, and the cmake in the
@@ -270,9 +272,11 @@ public class CMakeBuildTest inherits QUnit::Test {
         by the same @ref BuildTimeShift, to the microsecond (@ref TestFileTime::set_exact_file_times()):
         - whatever the next edit or build writes is at least one whole second newer than everything already there,
           with every build tool
-        - the order of the files already there and their ties are kept, so a missing dependency edge is still
-          caught: a stamp that a build did not rewrite stays tied with the target that depends on it, and the
-          target is not rebuilt
+        - the order of the files already there and their ties are kept (to the microsecond, which a date holds), so
+          a missing dependency edge is still caught: a stamp that a build did not rewrite stays tied with the target
+          that depends on it, and the target is not rebuilt; Ninja compares the inputs of a rule with restat (a
+          custom command with byproducts) with the time of the output in its log, which is not moved, so an input
+          that a build left newer than such an output by less than the shifts since is not seen there
         - nothing is moved into the future, and no build tool reports a clock skew
 
         With a touch(1) that does not set a fraction of a second (busybox, see
@@ -280,10 +284,13 @@ public class CMakeBuildTest inherits QUnit::Test {
         @ref TestFileTime::set_file_times()), and a build tool that compares sub-second times sees the files already
         there as one that compares whole seconds does: two of them in one second are tied.
 
+        A time recorded in a file no longer matches the file after a shift: qcc's fingerprints of the sources of a qmod
+        then make the module loader and the check of the qmods of a build compare the contents of the sources.
+
         The files are moved back only below \a root: a case falls behind the files outside it that its builds read
         (qcc, the Qore library, the CMake helpers of the Qore under test) by @ref BuildTimeShift for each build, so
-        those must be older than the case by more than that when it starts, as they are when the Qore under test is
-        not rebuilt while the test runs.
+        those must be older than the start of its first build by more than that, as they are when the Qore under
+        test is not rebuilt while the test runs; checkOutsideInputs() fails the case otherwise.
 
         Symbolic links are not followed, and two kinds of files are left as they are (keepsTime()): the files of
         @ref TimeIdentityFiles, and the files dated in the first @ref BuildTimeShift after the epoch, which qcc gives
@@ -300,9 +307,44 @@ public class CMakeBuildTest inherits QUnit::Test {
         @throw TEST-FILE-TIME-ERROR the times of a file cannot be set
     */
     private string runBuild(string root, string command) {
+        if (!case_starts{root}) {
+            case_starts{root} = now_us();
+        }
         string out = run(command);
         shiftFileTimes(root);
+        checkOutsideInputs(root);
         return out;
+    }
+
+    #! Fails the case if a file of the Qore under test is not older than the start of the case's first build moved
+    #! back by its builds so far
+    /** The files of the case that its builds wrote would then look older than that file to a build tool (see
+        runBuild())
+
+        @throw SHIFT-FILE-TIMES-ERROR the qore binary, the qcc beside it or the package configuration of the Qore under
+        test is not older
+    */
+    private:internal checkOutsideInputs(string root) {
+        date limit = case_starts{root} - time_shifts{root} * BuildTimeShift;
+        list<string> inputs = (qore_bin,);
+        if (is_file(qore_build_dir + "/qcc")) {
+            inputs += qore_build_dir + "/qcc";
+        }
+        if (qore_dir && is_file(qore_dir + "/QoreConfig.cmake")) {
+            inputs += qore_dir + "/QoreConfig.cmake";
+        }
+        foreach string path in (inputs) {
+            if (!is_file(path)) {
+                continue;
+            }
+            date when = fileTime(path);
+            if (when >= limit) {
+                throw "SHIFT-FILE-TIMES-ERROR", sprintf("%y was modified at %y, not before the first build of the "
+                    "case (%y) moved back by its %d build(s) so far: the files of the case would look older than it "
+                    "to the build tool; run the test when the Qore under test is not being rebuilt", path, when,
+                    case_starts{root}, time_shifts{root});
+            }
+        }
     }
 
     #! Moves the times of every file and directory below \a root back by @ref BuildTimeShift, to a whole second

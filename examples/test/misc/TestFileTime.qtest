@@ -290,12 +290,15 @@ class TestFileTimeTest inherits QUnit::Test {
         assertEq((), dir.list(), "the check leaves no file behind");
         list<string> first = map tmp.path + "/" + $1, ("plain", "it's", "-t");
         list<string> second = map tmp.path + "/" + $1, ("with space", "$(false)`false`");
-        # more instants than one shell is given, so that the commands run in several shells
+        # more files of one instant than one touch(1) is given, and more commands than one shell is given
+        list<string> many = map sprintf("%s/m%d", tmp.path, $1), xrange(TestFileTime::MaxTouchFiles * 2 + 1);
         list<hash<FileTimes>> times = (
             <FileTimes>{"when": 2026-10-25T02:30:00.000001+02:00, "paths": first},
             <FileTimes>{"when": 2026-10-25T01:30:00.999999Z, "paths": second},
+            <FileTimes>{"when": 2026-03-29T01:00:00.5Z, "paths": many},
         );
-        for (int i = 0; i < 70; ++i) {
+        int count = TestFileTime::MaxScriptSize / 64;
+        for (int i = 0; i < count; ++i) {
             times += <FileTimes>{"when": 2026-01-01T00:00:00Z + microseconds(i), "paths": (tmp.path + "/n" + i,)};
         }
         TestFileTime::set_exact_file_times(times);
@@ -305,10 +308,13 @@ class TestFileTimeTest inherits QUnit::Test {
         foreach string path in (second) {
             assertEq(1792891800 * 1000000 + 999999, hstat(path).mtime.getEpochMicroseconds(), path);
         }
-        for (int i = 0; i < 70; ++i) {
+        foreach string path in (many) {
+            assertEq(1774746000 * 1000000 + 500000, hstat(path).mtime.getEpochMicroseconds(), path);
+        }
+        for (int i = 0; i < count; ++i) {
             assertEq(1767225600 * 1000000 + i, hstat(tmp.path + "/n" + i).mtime.getEpochMicroseconds(), "n" + i);
         }
-        assertEq(75, dir.list().size(), "no other file is created");
+        assertEq(first.size() + second.size() + many.size() + count, dir.list().size(), "no other file is created");
     }
 
     #! an exact time that cannot be set raises an error, with what touch(1) reported
