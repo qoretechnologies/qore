@@ -192,11 +192,12 @@ DLLLOCAL bool qore_owner_rules_active_for_context();
 /** A plain load (relaxed) and a test that is predicted not taken while no code in the process is sandboxed and no
     class exists whose source Program restricted a lent domain (qore_owner_rules_present; qore#6842, qore#7033,
     qore#7102): the code of the rules is in functions of their own (out of line and cold).  Once such a class exists
-    and no code is sandboxed, the gate is the class's (qore#8007): only the code of a class whose source Program ever restricted a lent domain is subject to
-    the rules, as the rule of objects with lent state decides from the class's own Program
-    (qore_object_private::lentStateDeniedIntern()), so that the code of the other classes does not take the checked
-    paths; while code is sandboxed, every class is.  The hooks that call it decide with the class context of the
-    thread (the code that makes the call or the access, before the call switches to the class context of the method)
+    and no code is sandboxed, the gate is the class's (qore#8007): only the code of a class whose source Program ever
+    restricted a lent domain is subject to the rules, as the rule of objects with lent state decides from the class's
+    own Program (qore_object_private::lentStateDeniedIntern()), so that the code of the other classes does not take
+    the checked paths; while code is sandboxed, every class is.  The hooks that call it decide with the class context
+    of the thread (the code that makes the call or the access, before the call switches to the class context of the
+    method)
 */
 static QORE_INTERN_ALWAYS_INLINE bool qore_sandboxed_code_active() {
     return __builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0)
@@ -7989,6 +7990,17 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_owner_rules_active(const qore_class_p
         return true;
     }
     const std::atomic<bool>* gate = class_ctx->lent_gate.get();
+    return gate && gate->load(std::memory_order_relaxed);
+}
+
+//! Returns true if the lent-domain gate of the class is set (qore_class_private::lent_gate; qore#8007): its source
+//! Program restricted a domain that a host grant lends, so its code is subject to the owner rule of objects with lent
+//! state
+static QORE_INTERN_ALWAYS_INLINE bool qore_class_lent_gated(const qore_class_private& cls) {
+    if (!__builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0)) {
+        return false;
+    }
+    const std::atomic<bool>* gate = cls.lent_gate.get();
     return gate && gate->load(std::memory_order_relaxed);
 }
 

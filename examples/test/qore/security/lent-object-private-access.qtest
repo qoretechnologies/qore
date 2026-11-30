@@ -136,11 +136,27 @@ class Sub inherits LentVault::Vault {
     string callOf(LentVault::Vault v) {
         return classify(v.getSecret());
     }
+
+    #! a call reference to the private method of the object, which the code of the subclass resolves
+    code refOf(LentVault::Vault v) {
+        return \\v.getSecret();
+    }
+
+    #! a call reference to the private method of the object, which is looked up by name when it is called
+    code refOfUntyped(object v) {
+        return \\v.getSecret();
+    }
 }
 
 #! returns an object of the subclass, for the host
 object sub new_sub() {
     return new Sub(\"tok-sub\");
+}
+
+#! returns the call references to the private method of the object that the code of the subclass makes, for the host
+list<code> sub refs_of(LentVault::Vault v) {
+    Sub sub_obj(\"tok-sub\");
+    return (sub_obj.refOf(v), sub_obj.refOfUntyped(v));
 }
 
 #! the forms of the access
@@ -189,6 +205,11 @@ hash<string, string> sub run_all(LentVault::Vault w, hash<string, FileDataProvid
         Sub sub_obj(\"tok-sub\");
         rv.lent_instance_read = run(string sub () { return sub_obj.readOf(w); });
         rv.lent_instance_call = run(string sub () { return sub_obj.callOf(w); });
+        # call references made in the subclass's method, called by code without a class context
+        rv.lent_ref = run(string sub () { return classify(sub_obj.refOf(w)()); });
+        rv.lent_ref_untyped = run(string sub () { return classify(sub_obj.refOfUntyped(w)()); });
+        rv.lent_ref_args = run(string sub () { return classify(call_function_args(sub_obj.refOf(w))); });
+        rv.own_ref = run(string sub () { return classify(sub_obj.refOf(sub_obj)()); });
         # the borrower's own objects: of its class, and of the library's class, which it creates
         rv += access_all(\"own_sub_\", new Sub(\"tok-own\"));
         rv += access_all(\"own_base_\", new LentVault::Vault(\"tok-own\"));
@@ -429,10 +450,23 @@ class LentObjectPrivateAccessTest inherits QUnit::Test {
         }, ProviderForms;
         # tiered code is promoted after many calls
         hash<string, string> rv = p.callFunction("run_all", w, fp, count ?? (mode == "tiered" ? 300 : 2));
+        # the call references that the subclass's code makes, called by the host's code (a callback)
+        list<code> refs = p.callFunction("refs_of", w);
+        rv.host_ref = callRef(refs[0]);
+        rv.host_ref_untyped = callRef(refs[1]);
         rv.host_after = w.peek();
         # the providers' confinement, as the host's code reads it
         rv += map {("provider_after_" + $1.key): FSubHost::state($1.value)}, fp.pairIterator();
         return rv;
+    }
+
+    #! returns what a call of the reference shows of the secret, or the error of its exception
+    private static string callRef(code c) {
+        try {
+            return c() =~ /tok-/ ? "secret" : "";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
     }
 
     #! returns the results of the access to the borrower's own objects and of the library's code
@@ -460,6 +494,7 @@ class LentObjectPrivateAccessTest inherits QUnit::Test {
             "library_read": "secret",
             "library_call": "secret",
             "library_write": "secret",
+            "own_ref": "secret",
             "host_after": "tok-secret",
         };
         return rv;
@@ -483,6 +518,11 @@ class LentObjectPrivateAccessTest inherits QUnit::Test {
             "lent_changed": "unchanged",
             "lent_instance_read": "SANDBOX-OBJECT-ACCESS-ERROR",
             "lent_instance_call": "SANDBOX-OBJECT-ACCESS-ERROR",
+            "lent_ref": "SANDBOX-OBJECT-ACCESS-ERROR",
+            "lent_ref_untyped": "SANDBOX-OBJECT-ACCESS-ERROR",
+            "lent_ref_args": "SANDBOX-OBJECT-ACCESS-ERROR",
+            "host_ref": "SANDBOX-OBJECT-ACCESS-ERROR",
+            "host_ref_untyped": "SANDBOX-OBJECT-ACCESS-ERROR",
             "provider_reference": "PRIVATE-MEMBER",
         };
         return rv + own();
@@ -502,6 +542,11 @@ class LentObjectPrivateAccessTest inherits QUnit::Test {
             "lent_changed": "changed",
             "lent_instance_read": "secret",
             "lent_instance_call": "secret",
+            "lent_ref": "secret",
+            "lent_ref_untyped": "secret",
+            "lent_ref_args": "secret",
+            "host_ref": "secret",
+            "host_ref_untyped": "secret",
             "provider_read": sprintf("%s:True:True", root),
             "provider_reference": "PRIVATE-MEMBER",
             "provider_call": "called",

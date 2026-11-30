@@ -1050,6 +1050,17 @@ int ParseScopedSelfMethodReferenceNode::parseInitImpl(QoreValue& val, QoreParseC
     return check_call_reference_domain(loc, parse_context, method);
 }
 
+//! returns the class context that a call through a method call reference made by the code of class \a qc runs its
+//! checks in, if it must be set: the code of a class whose source Program restricted a lent domain (qore#8007)
+/** The call of a non-public method that the reference selects with the class context of its creator is the creator's
+    call: it is checked against the owner rule of objects with lent state in that class context, not in the one of
+    the code that calls the reference (code without a class context, or trusted code that it is given to as a
+    callback)
+*/
+static const qore_class_private* qore_call_ref_lent_ctx(const qore_class_private* qc) {
+    return qc && qc != qore_no_class_ctx() && qore_class_lent_gated(*qc) && qc != runtime_get_class() ? qc : nullptr;
+}
+
 // the Program of a method call reference is a tagged pointer, whose low bit is a flag
 static_assert(alignof(QoreProgram) > 1, "a QoreProgram pointer must have its low bit free");
 
@@ -1143,6 +1154,8 @@ QoreValue RunTimeResolvedMethodReferenceNode::dispatchValue(const QoreListNode* 
             pgm_ctx = nullptr;
         }
     }
+    // the call is the creator's (qore#8007)
+    OptionalClassOnlySubstitutionHelper lent_csh(qore_call_ref_lent_ctx(qc));
     return qore_method_private::eval(*method, xsink, rc, obj, args, qc, pgm_ctx);
 }
 
@@ -1164,6 +1177,8 @@ QoreValue RunTimeResolvedMethodReferenceNode::execValueTmpArgs(QoreListNode* arg
             pgm_ctx = nullptr;
         }
     }
+    // the call is the creator's (qore#8007)
+    OptionalClassOnlySubstitutionHelper lent_csh(qore_call_ref_lent_ctx(qc));
     return qore_method_private::evalGivenArgs(*method, xsink, rc, obj, args, qc, pgm_ctx);
 }
 
@@ -1187,6 +1202,8 @@ QoreValue RunTimeResolvedMethodReferenceNode::dispatchNamed(const QoreListNode* 
             pgm_ctx = nullptr;
         }
     }
+    // the call is the creator's (qore#8007)
+    OptionalClassOnlySubstitutionHelper lent_csh(qore_call_ref_lent_ctx(qc));
     return qore_method_private::evalNamed(*method, xsink, rc, obj, args, false, qc, nullptr, nullptr, arg_names,
         policy, pgm_ctx);
 }
@@ -1219,6 +1236,8 @@ QoreValue RunTimeResolvedMethodReferenceNode::dispatchLexicalValue(const QoreLis
             pgm_ctx = nullptr;
         }
     }
+    // the call is the creator's (qore#8007)
+    OptionalClassOnlySubstitutionHelper lent_csh(qore_call_ref_lent_ctx(qc));
     return qore_method_private::eval(policy, *method, xsink, rc, obj, args, qc, pgm_ctx);
 }
 
@@ -1398,7 +1417,9 @@ QoreValue RunTimeObjectMethodReferenceNode::evalInContext(F f) const {
     // that of the code that made the reference, which can differ from the context it is called in; so does a method
     // looked up without a class context, whose variants are selected in the class context of the code, as for a
     // direct call (qore#7220)
-    if ((missing || !qc || lookup_without_ctx) && qc != runtime_get_class()) {
+    // so does the call of the code of a class whose source Program restricted a lent domain, which is checked as the
+    // creator's call (qore#8007)
+    if ((missing || !qc || lookup_without_ctx || qore_call_ref_lent_ctx(qc)) && qc != runtime_get_class()) {
         ClassOnlySubstitutionHelper csh(qc);
         return f();
     }
@@ -1554,6 +1575,8 @@ QoreValue RunTimeObjectMethodReferenceNode::dispatchNamed(const QoreListNode* ar
         return QoreValue();
     }
     // with no class context, only the public variants of the method, as for a call with positional arguments
+    // the call is the creator's (qore#8007)
+    OptionalClassOnlySubstitutionHelper lent_csh(qore_call_ref_lent_ctx(qc));
     return qore_method_private::evalNamed(*m, xsink, rc, obj, args, false, qc ? qc : qore_no_class_ctx(), nullptr,
         nullptr, arg_names, policy, pgm_ctx);
 }

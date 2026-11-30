@@ -7515,10 +7515,11 @@ bool qore_owner_rules_active_for_context() {
         return true;
     }
     // else to the code of a class whose source Program restricted a lent domain (qore#8007); no class context has no
-    // access to the non-public members and methods of another object; fails closed without the data of the thread
+    // access to the non-public members and methods of another object, nor has a thread without Qore thread data
+    // (whose checks would find no class context either)
     ThreadData* td = thread_data.get();
     if (!td) {
-        return true;
+        return false;
     }
     const qore_class_private* class_ctx = td->current_class;
     if (!class_ctx) {
