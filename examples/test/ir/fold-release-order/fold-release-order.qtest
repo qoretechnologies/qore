@@ -60,6 +60,14 @@
     accumulator, chains of Phis, Phis that can give either value, a raise in another call of the expression and a
     foldr with a handler.
 
+    issue #8051: an AOT executable compiled with C++ unwinding (<tt>QORE_AOT_EH=1</tt>) left a function whose call
+    raised an exception with no handler in the function through the function's shared landing pad, which released
+    the statement's temporaries last registered first and left the implicit arguments, which hold an operator's
+    element, to the caller: a select or a map-select released its element after its partial result, and a fold its
+    element before its accumulator.  The landing pad of such a call now restores the implicit arguments and releases
+    the statement's iterators and temporaries in the order of the exit of an exception check, and the AOT executable
+    cases also run with C++ unwinding.
+
     fold-release-order.q runs folds, maps, selects, a hash map, a streaming operator and a foreach statement whose
     body raises, with and without a handler in the function, nested folds (three deep), folds in a loop, in a
     destructor, before a raise, in a foreach statement, in two and three operators (two and three maps with their
@@ -349,6 +357,8 @@ class FoldReleaseOrderTest inherits QUnit::Test {
         addTestCase("AOT executable -O3", \aotTest(), "-O3");
         addTestCase("AOT debug IR", \aotTest(), ("-g -O0", True));
         addTestCase("AOT -O3 debug IR", \aotTest(), ("-g -O3", True));
+        addTestCase("AOT executable -O0 with C++ unwinding", \aotTest(), ("-O0", False, True));
+        addTestCase("AOT executable -O3 with C++ unwinding", \aotTest(), ("-O3", False, True));
         set_return_value(main());
     }
 
@@ -397,16 +407,19 @@ class FoldReleaseOrderTest inherits QUnit::Test {
     /** @param debug runs the executable with a debugger attached, so that its functions run their debug IR in the IR
         interpreter (the exit releases of the fold iterators and the exception cleanup releases of the folds are
         serialized with it)
+        @param eh compiles the executable with C++ unwinding (QORE_AOT_EH=1), whose calls leave a function through
+        landing pads (qore#8051)
     */
-    private aotTest(string opt, bool debug = False) {
+    private aotTest(string opt, bool debug = False, bool eh = False) {
         if (!is_file(qcc_bin)) {
             testSkip("qcc is not available at " + qcc_bin);
         }
         TmpDir dir("fold-release-order-aot-");
         string exe = dir.path + "/fold-release-order";
-        string out = ExecModeHarness::run_any(sprintf("%s %s %s -o %s %s", env, qcc_bin, opt, exe, script));
+        string out = ExecModeHarness::run_any(sprintf("%s%s %s %s -o %s %s", env, eh ? " QORE_AOT_EH=1" : "",
+            qcc_bin, opt, exe, script));
         assertTrue(is_file(exe), "qcc " + opt + " compiles the script: " + out);
-        string name = "AOT " + opt + (debug ? " debug IR" : "");
+        string name = "AOT " + opt + (debug ? " debug IR" : "") + (eh ? " C++ unwinding" : "");
         # the debug IR releases the first element of a fold, its first accumulator, when the next one replaces it, as
         # the IR that it was made from does, also on the normal path (qore#7975): the whole output is that of the AST
         # interpreter with a debugger attached

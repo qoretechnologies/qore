@@ -7423,7 +7423,7 @@ void QoreIRToLLVM::emitOperatorIteratorRelease(llvm::Module& module, size_t star
 
 // documented in QoreIRToLLVM.h
 void QoreIRToLLVM::finalizeOrderedErrorReturnEdges(llvm::Module& module, llvm::Function* llvm_func) {
-    if (ordered_error_return_sites.empty() || !error_return_block) {
+    if (ordered_error_return_sites.empty() || (!error_return_block && !ordered_unwind_tail)) {
         ordered_error_return_sites.clear();
         return;
     }
@@ -7505,15 +7505,19 @@ void QoreIRToLLVM::finalizeOrderedErrorReturnEdges(llvm::Module& module, llvm::F
     // share nothing take one block each, as before
     struct SharedRelease {
         llvm::Value* alloca_ptr;
-        //! the release that it continues with, or -1 for the error return
+        //! the release that it continues with, or -1 for the root
         ptrdiff_t next;
         llvm::DebugLoc loc;
+        //! the block that the last release of the chain branches to: the error return, or the C++ unwind tail of
+        //! the ordered landing pads (qore#8051)
+        llvm::BasicBlock* root;
         //! the number of edges that enter at it and of releases that continue with it
         size_t preds = 0;
         llvm::BasicBlock* block = nullptr;
     };
     std::vector<SharedRelease> releases;
-    std::map<std::tuple<llvm::Value*, ptrdiff_t, unsigned, const llvm::MDNode*>, size_t> release_index;
+    std::map<std::tuple<llvm::Value*, ptrdiff_t, unsigned, const llvm::MDNode*, llvm::BasicBlock*>, size_t>
+        release_index;
     struct EdgePlan {
         const OrderedErrorReturnSite* site;
         //! the first release of the edge, or -1 if it releases no temporary or releases them with a table
@@ -7527,6 +7531,11 @@ void QoreIRToLLVM::finalizeOrderedErrorReturnEdges(llvm::Module& module, llvm::F
         if (!(++count % 100)) {
             (void)qore_check_cancel(nullptr, "LLVM ordered error return edges");
         }
+        // a landing pad's site whose invoke was not created has no edge
+        if (!site.check) {
+            continue;
+        }
+        llvm::BasicBlock* site_root = site.root ? site.root : error_return_block;
         std::vector<size_t> indices;
         for (size_t i = site.start; i < site.count; ++i) {
             indices.push_back(i);
@@ -7569,13 +7578,13 @@ void QoreIRToLLVM::finalizeOrderedErrorReturnEdges(llvm::Module& module, llvm::F
             // from the last release: the edge enters at the release of its first temporary
             ptrdiff_t next = -1;
             for (size_t i = released.size(); i; --i) {
-                auto key = std::make_tuple(released[i - 1], next, line, scope);
+                auto key = std::make_tuple(released[i - 1], next, line, scope, site_root);
                 auto [it, inserted] = release_index.try_emplace(key, releases.size());
                 if (inserted) {
                     if (next >= 0) {
                         ++releases[next].preds;
                     }
-                    releases.push_back(SharedRelease{released[i - 1], next, site.loc});
+                    releases.push_back(SharedRelease{released[i - 1], next, site.loc, site_root});
                 }
                 next = static_cast<ptrdiff_t>(it->second);
             }
@@ -7610,22 +7619,25 @@ void QoreIRToLLVM::finalizeOrderedErrorReturnEdges(llvm::Module& module, llvm::F
         builder->SetInsertPoint(releases[r].block);
         // this release and those that continue in its block
         ptrdiff_t i = static_cast<ptrdiff_t>(r);
+        // every release of a chain has the root of the chain (see release_index)
+        llvm::BasicBlock* release_root = releases[r].root;
         do {
             builder->SetCurrentDebugLocation(releases[i].loc);
             emitCleanupSlotRelease(releases[i].alloca_ptr, decref);
             i = releases[i].next;
         } while (i >= 0 && !releases[i].block);
-        builder->CreateBr(i >= 0 ? releases[i].block : error_return_block);
+        builder->CreateBr(i >= 0 ? releases[i].block : release_root);
     }
     for (const EdgePlan& plan : plans) {
         const OrderedErrorReturnSite& site = *plan.site;
-        llvm::BasicBlock* edge = plan.entry >= 0 ? releases[plan.entry].block : error_return_block;
+        llvm::BasicBlock* site_root = site.root ? site.root : error_return_block;
+        llvm::BasicBlock* edge = plan.entry >= 0 ? releases[plan.entry].block : site_root;
         if (!plan.table_released.empty()) {
             edge = llvm::BasicBlock::Create(ctx, "exception_ordered_temps", llvm_func);
             builder->SetInsertPoint(edge);
             builder->SetCurrentDebugLocation(site.loc);
             emitTempReleaseSequence(module, plan.table_released, 0, plan.table_released.size());
-            builder->CreateBr(error_return_block);
+            builder->CreateBr(site_root);
         }
         // the iterators of the operators of the statement are released first
         if (site.iter_start < site.iter_end) {
@@ -7637,19 +7649,20 @@ void QoreIRToLLVM::finalizeOrderedErrorReturnEdges(llvm::Module& module, llvm::F
             edge = iterators;
         }
 #ifdef DEBUG
-        // the recorded branch leads to the error return directly: the exception check's own, or the single block of
-        // the implicit-context restore (getImplicitContextRestoreEdge()); otherwise the edge would be lost silently
+        // the recorded branch leads to the root directly: the exception check's own, the single block of the
+        // implicit-context restore (getImplicitContextRestoreEdge()), or the landing pad's (createOrderedUnwindLP());
+        // otherwise the edge would be lost silently
         {
-            bool to_error_return = false;
+            bool to_root = false;
             for (unsigned i = 0, e = site.branch->getNumSuccessors(); i < e; ++i) {
-                if (site.branch->getSuccessor(i) == error_return_block) {
-                    to_error_return = true;
+                if (site.branch->getSuccessor(i) == site_root) {
+                    to_root = true;
                 }
             }
-            assert(to_error_return);
+            assert(to_root);
         }
 #endif
-        site.branch->replaceSuccessorWith(error_return_block, edge);
+        site.branch->replaceSuccessorWith(site_root, edge);
     }
     ordered_error_return_sites.clear();
     builder->SetCurrentDebugLocation(saved_loc);
@@ -8615,7 +8628,7 @@ bool QoreIRToLLVM::canUseSsaCleanup(llvm::BasicBlock* current_bb) {
 }
 
 llvm::BasicBlock* QoreIRToLLVM::createPerInvokeCleanupLP(llvm::Module& module,
-        llvm::Function* llvm_func, llvm::BasicBlock* invoke_bb) {
+        llvm::Function* llvm_func, llvm::BasicBlock* invoke_bb, const QoreIRInstruction* inst) {
     // Fast path — nothing SSA-direct live at this invoke site: reuse the
     // shared function-level unwind landing pad.  Avoids exploding the
     // BB count on functions with many EH invokes and no SSA-direct
@@ -8628,6 +8641,12 @@ llvm::BasicBlock* QoreIRToLLVM::createPerInvokeCleanupLP(llvm::Module& module,
         }
     }
     if (!has_ssa_entries) {
+        // an invoke whose exception check would restore implicit contexts or release the statement's temporaries in
+        // their order gets a landing pad that does the same (qore#8051); the SSA-direct pad below does neither, and
+        // is never reached while canUseSsaCleanup() keeps pending_ssa_cleanup empty
+        if (llvm::BasicBlock* ordered = createOrderedUnwindLP(module, llvm_func, inst)) {
+            return ordered;
+        }
         return getOrCreateFunctionUnwindLP(module, llvm_func);
     }
 
@@ -8668,6 +8687,70 @@ llvm::BasicBlock* QoreIRToLLVM::createPerInvokeCleanupLP(llvm::Module& module,
     common_cleanup_phi_preds.push_back(lp_bb);
     common_cleanup_phi_values.push_back(lp);
 
+    if (saved_insert) {
+        builder->SetInsertPoint(saved_insert, saved_ip);
+    }
+    return lp_bb;
+}
+
+// documented in QoreIRToLLVM.h
+llvm::BasicBlock* QoreIRToLLVM::createOrderedUnwindLP(llvm::Module& module, llvm::Function* llvm_func,
+        const QoreIRInstruction* inst) {
+    if (!inst) {
+        return nullptr;
+    }
+    auto open_it = open_implicit_contexts.find(inst);
+    bool open = open_it != open_implicit_contexts.end() && !open_it->second.empty();
+    // as for the exception check of the instruction (emitExceptionBranch())
+    const TempCleanupMark* ordered_mark = getOrderedErrorReturnMark(inst);
+    if (!open && !ordered_mark) {
+        return nullptr;
+    }
+    llvm::BasicBlock* saved_insert = builder->GetInsertBlock();
+    auto saved_ip = builder->GetInsertPoint();
+    llvm::Type* lp_type = llvm::StructType::get(ctx, {ptr_type, i32_type});
+    // the tail that the landing pads share: the landingpad value goes on to the common cleanup's phi
+    if (!ordered_unwind_tail) {
+        llvm::IRBuilder<> eb(&llvm_func->getEntryBlock(), llvm_func->getEntryBlock().begin());
+        ordered_unwind_lp_slot = eb.CreateAlloca(lp_type, nullptr, "ordered_unwind_lp");
+        ordered_unwind_tail = llvm::BasicBlock::Create(ctx, "ordered_unwind_tail", llvm_func);
+        if (!function_common_cleanup) {
+            function_common_cleanup = llvm::BasicBlock::Create(ctx, "function_common_cleanup", llvm_func);
+        }
+        builder->SetInsertPoint(ordered_unwind_tail);
+        llvm::Value* lp_val = builder->CreateLoad(lp_type, ordered_unwind_lp_slot, "ordered_unwind_lp_val");
+        builder->CreateBr(function_common_cleanup);
+        common_cleanup_phi_preds.push_back(ordered_unwind_tail);
+        common_cleanup_phi_values.push_back(lp_val);
+    }
+    llvm::BasicBlock* lp_bb = llvm::BasicBlock::Create(ctx, "inv_ordered_lp", llvm_func);
+    builder->SetInsertPoint(lp_bb);
+    llvm::LandingPadInst* lp = builder->CreateLandingPad(lp_type, 0);
+    lp->setCleanup(true);
+    builder->CreateStore(lp, ordered_unwind_lp_slot);
+    // the implicit arguments and elements first, as on the edge of the exception check (see
+    // getImplicitContextRestoreEdge())
+    if (open) {
+        emitImplicitContextRestore(module, inst);
+    }
+    llvm::Instruction* branch = builder->CreateBr(ordered_unwind_tail);
+    if (ordered_mark) {
+        // the edge's releases are decided once the function is lowered (finalizeOrderedErrorReturnEdges()); the
+        // check, whose block tells whether a loop's temporaries are live at the site, is the invoke, which
+        // emitMaybeInvoke() creates next
+        OrderedErrorReturnSite site;
+        site.scope_id = ordered_mark->scope_id;
+        site.start = ordered_mark->invoke_alloca_count;
+        site.count = invoke_result_allocas.size();
+        site.later_start = invoke_result_allocas.size();
+        site.iter_start = ordered_mark->iterator_count;
+        site.iter_end = iterator_cleanup_allocas.size();
+        site.loc = builder->getCurrentDebugLocation();
+        site.branch = branch;
+        site.root = ordered_unwind_tail;
+        ordered_unwind_site = ordered_error_return_sites.size();
+        ordered_error_return_sites.push_back(site);
+    }
     if (saved_insert) {
         builder->SetInsertPoint(saved_insert, saved_ip);
     }
@@ -8760,6 +8843,9 @@ void QoreIRToLLVM::finalizeFunctionCommonCleanup(llvm::Module& module) {
     emitExitStatementCleanup(module, false, true);
     emitExceptionExitCatchUnwind(module);
     emitOnBlockExitExec(module);
+    // the element of a foreach statement that an ordered landing pad stored to restore after the handlers, as the
+    // error return restores it (createOrderedUnwindLP())
+    emitDeferredElementRestore(module);
     emitPreinstantiatedCleanup(module, true);
     emitInvokeCleanup(module);
     emitPreInstClosureReInstantiation(module);
@@ -11892,9 +11978,15 @@ llvm::Value* QoreIRToLLVM::emitMaybeInvoke(llvm::FunctionCallee normal_helper,
         // disabled for the function (no pending entries and no common
         // cleanup block => legacy path still works for future uses).
         llvm::BasicBlock* invoke_bb = builder->GetInsertBlock();
-        llvm::BasicBlock* lp = createPerInvokeCleanupLP(module, llvm_func, invoke_bb);
+        llvm::BasicBlock* lp = createPerInvokeCleanupLP(module, llvm_func, invoke_bb, inst);
         llvm::BasicBlock* cont = llvm::BasicBlock::Create(ctx, "call_cont", llvm_func);
-        llvm::Value* result = builder->CreateInvoke(throwing_helper, cont, lp, args);
+        llvm::InvokeInst* result = builder->CreateInvoke(throwing_helper, cont, lp, args);
+        // the check of the site of an ordered landing pad (see createOrderedUnwindLP())
+        if (ordered_unwind_site != SIZE_MAX) {
+            assert(ordered_unwind_site < ordered_error_return_sites.size());
+            ordered_error_return_sites[ordered_unwind_site].check = result;
+            ordered_unwind_site = SIZE_MAX;
+        }
         mark_fallback(result, throwing_helper);
         builder->SetInsertPoint(cont);
         // Record that the just-produced result was born on the EH path.
@@ -18063,6 +18155,9 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
     function_common_cleanup = nullptr;
     common_cleanup_phi_preds.clear();
     common_cleanup_phi_values.clear();
+    ordered_unwind_tail = nullptr;
+    ordered_unwind_lp_slot = nullptr;
+    ordered_unwind_site = SIZE_MAX;
     {
         // Phase E (2026-04-18 p75) originally enabled invoke-based EH by
         // default in aot_mode, claiming "25% compile time improvement"
