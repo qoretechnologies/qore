@@ -6756,14 +6756,31 @@ public class HttpAsyncSocketIoController {
         }
     }
 
+    #! Returns @ref True if the exception was raised while the result of an HTTP/1.1 request was handled
+    /** The response can have been sent then (see handleRequestResult()); a method of its own, so that its code is out
+        of the path of every request (qore#8091)
+    */
+    private:internal static bool raisedInResultHandling(hash<ExceptionInfo> ex) {
+        foreach auto frame in (ex.callstack) {
+            if (frame.function =~ /handleRequestResult$/) {
+                return True;
+            }
+        }
+        return False;
+    }
+
     #! Refuses an HTTP/1.1 request whose async target was deleted before its response (qore#8091)
     /** A deleted object is no value for its class type (qore#7760): a target that was deleted after the request was
         dispatched (by another thread, or by its own code), in its preparation, before or after its task took it, or
         before its result was handled, cannot answer the request.  As for an HTTP/3 request (see
         Priv::DeletedTargetRefusal, qore#8016), the request is answered with 503 (Service Unavailable), which is
         logged, and the connection is closed after the response; it is closed at once if the response cannot be
-        started.  The listener's accepts are stopped by its next accept, which takes the deleted target (qore#8011).
-        A method of its own, so that its code is out of the path of every request; raises no exception
+        started, or if the request's listener was removed or its connections closed (qore#7692).  The response is sent
+        by the controller as a connection operation of the listener, which the stop of the listener closes; the
+        dispatch ends when the response has been submitted, as for a request refused for its deleted dispatch Counter
+        (see refuseUncountedDispatch()).  The listener's accepts are stopped by its next accept, which takes the
+        deleted target (qore#8011).  A method of its own, so that its code is out of the path of every request; raises
+        no exception
 
         @param uh the connection's unique hash
         @param sock the connection's socket
@@ -6778,6 +6795,14 @@ public class HttpAsyncSocketIoController {
         }
         bool sent;
         try {
+            # a request of a listener whose connections were closed is not answered (qore#7692)
+            if (have_removed_listeners) {
+                AutoReadLock al(m);
+                if (listenerClosedUnlocked(listener)) {
+                    try { sock.close(); } catch () {}
+                    return;
+                }
+            }
             # the connection's entry takes a target that refuses its requests in the place of the deleted one, as the
             # entry's target cannot be no value
             sent = sendBadRequest(uh, <HttpActiveConnectionInfo>{
@@ -6826,9 +6851,10 @@ public class HttpAsyncSocketIoController {
             *HttpServer::HttpListenerInterface listener, hash<auto> cx, hash<ExceptionInfo> ex, string what,
             string phase, bool close_sock) {
         on_exit endRunningDispatch(uh, dispatch_counter);
-        # a target that was deleted (no value) before the request's response was made or sent cannot answer it: the
-        # request is refused (qore#8091)
-        if (!target && close_sock && sock) {
+        # a target that was deleted (no value) before the request's result was handled cannot answer it: the request
+        # is refused (qore#8091); an error raised while the result was handled (whose response can have been sent
+        # already, as an InputStream response is sent in this thread) closes the connection, as before
+        if (!target && close_sock && sock && !HttpAsyncSocketIoController::raisedInResultHandling(ex)) {
             refuseHttp1RequestOfDeletedTarget(uh, sock, listener, cx);
             return;
         }
@@ -8589,7 +8615,7 @@ public class HttpAsyncSocketIoController {
         answer the request.  As for an HTTP/3 request (see Priv::DeletedTargetRefusal, qore#8016), the request is
         answered with 503 (Service Unavailable), which ends its stream, and is logged; the connection's other streams
         go on.  The listener's accepts are stopped by its next accept, which takes the deleted target (qore#8011).  A
-        method of its own, so that its code is out of the path of every request; raises no exception
+        method of its own, so that its code is out of the path of every request; its own code raises no exception
 
         @param uh the connection's key
         @param sock the connection's socket
@@ -9454,7 +9480,8 @@ hashdecl HttpDelayedResponseInfo {
     string owner;
 }
 
-#! The async target of an HTTP/3 listener whose own target was deleted (qore#8016)
+#! The async target of an HTTP/3 listener whose own target was deleted (qore#8016), and of the entry of an HTTP/1.1
+#! connection whose request is refused because its target was deleted (qore#8091)
 /** A deleted object is no value for its class type (qore#7760): this target takes the deleted target's place in the
     listener's operation, which keeps running, so that the sessions of the listener are served until they end.  Each
     request is answered with 503 (Service Unavailable) before it is dispatched, and the first one stops the
