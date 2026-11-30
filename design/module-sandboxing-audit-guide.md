@@ -609,7 +609,11 @@ Further rules of the generic path:
 
 - a change that drops an object or code that the member held (overwriting it with plain data or NOTHING, `-=`,
   `extract`, `splice`, a container element) is an attach-class change: refused to governed code unless the new value
-  is itself a registered object; plain data to plain data is a data change
+  is itself a registered object; plain data to plain data is a data change.  The values of one change (all the
+  members of a merge, all the values of a builtin mutator) are checked in one check that visits each list and hash
+  once, is bounded as the value of a registration is (one bound for all of them), and stops at the caller's limits
+  and at a cancellation of the thread, which then raise their own error; a merge is checked once, with the object's
+  write lock under which it is made, and an object that it moves from one member to another stays held
 - a registered object is accepted as a value only if it also passes the registration check's tests of the object
   itself (no sandbox provenance, no code of a sandboxed Program): the graph of a host registration can hold an object
   that governed code created
