@@ -1023,8 +1023,13 @@ public:
         @param name the module's name
         @param dir if not null, receives the directory of library code in which the module was found, as recorded
         (see TrustedModuleDir)
+        @param as_search true to find the module that the module search loads (an AOT module as
+        qore_find_build_qmod() finds it), so that the directory is the one that the search finds the name in first;
+        false (the default) to find also the files that the search skips, so that a check of a library module's name
+        fails closed
     */
-    DLLLOCAL std::string findTrustedModule(const char* name, std::string* dir = nullptr) const;
+    DLLLOCAL std::string findTrustedModule(const char* name, std::string* dir = nullptr, bool as_search = false)
+            const;
 
     //! Checks a load of a module that is not in the process-wide module path for code that is not trusted
     /** Sandboxed code, and code whose parse options restrict a functional domain, may not load a module by path, or
