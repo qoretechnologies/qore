@@ -21873,7 +21873,7 @@ bool QoreAOTBinaryDeserializer::importInheritedMembersOf(uint32_t i, std::string
     qore_class_private* priv = qore_class_private::get(*qc);
     // initializeMembers() recurses to the base classes whose members are not yet imported, and stops while the
     // parse stack reserve remains (issue #6047); no parse reports that here, so the load fails with the error
-    if (q_thread_stack_reserve_exceeded(QORE_PARSE_STACK_RESERVE)) {
+    if (q_thread_parse_stack_reserve_exceeded()) {
         thread_stack_exceeded = true;
         error = QORE_PARSE_STACK_DESC;
         return false;
