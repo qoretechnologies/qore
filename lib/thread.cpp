@@ -13355,19 +13355,32 @@ void qore_thread_test_set_alloc_fails(bool fails) {
 bool qore_thread_test_alloc_fails() {
     return qore_thread_test_alloc_fail;
 }
+
+//! Debug-only: set while qore_thread_add_exit_cleanup() fails with an allocation failure in this thread
+static thread_local bool qore_thread_test_exit_cleanup_fail = false;
+
+void qore_thread_test_set_exit_cleanup_fails(bool fails) {
+    qore_thread_test_exit_cleanup_fail = fails;
+}
 #endif
 
-bool qore_thread_add_exit_cleanup(void (*fn)(void*), void* data) {
+int qore_thread_add_exit_cleanup(void (*fn)(void*), void* data) {
     ThreadData* td = thread_data.get();
     if (!td) {
-        return false;
+        return 1;
     }
+#ifdef DEBUG
+    if (qore_thread_test_exit_cleanup_fail) {
+        return -1;
+    }
+#endif
     try {
         td->exit_cleanups.emplace_back(fn, data);
     } catch (...) {
-        return false;
+        // only an allocation can fail here
+        return -1;
     }
-    return true;
+    return 0;
 }
 
 bool qore_thread_program_teardown_enter() {
