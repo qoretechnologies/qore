@@ -4925,6 +4925,25 @@ static void raise_invalid_function_access(ExceptionSink* xsink, const QoreFuncti
         variant->getSignature()->getSignatureText(), qore_describe_source_domains(denied).c_str());
 }
 
+int qore_check_fixed_call_variant_domains(const QoreFunction* func, const AbstractQoreFunctionVariant* variant,
+        const QoreParseOptions& ppo, const QoreParseOptions& caller_po, const QoreProgram* caller_pgm,
+        const QoreProgram* pgm, ExceptionSink* xsink) {
+    int64 vflags = variant->getFunctionality();
+    if (!vflags) {
+        return 0;
+    }
+    // as in a run-time variant search (see qore_get_runtime_variant_denied_domains()), whose call has a Program
+    int64 denied = qore_get_variant_denied_domains_intern(variant, vflags, ppo, &caller_po, caller_pgm);
+    if (pgm && caller_pgm != pgm) {
+        denied |= qore_get_entered_builtin_method_denied_domains(variant, vflags, caller_po, caller_pgm, pgm);
+    }
+    if (denied) {
+        raise_invalid_function_access(xsink, func, variant, denied);
+        return -1;
+    }
+    return 0;
+}
+
 const AbstractQoreFunctionVariant* QoreFunction::runtimeFindVariantNamed(ExceptionSink* xsink,
         const QoreListNode* args, unsigned variant_filter, const qore_class_private* class_ctx,
         const QoreTypeInfo* receiver_type_info, QoreTypeParamInstantiation* type_param_inst,

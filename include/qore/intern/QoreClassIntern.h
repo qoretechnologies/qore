@@ -7871,6 +7871,42 @@ DLLLOCAL bool qore_direct_object_calls_disabled();
 DLLLOCAL QoreProgram* qore_get_method_pgm_context(const QoreClass& cls, QoreSourceProgramHolder& holder,
         QoreProgram* explicit_pgm = nullptr);
 
+//! Returns true if a method call of the class decides the Program that it runs in itself
+/** Its source Program or the Program of its namespace, which a call from code of another Program enters (see
+    qore_get_method_pgm_context()); for a class that its source Program has released, the Program of the calling code;
+    for a class whose owning Program has been deleted, none (the call is refused)
+*/
+DLLLOCAL bool qore_method_call_has_pgm_context(const QoreClass& cls);
+
+//! Refuses a call of a method, whose variant is selected for the arguments, of a class whose owning Program has been
+//! deleted if any of its variants has a functional domain (see qore_class_check_deleted_owner())
+/** @return 0 if the call is not refused, -1 if it is (\c PROGRAM-ERROR raised)
+*/
+DLLLOCAL int qore_check_method_deleted_owner(const QoreMethod& m, ExceptionSink* xsink);
+
+//! Returns the runtime parse options that a call from the code of \a caller_pgm runs with once it entered \a pgm
+/** As CodeEvaluationHelper::initImpl() sets them: the options of \a pgm with the runtime override of the thread
+    applied; when \a pgm is not a module's and the calling code runs in another Program, module code does not take the
+    options of its own Program for the call (see runtime_suspend_module_own_access_override())
+*/
+DLLLOCAL QoreParseOptions qore_get_entered_call_parse_options(const QoreProgram* pgm, const QoreProgram* caller_pgm);
+
+//! Checks a method variant that a call through the C++ API fixes before the call (qore#8086)
+/** The variant is decided as the run-time variant search of a direct call of the method from the calling code
+    decides it (see QoreFunction::runtimeFindVariant()): against the options of the Program that the method call
+    enters (qore_get_method_pgm_context()) and, for a builtin method, against those of the calling code if that is
+    another Program; for a class whose method call enters no other Program, against the options of the calling code.
+
+    @param func the method
+    @param cls the class of the method
+    @param variant the variant, which belongs to \a func
+    @param xsink for the exception
+
+    @return 0 if the call is allowed, -1 if not (\c INVALID-FUNCTION-ACCESS or \c PROGRAM-ERROR raised)
+*/
+DLLLOCAL int qore_check_external_fixed_method_variant(const QoreFunction* func, const QoreClass& cls,
+        const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink);
+
 //! Returns the Program that a call of a function runs in; \a holder keeps that Program for the call
 /** A user function runs in the Program that defined it, as a method runs in the source Program of its class (see
     qore_get_method_pgm_context()): a module function called from another Program runs in the module's Program.  A
