@@ -270,6 +270,9 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         addTestCase("h1: an SSE request handled after the stop of the controller is refused", \sseTest());
         addTestCase("h1: a stop waits for a submission that passed its check before it cancels the operations",
             \submitWindowTest());
+        addTestCase("h1: a first stop waits for a submission that passed its check", \firstStopTest());
+        addTestCase("h1: a stop of a controller in a submission of another controller waits for its own submission",
+            \otherControllerStopTest());
         set_return_value(main());
     }
 
@@ -507,5 +510,129 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         assertEq(0, AsyncIoController::getCacheSize(), "no I/O operation is left");
         # checked last, so that the consequences of a stop that does not wait are checked above
         assertEq("waiting", first, "the stop waits for the pending submission");
+    }
+
+    firstStopTest() {
+        StopHandler h();
+        hash<auto> s = startServer(h);
+        TestServer srv = s.srv;
+        on_exit stopServer(srv);
+        PoolController ctl = s.ctl;
+
+        # the submission of a request's operation waits in the hook after its stopping check
+        Queue held();
+        Counter go(1);
+        on_exit if (go.getCount()) {
+            go.dec();
+        }
+        bool armed = True;
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionSubmitHook",
+            sub (HttpAsyncSocketIoController c, string uh) {
+                if (c == ctl && armed) {
+                    armed = False;
+                    held.push(uh);
+                    go.waitForZero(HangTimeout);
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionSubmitHook");
+        Queue stop_events();
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopSubmitWaitHook",
+            sub (HttpAsyncSocketIoController c) {
+                if (c == ctl) {
+                    stop_events.push("waiting");
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopSubmitWaitHook");
+
+        Socket a();
+        on_exit a.close();
+        a.connect("127.0.0.1:" + s.port, HangTimeout);
+        a.send("GET /req HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        held.get(HangTimeout);
+
+        # the first stop of the controller, in another thread, waits for the pending submission
+        Counter stop_done(1);
+        background sub () {
+            on_exit stop_done.dec();
+            ctl.stop();
+            stop_events.push("returned");
+        }();
+        string first = stop_events.get(HangTimeout);
+        go.dec();
+        assertEq(0, stop_done.waitForZero(HangTimeout), "the stop returns");
+        if (first == "waiting") {
+            assertEq("returned", stop_events.get(HangTimeout), "the stop returns when the submission was made");
+        }
+        AsyncIoController::flushCallbacks();
+        assertEq(NOTHING, s.sig.failed.size() ? s.sig.failed.get() : NOTHING, "no submission failed");
+        assertEq(0, ctl.getStats().connections, "the stopped controller has no connection");
+        assertEq(0, AsyncIoController::getCacheSize(), "no I/O operation is left");
+        assertEq("waiting", first, "the stop waits for the pending submission");
+    }
+
+    otherControllerStopTest() {
+        StopHandler h1();
+        hash<auto> s1 = startServer(h1);
+        TestServer srv1 = s1.srv;
+        on_exit stopServer(srv1);
+        StopHandler h2();
+        hash<auto> s2 = startServer(h2);
+        TestServer srv2 = s2.srv;
+        on_exit stopServer(srv2);
+        PoolController c1 = s1.ctl;
+        PoolController c2 = s2.ctl;
+
+        # a submission of the second controller waits in the hook; a submission of the first stops the second
+        # controller, whose stop waits for its own pending submission (it does not wait for the submission of the
+        # first controller, which runs the stop)
+        Queue held2();
+        Counter go2(1);
+        on_exit if (go2.getCount()) {
+            go2.dec();
+        }
+        # receives "waiting" when the stop of the second controller waits, and "stopped" when it has returned
+        Queue events();
+        bool armed1 = True;
+        bool armed2 = True;
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionSubmitHook",
+            sub (HttpAsyncSocketIoController c, string uh) {
+                if (c == c2 && armed2) {
+                    armed2 = False;
+                    held2.push(uh);
+                    go2.waitForZero(HangTimeout);
+                } else if (c == c1 && armed1) {
+                    armed1 = False;
+                    c2.stop();
+                    events.push("stopped");
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionSubmitHook");
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopSubmitWaitHook",
+            sub (HttpAsyncSocketIoController c) {
+                if (c == c2) {
+                    events.push("waiting");
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopSubmitWaitHook");
+
+        Socket b();
+        on_exit b.close();
+        b.connect("127.0.0.1:" + s2.port, HangTimeout);
+        b.send("GET /req HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        held2.get(HangTimeout);
+        Socket a();
+        on_exit a.close();
+        a.connect("127.0.0.1:" + s1.port, HangTimeout);
+        a.send("GET /req HTTP/1.1\r\nHost: localhost\r\n\r\n");
+
+        # the stop of the second controller waits for its pending submission, or, if it does not, returns
+        string first = events.get(HangTimeout);
+        go2.dec();
+        if (first == "waiting") {
+            assertEq("stopped", events.get(HangTimeout), "the stop returns when the submission was made");
+        }
+        AsyncIoController::flushCallbacks();
+        assertEq(0, c2.getStats().connections, "the stopped controller has no connection");
+        assertEq("waiting", first, "the stop of the second controller waits for its pending submission");
     }
 }
