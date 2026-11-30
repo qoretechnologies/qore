@@ -4451,6 +4451,28 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
     auto is_tenant_module_dir = [tenant_dirs] (const std::string& dir) -> bool {
         return tenant_dirs && tenant_dirs->find(dir) != tenant_dirs->end();
     };
+    // true for a module found in such a directory (QoreModuleFoundIn::tenant_path), except in a directory that is also
+    // a directory of the process-wide module path by the same spelling and that is the directory of library code in
+    // which the name is found first (findTrustedModule()): the module found there is then the library module of the
+    // name, the one that every other user gets, so adding that directory to its own module path changes neither which
+    // module the name loads nor whether it is library code (a dependency of the code's own module from the
+    // process-wide module path, for example); a library directory that the code adds by another spelling, and any
+    // other library directory, stay its choice (qore#7908)
+    auto is_tenant_found = [&] (const std::string& dir) -> bool {
+        if (!is_tenant_module_dir(dir)) {
+            return false;
+        }
+        if (!is_process_module_dir(dir)) {
+            return true;
+        }
+        std::string library_dir;
+        if (findTrustedModule(name, &library_dir).empty()) {
+            return true;
+        }
+        std::unique_ptr<char, decltype(&free)> real_dir(realpath(dir.c_str(), nullptr), &free);
+        std::unique_ptr<char, decltype(&free)> real_library_dir(realpath(library_dir.c_str(), nullptr), &free);
+        return !real_dir || !real_library_dir || strcmp(real_dir.get(), real_library_dir.get());
+    };
 
     // Installed AOT artifacts and sources can occupy different module directories
     // (for example /usr/lib/<triplet>/qore-modules and /usr/share/qore-modules).
@@ -4484,7 +4506,7 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
         // where it was found: whether it is library code does not depend on the form of the directory's path
         // (qore#7319)
         QoreModuleFoundIn found_in{dir.c_str(), separated ? std::string(name) : std::string(name) + ".qm",
-            is_process_module_dir(dir), is_tenant_module_dir(dir)};
+            is_process_module_dir(dir), is_tenant_found(dir)};
 
         if (!q_absolute_path(source_path.c_str())) {
             q_normalize_path(source_path);
@@ -4630,7 +4652,7 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
                 // where it was found: whether it is library code does not depend on the form of the directory's
                 // path (qore#7319)
                 QoreModuleFoundIn found_in{dir.c_str(), found_rel, is_process_module_dir(dir),
-                    is_tenant_module_dir(dir)};
+                    is_tenant_found(dir)};
                 mi = loadBinaryModuleFromPath(binary_xsink, str.c_str(), name, reexport, pholder.release(),
                     ctx_pgm, load_opt, mod_desc_func, source_available,
                     &wsink == &xsink ? nullptr : &wsink, warning_mask,
@@ -4712,7 +4734,7 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
                 // where it was found: whether it is library code does not depend on the form of the directory's
                 // path (qore#7319)
                 QoreModuleFoundIn found_in{dir.c_str(), found_rel, is_process_module_dir(dir),
-                    is_tenant_module_dir(dir)};
+                    is_tenant_found(dir)};
                 mi = loadBinaryModuleFromPath(binary_xsink, str.c_str(), name, reexport, pholder.release(),
                     ctx_pgm, load_opt, mod_desc_func, source_available,
                     &wsink == &xsink ? nullptr : &wsink, warning_mask,
@@ -4757,7 +4779,7 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
             // where it was found: whether it is library code does not depend on the form of the directory's path
             // (qore#7319)
             QoreModuleFoundIn found_in{dir.c_str(), std::string(name) + ".qm", is_process_module_dir(dir),
-                is_tenant_module_dir(dir)};
+                is_tenant_found(dir)};
             mi = loadUserModuleFromPath(xsink, wsink, str.c_str(), name, pgm, reexport, pholder.release(),
                 load_opt & QMLO_REINJECT ? mpgm : path_pgm, load_opt, warning_mask, &found_in);
             return qore_check_load_module_intern(mi, op, version, pgm, xsink, wsink, warning_mask, unlock_lock) ? nullptr : mi;
@@ -4781,7 +4803,7 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
             //printd(5, "ModuleManager::loadModule(%s) found separated module: %s\n", name, modulePath.c_str());
             // as above (qore#7319)
             QoreModuleFoundIn found_in{dir.c_str(), std::string(name), is_process_module_dir(dir),
-                is_tenant_module_dir(dir)};
+                is_tenant_found(dir)};
             mi = loadSeparatedModule(xsink, wsink, modulePath.c_str(), name, pgm, reexport, pholder.release(),
                 load_opt & QMLO_REINJECT ? mpgm : path_pgm, load_opt, warning_mask, &found_in);
             return qore_check_load_module_intern(mi, op, version, pgm, xsink, wsink, warning_mask, unlock_lock) ? nullptr : mi;
@@ -4926,7 +4948,9 @@ bool QoreModuleManager::isTrustedModulePath(const char* path, std::string* load_
     if (found_in) {
         // a directory that code that is not trusted added to the module path is never one of library code, wherever
         // it points (a subdirectory or another spelling of a library directory, for example): that code chose it
-        // (qore#7908)
+        // (qore#7908); the search does not mark the library module of a name that it finds in such a directory that
+        // is the same-spelled directory of the process-wide module path where the name is found first (see
+        // QoreModuleFoundIn::tenant_path)
         if (found_in->tenant_path) {
             return false;
         }
@@ -5032,7 +5056,7 @@ static std::string qore_find_module_in_dir(const std::string& dir, const char* n
     return std::string();
 }
 
-std::string QoreModuleManager::findTrustedModule(const char* name) const {
+std::string QoreModuleManager::findTrustedModule(const char* name, std::string* found_dir) const {
     // a feature name has no directory separator; one that has one names no module in a module directory
     if (!name || !*name || strchr(name, '/') || strchr(name, '\\')) {
         return std::string();
@@ -5044,6 +5068,9 @@ std::string QoreModuleManager::findTrustedModule(const char* name) const {
             }
             std::string found = qore_find_module_in_dir(*dir, name);
             if (!found.empty()) {
+                if (found_dir) {
+                    *found_dir = *dir;
+                }
                 return found;
             }
         }

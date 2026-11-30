@@ -1,0 +1,163 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - module path trust of directories that sandboxed code adds, with links and canonical paths
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%exec-class TenantDirLibraryDependencyTest
+
+#! A module that sandboxed code chose finds its dependency in a directory of the module path that it adds itself (qore#7908)
+/** A directory that sandboxed code adds to its own module path, also with a module directive of a module that it loads
+    by its path, is its choice: a module found there is not library code, and cannot take the name of a library module.
+    A directory of the process-wide module path that it adds by the same spelling, when it is the directory of library
+    code in which the name is found first, gives the library module of the name itself, the one that every other user
+    gets: the dependency loads as library code, and the host gets the same module.  The same directory when another
+    directory of library code has the name first, a copy of the library module in a directory of its own and the
+    library directory by another spelling (a link) stay its choice, and the load is refused under the library module's
+    name; the host still gets the library module.
+
+    The module path is lib1 then lib2; each case runs in a child process of its own, in every execution mode.
+*/
+class TenantDirLibraryDependencyTest inherits QUnit::Test {
+    public {
+        #! the loader: a sandboxed Program loads the outer module (ARGV[1]) by its path and calls it, then the host
+        #! loads the dependency (ARGV[2]) by name and prints the file of the module that it gets
+        const Loader = "%modern
+string base = ENV.TDL_DIR;
+string outer = ARGV[1];
+string dep = ARGV[2];
+SandboxManager sm();
+sm.setFilesystemDefaultPolicy(False);
+sm.addFilesystemAllowedPath(base, QSEC_READ);
+Program p(PO_NEW_STYLE);
+p.setSandboxManager(sm);
+try {
+    p.loadModule(outer);
+    p.parse(sprintf(\"string sub g() { return %s::f(); }\", (basename(outer) =~ x/^([A-Za-z]+)/)[0]), \"loader\");
+    printf(\"sandboxed: %s\\n\", p.callFunction(\"g\"));
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"sandboxed: %s: %s\\n\", ex.err, replace(ex.desc, base, \"@D@\"));
+}
+try {
+    load_module(dep);
+    printf(\"host: %s\\n\", replace(get_module_hash(){dep}.filename, base, \"@D@\"));
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"host: %s: %s\\n\", ex.err, replace(ex.desc, base, \"@D@\"));
+}
+";
+
+        #! the cases: label -> (outer module, the directory that it prepends, dependency, expected output)
+        const Cases = {
+            "a directory of the module path that it adds by the same spelling: the library module": (
+                "OuterA", "@D@/lib1", "DepA",
+                "sandboxed: DepA\nhost: @D@/lib1/DepA.qm\n",
+            ),
+            "a directory of the module path that is not the first with the name: refused": (
+                "OuterB", "@D@/lib2", "DepB",
+                "sandboxed: LOAD-MODULE-ERROR: " + Refused("DepB", "@D@/lib2/DepB.qm", "OuterB")
+                    + "\nhost: @D@/lib1/DepB.qm\n",
+            ),
+            "a copy in a directory of its own: refused": (
+                "OuterC", "@D@/own", "DepC",
+                "sandboxed: LOAD-MODULE-ERROR: " + Refused("DepC", "@D@/own/DepC.qm", "OuterC")
+                    + "\nhost: @D@/lib1/DepC.qm\n",
+            ),
+            "a directory of the module path by another spelling: refused": (
+                "OuterD", "@D@/lib1link", "DepD",
+                "sandboxed: LOAD-MODULE-ERROR: " + Refused("DepD", "@D@/lib1link/DepD.qm", "OuterD")
+                    + "\nhost: @D@/lib1/DepD.qm\n",
+            ),
+        };
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        TmpDir tmp("qore-tenant-dir-library-dependency-");
+        #! the test directory as the library resolves it
+        string dir;
+    }
+
+    constructor() : QUnit::Test("tenant directory library dependency", "1.0", \ARGV) {
+        dir = realpath(tmp.path);
+        foreach string d in (("lib1", "lib2", "own", "outer")) {
+            mkdir(dir + "/" + d);
+        }
+        symlink(dir + "/lib1", dir + "/lib1link");
+        writeFile(dir + "/lib1/DepA.qm", depSource("DepA"));
+        writeFile(dir + "/lib1/DepB.qm", depSource("DepB"));
+        writeFile(dir + "/lib2/DepB.qm", depSource("DepB"));
+        writeFile(dir + "/lib1/DepC.qm", depSource("DepC"));
+        writeFile(dir + "/own/DepC.qm", depSource("DepC"));
+        writeFile(dir + "/lib1/DepD.qm", depSource("DepD"));
+        foreach hash<auto> i in (Cases.pairIterator()) {
+            writeFile(dir + "/outer/" + i.value[0] + ".qm", outerSource(i.value[0], replace(i.value[1], "@D@", dir),
+                i.value[2]));
+        }
+        writeFile(dir + "/loader.q", Loader);
+        foreach hash<auto> i in (Cases.pairIterator()) {
+            addTestCase(i.key, makeCase(i.value));
+        }
+        set_return_value(main());
+    }
+
+    #! the text of the refusal of a module found in a directory that the code added itself
+    private static string Refused(string dep, string path, string outer) {
+        return sprintf("cannot load module '%s' from path '%s': code that a sandbox governs or whose functional "
+            "domains are restricted cannot load a module from a module directory that it added to its module path "
+            "itself under the name of module '@D@/lib1/%s.qm' in the module path, which it would replace for every "
+            "later user (while loading user module \"%s\" from path \"@D@/outer/%s.qm\")", dep, path, dep, outer,
+            outer);
+    }
+
+    #! returns the code of a test case; each case has its own copy of the argument
+    private code makeCase(list<auto> c) {
+        return sub () { checkCase(c); };
+    }
+
+    private checkCase(list<auto> c) {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf(
+                "env QORE_MODULE_DIR=%s TDL_DIR=%s %s -b --enable-debug --exec-mode=%s %s x %s %s",
+                quote(dir + "/lib1:" + dir + "/lib2"), quote(dir), quote(qore_bin), mode, quote(dir + "/loader.q"),
+                quote(dir + "/outer/" + c[0] + ".qm"), c[2]));
+            assertEq(c[3], r.out, sprintf("%s (stderr: %s)", mode, r.stderr));
+        }
+    }
+
+    private static string depSource(string name) {
+        return sprintf("%%modern
+module %s { version = \"1.0\"; desc = \"a dependency\"; author = \"Qore Technologies, s.r.o.\"; url = \"https://qore.org\"; license = \"MIT\"; }
+public namespace %s { public string sub f() { return \"%s\"; } }
+", name, name, name);
+    }
+
+    private static string outerSource(string name, string prepend, string dep) {
+        return sprintf("%%modern
+%%prepend-module-path %s
+%%requires %s
+module %s { version = \"1.0\"; desc = \"a module that sandboxed code loads by its path\"; author = \"Qore Technologies, s.r.o.\"; url = \"https://qore.org\"; license = \"MIT\"; }
+public namespace %s { public string sub f() { return %s::f(); } }
+", prepend, dep, name, name, dep);
+    }
+
+    private static string quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+
+    private static writeFile(string path, string content) {
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(content);
+        f.close();
+    }
+}

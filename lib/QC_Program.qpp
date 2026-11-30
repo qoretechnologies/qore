@@ -1753,7 +1753,11 @@ const WARN_NONEXHAUSTIVE_SWITCH = QP_WARN_NONEXHAUSTIVE_SWITCH;
     itself added, and that the restricted Programs that it creates inherit, stays its choice, and a module that
     trusted code loads into a restricted Program by its path (Program::loadModule()) is its own choice.  Directories
     are recorded by the spelling that the directive gives: a restricted Program that adds a directory of library code
-    to its own module path no longer gets library modules found there by name.  The directories that a compiled
+    to its own module path no longer gets library modules found there by name, except a module whose name the
+    process-wide module path finds first in that directory, when the directive spells the directory as the
+    process-wide module path does: that module is the library module of the name, which every other user gets, and is
+    library code (for example a dependency in the process-wide module path that a module that restricted code loads
+    by its path finds through its own directive).  The directories that a compiled
     script or module restores for a restricted Program are recorded as the parse directives that they come from.
     @par
     The rule applies to the call stack of the code that creates the Program or parses the code: source that a module
