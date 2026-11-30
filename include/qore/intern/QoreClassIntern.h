@@ -330,7 +330,8 @@ struct AbstractMethodMap : amap_t {
     DLLLOCAL void parseDropResolvedInParents(const qore_class_private& qc, const BCList& scl);
 
     // runtime version of parseInit() for classes created dynamically (e.g., JNI classes)
-    DLLLOCAL void runtimeInit(qore_class_private& qc, BCList* scl);
+    //! returns true if it resolved a variant (and possibly created a method)
+    DLLLOCAL bool runtimeInit(qore_class_private& qc, BCList* scl);
 
     DLLLOCAL QoreStringNode* checkAbstract(const char* cname) const;
 
@@ -4460,18 +4461,33 @@ public:
     // the state of the resolution of the abstract methods of a builtin class by
     // QoreClass::runtimeResolveAbstractMethods() (qore#7993), which module-jni calls for a class before it publishes
     // it and again for each copy of it that it adds to a Program (QoreClass(const QoreClass&), which shares this
-    // private data), from any thread: a call that finds both flags below in the state "resolved, unchanged" (acquire
-    // loads) returns without a write; any other call takes the lock of the registry of the data of classes
-    // (DataRegistry::lck in QoreClass.cpp), checks them again under it and resolves, so that two calls never write the
-    // data of the class at once
+    // private data), from any thread.  The resolution of a class depends on the class and on all its ancestors (the
+    // concrete variants of their methods, the methods that their resolutions created): each class has a generation
+    // that every such change increments, and a resolution records the sum of the generations of the class and of its
+    // ancestors that it resolved with.  A call that finds the same sum (acquire loads) returns without a write; any
+    // other call takes the lock of the registry of the data of classes (DataRegistry::lck in QoreClass.cpp), checks
+    // again under it and resolves, so that two calls never write the data of the class at once
 
-    //! true once QoreClass::runtimeResolveAbstractMethods() has resolved the abstract methods of the class; set
+    //! the generation of the abstract resolution input of the class: incremented (release) when a normal method or a
+    //! variant of one is added (addBuiltinMethod()), when a base class is added (linkBaseClass()), when the relaxed
+    //! matching of abstract variants is set, and by a resolution of the class that resolved a variant or created a
+    //! method (which its subclasses' resolutions use)
+    std::atomic<uint64_t> abstract_gen{0};
+    //! the sum of the generations of the class and of its ancestors (abstractGenerationSum()) that the last
+    //! resolution by QoreClass::runtimeResolveAbstractMethods() resolved with, or NotResolvedGeneration; stored
     //! (release) under the lock of the registry of the data, after the resolution
-    std::atomic<bool> runtime_abstract_resolved{false};
-    //! true if a normal method or a variant of one was added to the class (addBuiltinMethod()) since it was resolved:
-    //! the next call of QoreClass::runtimeResolveAbstractMethods() resolves it again; set (release) by
-    //! addBuiltinMethod(), cleared under the lock of the registry of the data after the resolution
-    std::atomic<bool> methods_changed_since_resolve{false};
+    std::atomic<uint64_t> abstract_resolved_gen{NotResolvedGeneration};
+    //! the value of abstract_resolved_gen of a class that was never resolved
+    static constexpr uint64_t NotResolvedGeneration = ~static_cast<uint64_t>(0);
+
+    //! increments the generation of the abstract resolution input of the class (qore#7993)
+    DLLLOCAL void bumpAbstractGeneration() {
+        abstract_gen.fetch_add(1, std::memory_order_acq_rel);
+    }
+
+    //! returns the sum of the generations of the abstract resolution input of the class and of its ancestors, from
+    //! the list of the ancestors as it is now (qore#7993)
+    DLLLOCAL uint64_t abstractGenerationSum() const;
 
     //! true if the class is reached through more than one path in the hierarchy of a class whose objects are created
     /** Set by markMultiPathAncestors() when the first object of such a class is created; the base classes of a class
@@ -5078,8 +5094,9 @@ public:
     */
     DLLLOCAL void namespaceDeleted(const qore_ns_private* n) {
         if (ns == n) {
-            ns = nullptr;
+            // set first: the readers test (ns || !ns_deleted) and (!ns && ns_deleted)
             ns_deleted = true;
+            ns = nullptr;
         }
     }
 

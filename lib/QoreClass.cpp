@@ -1762,7 +1762,8 @@ extern "C" DLLEXPORT void qore_dbg_abstract_resolve_counters(int64* inside, int6
 
 // runtime version of parseInit() for classes created dynamically (e.g., JNI classes)
 // issue #5056: allows abstract method resolution for classes created at runtime
-void AbstractMethodMap::runtimeInit(qore_class_private& qc, BCList* scl) {
+bool AbstractMethodMap::runtimeInit(qore_class_private& qc, BCList* scl) {
+    bool changed = false;
     //printd(5, "AbstractMethodMap::runtimeInit() this: %p cname: %s scl: %p ae: %d\n", this, qc.name.c_str(), scl,
     //    empty());
     // the methods that the parent classes created by resolving abstract methods are in the inheritance lists of the
@@ -1801,6 +1802,7 @@ void AbstractMethodMap::runtimeInit(qore_class_private& qc, BCList* scl) {
                 vmap_t::iterator ti = vi++;
 
                 i->second->vlist.erase(ti);
+                changed = true;
 #ifdef DEBUG
                 qore_class_abstract_resolve_write();
 #endif
@@ -1828,6 +1830,7 @@ void AbstractMethodMap::runtimeInit(qore_class_private& qc, BCList* scl) {
             ++i;
         }
     }
+    return changed;
 }
 
 void AbstractMethodMap::parseAddAbstractVariant(const char* name, MethodVariantBase* f) {
@@ -4524,8 +4527,9 @@ void qore_class_private::addBuiltinMethod(const char* mname, MethodVariantBase* 
     } else {
         ahm.overrideAbstractVariant(mname, variant);
     }
-    // a class resolved by QoreClass::runtimeResolveAbstractMethods() is resolved again by its next call (qore#7993)
-    methods_changed_since_resolve.store(true, std::memory_order_release);
+    // the class and its subclasses resolved by QoreClass::runtimeResolveAbstractMethods() are resolved again by its
+    // next call for them (qore#7993)
+    bumpAbstractGeneration();
     qore_bump_method_dispatch_epoch();
 }
 
@@ -8570,6 +8574,9 @@ int qore_class_private::linkBaseClass(QoreClass* qc, bool virt, AncestryLinkMode
         node->parent_only = true;
     }
     qore_class_private* parent = qc->priv;
+    // the class and its subclasses resolved by QoreClass::runtimeResolveAbstractMethods() are resolved again by its
+    // next call for them (qore#7993)
+    bumpAbstractGeneration();
     // the registry is locked if the class is registered with a parent class (its list of ancestors can then be
     // changed by another thread), if it will be registered with this one, or if the class is not closed (another
     // thread completing the ancestry of a parent class can walk the base classes of the class while they are added);
@@ -14469,18 +14476,31 @@ const char* QoreClass::getLanguage() const {
 
 void QoreClass::setRelaxedAbstractMatch() {
     priv->ahm.relaxed_match = true;
+    // the class resolved by runtimeResolveAbstractMethods() is resolved again by its next call (qore#7993)
+    priv->bumpAbstractGeneration();
 }
 
 bool QoreClass::getRelaxedAbstractMatch() const {
     return priv->ahm.relaxed_match;
 }
 
+uint64_t qore_class_private::abstractGenerationSum() const {
+    uint64_t sum = abstract_gen.load(std::memory_order_acquire);
+    if (scl) {
+        // the ancestors as they are now (qore#7614): an ancestor added later is added by a base class added to the
+        // class or to one of its ancestors, which increments a generation of the sum
+        for (auto& i : scl->sml.view()) {
+            sum += i.first->priv->abstract_gen.load(std::memory_order_acquire);
+        }
+    }
+    return sum;
+}
+
 void QoreClass::runtimeResolveAbstractMethods() {
-    // resolved once (qore#7993): the jni module calls this again for each copy of the class that it adds to a Program
-    // (QoreClass(const QoreClass&), which shares the private data), from any thread; a call for a class that is
-    // resolved and has no method added since writes nothing
-    if (priv->runtime_abstract_resolved.load(std::memory_order_acquire)
-        && !priv->methods_changed_since_resolve.load(std::memory_order_acquire)) {
+    // resolved once for each state of its hierarchy (qore#7993): the jni module calls this again for each copy of the
+    // class that it adds to a Program (QoreClass(const QoreClass&), which shares the private data), from any thread; a
+    // call for a class that was resolved with the generations that it and its ancestors have now writes nothing
+    if (priv->abstract_resolved_gen.load(std::memory_order_acquire) == priv->abstractGenerationSum()) {
         return;
     }
     // the calls that resolve are serialized by the lock of the registry of the data of classes, which a resolution
@@ -14498,25 +14518,29 @@ void QoreClass::runtimeResolveAbstractMethods() {
 #else
     std::lock_guard<std::mutex> al(r.lck);
 #endif
-    // checked again: another thread can have resolved the class meanwhile
-    if (priv->runtime_abstract_resolved.load(std::memory_order_relaxed)
-        && !priv->methods_changed_since_resolve.load(std::memory_order_relaxed)) {
+    // the generations that the class is resolved with, taken before it is resolved: a change made meanwhile (a method
+    // added in another thread) makes the next call resolve again; checked again: another thread can have resolved the
+    // class meanwhile
+    uint64_t gen = priv->abstractGenerationSum();
+    if (priv->abstract_resolved_gen.load(std::memory_order_acquire) == gen) {
         return;
     }
 #ifdef DEBUG
     AbstractResolveInsideHelper inside;
 #endif
-    if (priv->scl) {
-        priv->ahm.runtimeInit(*priv, priv->scl);
+    // a resolution that fails (std::bad_alloc) leaves the recorded generations as they were: the next call resolves
+    // again, which AbstractMethodMap::runtimeInit() supports
+    if (priv->scl && priv->ahm.runtimeInit(*priv, priv->scl)) {
+        // the subclasses resolved with the class are resolved again: a variant was resolved or a method created; the
+        // class itself is resolved with its own change
+        priv->bumpAbstractGeneration();
+        ++gen;
     }
     // mark as resolved so that parseResolveAbstract() in parseCommit() is a no-op;
     // this prevents concurrent modification of shared parent class data when
     // multiple Programs share JNI parent class pointers via BCNode::sclass
     priv->parse_resolve_abstract = true;
-    // a resolution that fails (std::bad_alloc) leaves the flags as they were: the next call resolves again, which
-    // AbstractMethodMap::runtimeInit() supports
-    priv->methods_changed_since_resolve.store(false, std::memory_order_relaxed);
-    priv->runtime_abstract_resolved.store(true, std::memory_order_release);
+    priv->abstract_resolved_gen.store(gen, std::memory_order_release);
 }
 
 const QoreExternalNormalMember* QoreClass::findLocalMember(const char* name) const {

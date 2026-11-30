@@ -98,6 +98,9 @@
       <tt>AncestryProbe::abstractResolveAddSystemConcurrent(list<Program> pgms, int calls)</tt>: threads add copies
       of a class to their Programs (QoreNamespace::addSystemClass()) while the copies are resolved and a method of
       the class is called; the flags of a system class are not written again (qore#7993)
+    - <tt>AncestryProbe::abstractResolveParentLater(Program pgm)</tt>: a class resolved while its parent class lacks
+      the implementation of an abstract method is resolved again by the resolution of a copy once the parent class has
+      it (qore#7993)
 
     Qore Programming Language
 
@@ -3345,6 +3348,68 @@ QoreValue f_abstract_resolve_add_system_concurrent(const QoreListNode* args, Run
     }
     return rv.release();
 }
+
+//! AncestryProbe::abstractResolveParentLater(Program pgm): builtin \c I declares the abstract method \c m(); \c P
+//! inherits \c I and gets its methods later, as the jni module populates a class that a subclass created recursively
+//! inherits: \c X inherits \c P and is resolved and registered while \c P has no \c m(); then \c P gets \c m(), is
+//! resolved and registered, and a copy of \c X is resolved with \a pgm, as the jni module adds \c X to a Program; the
+//! resolution of the copy resolves \c X again with the \c m() of its parent class (qore#7993); returns the state of
+//! \c X before and after, and the value that \c m() returns for an object of \c X
+QoreValue f_abstract_resolve_parent_later(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    abstract_resolve_counters_t counters = get_abstract_resolve_counters();
+    ReferenceHolder<QoreProgram> pgm(get_program(HARD_QORE_VALUE_OBJECT(args, 0), xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    Scenario s;
+    QoreClass* i = s.create("I");
+    i->initializeBuiltin();
+    i->addAbstractMethod("m", Public, QCF_NO_FLAGS, bigIntTypeInfo, 0);
+    s.add(i);
+    QoreClass* p = s.create("P");
+    p->addBaseClass(i, false);
+    p->initializeBuiltin();
+    p->addConstructor(nullptr, late_constructor);
+    p->setDestructor(recipe_destructor);
+    QoreClass* x = s.create("X");
+    x->addBaseClass(p, false);
+    x->initializeBuiltin();
+    x->runtimeResolveAbstractMethods();
+    s.add(x);
+    rv->setKeyValue("x_abstract_before", x->isAbstract(), xsink);
+    // P gets m() once X is published
+    p->addMethod("m", late_value, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
+    p->runtimeResolveAbstractMethods();
+    s.add(p);
+    rv->setKeyValue("p_abstract", p->isAbstract(), xsink);
+    AbstractResolveCounters c0;
+    if (counters) {
+        c0 = read_abstract_resolve_counters(counters);
+    }
+    copy_and_resolve(x, *pgm);
+    // a second copy finds X resolved
+    copy_and_resolve(x, *pgm);
+    if (counters) {
+        AbstractResolveCounters c1 = read_abstract_resolve_counters(counters);
+        rv->setKeyValue("copy_resolutions", c1.resolutions - c0.resolutions, xsink);
+    }
+    rv->setKeyValue("x_abstract", x->isAbstract(), xsink);
+    // an abstract class has no objects
+    if (x->isAbstract()) {
+        return rv.release();
+    }
+    ReferenceHolder<QoreObject> obj(x->execConstructor(nullptr, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ValueHolder v(obj->evalMethod("m", nullptr, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    rv->setKeyValue("x_m", v.release(), xsink);
+    return rv.release();
+}
 }
 
 static void ancestryprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
@@ -3430,6 +3495,8 @@ static void ancestryprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink&
         "calls");
     module_ns->addBuiltinVariant("abstractResolveConcurrent", f_abstract_resolve_concurrent, QCF_NO_FLAGS,
         QDOM_DEFAULT, autoHashTypeInfo, 1, listTypeInfo, QORE_PARAM_NO_ARG, "pgms");
+    module_ns->addBuiltinVariant("abstractResolveParentLater", f_abstract_resolve_parent_later, QCF_NO_FLAGS,
+        QDOM_DEFAULT, autoHashOrNothingTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "pgm");
     module_ns->addBuiltinVariant("abstractResolveAddSystemWait", f_abstract_resolve_add_system_wait, QCF_NO_FLAGS,
         QDOM_DEFAULT, autoHashOrNothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "p1", objectTypeInfo,
         QORE_PARAM_NO_ARG, "p2");

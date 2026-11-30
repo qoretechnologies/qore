@@ -38,6 +38,8 @@ class AbstractResolveOnceTest inherits QUnit::Test {
         addTestCase("a resolution waits for the one that another thread makes", \waitTest());
         addTestCase("copies of a resolved class write nothing; a method added later is resolved once", \onceTest());
         addTestCase("threads that resolve copies of a class at the same time", \concurrentTest());
+        addTestCase("a class resolved again once its parent class implements the abstract method",
+            \parentLaterTest());
         addTestCase("a copy added to a Program while another copy is resolved", \addSystemWaitTest());
         addTestCase("threads that add copies of a class to their Programs at the same time",
             \addSystemConcurrentTest());
@@ -148,6 +150,22 @@ class AbstractResolveOnceTest inherits QUnit::Test {
                 assertEq(0, h.system_writes, label);
                 assertEq(1, h.resolutions, label);
             }
+        }
+    }
+
+    parentLaterTest() {
+        Program p(PO_NEW_STYLE);
+        hash<auto> h = AncestryProbe::abstractResolveParentLater(p);
+        # X was resolved while P had no m()
+        assertTrue(h.x_abstract_before);
+        assertFalse(h.p_abstract);
+        # the resolution of a copy of X resolved X again with P::m(): before the fix (qore#7993) it found X resolved,
+        # and X stayed abstract
+        assertFalse(h.x_abstract);
+        assertEq(42, h.x_m);
+        if (exists h.copy_resolutions) {
+            # the first copy resolved X, the second found it resolved
+            assertEq(1, h.copy_resolutions);
         }
     }
 }
