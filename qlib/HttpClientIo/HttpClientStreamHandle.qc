@@ -1844,6 +1844,10 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
         implementations drain any residual body bytes already queued for
         @ref readData() and feed them into the parser before returning.
 
+        The parser pushes the events to \a queue and ends it as @ref startSseStreaming() does: with \c NOTHING
+        alone for a complete stream, and with an error item (a hash with \c err and \c desc) before \c NOTHING for a
+        stream that ended otherwise, also when the stream ended before the parser was installed.
+
         @param queue Queue that will receive parsed SSE event hashes
         @param notifier optional EventNotifier signaled after queue updates
         @param initial_body optional body bytes already consumed before
@@ -1871,8 +1875,10 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
         prelude and message CRCs and the size limits of the protocol; a malformed frame or a CRC mismatch pushes a
         hash with \c err (\c AWS-EVENT-STREAM-FORMAT-ERROR or \c AWS-EVENT-STREAM-CRC-ERROR) and \c desc, then
         \c NOTHING, and the rest of the stream is discarded; the end of the stream pushes \c NOTHING, after an error
-        if it ended inside a frame.  \a notifier is signaled after queue updates.  Pass \c sse_install_eligible =
-        \c True to @ref startStreaming() if the decoder may be installed after the response has ended.
+        if it ended inside a frame; a stream that did not end completely (reset by the server, or ended by the close
+        of its connection) pushes an error item before \c NOTHING, as with @ref startSseStreaming().  \a notifier is
+        signaled after queue updates.  Pass \c sse_install_eligible = \c True to @ref startStreaming() if the decoder
+        may be installed after the response has ended.
 
         @param queue Queue that will receive the decoded frames
         @param notifier optional EventNotifier signaled after queue updates
@@ -1894,8 +1900,34 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
         Queue::get().
 
         This method returns a Queue because the I/O thread handles all SSE parsing
-        — no additional SseStreamReader is needed.  A NOTHING sentinel is pushed
-        when the stream ends.
+        — no additional SseStreamReader is needed.
+
+        The end of the stream is signaled in the Queue as follows (see also @ref installSseState()):
+        - a stream that the server ended completely pushes \c NOTHING alone: HTTP/2 \c END_STREAM (also when the
+          server then resets the stream with \c RST_STREAM(NO_ERROR), as RFC 9113 section 8.1 allows), the end of an
+          HTTP/3 stream (\c FIN), the last chunk of a chunked HTTP/1.1 response, the end of a body with a
+          \c Content-Length, or the close of the connection that ends an HTTP/1.1 response that has neither (RFC 9112
+          section 6.3)
+        - a stream that ended otherwise pushes an error item, an untyped hash with the keys \c err (the error code)
+          and \c desc (the description), and then \c NOTHING; the events received before the error precede it.
+          This tells a truncated stream from a complete one: \c HTTP2-STREAM-RESET (the server reset the HTTP/2
+          stream with \c RST_STREAM, whatever the error code, before \c END_STREAM), \c HTTP2-STREAM-REFUSED (the
+          server refused the stream, also with a \c GOAWAY frame whose last stream ID excludes it),
+          \c QUIC-STREAM-RESET (the server reset the HTTP/3 stream), \c HTTP2-CONNECTION-CLOSED (the HTTP/2
+          connection was closed before the stream ended, also after a \c GOAWAY frame), \c SOCKET-CLOSED (the
+          HTTP/1.1 connection was closed before the end of a chunked or \c Content-Length body), another error of
+          the connection, or \c SSE-EVENT-TOO-LARGE (an event exceeded the maximum event size)
+
+        A consumer reads the Queue until \c NOTHING and checks each hash for an \c err key, ex:
+        @code{.py}
+Queue q = stream.startSseStreaming("GET", "/events", {"Accept": MimeTypeSse});
+while (exists (auto item = q.get())) {
+    if (item.err) {
+        throw item.err, item.desc;
+    }
+    # item is an event (SseMessageInfo)
+}
+        @endcode
 
         @param method HTTP method (e.g., "GET", "POST")
         @param path request path
