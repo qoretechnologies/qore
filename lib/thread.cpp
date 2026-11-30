@@ -7461,6 +7461,13 @@ std::atomic<bool> qore_program_restrictions_seen{false};
 //! true once a lent Program call was recorded (QoreLentProgramInfoHelper): before, no thread has one to look up
 static std::atomic<bool> qore_lent_program_info_used{false};
 
+// only the restricting options are noted, not the absence of a positive option (PO_ALLOW_INJECTION and
+// PO_ALLOW_DEBUGGER, the domains that qore_parse_options_allow_domain() requires to be set): the checks that test the
+// flag first (qore_thread_carries_program_creation(), the lent-method frames) are for the restrictions that the walk of
+// the calling code and of the creation of a Program finds, which are qore_restricting_domain_options() (QDOM_ALL
+// without POSITIVE_OPTIONS and PO_IN_MODULE) and so never hold a positive option; a Program does not get the positive
+// options that its creator lacks through restrictForCreator(), which reads the creator's own options when the Program is
+// created, not through a record or the flag (qore#8023)
 bool qore_note_program_parse_options(const QoreParseOptions& po) {
     if (!po.hasAny(qore_restricting_domain_options())) {
         return false;
