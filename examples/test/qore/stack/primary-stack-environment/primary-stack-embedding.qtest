@@ -128,8 +128,6 @@ class PrimaryStackEmbeddingTest inherits QUnit::Test {
         bool can_hide_proc = False;
         bool can_hide_cmdline = False;
         bool can_write_cmdline = False;
-        #! the native page size
-        int page_size = 4096;
     }
 
     constructor() : QUnit::Test("primary stack embedding", "1.0", \ARGV) {
@@ -171,10 +169,6 @@ class PrimaryStackEmbeddingTest inherits QUnit::Test {
             compile_error = output;
         }
         if (PlatformOS == "Linux") {
-            string pagesize = trim(backquote("getconf PAGESIZE 2>/dev/null", \status));
-            if (!status && pagesize =~ /^[0-9]+$/) {
-                page_size = pagesize.toInt();
-            }
             string check = trim(backquote(sprintf("unshare -r -m sh -c %s 2>/dev/null", quote(HideProc
                 + " && ls /proc | wc -l")), \status));
             can_hide_proc = !status && check == "0";
@@ -356,6 +350,10 @@ class PrimaryStackEmbeddingTest inherits QUnit::Test {
 
     #! returns the stack guard gap in pages of the kernel's command line (\c stack_guard_gap=, the last valid value),
     #! or 256, the kernel's default
+    /** Parses the command line as the kernel and the library (q_linux_stack_guard_gap_from_cmdline()) do: arguments
+        are separated by whitespace outside double quotes, the quotes are removed, parsing stops at \c "--", and a value
+        with a character that is not a digit is ignored (an empty value is 0)
+    */
     private int hostGapPages() {
         int pages = 256;
         *string cmdline;
@@ -364,16 +362,43 @@ class PrimaryStackEmbeddingTest inherits QUnit::Test {
         } catch (hash<ExceptionInfo> ex) {
             return pages;
         }
-        foreach string arg in (trim(cmdline).split(" ")) {
+        foreach string arg in (HostCmdlineArgs(cmdline ?? "")) {
             if (arg == "--") {
                 break;
             }
             *list<*string> m = (arg =~ x/^stack_guard_gap=([0-9]*)$/);
             if (m) {
-                pages = m[0].toInt();
+                pages = (m[0] ?? "").toInt();
             }
         }
         return pages;
+    }
+
+    #! splits a kernel command line into its arguments as the kernel does
+    static list<string> HostCmdlineArgs(string cmdline) {
+        list<string> rv = ();
+        *string arg;
+        bool in_quote = False;
+        for (int i = 0; i < cmdline.length(); ++i) {
+            string c = cmdline[i];
+            if (c == "\"") {
+                in_quote = !in_quote;
+                arg += "";
+                continue;
+            }
+            if (!in_quote && c =~ /^\s$/) {
+                if (exists arg) {
+                    push rv, arg;
+                    remove arg;
+                }
+                continue;
+            }
+            arg += c;
+        }
+        if (exists arg) {
+            push rv, arg;
+        }
+        return rv;
     }
 
     #! a thread whose stack is storage of the program, with no mapping right below it, initializes the library: the
