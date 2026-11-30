@@ -23,6 +23,8 @@ class OptionsChangeDuringParseTest inherits QUnit::Test {
     constructor() : QUnit::Test("OptionsChangeDuringParseTest", "1.0", \ARGV) {
         addTestCase("a change during the parse of a file with scoped options", \change());
         addTestCase("an option that the file sets itself", \frameOption());
+        addTestCase("the import of the system API during the parse", \importSystem());
+        addTestCase("importSystemApi() during the parse", \importSystemApi());
         set_return_value(main());
     }
 
@@ -53,5 +55,42 @@ class OptionsChangeDuringParseTest inherits QUnit::Test {
         p.parse(code, "frame option");
         assertEq({}, p.callFunction("weak"), "the file's code has weak references");
         assertEq(0, p.getParseOptions() & PO_ALLOW_WEAK_REFERENCES, "the Program has none");
+    }
+
+    #! returns an unlocked Program that does not inherit the system API
+    private static Program noSystemApi() {
+        return new Program(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_INHERIT_SYSTEM_CLASSES
+            | PO_NO_INHERIT_SYSTEM_HASHDECLS | PO_NO_INHERIT_SYSTEM_CONSTANTS | PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS);
+    }
+
+    #! the module imports each part of the system API to the Program while the file is parsed: the import clears the
+    #! Program's option that kept it from inheriting it, for the whole Program (debug builds asserted)
+    importSystem() {
+        Program p = noSystemApi();
+        OptionsDuringParseHook::set(sub () {
+            p.importSystemClasses();
+            p.importSystemHashDecls();
+            p.importSystemConstants();
+            p.importSystemFunctions();
+        });
+        on_exit OptionsDuringParseHook::set();
+        p.parse(sprintf("%%push-parse-options\n%%requires %s\nint sub f() { return 1; }",
+            trigger("OptionsDuringParseTriggerC")), "import");
+        assertEq(1, p.callFunction("f"));
+        int po = p.getParseOptions();
+        assertEq(0, po & (PO_NO_INHERIT_SYSTEM_CLASSES | PO_NO_INHERIT_SYSTEM_HASHDECLS
+            | PO_NO_INHERIT_SYSTEM_CONSTANTS | PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS), "the Program inherits it now");
+    }
+
+    #! Program::importSystemApi() during the parse, as importSystem()
+    importSystemApi() {
+        Program p = noSystemApi();
+        OptionsDuringParseHook::set(sub () { p.importSystemApi(); });
+        on_exit OptionsDuringParseHook::set();
+        p.parse(sprintf("%%push-parse-options\n%%requires %s\nint sub f() { return 2; }",
+            trigger("OptionsDuringParseTriggerD")), "import api");
+        assertEq(2, p.callFunction("f"));
+        assertEq(0, p.getParseOptions() & (PO_NO_INHERIT_SYSTEM_CLASSES | PO_NO_INHERIT_SYSTEM_HASHDECLS
+            | PO_NO_INHERIT_SYSTEM_CONSTANTS | PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS), "the Program inherits it now");
     }
 }
