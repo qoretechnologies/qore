@@ -15289,6 +15289,16 @@ static QORE_INTERN_ALWAYS_INLINE void qore_rt_check_function_missing_return(cons
     }
 }
 
+// declared in Function.h; inlined explicitly in the fast call paths (qore#6494, qore#8033)
+QORE_INTERN_ALWAYS_INLINE const std::vector<LocalVar*>& UserVariantBase::getASTVisibleBodyLocals() const {
+    if (QoreAOTContext* ctx = cached_aot_ctx.load(std::memory_order_acquire)) {
+        return ctx->runtime_body_locals;
+    }
+    const QoreIRFunction* ir = getCachedIR();
+    assert(ir);
+    return ir->ast_visible_body_locals;
+}
+
 //! which return check execJITWithDeopt() makes of the value of a body (qore#7762)
 enum class QoreRtReturnCheck {
     //! none: the caller checks the value itself
