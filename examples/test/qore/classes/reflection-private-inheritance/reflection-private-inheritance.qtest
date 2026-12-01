@@ -26,52 +26,83 @@
     NormalMember::getValue() and NormalMember::setValue() from outside a class, from the inheriting class, from its
     subclass and from another class; its output must be the one in ReflectionPrivateInheritance.expected in every
     execution mode, on the IR tier and in programs compiled with qcc -O0 and -O3.
+
+    ReflectionSandboxPathParity.q compares the same operations natively and through reflection from the class context
+    of a class that sandboxed code declares, which is related to the object's class but reaches the declaring class
+    only through the private inheritance of a class that trusted code declares, and from one with its own private
+    inheritance of the trusted class: reflection refuses exactly what the language refuses (qore#6843); its output
+    must be the one in ReflectionSandboxPathParity.expected in the same runs.
 */
 class ReflectionPrivateInheritanceTest inherits QUnit::Test {
     private {
         string qore_bin = TestInterpreter::qore_interpreter();
-        string fixture = get_script_dir() + "/ReflectionPrivateInheritance.q";
-        string expected = ReadOnlyFile::readTextFile(get_script_dir() + "/ReflectionPrivateInheritance.expected");
+        #! the fixtures
+        const Fixtures = ("ReflectionPrivateInheritance", "ReflectionSandboxPathParity");
     }
 
     constructor() : QUnit::Test("reflection private inheritance", "1.0", \ARGV) {
-        foreach string mode in (ExecModeHarness::ExecModes) {
-            string execution_mode = mode;
-            addTestCase("execution mode " + mode, sub () {
-                # the operations run once in child Programs: the tiered mode does not compile them to native code
-                assertEq(expected, ExecModeHarness::run(command(execution_mode), ExecModeHarness::NativeCheck::Jit));
+        foreach string name in (Fixtures) {
+            string fixture_name = name;
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                string execution_mode = mode;
+                addTestCase(fixture_name + ": execution mode " + mode, sub () {
+                    # the operations run once in child Programs: the tiered mode does not compile them to native code
+                    check(fixture_name, ExecModeHarness::run(command(fixture_name, execution_mode),
+                        ExecModeHarness::NativeCheck::Jit));
+                });
+            }
+            addTestCase(fixture_name + ": IR tier", sub () {
+                check(fixture_name, ExecModeHarness::run_ir_tier(command(fixture_name, "tiered")));
             });
+            addTestCase(fixture_name + ": qcc -O0", sub () { checkQcc(fixture_name, 0); });
+            addTestCase(fixture_name + ": qcc -O3", sub () { checkQcc(fixture_name, 3); });
         }
-        addTestCase("IR tier", sub () {
-            assertEq(expected, ExecModeHarness::run_ir_tier(command("tiered")));
-        });
-        addTestCase("qcc -O0", sub () { checkQcc(0); });
-        addTestCase("qcc -O3", sub () { checkQcc(3); });
 
         set_return_value(main());
     }
 
-    private string command(string mode) {
-        return sprintf("%s --enable-debug --exec-mode=%s %s", shellQuote(qore_bin), mode, shellQuote(fixture));
+    private static string fixture(string name) {
+        return get_script_dir() + "/" + name + ".q";
+    }
+
+    private string command(string name, string mode) {
+        return sprintf("%s --enable-debug --exec-mode=%s %s", shellQuote(qore_bin), mode, shellQuote(fixture(name)));
+    }
+
+    #! compares the output of a fixture with its expected output; for the parity fixture, each operation is refused
+    #! natively exactly when it is refused through reflection
+    private check(string name, string out) {
+        assertEq(ReadOnlyFile::readTextFile(get_script_dir() + "/" + name + ".expected"), out, name);
+        if (name == "ReflectionSandboxPathParity") {
+            foreach string line in (out.split("\n")) {
+                *list<*string> r = (line =~ x/: native (.*) \| reflected (.*)$/);
+                assertTrue(exists r, "a comparison line: " + line);
+                if (r) {
+                    bool native_refused = r[0] !~ /^"/;
+                    bool reflected_refused = r[1] !~ /^"/;
+                    assertEq(native_refused, reflected_refused, "parity: " + line);
+                }
+            }
+        }
     }
 
     #! compiles the fixture with qcc and compares the output of the program
-    private checkQcc(int opt) {
+    private checkQcc(string name, int opt) {
         string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
         if (!is_file(qcc_bin)) {
             qcc_bin = "qcc";
         }
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
-        string program = dir + "/reflection-private-inheritance";
+        string program = dir + "/" + name;
         string output = backquote(sprintf("%s -O%d -o %s %s 2>&1", shellQuote(qcc_bin), opt, shellQuote(program),
-            shellQuote(fixture)));
+            shellQuote(fixture(name))));
         assertTrue(is_file(program), "the fixture compiled: " + output);
         # the program runs in its default environment; a warning of the module loader on stderr is not its output
         hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(shellQuote(program), NOTHING,
             "QORE_JIT_TIMING=1");
         assertEq(0, r.rc, "exit status: " + r.out);
-        assertEq(expected, r.stdout);
+        check(name, r.stdout);
         assertEq("", r.stderr, "stderr");
     }
 
