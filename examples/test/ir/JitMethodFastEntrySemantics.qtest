@@ -139,6 +139,36 @@ class Rec {
     }
 }
 
+# two classes that call each other through dot calls on receivers of their classes (qore#8154: a recursion through the
+# fast entries is bounded as the runtime path is)
+class PingA {
+    public {
+        PongB other;
+    }
+
+    int go(int n) {
+        return n == 0 ? 0 : 1 + other.go(n - 1);
+    }
+
+    int forever(int n) {
+        return other.forever(n + 1) + 1;
+    }
+}
+
+class PongB {
+    public {
+        PingA other;
+    }
+
+    int go(int n) {
+        return n == 0 ? 0 : 1 + other.go(n - 1);
+    }
+
+    int forever(int n) {
+        return other.forever(n + 1) + 1;
+    }
+}
+
 our list<string> out;
 our list<string> fe_out;
 our K gk = new K();
@@ -339,6 +369,37 @@ sub c_runaway() {
     }
 }
 
+sub mk_pair(reference<PingA> a, reference<PongB> b) {
+    a = new PingA();
+    b = new PongB();
+    a.other = b;
+    b.other = a;
+}
+
+sub c_mutual() {
+    PingA a;
+    PongB b;
+    mk_pair(\\a, \\b);
+    int bc = fe();
+    int n = a.go(100);
+    note(\"mutual recursion\", n, fe() - bc);
+    # break the cycle
+    a.other = new PongB();
+}
+
+sub c_mutual_runaway() {
+    PingA a;
+    PongB b;
+    mk_pair(\\a, \\b);
+    try {
+        a.forever(0);
+    } catch (hash<ExceptionInfo> ex) {
+        out += sprintf(\"mutual runaway recursion: %s\", ex.err);
+        fe_out += \"mutual runaway recursion: -\";
+    }
+    a.other = new PongB();
+}
+
 sub c_loop() {
     K k();
     int b = fe();
@@ -371,6 +432,8 @@ sub run_all() {
     c_generic();
     c_recursion();
     c_runaway();
+    c_mutual();
+    c_mutual_runaway();
     c_loop();
 }
 
@@ -437,6 +500,8 @@ string expected_entries =
     "fast entries, generic class: 0\n"
     "fast entries, recursion: 0\n"
     "fast entries, runaway recursion: -\n"
+    "fast entries, mutual recursion: 101\n"
+    "fast entries, mutual runaway recursion: -\n"
     "fast entries, loop: 50\n";
 {
     string actual = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=jit %s "
