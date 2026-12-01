@@ -42,7 +42,8 @@ public class DeprecatedUserOverloadsTest inherits QUnit::Test {
         addTestCase("user class methods, constructors, and abstract methods", \testUserMethods());
         addTestCase("inherited normal and static method overloads", \testInheritedMethods());
         addTestCase("reflection code flags on user functions and methods", \testReflectionFlags());
-        addTestCase("user modules and AOT compiled modules", \testModules());
+        addTestCase("user modules", \testModules());
+        addTestCase("AOT compiled user modules", \testAotModules());
         set_return_value(main());
     }
 
@@ -170,6 +171,28 @@ int sub run_y(auto v) { return dep_rnames(y: v); }
         assertEq(10, res.pgm.callFunction("run_x", 9));
         assertEq(2, res.pgm.callFunction("run_y", "hi"));
 
+        # Named-argument call when a varargs-only variant (not named-callable) is also present
+        res = parseWithProgram("
+deprecated int sub va_all_dep() { return argv.size(); }
+deprecated int sub va_all_dep(int x) { return x + 1; }
+deprecated int sub va_all_dep(string x) { return x.size(); }
+
+int sub va_mixed() { return argv.size(); }
+deprecated int sub va_mixed(int x) { return x + 1; }
+deprecated int sub va_mixed(string x) { return x.size(); }
+
+int sub callAllDep(auto v) { return va_all_dep(x: v); }
+int sub callMixedAuto(auto v) { return va_mixed(x: v); }
+int sub callMixedRes() { return va_mixed(x: 5); }
+");
+        assertWarnings(res.warnings, (
+            {"line": 10, "desc": "call to deprecated function va_all_dep\\(\\)"},
+            {"line": 12, "desc": "call to deprecated function va_mixed\\(\\)"},
+        ), "named-arg call with non-named-callable varargs-only variant");
+        assertEq(8, res.pgm.callFunction("callAllDep", 7));
+        assertEq(3, res.pgm.callFunction("callMixedAuto", "abc"));
+        assertEq(6, res.pgm.callFunction("callMixedRes"));
+
         # %disable-warning deprecated suppresses the warning; %enable-warning deprecated restores it
         wl = parseWarnings("
 %disable-warning deprecated
@@ -249,23 +272,29 @@ sub ignore_hex(auto $v) {
             {"err": "DEPRECATED", "line": 3, "desc": "call to deprecated function makeHexString\\(\\)"},
         ), "makeHexString without %require-types");
 
-        # 3) Subclass of builtin File (which has File::printf(string, ...) and File::printf() [RUNTIME_NOOP])
-        #    adding a deprecated user overload: resolved call to deprecated overload warns, while unresolved call
-        #    conservatively includes inherited non-deprecated File::printf and does not warn
+        # 3) Subclass of builtin File (which has File::printf(string, ...) [!isNamedCallable()] and
+        #    File::printf() [RUNTIME_NOOP]) adding deprecated user overloads: resolved positional and named calls
+        #    warn, while unresolved positional and named calls conservatively include File::printf and do not warn
         hash<auto> res = parseWithProgram("
 class SubFile inherits File {
     deprecated int printf(int x) { return x + 10; }
+    deprecated int printf(bool x) { return x ? 20 : 0; }
 }
 int sub callSubRes(SubFile f) { return f.printf(5); }
+int sub callSubNamedRes(SubFile f) { return f.printf(x: 5); }
 int sub callSubAuto(SubFile f, auto v) { return f.printf(v); }
+int sub callSubNamedAuto(SubFile f, auto v) { return f.printf(x: v); }
 SubFile sub makeSubFile() { return new SubFile(); }
 ", warn_mask);
         assertWarnings(res.warnings, (
-            {"err": "DEPRECATED", "line": 5, "desc": "call to deprecated method SubFile::printf\\(\\)"},
-        ), "SubFile inheriting builtin RUNTIME_NOOP method");
+            {"err": "DEPRECATED", "line": 6, "desc": "call to deprecated method SubFile::printf\\(\\)"},
+            {"err": "DEPRECATED", "line": 7, "desc": "call to deprecated method SubFile::printf\\(\\)"},
+        ), "SubFile inheriting builtin RUNTIME_NOOP and non-named-callable method");
         object sf = res.pgm.callFunction("makeSubFile");
         assertEq(15, res.pgm.callFunction("callSubRes", sf));
+        assertEq(15, res.pgm.callFunction("callSubNamedRes", sf));
         assertEq(17, res.pgm.callFunction("callSubAuto", sf, 7));
+        assertEq(20, res.pgm.callFunction("callSubNamedAuto", sf, True));
     }
 
     testParseRollback() {
@@ -441,6 +470,31 @@ Abs sub makeImpl() { return new Impl(); }
         object impl = res.pgm.callFunction("makeImpl");
         assertEq(105, res.pgm.callFunction("callResolved", impl));
         assertEq(103, res.pgm.callFunction("callUnresolved", impl, "abc"));
+
+        # Deprecated override under a non-deprecated abstract method:
+        # - resolved call on AbsNonDep does NOT warn (contract is non-deprecated)
+        # - resolved call on ImplDep DOES warn (concrete override is deprecated)
+        # - unresolved call on ImplDep conservatively intersects AbsNonDep::m(int) in ilist and does NOT warn
+        res = parseWithProgram("
+class AbsNonDep {
+    abstract int m(int x);
+}
+class ImplDep inherits AbsNonDep {
+    deprecated int m(int x) { return x + 200; }
+    deprecated int m(string s) { return s.size() + 200; }
+}
+int sub callAbsRes(AbsNonDep a) { return a.m(5); }
+int sub callImplRes(ImplDep d) { return d.m(5); }
+int sub callImplAuto(ImplDep d, auto v) { return d.m(v); }
+ImplDep sub makeImplDep() { return new ImplDep(); }
+");
+        assertWarnings(res.warnings, (
+            {"line": 10, "desc": "call to deprecated method ImplDep::m\\(\\)"},
+        ), "deprecated override under non-deprecated abstract");
+        object impl_dep = res.pgm.callFunction("makeImplDep");
+        assertEq(205, res.pgm.callFunction("callAbsRes", impl_dep));
+        assertEq(205, res.pgm.callFunction("callImplRes", impl_dep));
+        assertEq(203, res.pgm.callFunction("callImplAuto", impl_dep, "xyz"));
 
         # Private non-deprecated helper alongside all-deprecated public overloads:
         # outside the class all accessible candidates are deprecated (warns); inside the class private is accessible (no warn)
@@ -693,25 +747,25 @@ public class ReflCls {
         assertWarnings(res.warnings, (), "declarations emit no warnings");
 
         Reflection::Function f_all = Reflection::Function::forName(res.pgm, "all_dep");
-        assertEq(CF_DEPRECATED, f_all.getCodeFlags() & CF_DEPRECATED);
-        assertTrue(inlist("DEPRECATED", f_all.getCodeFlagList()));
+        assertEq(CF_DEPRECATED, f_all.getCodeFlags());
+        assertEq(("DEPRECATED",), f_all.getCodeFlagList());
 
         Reflection::Function f_mixed = Reflection::Function::forName(res.pgm, "mixed_dep");
-        assertEq(0, f_mixed.getCodeFlags() & CF_DEPRECATED);
-        assertFalse(inlist("DEPRECATED", f_mixed.getCodeFlagList()));
+        assertEq(CF_NO_FLAGS, f_mixed.getCodeFlags());
+        assertEq((), f_mixed.getCodeFlagList());
 
         Reflection::Function f_va = Reflection::Function::forName(res.pgm, "varargs_fn");
-        assertEq(CF_USES_EXTRA_ARGS, f_va.getCodeFlags() & CF_USES_EXTRA_ARGS);
-        assertTrue(inlist("USES_EXTRA_ARGS", f_va.getCodeFlagList()));
+        assertEq(CF_USES_EXTRA_ARGS, f_va.getCodeFlags());
+        assertEq(("USES_EXTRA_ARGS",), f_va.getCodeFlagList());
 
         Reflection::Class cls = Reflection::Class::forName(res.pgm, "ReflCls");
         Reflection::AbstractMethod m = cls.getNormalMethod("dm");
-        assertEq(CF_DEPRECATED, m.getCodeFlags() & CF_DEPRECATED);
-        assertTrue(inlist("DEPRECATED", m.getCodeFlagList()));
+        assertEq(CF_DEPRECATED, m.getCodeFlags());
+        assertEq(("DEPRECATED",), m.getCodeFlagList());
 
         Reflection::AbstractMethod sm = cls.getStaticMethod("sm");
-        assertEq(CF_DEPRECATED, sm.getCodeFlags() & CF_DEPRECATED);
-        assertTrue(inlist("DEPRECATED", sm.getCodeFlagList()));
+        assertEq(CF_DEPRECATED, sm.getCodeFlags());
+        assertEq(("DEPRECATED",), sm.getCodeFlagList());
 
         # Cross-Program reflection parse options: this test runs under %modern (PO_REQUIRE_TYPES), while p_nort
         # does NOT set PO_REQUIRE_TYPES, so RUNTIME_NOOP variants in p_nort must NOT be skipped
@@ -719,21 +773,21 @@ public class ReflCls {
         p_nort.parse("int sub dummy() { return 1; }", "nort");
         Reflection::Function f_hex_rt = Reflection::Function::forName(res.pgm, "makeHexString");
         Reflection::Function f_hex_nort = Reflection::Function::forName(p_nort, "makeHexString");
-        assertEq(CF_CONSTANT | CF_DEPRECATED, f_hex_rt.getCodeFlags() & (CF_CONSTANT | CF_DEPRECATED));
-        assertEq(CF_DEPRECATED, f_hex_nort.getCodeFlags() & (CF_CONSTANT | CF_DEPRECATED));
+        assertEq(CF_CONSTANT | CF_DEPRECATED, f_hex_rt.getCodeFlags());
+        assertEq(("CONSTANT", "DEPRECATED", "RET_VALUE_ONLY"), sort(f_hex_rt.getCodeFlagList()));
+        assertEq(CF_DEPRECATED, f_hex_nort.getCodeFlags());
+        assertEq(("DEPRECATED",), f_hex_nort.getCodeFlagList());
 
         Reflection::AbstractMethod m_printf_rt = Reflection::Class::forName(res.pgm, "File").getNormalMethod("printf");
         Reflection::AbstractMethod m_printf_nort = Reflection::Class::forName(p_nort, "File").getNormalMethod("printf");
-        assertEq(CF_USES_EXTRA_ARGS, m_printf_rt.getCodeFlags() & CF_USES_EXTRA_ARGS);
-        assertEq(0, m_printf_nort.getCodeFlags() & CF_USES_EXTRA_ARGS);
+        assertEq(CF_USES_EXTRA_ARGS, m_printf_rt.getCodeFlags());
+        assertEq(("USES_EXTRA_ARGS",), m_printf_rt.getCodeFlagList());
+        assertEq(CF_NO_FLAGS, m_printf_nort.getCodeFlags());
+        assertEq((), m_printf_nort.getCodeFlagList());
 %endif
     }
 
-    testModules() {
-        TmpDir tmp("qore-8201-");
-        string src_dir = tmp.path + "/src";
-        mkdir(src_dir);
-
+    private string writeDepOverModSource(string src_dir) {
         string mod_src = "%modern
 %try-module reflection
 %define ModNoReflection
@@ -771,11 +825,17 @@ public namespace DepOverMod {
 }
 ";
         string mod_path = src_dir + "/DepOverMod.qm";
-        {
-            File f();
-            f.open2(mod_path, O_CREAT | O_WRONLY | O_TRUNC);
-            f.write(mod_src);
-        }
+        File f();
+        f.open2(mod_path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(mod_src);
+        return mod_path;
+    }
+
+    testModules() {
+        TmpDir tmp("qore-8201-");
+        string src_dir = tmp.path + "/src";
+        mkdir(src_dir);
+        writeDepOverModSource(src_dir);
 
         # Note: parseWithProgram prepends 1 line (%prepend-module-path "..."), so lines in caller_src shift by +1
         string caller_src = "%requires DepOverMod
@@ -785,7 +845,6 @@ int sub callMeth(DepOverMod::ModApi api, auto v) { return api.run(v); }
 DepOverMod::ModApi sub makeApi() { return new DepOverMod::ModApi(); }
 ";
 
-        # 1. Source module
         hash<auto> res = parseWithProgram(caller_src, WARN_DEPRECATED, (src_dir,));
         assertWarnings(res.warnings, (
             {"line": 4, "desc": "call to deprecated function exported_only_dep\\(\\)"},
@@ -809,17 +868,31 @@ DepOverMod::ModApi sub makeApi() { return new DepOverMod::ModApi(); }
                 "}\n", src_dir), "restr-refl");
             hash<auto> rinfo = p_restr.callFunction("checkRestricted");
             assertEq(3, rinfo.inside.n);
-            assertEq(0, rinfo.inside.flags & CF_DEPRECATED);
+            assertEq(CF_NO_FLAGS, rinfo.inside.flags);
+            assertEq((), rinfo.inside."list");
             assertEq(2, rinfo.n);
-            assertEq(CF_DEPRECATED, rinfo.flags & CF_DEPRECATED);
-            assertTrue(inlist("DEPRECATED", rinfo."list"));
+            assertEq(CF_DEPRECATED, rinfo.flags);
+            assertEq(("DEPRECATED",), rinfo."list");
         }
 %endif
+    }
 
-        # 2. AOT compiled .qmod (-O0 and -O3) when qcc is available
+    testAotModules() {
         if (!is_executable(qcc_bin)) {
-            return;
+            testSkip("qcc executable not available");
         }
+        TmpDir tmp("qore-8201-aot-");
+        string src_dir = tmp.path + "/src";
+        mkdir(src_dir);
+        string mod_path = writeDepOverModSource(src_dir);
+
+        string caller_src = "%requires DepOverMod
+
+int sub callFn(auto v) { return DepOverMod::exported_only_dep(v); }
+int sub callMeth(DepOverMod::ModApi api, auto v) { return api.run(v); }
+DepOverMod::ModApi sub makeApi() { return new DepOverMod::ModApi(); }
+";
+
         foreach string opt in ("-O0", "-O3") {
             string aot_dir = tmp.path + "/aot" + opt;
             mkdir(aot_dir);

@@ -3228,10 +3228,6 @@ public:
             unsigned variant_filter = 0, const qore_class_private* class_ctx = nullptr,
             bool include_inherited = false) const;
 
-    DLLLOCAL int64 parseGetUniqueFlags() const {
-        return getUniqueFlags(parse_get_parse_options());
-    }
-
     //! Returns the code flags shared by all accessible candidate variants of an unresolved call (qore#8201)
     DLLLOCAL int64 parseGetUniqueCallFlags(const qore_class_private* class_ctx = nullptr) const {
         return getUniqueFlags(parse_get_parse_options(), 0, class_ctx, true);

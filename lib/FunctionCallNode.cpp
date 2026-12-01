@@ -893,6 +893,19 @@ int FunctionCallBase::parseCommitVirtualNamedCall() {
     return 1;
 }
 
+void AbstractFunctionCallNode::parseDoCallFlags(QoreFunction* func) {
+    if (variant) {
+        doFlags(variant->getFlags());
+    } else if (func) {
+        const QoreClass* qc = func->getClass();
+        const qore_class_private* class_ctx = qc ? parse_get_class_priv() : nullptr;
+        if (class_ctx && !qore_class_private::parseCheckPrivateClassAccess(*qc, class_ctx)) {
+            class_ctx = nullptr;
+        }
+        doFlags(func->parseGetUniqueCallFlags(class_ctx));
+    }
+}
+
 int FunctionCallBase::parseArgsVariant(const QoreProgramLocation* loc, QoreParseContext& parse_context,
         QoreFunction* func, qore_ns_private* ns, bool infer_class_receiver_from_args,
         const char* receiver_inference_call_desc) {
