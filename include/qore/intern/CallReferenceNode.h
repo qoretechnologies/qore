@@ -991,6 +991,12 @@ private:
     //! sets up the Program of the reference; \a creator is the Program of the code that creates it
     DLLLOCAL void init(QoreProgram* creator);
 
+    //! makes a call of the reference with PGM_LENT_CTX set with \a f, given the Program of the call (qore#8007)
+    /** Out of line and cold, so that the usual call keeps its code as before
+    */
+    template <typename F>
+    DLLLOCAL QoreValue evalLentCtx(RuntimeConfig& rc, F f) const;
+
     DLLLOCAL virtual ~RunTimeResolvedMethodReferenceNode();
 };
 
