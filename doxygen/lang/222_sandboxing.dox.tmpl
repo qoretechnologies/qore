@@ -1362,10 +1362,14 @@ authenticate();
     seen; a registration of code that no sandbox governs marks its graph with no check, each object before what it
     holds is read.  A registration whose graph cannot be read in full at the time of the call is refused (fails
     closed).  A reference, or a weak reference to a list or a hash, that code that no sandbox governs registers is not
-    followed: what it designates is not part of the registered value.  Likewise, a weak list or hash reference to the
-    list or hash of a member of a registered object that host code hands out, where code that a sandbox governs can
-    reach it, lets that code change the container in place, which no check of the registered object sees: as with a
-    reference, handing one out is the host's responsibility.  The mark is never cleared
+    followed: what it designates is not part of the registered value.  Likewise, a weak list or hash reference that
+    code that no sandbox governs stores anywhere in registered data, or hands out where code that a sandbox governs can
+    reach it, gives the code that reads it a path to change the target container in place, which no check of the
+    registered object sees, as copies of the list or hash that holds it, and iterations over it, keep the weak
+    reference: as with a reference, storing or handing one out is the host's responsibility (qore#8185).  Code that a
+    sandbox governs is refused a write whose path goes from a member of a registered object through a weak list or hash
+    reference, also into an object that the target holds, which the strong path to that object leaves to the object's
+    own rule.  The mark is never cleared
     (@ref Qore::SandboxManager::isRegisteredObject() "SandboxManager::isRegisteredObject()"); it is not the mark of a
     @ref sandbox_shared_objects "shared object", which trusted code sets for an object of its own.  The values in a
     registered queue are its data, not part of the registered value: they are not marked.
