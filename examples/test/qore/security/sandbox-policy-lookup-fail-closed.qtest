@@ -50,6 +50,36 @@ string sub op(string what, string path) {
     }
     throw \"TEST-ERROR\", what;
 }
+# whether the code may use uncontrolled APIs
+string sub uncontrolled() {
+    return SandboxManager::isUncontrolledApiAllowed() ? \"ok\" : \"denied\";
+}
+# the policy of a capture of the sandbox of the code
+hash<auto> sub capture() {
+    return call_function(\"dbg_sandbox_capture_policy\");
+}
+# an operation inside a call confined to the file system under a root directory
+string sub confined(string root, string what, string path) {
+    return SandboxManager::callWithFilesystemRoot(root, QSEC_READ, \\op(), (what, path));
+}
+# a Program that the code creates
+Program sub child(string src) {
+    Program c(PO_NEW_STYLE);
+    c.parse(src, \"child\");
+    return c;
+}
+";
+
+        #! the code of a Program that sandboxed code creates
+        const ChildSource = "%modern
+string sub read(string path) {
+    try {
+        ReadOnlyFile::readTextFile(path);
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
 ";
     }
 
@@ -67,6 +97,10 @@ string sub op(string what, string path) {
                 addTestCase(sprintf("sandboxed %s, %s", w, m), sub () { sandboxedTest(w, m); });
             }
             addTestCase("unsandboxed code, " + m, sub () { unsandboxedTest(m); });
+            addTestCase("uncontrolled APIs, " + m, sub () { uncontrolledTest(m); });
+            addTestCase("captured sandbox, " + m, sub () { captureTest(m); });
+            addTestCase("Program created by sandboxed code, " + m, sub () { childTest(m); });
+            addTestCase("confined call, " + m, sub () { confinedTest(m); });
         }
         set_return_value(main());
     }
@@ -128,6 +162,87 @@ string sub op(string what, string path) {
             return p.callFunction("op", what, path);
         });
         assertEq(Errors{what}, rv, sprintf("sandboxed %s with an unresolved policy %s", what, mode));
+    }
+
+    #! a sandboxed Program whose policy allows everything, uncontrolled APIs too
+    private static Program getSandboxed(string mode) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.setExecMode(Modes{mode});
+        p.setSandboxManager(sm);
+        p.parse(Source, "sandboxed");
+        return p;
+    }
+
+    #! Uncontrolled APIs are refused to the code of a sandboxed Program whose policy cannot be resolved
+    private uncontrolledTest(string mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the check needs a debug build");
+        }
+        Program p = SandboxPolicyLookupFailClosedTest::getSandboxed(mode);
+        assertEq("ok", p.callFunction("uncontrolled"), "uncontrolled APIs allowed " + mode);
+        string rv = call_function("dbg_sandbox_drop_policy", auto sub () {
+            return p.callFunction("uncontrolled");
+        });
+        assertEq("denied", rv, "uncontrolled APIs with an unresolved policy " + mode);
+    }
+
+    #! A capture of the sandbox of code whose policy cannot be resolved has a policy that denies every access
+    private captureTest(string mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the check needs a debug build");
+        }
+        Program p = SandboxPolicyLookupFailClosedTest::getSandboxed(mode);
+        assertEq({"has_policy": True, "fs_restricts": False}, p.callFunction("capture"), "capture " + mode);
+        hash<auto> rv = call_function("dbg_sandbox_drop_policy", auto sub () {
+            return p.callFunction("capture");
+        });
+        assertEq({"has_policy": True, "fs_restricts": True}, rv, "capture with an unresolved policy " + mode);
+    }
+
+    #! A Program that sandboxed code creates while its policy cannot be resolved denies every access to its code
+    private childTest(string mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the check needs a debug build");
+        }
+        list<string> paths = writeFiles("child-" + mode);
+        Program p = SandboxPolicyLookupFailClosedTest::getSandboxed(mode);
+        Program allowed = p.callFunction("child", ChildSource);
+        assertEq("ok", allowed.callFunction("read", paths[0]), "a child Program reads " + mode);
+        Program denied = call_function("dbg_sandbox_drop_policy", auto sub () {
+            return p.callFunction("child", ChildSource);
+        });
+        # the policy recorded when it was created applies afterwards too
+        assertEq("FILESYSTEM-ACCESS-DENIED", denied.callFunction("read", paths[0]),
+            "a child Program created with an unresolved policy " + mode);
+    }
+
+    #! A confinement of the file system does not stand for the policy of code whose policy cannot be resolved
+    /** The confinement allows everything but the file system under its root, as it leaves the rest to the sandboxes
+        that govern the code
+    */
+    private confinedTest(string mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the check needs a debug build");
+        }
+        list<string> paths = writeFiles("confined-" + mode);
+        Program p = SandboxPolicyLookupFailClosedTest::getSandboxed(mode);
+        assertEq("ok", p.callFunction("confined", paths[1], "network", ""), "confined network check " + mode);
+        assertEq("ok", p.callFunction("confined", paths[1], "read", paths[0]), "confined read " + mode);
+        # the confinement applies: a file outside its root is denied while the policy is resolved
+        assertEq("FILESYSTEM-ACCESS-DENIED", p.callFunction("confined", paths[1] + "/sub", "read", paths[0]),
+            "confined read outside the root " + mode);
+        hash<string, string> rv = call_function("dbg_sandbox_drop_policy", auto sub () {
+            return {
+                "network": p.callFunction("confined", paths[1], "network", ""),
+                "read": p.callFunction("confined", paths[1], "read", paths[0]),
+            };
+        });
+        assertEq({"network": "NETWORK-ACCESS-DENIED", "read": "FILESYSTEM-ACCESS-DENIED"}, rv,
+            "confined call with an unresolved policy " + mode);
     }
 
     #! The code of a Program that no sandbox governs is not affected by a policy that cannot be resolved
