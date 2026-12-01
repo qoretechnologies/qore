@@ -32669,8 +32669,8 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
             "AOT value reader: the expression after a closure record that failed is read");
         v2.discard(nullptr);
     }
-    // v57 CLOSURE_CREATE flags round-trip (synchronized, QCF_* code flags, deprecation message), negative case,
-    // truncation, and v56 format-version rejection (qore#8236)
+    // v57 CLOSURE_CREATE flags round-trip (synchronized, deprecated, deprecation message), negative case,
+    // truncation, and malformed-record rejection (qore#8236)
     {
         AotCraft a_cf;
         a_cf.w.feature_flags |= QORE_AOT_FEAT_CLOSURE_VARARGS_FLAGS;
@@ -32715,7 +32715,7 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
         UT_ASSERT(c, ir_ok, "AOT closure flags: minimal closure IR serializes");
         const std::vector<uint8_t>& ir_bytes = ir_w.getBuffer();
 
-        auto make_v57_closure = [&](uint16_t cflags, int64 extra_qcf, uint32_t msg_ref) {
+        auto make_v57_closure = [&](uint16_t cflags, uint32_t msg_ref) {
             Bytes e;
             e.u8(static_cast<uint8_t>(AOTExprKind::CLOSURE_CREATE)).u32(flags_ref).u32(empty_ref);
             // block location + signature location (lines 0)
@@ -32723,11 +32723,8 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
             e.u32(0).u32(0).i64(0).u32(empty_ref).u32(empty_ref);
             // return type (empty) + 0 params
             e.u32(empty_ref).u16(0);
-            // v57 closure flags + optional u64 code flags + optional u32 deprecation message
+            // v57 closure flags + optional u32 deprecation message
             e.u16(cflags);
-            if (cflags & QORE_AOT_CLOSURE_FLAG_HAS_CODE_FLAGS) {
-                e.i64(extra_qcf);
-            }
             if (cflags & QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG) {
                 e.u32(msg_ref);
             }
@@ -32737,15 +32734,14 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
             return e;
         };
 
-        // Positive case: synced + deprecated + extra QCF_RET_VALUE_ONLY + deprecation message
+        // Positive case: synced + uses_extra_args + deprecated + deprecation message
         {
             uint16_t cflags = QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS
                 | QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED
                 | QORE_AOT_CLOSURE_FLAG_DEPRECATED
-                | QORE_AOT_CLOSURE_FLAG_HAS_CODE_FLAGS
                 | QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG;
-            int64 expected_qcf = QCF_USES_EXTRA_ARGS | QCF_DEPRECATED | QCF_RET_VALUE_ONLY;
-            Bytes pos = make_v57_closure(cflags, expected_qcf, dep_msg_ref);
+            int64 expected_qcf = QCF_USES_EXTRA_ARGS | QCF_DEPRECATED;
+            Bytes pos = make_v57_closure(cflags, dep_msg_ref);
 
             // Truncation at every byte prefix fails cleanly within bounds
             bool trunc_ok = true;
@@ -32784,7 +32780,7 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
 
         // Negative case: plain closure (closure_flags == 0) stays unsynchronized and non-deprecated
         {
-            Bytes neg = make_v57_closure(0, 0, 0);
+            Bytes neg = make_v57_closure(0, 0);
             const uint8_t* p = neg.b.data();
             const uint8_t* end = p + neg.b.size();
             std::string err;
@@ -32803,6 +32799,43 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
                     "AOT closure flags: plain closure has no deprecation message");
             }
             v.discard(nullptr);
+        }
+
+        // Malformed case 1: unknown closure_flags bits (0x0020 and 0x8000) must fail
+        for (uint16_t bad_bit : {static_cast<uint16_t>(0x0020), static_cast<uint16_t>(0x8000)}) {
+            Bytes bad = make_v57_closure(bad_bit, 0);
+            const uint8_t* p = bad.b.data();
+            const uint8_t* end = p + bad.b.size();
+            std::string err;
+            QoreValue v = readOneExpr(a_cf.r, p, end, err, getProgram(), nullptr, 0, nullptr, 0);
+            v.discard(nullptr);
+            UT_ASSERT(c, !err.empty() && p <= end,
+                "AOT closure flags: unknown closure_flags bit rejected");
+        }
+
+        // Malformed case 2: HAS_DEPRECATION_MSG without DEPRECATED must fail
+        {
+            Bytes bad = make_v57_closure(QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG, dep_msg_ref);
+            const uint8_t* p = bad.b.data();
+            const uint8_t* end = p + bad.b.size();
+            std::string err;
+            QoreValue v = readOneExpr(a_cf.r, p, end, err, getProgram(), nullptr, 0, nullptr, 0);
+            v.discard(nullptr);
+            UT_ASSERT(c, !err.empty() && p <= end,
+                "AOT closure flags: deprecation message on non-deprecated closure rejected");
+        }
+
+        // Malformed case 3: out-of-range deprecation message string-table reference must fail
+        {
+            uint16_t cflags = QORE_AOT_CLOSURE_FLAG_DEPRECATED | QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG;
+            Bytes bad = make_v57_closure(cflags, 0xFFFFFFFFu);
+            const uint8_t* p = bad.b.data();
+            const uint8_t* end = p + bad.b.size();
+            std::string err;
+            QoreValue v = readOneExpr(a_cf.r, p, end, err, getProgram(), nullptr, 0, nullptr, 0);
+            v.discard(nullptr);
+            UT_ASSERT(c, !err.empty() && p <= end,
+                "AOT closure flags: out-of-range deprecation message string ref rejected");
         }
     }
 }

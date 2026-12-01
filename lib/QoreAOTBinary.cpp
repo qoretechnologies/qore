@@ -13557,27 +13557,19 @@ void qore_aot_write_closure_flags(QoreAOTBinaryWriter& writer, const UserClosure
     if (sig->hasVarargs()) {
         closure_flags |= QORE_AOT_CLOSURE_FLAG_SIG_VARARGS;
     }
+    if (variant->isSynchronized()) {
+        closure_flags |= QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED;
+    }
     int64 code_flags = variant->getFlags();
     const QoreStringNode* dep_msg = nullptr;
-    if constexpr (QORE_AOT_BINARY_VERSION >= QORE_AOT_CLOSURE_FLAGS_VERSION) {
-        if (variant->isSynchronized()) {
-            closure_flags |= QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED;
-        }
-        if (code_flags & QCF_DEPRECATED) {
-            closure_flags |= QORE_AOT_CLOSURE_FLAG_DEPRECATED;
-        }
-        if (code_flags & ~(QCF_USES_EXTRA_ARGS | QCF_DEPRECATED)) {
-            closure_flags |= QORE_AOT_CLOSURE_FLAG_HAS_CODE_FLAGS;
-        }
+    if (code_flags & QCF_DEPRECATED) {
+        closure_flags |= QORE_AOT_CLOSURE_FLAG_DEPRECATED;
         dep_msg = variant->getDeprecationMessage();
         if (dep_msg) {
             closure_flags |= QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG;
         }
     }
     writer.writeU16(closure_flags);
-    if (closure_flags & QORE_AOT_CLOSURE_FLAG_HAS_CODE_FLAGS) {
-        writer.writeU64(static_cast<uint64_t>(code_flags));
-    }
     if (closure_flags & QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG) {
         writer.writeStringRef(dep_msg->c_str());
     }

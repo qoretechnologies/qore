@@ -1935,28 +1935,38 @@ static QoreValue read_expr_closure_create(AOTExprReadCtx& ctx) {
     if (!have(has_varargs_flags ? 2 : 1)) {
         return fail("flags");
     }
+    auto fail_malformed = [&](const char* msg) -> QoreValue {
+        for (QoreValue& v : defaults) {
+            v.discard(nullptr);
+        }
+        ctx.error = std::string("malformed closure record: ") + msg;
+        ctx.ptr = ctx.end;
+        return QoreValue();
+    };
     if (has_varargs_flags) {
         uint16_t closure_flags = QoreAOTBinaryReader::readU16(ctx.ptr);
+        if (closure_flags & ~QORE_AOT_CLOSURE_FLAG_VALID_MASK) {
+            return fail_malformed("unknown closure flags");
+        }
+        if ((closure_flags & QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG)
+                && !(closure_flags & QORE_AOT_CLOSURE_FLAG_DEPRECATED)) {
+            return fail_malformed("deprecation message on non-deprecated closure");
+        }
         if (closure_flags & QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS) {
             closure_code_flags |= QCF_USES_EXTRA_ARGS;
         }
         closure_sig_has_varargs = (closure_flags & QORE_AOT_CLOSURE_FLAG_SIG_VARARGS) != 0;
-        if (ctx.reader.getHeader().version >= QORE_AOT_CLOSURE_FLAGS_VERSION) {
-            closure_synced = (closure_flags & QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED) != 0;
-            if (closure_flags & QORE_AOT_CLOSURE_FLAG_DEPRECATED) {
-                closure_code_flags |= QCF_DEPRECATED;
+        closure_synced = (closure_flags & QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED) != 0;
+        if (closure_flags & QORE_AOT_CLOSURE_FLAG_DEPRECATED) {
+            closure_code_flags |= QCF_DEPRECATED;
+        }
+        if (closure_flags & QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG) {
+            if (!have(4)) {
+                return fail("deprecation message");
             }
-            if (closure_flags & QORE_AOT_CLOSURE_FLAG_HAS_CODE_FLAGS) {
-                if (!have(8)) {
-                    return fail("code flags");
-                }
-                closure_code_flags |= static_cast<int64>(QoreAOTBinaryReader::readU64(ctx.ptr));
-            }
-            if (closure_flags & QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG) {
-                if (!have(4)) {
-                    return fail("deprecation message");
-                }
-                closure_deprecation_msg = ctx.reader.readStringRef(ctx.ptr);
+            closure_deprecation_msg = ctx.reader.readStringRef(ctx.ptr);
+            if (!closure_deprecation_msg) {
+                return fail_malformed("invalid deprecation message string ref");
             }
         }
     } else {

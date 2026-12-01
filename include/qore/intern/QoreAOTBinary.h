@@ -839,7 +839,7 @@ constexpr uint16_t QORE_AOT_FOLDR_EXIT_RELEASE_VERSION = QORE_AOT_BATCH_AOT5_VER
 //! First format version whose serialized IR functions can have the opcodes of a loop's implicit-argument context
 //! (448-451, see v57 above, qore#7917)
 constexpr uint16_t QORE_AOT_IMPLICIT_LOOP_CONTEXT_VERSION = QORE_AOT_BATCH_AOT6_VERSION;
-//! First format version whose CLOSURE_CREATE records preserve the closure's synchronized gate, code flags (QCF_*),
+//! First format version whose CLOSURE_CREATE records preserve the closure's synchronized gate, deprecated flag,
 //! and deprecation message (see v57 above, qore#8236)
 constexpr uint16_t QORE_AOT_CLOSURE_FLAGS_VERSION = QORE_AOT_BATCH_AOT6_VERSION;
 //! The shared format version for the changes in batch AL (see v48 above).
@@ -896,7 +896,7 @@ constexpr uint16_t QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION = QORE_AOT_BATCH_AO
 //! (qore#8045), and the reverse iterators of its foldr operators have their exit releases (qore#8076)
 //! Old compiled artifacts must be rebuilt (see v57 above): the reader refuses v56 and older images the same way; the
 //! IR functions of a v57 image can have the opcodes of a loop's implicit-argument context (qore#7917), and its
-//! CLOSURE_CREATE records preserve the closure's synchronized gate, code flags (QCF_*), and deprecation message
+//! CLOSURE_CREATE records preserve the closure's synchronized gate, deprecated flag, and deprecation message
 //! (qore#8236)
 constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_BATCH_AOT6_VERSION;
 //! First format version whose function variant flags record each variant's public flag (see v25 above).
@@ -908,14 +908,37 @@ constexpr uint8_t QORE_AOT_VARIANT_FLAG_PUBLIC = 0x02;
 //! Signature-flags bit of a user variant's signature (writeVariantSignature(), see v55 above): the variant is declared
 //! deprecated (QCF_DEPRECATED), and a call to it gives a DEPRECATED warning as with its source (qore#7899)
 constexpr uint16_t QORE_AOT_SIG_FLAG_DEPRECATED = 0x0020;
-//! Closure-flags bits of CLOSURE_CREATE records (QORE_AOT_FEAT_CLOSURE_VARARGS_FLAGS; bits 1 and 3-5 added in v57,
+//! Closure-flags bits of CLOSURE_CREATE records (QORE_AOT_FEAT_CLOSURE_VARARGS_FLAGS; bits 1, 3, and 4 added in v57,
 //! qore#8236)
 constexpr uint16_t QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS     = 0x0001; //!< variant->hasVarargs() (QCF_USES_EXTRA_ARGS)
 constexpr uint16_t QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED        = 0x0002; //!< variant->isSynchronized() (per-closure VRMutex gate)
 constexpr uint16_t QORE_AOT_CLOSURE_FLAG_SIG_VARARGS         = 0x0004; //!< sig->hasVarargs() (literal `...` in signature)
 constexpr uint16_t QORE_AOT_CLOSURE_FLAG_DEPRECATED          = 0x0008; //!< variant->getFlags() & QCF_DEPRECATED
-constexpr uint16_t QORE_AOT_CLOSURE_FLAG_HAS_CODE_FLAGS      = 0x0010; //!< u64 full QCF_* code flags follows closure_flags
-constexpr uint16_t QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG = 0x0020; //!< u32 string ref deprecation message follows
+constexpr uint16_t QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG = 0x0010; //!< u32 string ref deprecation message follows
+constexpr uint16_t QORE_AOT_CLOSURE_FLAG_VALID_MASK = QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS
+    | QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED
+    | QORE_AOT_CLOSURE_FLAG_SIG_VARARGS
+    | QORE_AOT_CLOSURE_FLAG_DEPRECATED
+    | QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG;
+static_assert(QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS
+    && (QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS & (QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS - 1)) == 0
+    && QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED
+    && (QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED & (QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED - 1)) == 0
+    && QORE_AOT_CLOSURE_FLAG_SIG_VARARGS
+    && (QORE_AOT_CLOSURE_FLAG_SIG_VARARGS & (QORE_AOT_CLOSURE_FLAG_SIG_VARARGS - 1)) == 0
+    && QORE_AOT_CLOSURE_FLAG_DEPRECATED
+    && (QORE_AOT_CLOSURE_FLAG_DEPRECATED & (QORE_AOT_CLOSURE_FLAG_DEPRECATED - 1)) == 0
+    && QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG
+    && (QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG & (QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG - 1)) == 0,
+    "closure flag constants must each be a single non-zero bit");
+static_assert(static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_VALID_MASK)
+    == static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS)
+        + static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED)
+        + static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_SIG_VARARGS)
+        + static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_DEPRECATED)
+        + static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG)
+    && static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_VALID_MASK) <= 0xFFFFu,
+    "closure flag constants must be pairwise distinct and fit in uint16_t");
 //! First format version with source locations of calls, members and default arguments (see v26 above).
 constexpr uint16_t QORE_AOT_SOURCE_LOCATIONS_VERSION = 26;
 //! First format version whose ListIndexSlice steps record which selectors are ranges (see v27 above).

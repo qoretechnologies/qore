@@ -6296,38 +6296,52 @@ static QoreAOTContext* buildContextFromSlotMap(
                         return nullptr;
                     }
                     uint16_t closure_flags = QoreAOTBinaryReader::readU16(ptr);
+                    if (closure_flags & ~QORE_AOT_CLOSURE_FLAG_VALID_MASK) {
+                        for (QoreValue& v : defaults) {
+                            v.discard(nullptr);
+                        }
+                        setBuildError("closure expression slot " + std::to_string(i)
+                            + " unknown closure flags");
+                        delete ctx;
+                        return nullptr;
+                    }
+                    if ((closure_flags & QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG)
+                            && !(closure_flags & QORE_AOT_CLOSURE_FLAG_DEPRECATED)) {
+                        for (QoreValue& v : defaults) {
+                            v.discard(nullptr);
+                        }
+                        setBuildError("closure expression slot " + std::to_string(i)
+                            + " deprecation message on non-deprecated closure");
+                        delete ctx;
+                        return nullptr;
+                    }
                     if (closure_flags & QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS) {
                         closure_code_flags |= QCF_USES_EXTRA_ARGS;
                     }
                     closure_sig_has_varargs = (closure_flags & QORE_AOT_CLOSURE_FLAG_SIG_VARARGS) != 0;
-                    if (reader.getHeader().version >= QORE_AOT_CLOSURE_FLAGS_VERSION) {
-                        closure_synced = (closure_flags & QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED) != 0;
-                        if (closure_flags & QORE_AOT_CLOSURE_FLAG_DEPRECATED) {
-                            closure_code_flags |= QCF_DEPRECATED;
-                        }
-                        if (closure_flags & QORE_AOT_CLOSURE_FLAG_HAS_CODE_FLAGS) {
-                            if (!slotHave(8)) {
-                                for (QoreValue& v : defaults) {
-                                    v.discard(nullptr);
-                                }
-                                setBuildError("closure expression slot " + std::to_string(i)
-                                    + " truncated closure code flags");
-                                delete ctx;
-                                return nullptr;
+                    closure_synced = (closure_flags & QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED) != 0;
+                    if (closure_flags & QORE_AOT_CLOSURE_FLAG_DEPRECATED) {
+                        closure_code_flags |= QCF_DEPRECATED;
+                    }
+                    if (closure_flags & QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG) {
+                        if (!slotHave(4)) {
+                            for (QoreValue& v : defaults) {
+                                v.discard(nullptr);
                             }
-                            closure_code_flags |= static_cast<int64>(QoreAOTBinaryReader::readU64(ptr));
+                            setBuildError("closure expression slot " + std::to_string(i)
+                                + " truncated closure deprecation message");
+                            delete ctx;
+                            return nullptr;
                         }
-                        if (closure_flags & QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG) {
-                            if (!slotHave(4)) {
-                                for (QoreValue& v : defaults) {
-                                    v.discard(nullptr);
-                                }
-                                setBuildError("closure expression slot " + std::to_string(i)
-                                    + " truncated closure deprecation message");
-                                delete ctx;
-                                return nullptr;
+                        closure_deprecation_msg = reader.readStringRef(ptr);
+                        if (!closure_deprecation_msg) {
+                            for (QoreValue& v : defaults) {
+                                v.discard(nullptr);
                             }
-                            closure_deprecation_msg = reader.readStringRef(ptr);
+                            setBuildError("closure expression slot " + std::to_string(i)
+                                + " invalid closure deprecation message string ref");
+                            delete ctx;
+                            return nullptr;
                         }
                     }
                 } else {
