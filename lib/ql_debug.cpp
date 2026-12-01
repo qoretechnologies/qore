@@ -41221,6 +41221,11 @@ static QoreValue f_dbg_release_thread_start(const QoreListNode* params, RuntimeC
 //! thread fail with std::bad_alloc; 0 disarms it (qore#7466)
 static QoreValue f_dbg_fail_allocation(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     int64 min_size = get_param_value(params, 1).getAsBigInt();
+    // -3 makes the allocation of a block of the thread's local or closure variable stack fail instead (qore#8106)
+    if (min_size == -3) {
+        qore_dbg_fail_stack_block(get_param_value(params, 0).getAsBigInt());
+        return QoreValue();
+    }
     // -2 makes a value that an lvalue helper saves to release after its lock fail instead (qore#8034)
     if (min_size == -2) {
         qore_dbg_fail_lvalue_temp_save(get_param_value(params, 0).getAsBigInt());
@@ -41257,6 +41262,18 @@ static QoreValue f_dbg_live_hash_count(const QoreListNode* params, RuntimeConfig
 static QoreValue f_dbg_live_list_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     return (int64)(qore_dbg_live_lists.load(std::memory_order_relaxed)
         - qore_dbg_spare_lists.load(std::memory_order_relaxed));
+}
+
+//! Returns the stack block allocations that dbg_fail_allocation(n, -3) failed in the current thread since the last
+//! call, and the frame boundaries whose push they failed, and resets the counts (qore#8106)
+static QoreValue f_dbg_stack_block_failures(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 all, local_frame_boundary, closure_frame_boundary;
+    qore_dbg_take_stack_block_failures(all, local_frame_boundary, closure_frame_boundary);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("all", all, xsink);
+    h->setKeyValue("local_frame_boundary", local_frame_boundary, xsink);
+    h->setKeyValue("closure_frame_boundary", closure_frame_boundary, xsink);
+    return h.release();
 }
 
 static QoreValue f_dbg_fail_next_program_entry(const QoreListNode* params, RuntimeConfig& rc,
@@ -42209,6 +42226,8 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_live_list_count", f_dbg_live_list_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_stack_block_failures", f_dbg_stack_block_failures, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo);
     qns.addBuiltinVariant("dbg_note_aot_code_without_debugging", f_dbg_note_aot_code_without_debugging,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "label");
     qns.addBuiltinVariant("dbg_fail_next_program_entry", f_dbg_fail_next_program_entry,
