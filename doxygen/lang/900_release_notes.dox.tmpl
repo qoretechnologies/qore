@@ -93,6 +93,11 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par JIT Debug Information Is Opt-In
+    The JIT no longer emits DWARF debug information or registers its code for debuggers by default; set
+    \c QORE_JIT_DEBUG_INFO (see @ref jit_debugging) for gdb or lldb to see the JIT functions and their source lines
+    (<a href="https://github.com/qoretechnologies/qore/issues/8142">issue 8142</a>).
+
     @par A Deleted Object or a Freed Weak Container Is No Value for a Type
     A deleted object or a freed weak list or hash is @ref nothing for a type that accepts it (ex: \c *int) and a type
     error otherwise (ex: a class type), also to select a variant, for a scalar <tt>cast&lt;&gt;</tt> and \c instanceof
@@ -1567,6 +1572,11 @@
     <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par Faster JIT Compilation at Low Optimization Levels
+    The JIT generates the machine code at the level of @ref jit_optimization_level "its optimization level", so
+    \c QORE_JIT_OPT_LEVEL=0 compiles about four times faster than before
+    (<a href="https://github.com/qoretechnologies/qore/issues/8142">issue 8142</a>).
+
     @par Debuggers Get the Runtime's Warnings
     @ref Qore::DebugProgram::onWarning() "DebugProgram::onWarning()" gives a debugger the warnings about the programs
     that it debugs, such as the warning for code compiled without \c qcc \c -g, which DebugProgramControl sends to its
