@@ -74,6 +74,9 @@ the layout of both classes are unchanged.
 
 `qore_class_check_deleted_owner()` adds an exported function for reflection under API 2.4 (#8073 review).
 
+`QoreExternalVariant::getDeprecationMessage()` adds a nonvirtual member function for reflection under API 2.4 (#96);
+the layout of the class is unchanged.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that
