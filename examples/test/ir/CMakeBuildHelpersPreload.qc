@@ -632,7 +632,7 @@ add_dependencies(qo-objects ${QO_ORDER_TARGETS})
 
         string configure = run(sprintf("cmake -S %s -B %s%s", src_dir, build_dir,
             qore_dir ? " -DQore_DIR=" + qore_dir : ""));
-        assertTrue(is_file(build_dir + "/Makefile"), "the fixture configures: " + configure);
+        assertTrue(isConfigured(build_dir), "the fixture configures: " + configure);
         string build = sprintf("cmake --build %s -- -j9", build_dir);
         string clean = runBuild(tmp.path, build);
         assertEq(2, occurrences(clean, "qcc: script-context .qo"),

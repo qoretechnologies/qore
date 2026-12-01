@@ -2128,7 +2128,7 @@ add_custom_target(all-qo ALL DEPENDS ${AGG_STAMPS} ${AGG_PARTIAL_STAMP} ${AGG_FU
 ");
         string configure = run(sprintf("cmake -S %s -B %s%s", shellQuote(src_dir), shellQuote(build_dir),
             qore_dir ? " -DQore_DIR=" + shellQuote(qore_dir) : ""));
-        assertTrue(is_file(build_dir + "/Makefile"), "configured the object group: " + configure);
+        assertTrue(isConfigured(build_dir), "configured the object group: " + configure);
         string built = runBuild(tmp.path, sprintf("cmake --build %s -- -j4", shellQuote(build_dir)));
         assertTrue(is_file(build_dir + "/qo/AGG_link/AGG_PARTIAL.qo"),
             "the partial aggregate links the contracts its members baked: " + built);
@@ -2217,6 +2217,13 @@ add_dependencies(qo-objects ${QO_ORDER_TARGETS})
         assertEq(0, occurrences(next, "qcc: script-context .qo"), "and compiles nothing: " + next);
 
         # a built tree: the token is put back with the date it had
+        if (isNinjaBuild(build_dir)) {
+            # Ninja recorded the bootstrap's run and does not run it again for a group whose members are built, so
+            # the token keeps the epoch (a Makefile generator compares the token's date with the inputs and runs the
+            # bootstrap again, which dates it); the test dates it as a build of the bootstrap would (qore#8175)
+            assertEq(1970-01-01Z, mtime(token), "Ninja does not run the bootstrap of a built group again");
+            run("touch " + shellQuote(token));
+        }
         date before = mtime(token);
         assertNeq(1970-01-01Z, before, "the token of the built tree is dated by a build");
         # a group context newer than every member is a generation transition of the whole group: the bootstrap runs

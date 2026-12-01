@@ -940,6 +940,26 @@ add_custom_target(sub-second-probe ALL DEPENDS \"${CMAKE_BINARY_DIR}/output.txt\
         return build_jobs;
     }
 
+    #! Returns the number of times that \a output reports a compile of \c script-aggregate.qo by qcc (qore#8175)
+    private int scriptAggregateCompiles(string output) {
+        return (regex_extract(output, "^(qcc: script aggregate \\.qo .*/script-aggregate\\.qo)$",
+            RE_Global | RE_MultiLine) ?? ()).size();
+    }
+
+    #! Returns @ref True if \a build_dir was configured by the Ninja generator (the generator's build file is there)
+    /** The tests run with the generator that CMake chooses, which \c CMAKE_GENERATOR in the environment can set
+        (qore#8175)
+    */
+    private bool isNinjaBuild(string build_dir) {
+        return is_file(build_dir + "/build.ninja");
+    }
+
+    #! Returns @ref True if \a build_dir was configured: the build file of the Makefile or of the Ninja generator is
+    #! there (qore#8175)
+    private bool isConfigured(string build_dir) {
+        return is_file(build_dir + "/Makefile") || isNinjaBuild(build_dir);
+    }
+
     #! The command that builds the project in \a build_dir with @ref buildJobs() jobs
     private string buildCommand(string build_dir) {
         return sprintf("cmake --build %s -- -j%d", shellQuote(build_dir), buildJobs());
@@ -1499,6 +1519,7 @@ add_custom_target(qo-link ALL DEPENDS ${QO_LINK_STAMP})
 qore_qcc_script_aggregate(QO_SCRIPT_AGG
     OUTPUT \"${QO_SCRIPT_AGG_OUTPUT}\"
     AGGREGATE QORE_CMAKE_SCRIPT_SMOKE
+    INCLUDE_DIR \"${QORE_INCLUDE_DIR}\"
     MODULE_DIR \"${QORE_QCC_MODULE_PATH}\"
     SOURCES ${QO_SOURCES}
     INPUT_AGGREGATE_CONTRACT_STAMPS ${QO_AGGREGATE_CONTRACT_STAMPS}
@@ -1514,6 +1535,7 @@ add_custom_target(qo-script-aggregate ALL DEPENDS ${QO_SCRIPT_AGG_STAMP})
 qore_qcc_script_aggregate(QO_SCRIPT_AGG_INDEXED
     OUTPUT \"${CMAKE_BINARY_DIR}/script-aggregate-indexed.qo\"
     AGGREGATE QORE_CMAKE_SCRIPT_INDEXED_SMOKE
+    INCLUDE_DIR \"${QORE_INCLUDE_DIR}\"
     MODULE_DIR \"${QORE_QCC_MODULE_PATH}\"
     SOURCES ${QO_SOURCES}
     INPUT_AGGREGATE_CONTRACT_STAMPS ${QO_AGGREGATE_CONTRACT_STAMPS}
@@ -1691,8 +1713,28 @@ file(WRITE \"${CMAKE_BINARY_DIR}/qo-objects.txt\" \"${QO_OBJECTS}\")
             "clean object-group build uses one shared-parse batch bootstrap: " + build1);
         assertTrue(build1.find("script aggregate .qo") != -1,
             "clean object-group build emits its script aggregate during bootstrap: " + build1);
-        assertEq(-1, build1.find("qcc --script-aggregate: QORE_CMAKE_SCRIPT_SMOKE"),
-            "standalone aggregate rule adopts the fused output without running: " + build1);
+        # the standalone aggregate rule adopts the fused output: it does not run with a Makefile generator, and it runs
+        # with Ninja, which has no record of the output that the bootstrap wrote, and finds its manifest current
+        # (qore#8175); its edge description is printed whenever it runs, so the check counts qcc's compiles: one by
+        # the bootstrap, and one more when a moved source makes the bootstrap rebuild the group once
+        assertEq(bootstrap_move ? 2 : 1, scriptAggregateCompiles(build1),
+            "standalone aggregate rule adopts the fused output without compiling it again: " + build1);
+        # the standalone aggregate rule run without its stamp, as Ninja runs it in a clean build, finds the manifest
+        # that the bootstrap wrote for the fused output current and adopts the output with every generator (the
+        # bootstrap wrote a manifest that named its own depfile, and the rule compiled the aggregate again; qore#8175)
+        string agg_output = build_dir + "/script-aggregate.qo";
+        string agg_stamp = agg_output + ".stamp";
+        assertTrue(is_file(agg_stamp), "the bootstrap writes the stamp of the fused script aggregate: " + build1);
+        binary agg_before = ReadOnlyFile::readBinaryFile(agg_output);
+        unlink(agg_stamp);
+        string adopted = runBuild(root, buildCommand(build_dir));
+        assertTrue(adopted.find("qcc --script-aggregate: QORE_CMAKE_SCRIPT_SMOKE") != -1,
+            "the standalone aggregate rule runs without its stamp: " + adopted);
+        assertEq(0, scriptAggregateCompiles(adopted),
+            "the standalone aggregate rule adopts the fused output without compiling it: " + adopted);
+        assertEq(agg_before, ReadOnlyFile::readBinaryFile(agg_output),
+            "the adopted script aggregate is the bootstrap's: " + adopted);
+        assertTrue(is_file(agg_stamp), "the standalone aggregate rule writes its stamp: " + adopted);
         assertTrue(is_file(build_dir + "/linked.qo"), "linked .qo aggregate built: " + build1);
         assertTrue(is_file(build_dir + "/linked.qo.qolink.json"),
             "linked .qo map built: " + build1);
