@@ -112,6 +112,13 @@ code sub mk_bmr_own() { bmr_obj = CallSiteProbe::make(); return \\\\bmr_obj.repo
 code sub mk_bsr() { return \\\\CallSiteProbe::CtorProbe::sreport(); }
 code sub mk_hsm() { return \\\\HostInherited::sm(); }
 code sub mk_hfn() { return \\\\host_inherited_fn(); }
+class TenantSub inherits HostInherited {}
+our object gtc;
+code sub mk_sub_closure() { gtc = new TenantSub(); return gtc.mkcl(); }
+class TenantVariants inherits HostVariants {
+    static hash<auto> s(int x) { return CallSiteProbe::report(); }
+}
+code sub mk_vs() { return \\\\TenantVariants::s(); }
 code sub mk_arg_ref() { return \\\\ident(); }
 auto sub ident(auto a) { return a; }
 code sub module_arg_closure() { return CallSiteTenantMod::modArgClosure(); }
@@ -131,6 +138,10 @@ code sub own_closure() { return hash<auto> sub (object o) { return o.report(); }
 # host code that the tenant inherits (qore#8010)
 public class HostInherited {
     static hash<auto> sm() { return CallSiteProbe::report(); }
+    code mkcl() { return hash<auto> sub () { return CallSiteProbe::report(); }; }
+}
+public class HostVariants {
+    static hash<auto> s() { return CallSiteProbe::report(); }
 }
 public hash<auto> sub host_inherited_fn() { return CallSiteProbe::report(); }
 
@@ -195,6 +206,12 @@ code hsm = tenant.callFunction(\"mk_hsm\");
 check_site(\"host-tenant-inherited-static-ref\", -1, hsm());
 code hfn = tenant.callFunction(\"mk_hfn\");
 check_site(\"host-tenant-inherited-fn-ref\", -1, hfn());
+# a closure of inherited host code on a tenant subclass object, and a tenant variant overloading an inherited one
+code scl = tenant.callFunction(\"mk_sub_closure\");
+check_site(\"host-tenant-subclass-closure\", -1, scl());
+code vs = tenant.callFunction(\"mk_vs\");
+check_site(\"host-tenant-variants-host\", -1, vs());
+check_site(\"host-tenant-variants-tenant\", tenant_id, vs(1));
 # a closure of the module's own code is the module's code
 check_site(\"module-own-closure\", module_id, tenant.callFunction(\"module_own_closure\"));
 # a builtin that a background expression calls is the code of the Program that the expression runs in
@@ -210,6 +227,7 @@ check_site(\"host-background\", host, q.get());
             + "host-arg-module-closure ok\nhost-arg-in-closure ok\nhost-tenant-method-ref ok\n"
             + "host-tenant-own-method-ref ok\nhost-tenant-static-ref ok\nhost-tenant-static-ref-in-closure ok\n"
             + "host-tenant-inherited-static-ref ok\nhost-tenant-inherited-fn-ref ok\n"
+            + "host-tenant-subclass-closure ok\nhost-tenant-variants-host ok\nhost-tenant-variants-tenant ok\n"
             + "module-own-closure ok\nmodule-background ok\n"
             + "host-background ok\n";
     }
