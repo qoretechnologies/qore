@@ -45,23 +45,35 @@ QoreLoggerAppenderWithLayout::QoreLoggerAppenderWithLayout(QoreObject* self, con
 
 //! Assigns a layout to the appender
 void QoreLoggerAppenderWithLayout::setLayout(ExceptionSink* xsink, const QoreObject* layout) {
+    // the private data of a pattern layout, for the optimized formatting
+    ReferenceHolder<QoreLoggerLayoutPattern> new_llp(xsink);
+    if (layout->getClass()->isEqual(*QC_LOGGERLAYOUTPATTERN)) {
+        new_llp = layout->tryGetReferencedPrivateData<QoreLoggerLayoutPattern>(CID_LOGGERLAYOUTPATTERN, xsink);
+        if (*xsink) {
+            return;
+        }
+    }
+
+    // the layout that the member held, released after the lock, so that the write releases nothing that runs code
+    // (the destructor of the layout): the write then fails only if it is refused (qore#7950)
+    ReferenceHolder<QoreObject> displaced(xsink);
     QoreAutoRWWriteLocker awl(lock);
     assert(!owns_refs);
+    displaced = this->layout ? this->layout->objectRefSelf() : nullptr;
+    // the reference to the layout is held by the layout internal member, where the garbage collector can follow it;
+    // the member is written first: a write that is refused (a shared appender changed by restricted code) leaves the
+    // appender as it was (qore#7950)
+    if (self->setMemberValue("layout", QC_LOGGERAPPENDERWITHLAYOUT, layout->objectRefSelf(), xsink)) {
+        return;
+    }
+    this->layout = const_cast<QoreObject*>(layout);
     if (llp) {
         llp->deref(xsink);
-        llp = nullptr;
     }
-    // the reference to the layout is held by the layout internal member, where the garbage collector can follow it
-    this->layout = const_cast<QoreObject*>(layout);
-    self->setMemberValue("layout", QC_LOGGERAPPENDERWITHLAYOUT, layout->objectRefSelf(), xsink);
+    llp = new_llp.release();
 
     // the values of the host only for an appender whose layout code that may read them set (qore#7586)
     host_info = QoreLoggerLayoutPattern::callerMayReadExternalInfo();
-
-    const QoreClass* cls = layout->getClass();
-    if (cls->isEqual(*QC_LOGGERLAYOUTPATTERN)) {
-        llp = layout->tryGetReferencedPrivateData<QoreLoggerLayoutPattern>(CID_LOGGERLAYOUTPATTERN, xsink);
-    }
 }
 
 //! Returns the layout for the appender
