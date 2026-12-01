@@ -623,7 +623,11 @@ public synchronized AsyncSocketIoController sub getGlobalAsyncIoController() {
     if (!SandboxManager::isProcessWideRegistrationAllowed()) {
         # the new wrapper is the caller's own, so that it can give it a logger
         AsyncSocketIoController rv();
-        SandboxManager::transferObjectToCaller(rv);
+        # only a sandbox at the enforcement level of tenant isolation owns objects: code that only code-safety
+        # sandboxes govern gets the wrapper owned by no sandbox, as their owner rules do not apply
+        if (SandboxManager::isTenantIsolated()) {
+            SandboxManager::transferObjectToCaller(rv);
+        }
         return rv;
     }
     # the controller is created when the module is initialized, for no caller (issue #6996); autostop is enabled when

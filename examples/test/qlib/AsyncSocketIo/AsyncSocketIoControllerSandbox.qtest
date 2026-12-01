@@ -44,6 +44,9 @@ class AsyncSocketIoControllerSandboxTest inherits QUnit::Test {
         addTestCase("sandboxed code reads the setting but not the operations or the logger", \readTest());
         addTestCase("sandboxed code cannot log through the logger of the global wrapper", \globalWrapperLoggerTest());
         addTestCase("trusted code changes the settings", \trustedTest());
+        addTestCase("code that only code safety governs gets a wrapper owned by no sandbox (qore#8167)",
+            \codeSafetyWrapperTest());
+        addTestCase("code under tenant isolation owns the wrapper it gets (qore#8167)", \tenantWrapperTest());
         set_return_value(main());
     }
 
@@ -297,6 +300,33 @@ list<bool> sub t_write(LoggerInterface l) {
         p.parse(TenantSource + sprintf("auto sub t_%s(%s) { %s }\n", func, args ?? "", body), name);
         p.setSandboxManager(new SandboxManager());
         return p;
+    }
+
+    #! Returns what sandboxed code at the given enforcement level gets from getGlobalAsyncIoController() (qore#8167)
+    private hash<auto> wrapperAt(int level) {
+        SandboxManager sm();
+        sm.setEnforcementLevel(level);
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+        p.loadModule("AsyncSocketIo");
+        p.parse("public hash<auto> sub get() {\n"
+            "    AsyncSocketIoController c = getGlobalAsyncIoController();\n"
+            "    return {\"class\": c.className(), \"owned\": SandboxManager::isObjectOwnedByCaller(c)};\n"
+            "}\n", "sandboxed");
+        return p.callFunction("get");
+    }
+
+    #! only tenant isolation owns objects, so the wrapper is not transferred to code that only code safety governs:
+    #! a code-safety Program that binds a listener failed with SANDBOX-ACCESS-ERROR
+    codeSafetyWrapperTest() {
+        hash<auto> r = wrapperAt(QSEL_CODE_SAFETY);
+        assertEq("AsyncSocketIoController", r."class", "no SANDBOX-ACCESS-ERROR under code safety");
+    }
+
+    tenantWrapperTest() {
+        hash<auto> r = wrapperAt(QSEL_TENANT_ISOLATION);
+        assertEq("AsyncSocketIoController", r."class");
+        assertTrue(r.owned, "the tenant owns the wrapper it gets");
     }
 }
 
