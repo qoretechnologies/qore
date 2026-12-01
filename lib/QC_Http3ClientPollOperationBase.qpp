@@ -511,6 +511,10 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
             }
             setError(err_code, err_desc, xsink);
             cleanupPendingState();
+#ifdef DEBUG
+            // reports that the close was found and the state of the requests that are not registered was released
+            qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http3ReadClosed, *self);
+#endif
             if (last_poll_info) {
                 last_poll_info->deref(xsink);
             }
