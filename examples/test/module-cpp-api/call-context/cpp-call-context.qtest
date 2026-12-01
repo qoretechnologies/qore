@@ -138,6 +138,9 @@ bool sub cancel_timer(int id) {
         addTestCase("the deviations of the language API", \deviationTest());
         addTestCase("a context applied in the call that captured it", \sameCallTest());
         addTestCase("copies are applied concurrently", \concurrentTest());
+        addTestCase("a restricted caller with the same sandbox in another Program", \sharedSandboxTest());
+        addTestCase("a context captured in no Program", \noProgramTest());
+        addTestCase("a failed entry into the Program of the context", \entryFailureTest());
         CppCtxLib::Lib::startWorker();
         on_exit CppCtxLib::Lib::stopWorker();
         set_return_value(main());
@@ -372,9 +375,15 @@ bool sub cancel_timer(int id) {
             assertEq("allowed", r.outer_after.fs);
             assertEq(r.before, r.after);
 
-            # a trusted context inside a restricted one would remove its restrictions
+            # a trusted context (of another Program) inside a restricted one would remove its restrictions
             r = cc_nested(ca.h, host, secret, worker);
-            assertEq("PERMISSION-DENIED", r.inner_error, label + ": a trusted context inside a restricted one");
+            assertEq("CALL-CONTEXT-ERROR", r.inner_error, label + ": a trusted context inside a restricted one");
+            assertEq(r.outer, r.outer_after);
+            # a context of the same Program without the restrictions: the host's call into the module
+            hash<auto> cm = CppCtxLib::Lib::capture();
+            handles += cm.h;
+            r = cc_nested(ca.h, cm.h, secret, worker);
+            assertEq("PERMISSION-DENIED", r.inner_error, label + ": an unrestricted context inside a restricted one");
             assertEq(r.outer, r.outer_after);
         }
     }
@@ -402,7 +411,8 @@ bool sub cancel_timer(int id) {
         Program a = getTenant();
         Program b = getTenant();
         hash<auto> ca = captureIn(a);
-        assertEq("PERMISSION-DENIED", b.callFunction("helper_direct", ca.h, secret), "the tenant's own code");
+        assertEq("CALL-CONTEXT-ERROR", b.callFunction("helper_direct", ca.h, secret),
+            "the tenant's own code, in another Program than the capture");
         assertEq("PERMISSION-DENIED", b.callFunction("helper_module", ca.h, secret), "module code for the tenant");
         assertEq("PERMISSION-DENIED", b.callFunction("with_module", ca.ctx, secret), "the language API (parity)");
         # the tenant's own calls
@@ -528,5 +538,67 @@ bool sub cancel_timer(int id) {
         hash<auto> c = captureIn(a);
         assertEq((), cc_concurrent(c.h, 8, 100, secret));
         assertEq(DeniedErr, cc_worker_helper_probe(c.h, secret).in.fs, "the original is intact");
+    }
+
+    #! code with the same sandbox and options as the capturing code, in another Program, is refused a context that it
+    #! could otherwise apply: only a trusted worker enters the Program of a context (with the language API, no code)
+    sharedSandboxTest() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.addFilesystemDeniedPath(secret);
+        Program a(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_LOCALE_CONTROL);
+        a.setSandboxManager(sm);
+        a.parse(TenantSource, "tenant-a");
+        Program b(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_LOCALE_CONTROL);
+        b.setSandboxManager(sm);
+        b.parse(TenantSource, "tenant-b");
+        int h = a.callFunction("capture_direct");
+        handles += h;
+        CallContext ctx = a.callFunction("capture_direct_qore");
+        assertNothing(cc_application_id(h), "a direct capture runs for no application");
+        assertEq("CALL-CONTEXT-ERROR", b.callFunction("helper_direct", h, secret), "the C++ API");
+        assertEq("CALL-CONTEXT-ERROR", b.callFunction("with_module", ctx, secret),
+            "the language API in module code for the other tenant");
+        # the tenant's own code, and a trusted worker
+        assertEq(DeniedErr, a.callFunction("helper_direct", h, secret).fs);
+        assertEq(a.getProgramId(), cc_worker_helper_probe(h, secret).in.pgm);
+    }
+
+    #! a context captured on a foreign thread in no Program is applied in no Program only
+    noProgramTest() {
+        int h = cc_capture_foreign();
+        handles += h;
+        assertTrue(cc_valid(h));
+        assertFalse(cc_restricted(h));
+        assertThrows("CALL-CONTEXT-ERROR", "no Program|any Program", \cc_helper_probe(), (h, secret),
+            "a trusted thread in a Program");
+        hash<auto> p = cc_worker_helper_probe(h, secret);
+        assertEq(0, p.in.pgm, "a foreign thread in no Program");
+        assertEq(Unrestricted, state(p.in));
+        assertEq(p.before, p.after);
+    }
+
+    #! an entry into the Program of the context that fails (its entry handler raises an exception) refuses the context
+    #! and leaves the thread as it was
+    entryFailureTest() {
+        int main_tid = gettid();
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_LOCALE_CONTROL);
+        p.parse(TenantSource, "tenant-entry");
+        p.setThreadEntryHandler(sub () {
+            if (gettid() != main_tid) {
+                throw "ENTRY-TEST-ERROR", "the entry fails";
+            }
+        });
+        int h = p.callFunction("capture_direct");
+        handles += h;
+        int host = cc_capture();
+        handles += host;
+        assertThrows("ENTRY-TEST-ERROR", \cc_worker_helper_probe(), (h, secret), "the helper");
+        assertThrows("ENTRY-TEST-ERROR", \cc_worker_run(), (h, sub () {}), "run()");
+        hash<auto> r = cc_nested(host, h, secret, True);
+        assertEq("ENTRY-TEST-ERROR", r.inner_error);
+        assertEq(r.outer, r.outer_after, "the outer context is unchanged");
+        assertEq(r.before, r.after);
+        assertFalse(r.outer_after.locale, "the options of the refused context are not left installed");
     }
 }

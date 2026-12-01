@@ -33,6 +33,7 @@
 #include <mutex>
 #include <optional>
 #include <stdexcept>
+#include <system_error>
 #include <string>
 #include <thread>
 #include <utility>
@@ -117,20 +118,26 @@ static QoreValue cc_on_foreign_thread(F f, ExceptionSink* xsink) {
     ExceptionSink thread_xsink;
     thread_xsink.markExternallyManaged();
     bool registered = false;
-    std::thread worker([&f, &rv, &thread_xsink, &registered] () {
-        QoreForeignThreadHelper qfth;
-        if (!qfth) {
-            return;
-        }
-        registered = true;
-        ExceptionSink txsink;
-        rv = f(&txsink);
-        if (txsink) {
-            rv.discard(&txsink);
-            rv = QoreValue();
-            thread_xsink.assimilate(txsink);
-        }
-    });
+    std::thread worker;
+    try {
+        worker = std::thread([&f, &rv, &thread_xsink, &registered] () {
+            QoreForeignThreadHelper qfth;
+            if (!qfth) {
+                return;
+            }
+            registered = true;
+            ExceptionSink txsink;
+            rv = f(&txsink);
+            if (txsink) {
+                rv.discard(&txsink);
+                rv = QoreValue();
+                thread_xsink.assimilate(txsink);
+            }
+            });
+    } catch (const std::system_error& e) {
+        xsink->raiseException("CC-TEST-ERROR", "the thread could not be started: %s", e.what());
+        return QoreValue();
+    }
     worker.join();
     if (!registered) {
         xsink->raiseException("CC-TEST-ERROR", "the thread could not be registered");
@@ -241,10 +248,27 @@ int cc_capture() {
 int cc_capture_unregistered() {
     // made and released on a thread that Qore does not know: it captures nothing
     std::optional<QoreCallContext> ctx;
-    std::thread t([&ctx] () {
+    try {
+        std::thread t([&ctx] () {
+            ctx.emplace();
+        });
+        t.join();
+    } catch (const std::system_error& e) {
+        return xsink->raiseException("CC-TEST-ERROR", "the thread could not be started: %s", e.what());
+    }
+    return cc_add(std::move(*ctx));
+}
+
+//! Captures a context on a foreign thread registered with %Qore, which runs in no Program; returns its handle
+int cc_capture_foreign() {
+    std::optional<QoreCallContext> ctx;
+    cc_on_foreign_thread([&ctx] (ExceptionSink*) {
         ctx.emplace();
-    });
-    t.join();
+        return QoreValue();
+    }, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
     return cc_add(std::move(*ctx));
 }
 
@@ -388,26 +412,31 @@ string cc_apply_unregistered(int h, code c) {
         return QoreValue();
     }
     std::string rv;
-    std::thread t([&ctx, &rv, c] () {
-        // no exception can be raised on this thread: the sink must stay empty
-        ExceptionSink txsink;
-        txsink.markExternallyManaged();
-        bool applied;
-        {
-            QoreCallContextHelper cch(ctx, &txsink);
-            applied = static_cast<bool>(cch);
-        }
-        QoreValue v = ctx.run(c, nullptr, &txsink);
-        if (applied) {
-            rv = "applied";
-        } else if (txsink) {
-            rv = "exception";
-        } else if (!v.isNothing()) {
-            rv = "ran";
-        } else {
-            rv = "refused";
-        }
-    });
+    std::thread t;
+    try {
+        t = std::thread([&ctx, &rv, c] () {
+            // no exception can be raised on this thread: the sink must stay empty
+            ExceptionSink txsink;
+            txsink.markExternallyManaged();
+            bool applied;
+            {
+                QoreCallContextHelper cch(ctx, &txsink);
+                applied = static_cast<bool>(cch);
+            }
+            QoreValue v = ctx.run(c, nullptr, &txsink);
+            if (applied) {
+                rv = "applied";
+            } else if (txsink) {
+                rv = "exception";
+            } else if (!v.isNothing()) {
+                rv = "ran";
+            } else {
+                rv = "refused";
+            }
+            });
+    } catch (const std::system_error& e) {
+        return xsink->raiseException("CC-TEST-ERROR", "the thread could not be started: %s", e.what());
+    }
     t.join();
     return new QoreStringNode(rv);
 }
@@ -530,32 +559,48 @@ list<string> cc_concurrent(int h, int threads, int rounds, string path) {
         expected = first->getKeyValue("in").get<QoreHashNode>()->hashRefSelf();
     }
     std::vector<std::thread> workers;
-    for (int64 t = 0; t < threads; ++t) {
-        workers.emplace_back([&ctx, &expected, &add_error, path, rounds, t] () {
-            QoreForeignThreadHelper qfth;
-            if (!qfth) {
-                add_error("a thread could not be registered");
-                return;
+    // the threads started are joined however the function is left
+    struct Joiner {
+        std::vector<std::thread>& workers;
+        ~Joiner() {
+            for (std::thread& w : workers) {
+                if (w.joinable()) {
+                    w.join();
+                }
             }
-            for (int64 r = 0; r < rounds; ++r) {
-                QoreCallContext copy(ctx);
-                ExceptionSink txsink;
-                {
-                    ReferenceHolder<QoreHashNode> p(cc_helper_probe_intern(copy, path, &txsink)
-                        .get<QoreHashNode>(), &txsink);
-                    if (p && !p->getKeyValue("in").get<QoreHashNode>()->is_equal_hard(*expected, &txsink)) {
-                        add_error("thread " + std::to_string(t) + " round " + std::to_string(r)
-                            + ": the probe differs");
+        }
+    } joiner{workers};
+    for (int64 t = 0; t < threads; ++t) {
+        try {
+            workers.emplace_back([&ctx, &expected, &add_error, path, rounds, t] () {
+                QoreForeignThreadHelper qfth;
+                if (!qfth) {
+                    add_error("a thread could not be registered");
+                    return;
+                }
+                for (int64 r = 0; r < rounds; ++r) {
+                    QoreCallContext copy(ctx);
+                    ExceptionSink txsink;
+                    {
+                        ReferenceHolder<QoreHashNode> p(cc_helper_probe_intern(copy, path, &txsink)
+                            .get<QoreHashNode>(), &txsink);
+                        if (p && !p->getKeyValue("in").get<QoreHashNode>()->is_equal_hard(*expected, &txsink)) {
+                            add_error("thread " + std::to_string(t) + " round " + std::to_string(r)
+                                + ": the probe differs");
+                        }
+                    }
+                    if (txsink) {
+                        QoreValue e = txsink.getExceptionErr();
+                        add_error("thread " + std::to_string(t) + " round " + std::to_string(r) + ": "
+                            + (e.getType() == NT_STRING ? e.get<const QoreStringNode>()->c_str() : "?"));
+                        txsink.clear();
                     }
                 }
-                if (txsink) {
-                    QoreValue e = txsink.getExceptionErr();
-                    add_error("thread " + std::to_string(t) + " round " + std::to_string(r) + ": "
-                        + (e.getType() == NT_STRING ? e.get<const QoreStringNode>()->c_str() : "?"));
-                    txsink.clear();
-                }
-            }
-        });
+            });
+        } catch (const std::system_error& e) {
+            add_error(std::string("a thread could not be started: ") + e.what());
+            break;
+        }
     }
     for (std::thread& w : workers) {
         w.join();
