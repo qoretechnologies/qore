@@ -8232,7 +8232,8 @@ DLLLOCAL QoreParseOptions qore_get_entered_call_parse_options(const QoreProgram*
 
     @param func the method
     @param cls the class of the method
-    @param variant the variant, which belongs to \a func
+    @param variant the variant, which belongs to \a func; not nullptr: a call without a variant selects it for the
+    arguments (qore#8227)
     @param xsink for the exception
 
     @return 0 if the call is allowed, -1 if not (\c INVALID-FUNCTION-ACCESS or \c PROGRAM-ERROR raised)

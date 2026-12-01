@@ -4387,12 +4387,24 @@ QoreValue QoreObject::evalMethod(const QoreMethod& method, const QoreClass* clas
     return qore_method_private::eval(method, xsink, rc, this, args);
 }
 
+//! checks a method call with a variant given by the caller before it is made
+/** A variant fixed by the caller is decided as one selected for the arguments (qore#8086); without one (nullptr), the
+    call selects the variant for the arguments, which checks the variant that it selects, and only the class of a
+    deleted owner Program is checked here, as for a call without a variant (qore#8227)
+*/
+static int qore_check_caller_method_variant(const QoreMethod& method, const QoreExternalMethodVariant* variant,
+        ExceptionSink* xsink) {
+    if (!variant) {
+        return qore_check_method_deleted_owner(method, xsink);
+    }
+    return qore_check_external_fixed_method_variant(reinterpret_cast<const QoreFunction*>(method.getFunction()),
+        *method.getClass(), reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), xsink);
+}
+
 QoreValue QoreObject::evalMethodVariant(const QoreMethod& method, const QoreExternalMethodVariant* variant,
         const QoreListNode* args, ExceptionSink* xsink) {
     QORE_DBG_RUNTIME_CHOSEN_VARIANT();
-    // a variant fixed by the caller is decided as one selected for the arguments (qore#8086)
-    if (qore_check_external_fixed_method_variant(reinterpret_cast<const QoreFunction*>(method.getFunction()),
-            *method.getClass(), reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), xsink)) {
+    if (qore_check_caller_method_variant(method, variant, xsink)) {
         return QoreValue();
     }
     RuntimeConfig& rc = rc_get_current_ref();
@@ -4402,9 +4414,7 @@ QoreValue QoreObject::evalMethodVariant(const QoreMethod& method, const QoreExte
 QoreValue QoreObject::evalMethodVariant(const QoreMethod& method, const QoreClass* class_ctx,
         const QoreExternalMethodVariant* variant, const QoreListNode* args, ExceptionSink* xsink) {
     QORE_DBG_RUNTIME_CHOSEN_VARIANT();
-    // a variant fixed by the caller is decided as one selected for the arguments (qore#8086)
-    if (qore_check_external_fixed_method_variant(reinterpret_cast<const QoreFunction*>(method.getFunction()),
-            *method.getClass(), reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), xsink)) {
+    if (qore_check_caller_method_variant(method, variant, xsink)) {
         return QoreValue();
     }
     ObjectSubstitutionHelper osh(nullptr, qore_class_private::get(*class_ctx));
@@ -4435,9 +4445,7 @@ QoreValue QoreObject::evalStaticMethod(const QoreMethod& method, const QoreClass
 QoreValue QoreObject::evalStaticMethodVariant(const QoreMethod& method, const QoreExternalMethodVariant* variant,
         const QoreListNode* args, ExceptionSink* xsink) {
     QORE_DBG_RUNTIME_CHOSEN_VARIANT();
-    // a variant fixed by the caller is decided as one selected for the arguments (qore#8086)
-    if (qore_check_external_fixed_method_variant(reinterpret_cast<const QoreFunction*>(method.getFunction()),
-            *method.getClass(), reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), xsink)) {
+    if (qore_check_caller_method_variant(method, variant, xsink)) {
         return QoreValue();
     }
     RuntimeConfig& rc = rc_get_current_ref();
@@ -4447,9 +4455,7 @@ QoreValue QoreObject::evalStaticMethodVariant(const QoreMethod& method, const Qo
 QoreValue QoreObject::evalStaticMethodVariant(const QoreMethod& method, const QoreClass* class_ctx,
         const QoreExternalMethodVariant* variant, const QoreListNode* args, ExceptionSink* xsink) {
     QORE_DBG_RUNTIME_CHOSEN_VARIANT();
-    // a variant fixed by the caller is decided as one selected for the arguments (qore#8086)
-    if (qore_check_external_fixed_method_variant(reinterpret_cast<const QoreFunction*>(method.getFunction()),
-            *method.getClass(), reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), xsink)) {
+    if (qore_check_caller_method_variant(method, variant, xsink)) {
         return QoreValue();
     }
     ObjectSubstitutionHelper osh(nullptr, qore_class_private::get(*class_ctx));

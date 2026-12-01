@@ -38,7 +38,8 @@
     Program, \c apiFunctionCall() a function of a Program with QoreExternalFunction::evalFunction(), and
     \c objStaticCall(), \c objNormalCall() and \c classConstruct() with the calls of QoreObject and
     QoreClass that take none, with a fixed variant or one selected for the arguments: such a call is decided against
-    the options of the Program that owns the class, as a direct call is (qore#8086).
+    the options of the Program that owns the class, as a direct call is (qore#8086); they also call the calls of
+    QoreObject and QoreClass that take a variant without one (nullptr), which select it for the arguments (qore#8227).
     <tt>RestrictedBuiltinProbe::addCopyClass(string name, int domain, bool with_copy, bool derived)</tt> adds a class
     in the functional domain \a domain, with a constructor, the method \c plainTouch() (default domain) and a copy
     method if \a with_copy is true, which inherits the class <tt>RestrictedBuiltinProbe::CopyBase</tt> (which no
@@ -483,7 +484,8 @@ QoreValue f_apiFunctionCall(const void* ptr, const QoreListNode* args, RuntimeCo
 }
 
 //! calls a static method of the class of an object with QoreObject::evalStaticMethod() or
-//! QoreObject::evalStaticMethodVariant(), which take no Program
+//! QoreObject::evalStaticMethodVariant(), which take no Program; with the fifth argument True, the latter without a
+//! variant (nullptr), which selects it for the arguments (qore#8227)
 QoreValue f_objStaticCall(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
     QoreObject* obj = get_param_value(args, 0).get<QoreObject>();
     const QoreMethod* m = probe_find_method(obj->getClass(), get_param_value(args, 1).get<const QoreStringNode>(),
@@ -493,10 +495,12 @@ QoreValue f_objStaticCall(const void* ptr, const QoreListNode* args, RuntimeConf
     }
     // the overloads with a class context if the fourth argument is True
     bool ctx = get_param_value(args, 3).getAsBool();
-    if (get_param_value(args, 2).getAsBool()) {
+    bool null_variant = get_param_value(args, 4).getAsBool();
+    if (null_variant || get_param_value(args, 2).getAsBool()) {
+        const QoreExternalMethodVariant* v = null_variant ? nullptr : probe_first_variant(m);
         return ctx
-            ? QoreObject::evalStaticMethodVariant(*m, obj->getClass(), probe_first_variant(m), nullptr, xsink)
-            : QoreObject::evalStaticMethodVariant(*m, probe_first_variant(m), nullptr, xsink);
+            ? QoreObject::evalStaticMethodVariant(*m, obj->getClass(), v, nullptr, xsink)
+            : QoreObject::evalStaticMethodVariant(*m, v, nullptr, xsink);
     }
     return ctx
         ? QoreObject::evalStaticMethod(*m, obj->getClass(), nullptr, xsink)
@@ -504,7 +508,8 @@ QoreValue f_objStaticCall(const void* ptr, const QoreListNode* args, RuntimeConf
 }
 
 //! calls a method of an object with QoreObject::evalMethod() or QoreObject::evalMethodVariant(), which take no
-//! Program
+//! Program; with the fifth argument True, the latter without a variant (nullptr), which selects it for the arguments
+//! (qore#8227)
 QoreValue f_objNormalCall(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
     QoreObject* obj = get_param_value(args, 0).get<QoreObject>();
     const QoreMethod* m = probe_find_method(obj->getClass(), get_param_value(args, 1).get<const QoreStringNode>(),
@@ -514,10 +519,12 @@ QoreValue f_objNormalCall(const void* ptr, const QoreListNode* args, RuntimeConf
     }
     // the overloads with a class context if the fourth argument is True
     bool ctx = get_param_value(args, 3).getAsBool();
-    if (get_param_value(args, 2).getAsBool()) {
+    bool null_variant = get_param_value(args, 4).getAsBool();
+    if (null_variant || get_param_value(args, 2).getAsBool()) {
+        const QoreExternalMethodVariant* v = null_variant ? nullptr : probe_first_variant(m);
         return ctx
-            ? obj->evalMethodVariant(*m, obj->getClass(), probe_first_variant(m), nullptr, xsink)
-            : obj->evalMethodVariant(*m, probe_first_variant(m), nullptr, xsink);
+            ? obj->evalMethodVariant(*m, obj->getClass(), v, nullptr, xsink)
+            : obj->evalMethodVariant(*m, v, nullptr, xsink);
     }
     return ctx
         ? obj->evalMethod(*m, obj->getClass(), nullptr, xsink)
@@ -550,8 +557,12 @@ QoreValue f_classConstruct(const void* ptr, const QoreListNode* args, RuntimeCon
         }
         rv = cls->execConstructorVariant(v, cargs, xsink);
     } else {
-        // the overload: 0: (args), 1: (args, type info), 2: (class, args, allow_abstract)
+        // the overload: 0: (args), 1: (args, type info), 2: (class, args, allow_abstract), 3: execConstructorVariant()
+        // without a variant (nullptr), which selects it for the arguments (qore#8227)
         switch (get_param_value(args, 3).getAsBigInt()) {
+            case 3:
+                rv = cls->execConstructorVariant(nullptr, cargs, xsink);
+                break;
             case 1:
                 rv = cls->execConstructor(cargs, nullptr, xsink);
                 break;
@@ -597,11 +608,13 @@ void restrictedbuiltinprobe_module_init(QoreModuleInitContext& ctx, ExceptionSin
         autoTypeInfo, 3, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", stringTypeInfo, QORE_PARAM_NO_ARG,
         "func", boolTypeInfo, QORE_PARAM_NO_ARG, "fixed");
     ProbeNs.addBuiltinVariant(nullptr, "objStaticCall", f_objStaticCall, QCF_NO_FLAGS, QDOM_DEFAULT, autoTypeInfo,
-        4, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", stringTypeInfo, QORE_PARAM_NO_ARG, "meth", boolTypeInfo,
-        QORE_PARAM_NO_ARG, "fixed", boolTypeInfo, QORE_PARAM_NO_ARG, "ctx");
+        5, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", stringTypeInfo, QORE_PARAM_NO_ARG, "meth", boolTypeInfo,
+        QORE_PARAM_NO_ARG, "fixed", boolTypeInfo, QORE_PARAM_NO_ARG, "ctx", boolTypeInfo, QoreSimpleValue(false),
+        "null_variant");
     ProbeNs.addBuiltinVariant(nullptr, "objNormalCall", f_objNormalCall, QCF_NO_FLAGS, QDOM_DEFAULT, autoTypeInfo,
-        4, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", stringTypeInfo, QORE_PARAM_NO_ARG, "meth", boolTypeInfo,
-        QORE_PARAM_NO_ARG, "fixed", boolTypeInfo, QORE_PARAM_NO_ARG, "ctx");
+        5, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", stringTypeInfo, QORE_PARAM_NO_ARG, "meth", boolTypeInfo,
+        QORE_PARAM_NO_ARG, "fixed", boolTypeInfo, QORE_PARAM_NO_ARG, "ctx", boolTypeInfo, QoreSimpleValue(false),
+        "null_variant");
     // a builtin class of the module, which no Program owns, that the classes of addCopyClass() can inherit
     CopyBaseClass = new QoreClass("CopyBase", "RestrictedBuiltinProbe::CopyBase");
     CopyBaseClass->addConstructor(nullptr, (q_external_constructor_t)OwnedClass_constructor);
