@@ -14,7 +14,7 @@ prompt% qore -X '2004-02-29Z - 1Y'
 
     @section date_time_arithmetic_days Adding and Subtracting Days
 
-    Adding or subtracting days means adding or subtracting 24h periods; i.e. you will get the same time in the result of subtracting days, for example:
+    Adding or subtracting days gives the same local time of day on the target day where it exists (see @ref date_calendar_arithmetic_local_time), for example:
 
     @verbatim
 prompt% qore -X '2004-02-29T10:15:00Z - 10D'
@@ -71,7 +71,7 @@ True@endverbatim
 
     The components of a @ref relative_dates "relative date" do not all behave the same way when added to an absolute date:
     |!Components|!Behavior|!Meaning
-    |years, months, days|calendar arithmetic|the wall-clock time of day is preserved; the elapsed time actually represented varies
+    |years, months, days|calendar arithmetic|the wall-clock time of day is preserved (see @ref date_calendar_arithmetic_local_time for gaps and overlaps); the elapsed time actually represented varies
     |hours, minutes, seconds, microseconds|absolute arithmetic|a fixed elapsed duration is added
 
     Because a day is a <b>calendar</b> component and not a synonym for 24 hours, adding \c 92D across a daylight savings time transition preserves the time of day and therefore advances the clock by 2209 hours, while adding \c 2208h advances it by exactly 2208 hours:
@@ -83,6 +83,27 @@ printf("%y\n", v + 2208h);  # 2026-10-25 08:07:39 +01:00  <- exactly 2208 hours 
     @endcode
 
     Months vary in length as well, so \c 3M spans 89 to 92 days depending on the starting date, plus or minus an hour if a DST transition falls in the interval.
+
+    @anchor date_calendar_arithmetic_local_time
+    The calendar components are added to the local date of the value (with the day of the month reduced to the last day
+    of the target month, as described in @ref date_time_arithmetic_adding_years_months), and the local time of day of the
+    value on the target day is then converted to a date as described in @ref date_local_time_conversion: a local time
+    that exists on the target day is kept, and a local time that a transition skips or repeats on the target day is
+    resolved as for the same local time given to @ref Qore::TimeZone::date(string) "TimeZone::date()".  The time
+    components of the same relative date (hours, minutes, seconds and microseconds) are then added as elapsed time to
+    that result; subtraction subtracts the calendar components first in the same way:
+    @code{.py}
+const Fmt = "YYYY-MM-DD HH:mm:SS Z (z)";
+TimeZone ny("America/New_York");
+# the clock is set forward from 02:00 EST to 03:00 EDT on 2026-03-08
+printf("%s\n", (ny.date("2026-03-07T03:30:00") + 1D).format(Fmt));           # 2026-03-08 03:30:00 -04:00 (EDT)
+# 02:30 does not exist on 2026-03-08: resolved as ny.date("2026-03-08T02:30:00")
+printf("%s\n", (ny.date("2026-03-07T02:30:00") + 1D).format(Fmt));           # 2026-03-08 01:30:00 -05:00 (EST)
+# 01:30 EST on the target day, then 30 minutes of elapsed time
+printf("%s\n", (ny.date("2026-03-07T02:30:00") + (1D + 30m)).format(Fmt));   # 2026-03-08 03:00:00 -04:00 (EDT)
+# the clock is set back from 02:00 EDT to 01:00 EST on 2026-11-01: 01:30 occurs twice, the later one is given
+printf("%s\n", (ny.date("2026-10-31T01:30:00") + 1D).format(Fmt));           # 2026-11-01 01:30:00 -05:00 (EST)
+    @endcode
 
     @note Any value that must represent a fixed elapsed duration — a timeout, a retry interval, or a window checked against a service's maximum-interval limit — should be expressed in hours or seconds, never in days or months.  A limit written as \c 3M silently exceeds a 92-day server-side cap in a DST-observing time zone while working correctly in \c UTC, which presents as an intermittent failure of the remote service.
 

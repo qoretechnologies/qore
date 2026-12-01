@@ -1175,13 +1175,13 @@ int qore_absolute_time::addRelative(const qore_relative_time& dt) {
             normalize_day(tm.year, tm.month, tm.day);
         }
 
-        // get epoch offset for same time on the target day
+        // the same local time on the target day, converted to an instant as by date construction, so that a local
+        // time that exists keeps its time of day, and one in a gap or an overlap of a transition is resolved as
+        // documented (date_local_time_conversion); the time components are then added in elapsed time (qore#8184)
         epoch = qore_date_info::getEpochSeconds(tm.year, tm.month, tm.day, tm.hour, tm.minute, tm.second);
+        setLocalIntern(tm.us);
 
-        // adjust for new UTC offset for target day at the original time
-        epoch -= AbstractQoreZoneInfo::getUTCOffset(zone, epoch);
-
-        usecs = tm.us;
+        usecs = us;
     } else {
         usecs = us;
     }
