@@ -97,6 +97,11 @@
     Rebuild executables, <tt>.qmod</tt> modules and <tt>.qo</tt> objects generated in AOT format v55 or earlier
     with the current @ref qcc_tool "qcc" compiler. The runtime and linker require format v56.
 
+    @par Multiplying the Result of a Function Named deprecated
+    When a call to a function named \c deprecated takes a string literal and is multiplied by a variable, put the
+    call in parentheses, as in <tt>(deprecated("text")) * n</tt>, to distinguish it from the
+    @ref deprecated-functions "declaration modifier" (issue #96).
+
     @par Restricted Code Cannot Give a Module It Chose a Library Module's Name
     A module that restricted or sandboxed code chooses, by its name in a module directory that it added itself or by its
     path in its own parse directives, cannot take a library module's name and is private to that code, also when trusted
@@ -1388,9 +1393,10 @@
     @ref reflection_caller_privilege (<a href="https://github.com/qoretechnologies/qore/issues/5483">issue 5483</a>).
 
     @par Method Calls Honor the Class Owner's Restrictions
-    Static calls through @ref reflectionintro "reflection" and method calls through the C++ API respect the functional-domain
-    restrictions of both the caller and the %Program that owns the class. A method reference or object copy that
-    requires a deleted owning %Program raises \c PROGRAM-ERROR (see @ref reflection_caller_privilege, issues #8073, #8086, #8098 and #8108).
+    Static calls through @ref reflectionintro "reflection" and C++ method calls honor the caller's and class owner's
+    functional-domain restrictions. Copying an object through reflection follows the same access rules as a direct copy.
+    A method reference or copy that requires a deleted owning %Program raises \c PROGRAM-ERROR
+    (see @ref reflection_caller_privilege, issues #8073, #8086, #8098, #8108 and #8121).
 
     @par Reflection Respects the Export Boundary of User Modules
     Sandboxed and restricted code no longer finds, calls, reads or writes through reflection what a user module does
@@ -1583,14 +1589,14 @@
 
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Debuggers Can Move a Thread to Another Statement
-    @ref Qore::DebugProgram::jumpThread() "DebugProgram::jumpThread()" moves a thread that a debugger stopped to
-    another statement of its current function (set next statement), which DebugProgramControl offers as
-    \c thread/jump and \c qdbg as \c jump (see @ref debugger_jump).
+    At a step event in an AST frame, @ref Qore::DebugProgram::jumpThread() "DebugProgram::jumpThread()" can move
+    execution to another statement in the current block or an enclosing block of the same function (\c thread/jump
+    in DebugProgramControl and \c jump in \c qdbg, see @ref debugger_jump, issue #5566).
 
     @par Deprecation Messages
-    <tt>deprecated("use bar() instead")</tt> gives a message that the deprecated warning of a call shows; the reflection
-    module returns it from @ref Qore::Reflection::AbstractVariant::getDeprecationMessage() "getDeprecationMessage()"
-    (see @ref deprecated-functions; <a href="https://github.com/qoretechnologies/qore/issues/96">issue 96</a>).
+    A function or method can supply a @ref deprecated-functions "deprecation message" for call-site warnings and
+    @ref Qore::Reflection::AbstractVariant::getDeprecationMessage() "getDeprecationMessage()". Compiled modules
+    in AOT format v56 omit the message (<a href="https://github.com/qoretechnologies/qore/issues/96">issue 96</a>).
 
     @par Debuggers Get the Runtime's Warnings
     @ref Qore::DebugProgram::onWarning() "DebugProgram::onWarning()" gives a debugger the warnings about the programs
@@ -2003,6 +2009,9 @@
     - new @ref enums "enum" and @ref typedef_keyword "typedef" keywords for type-safe enumerations and type aliases
     - new type syntax: @ref code_complex_type "typed callables", @ref union_type "union types",
       @ref auto_no_narrow "auto!" without type narrowing, and @ref date_type "absolute and relative date types"
+    - compiled @ref union_type "union types" preserve symbolic wildcard bounds (issue #7184), and compiled code and
+      generic specializations retain every alternative in a union that begins with a parameterized class
+      (<a href="https://github.com/qoretechnologies/qore/issues/7147">issue 7147</a>)
     - new @ref char "char" type for single Unicode codepoints with \c c'...' literals; a single string index and
       string iteration yield \c char values (@ref no-string-index-char "%no-string-index-char" restores strings)
     - new @ref string_escape_chars "Unicode string escapes" \c \\u{...}, \c \\uXXXX and \c \\UXXXXXXXX
@@ -3717,11 +3726,6 @@
       of @ref httpserverintro "HttpServer" refuse an informational status (1xx) as a final response, which made the
       client fail the connection with its other streams or wait for the response forever
       (<a href="https://github.com/qoretechnologies/qore/issues/7212">issue 7212</a>)
-    - AOT format v52 preserves symbolic wildcard bounds in @ref union_type "union types" and requires
-      rebuilding all v51 and older executables and modules with the updated qcc (issue #7184).
-    - generic specialization and compiled programs retain all declared alternatives of a @ref union_type "union type"
-      that begins with a parameterized class, and code compiled with such a union before this fix must be recompiled
-      (<a href="https://github.com/qoretechnologies/qore/issues/7147">issue 7147</a>)
     - @ref providerindexutilintro "ProviderIndexUtil" applies @ref providerindexutil_sandbox "caller permissions"
       to process-wide logging and initialization
       (<a href="https://github.com/qoretechnologies/qore/issues/7060">issue 7060</a> and

@@ -9,6 +9,8 @@
     @section reflection_3_0 reflection Module Version 3.0
     - static method calls through reflection honor the functional-domain restrictions of the %Program that owns the
       class as well as those of the caller (see @ref reflection_caller_privilege, issue #8073)
+    - copying an object through a reflected copy-method variant applies the same access rules as a direct copy
+      (see @ref reflection_caller_privilege, issue #8121)
     - code that a sandbox governs, and code whose parse options restrict a functional domain, may use the
       \c private and @ref private_members "private:internal" members, constants and methods of a class through
       reflection only where the language allows it (see @ref reflection_member_access); other code may use them as
