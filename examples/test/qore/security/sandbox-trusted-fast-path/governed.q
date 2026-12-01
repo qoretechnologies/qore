@@ -51,6 +51,11 @@ hash<auto> sub held_checks() {
 }
 ";
 
+if (!Option::HAVE_LIBRARY_DEBUGGING) {
+    printf("skip: the hooks of the fast path exist in a debug build of the library only\n");
+    exit(0);
+}
+
 printf("seen at start: %y\n", call_function("dbg_sandbox_seen"));
 
 # P: a trusted Program, no sandbox

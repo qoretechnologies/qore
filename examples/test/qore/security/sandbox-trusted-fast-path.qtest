@@ -36,7 +36,7 @@
       manager
 
     The fast path and its hooks exist in every build; the hooks that the cases need exist in a debug build of the
-    library only, so the cases are skipped with a release build.
+    library only, so the cases are skipped with a release build, and each worker exits at once without them.
 */
 class SandboxTrustedFastPathTest inherits QUnit::Test {
     public {
