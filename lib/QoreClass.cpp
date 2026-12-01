@@ -936,9 +936,10 @@ const QoreProgram* qore_type_owner_program(const qore_class_private* owner) {
 
 bool QoreSourceProgramHolder::setNamespaceProgramSlow(const qore_class_private* c, QoreProgram* p,
         qore_program_id_t id) {
-    // a module's Program stays allocated while any code can run (module lifetime); entering it fails once its
-    // teardown has started
-    if (c->ns_pgm_module_lifetime.load(std::memory_order_acquire) && qore_module_lifetime_active()) {
+    // the Program that the class holds a dependency reference to stays allocated while the class exists, as does a
+    // module's Program while any code can run (module lifetime); entering it fails once its teardown has started
+    if (c->holdsNamespaceProgram(p)
+            || (c->ns_pgm_module_lifetime.load(std::memory_order_acquire) && qore_module_lifetime_active())) {
         pgm = p;
         return true;
     }
@@ -992,6 +993,7 @@ bool qore_class_private::lookupNamespaceOwnerLocked(qore_ns_private*& n, QorePro
     unsigned char st = ns_owner_state.load(std::memory_order_relaxed);
     if (st == NSO_PROGRAM) {
         p = ns_pgm.load(std::memory_order_relaxed);
+        assert(p);
         id = ns_pgm_id.load(std::memory_order_relaxed);
         return true;
     }
@@ -1014,65 +1016,96 @@ bool qore_class_private::lookupNamespaceOwnerLocked(qore_ns_private*& n, QorePro
     }
     p = np;
     id = np->getProgramId();
-    ns_pgm.store(np, std::memory_order_relaxed);
-    ns_pgm_id.store(id, std::memory_order_relaxed);
-    ns_owner_state.store(NSO_PROGRAM, std::memory_order_release);
+    // the class keeps the first Program that owns its namespace allocated while it exists, so that the readers can
+    // use the cached owner without a reference (see ns_pgm_dep); a namespace that another Program owns (a builtin
+    // class claimed again after the namespace that declared it was destroyed) is looked up each time
+    QoreProgram* dep = ns_pgm_dep.load(std::memory_order_relaxed);
+    if (!dep) {
+        np->depRef();
+        ns_pgm_dep.store(np, std::memory_order_release);
+        dep = np;
+    }
+    if (dep == np) {
+        ns_pgm_id.store(id, std::memory_order_relaxed);
+        ns_owner_state.store(NSO_PROGRAM, std::memory_order_relaxed);
+        // last: a reader that finds it set finds the ID
+        ns_pgm.store(np, std::memory_order_release);
+    }
     return true;
 }
 
 int QoreNamespaceEntry::enterReferenced(QoreProgram* p) {
-    assert(!pgm);
-    int ctid = q_gettid();
-    if (!qore_program_private::get(*p)->enterWithoutContext(ctid)) {
+    assert(!state);
+    if (!qore_program_private::get(*p)->enterWithoutContext(q_gettid())) {
         // releasing the last reference deletes the Program, which needs a sink for its destructors
         ExceptionSink xsink;
         p->deref(&xsink);
         return -1;
     }
-    pgm = p;
-    tid = ctid;
+    assert(!(reinterpret_cast<uintptr_t>(p) & 1));
+    state = reinterpret_cast<uintptr_t>(p) | 1;
     return 0;
 }
 
-void QoreNamespaceEntry::leave() {
-    assert(pgm);
-    QoreProgram* p = pgm;
-    pgm = nullptr;
+void QoreNamespaceEntry::leave(QoreProgram* p) {
     // leaving the Program can release it, if it was deleted meanwhile, as can releasing the reference; the destructors
-    // run then need a sink
+    // run then need a sink; the thread is the one that entered it
     ExceptionSink xsink;
-    qore_program_private::decThreadCount(*p, tid, &xsink);
+    qore_program_private::decThreadCount(*p, q_gettid(), &xsink);
     p->deref(&xsink);
 }
 
 qore_ns_private* qore_class_private::enterNamespaceSlow(QoreNamespaceEntry& h, qore_ns_private* n0) const {
     // the state read after the namespace n0 is that of n0 or of a later namespace (see enterNamespace())
-    if (ns_owner_state.load(std::memory_order_acquire) == NSO_PROGRAM
+    if (ns_pgm.load(std::memory_order_acquire)
             && ns_pgm_module_lifetime.load(std::memory_order_acquire) && qore_module_lifetime_active()
             && decl_ns.load(std::memory_order_acquire) == n0) {
         // a module's Program stays allocated, with its namespaces, while any code can run (module lifetime)
         return n0;
     }
-    // a thread unknown to Qore can neither be in the Program nor enter it, so it cannot keep the namespace from being
-    // destroyed
+    // a thread unknown to Qore can neither be in the Program nor enter it, nor take the runtime namespace lock
     if (!is_valid_qore_thread()) {
         QoreProgram* p;
         qore_program_id_t id;
         return getNamespaceOwner(p, id) ? nullptr : decl_ns.load(std::memory_order_acquire);
     }
-    // the namespace and the Program that owns it, read together, with a reference to the Program
     qore_ns_private* n;
-    bool owned;
-    QoreProgram* rp = refNamespaceOwner(n, owned);
-    if (!owned) {
-        // no Program owns the namespace (or the class has none anymore): the static system namespace, a module's
-        // namespace, which is destroyed only with the module, or a namespace that is not attached to a root
-        // namespace, which no teardown of a Program destroys
-        return n;
+    QoreProgram* rp;
+    {
+        // the namespace and the Program that owns it, read together under the lock of the class, which the root
+        // namespace takes to clear the namespace before it is destroyed
+        std::lock_guard<std::mutex> al(dataLock());
+        QoreProgram* p;
+        qore_program_id_t id;
+        if (!lookupNamespaceOwnerLocked(n, p, id)) {
+            // no Program owns the namespace (or the class has none anymore): the static system namespace, a module's
+            // namespace, which is destroyed only with the module, or a namespace that is not attached to a root
+            // namespace, which no teardown of a Program destroys
+            return n;
+        }
+        // the read lock of the runtime namespace of its root namespace, which the root namespace waits for before it
+        // is destroyed (~qore_root_ns_private()): the namespace is used under it, without entering the Program
+        const qore_root_ns_private* root = n->getRoot();
+        assert(root);
+        int rc = root->runtimeNamespaceTryReadLock();
+        if (rc >= 0) {
+            h.adoptRoot(root, rc > 0);
+            rp = nullptr;
+        } else {
+            // a writer holds the lock or waits for it: the Program is entered, with a reference (rare)
+            rp = p->optRef() ? p : nullptr;
+            if (!rp) {
+                // the Program has no reference left: it is being deleted, with its namespaces
+                return nullptr;
+            }
+        }
     }
     if (!rp) {
-        // the Program has no reference left: it is being deleted, with its namespaces
-        return nullptr;
+        // the root namespace is read-locked; it is not destroyed before the lock is released
+#ifdef DEBUG
+        qore_class_ns_test_hook(cls, 4);
+#endif
+        return n;
     }
     if (qore_program_has_module_lifetime(rp)) {
         ns_pgm_module_lifetime.store(true, std::memory_order_release);
@@ -1083,9 +1116,6 @@ qore_ns_private* qore_class_private::enterNamespaceSlow(QoreNamespaceEntry& h, q
         // the Program is being deleted: its namespace is destroyed with it
         return nullptr;
     }
-#ifdef DEBUG
-    qore_class_ns_test_hook(cls, 4);
-#endif
     // the namespace is used if it is still that of the class and owned by the Program entered: a namespace that is
     // replaced has been destroyed (namespaceDeleted()) or moved (updateNamespace()) before the class is given another
     if (decl_ns.load(std::memory_order_acquire) != n) {
@@ -2929,6 +2959,10 @@ qore_class_private::~qore_class_private() {
         n = next;
     }
     releaseMethodsAndData(false);
+    // the dependency reference to the Program that owned the namespace of the class (qore#8155)
+    if (QoreProgram* p = ns_pgm_dep.load(std::memory_order_acquire)) {
+        p->depDeref();
+    }
 
     // the next class allocated can reuse these addresses and this class's
     qore_purge_derived_types(cls, owns_typeinfo ? typeInfo : nullptr,
@@ -7310,7 +7344,7 @@ const QoreMethod* QoreClass::findStaticMethod(const char* nme) const {
     // the namespace is used while the thread is in the Program that owns it (qore#8155)
     QoreNamespaceEntry ns_pgm_helper;
     const qore_ns_private* n = priv->enterNamespace(ns_pgm_helper);
-    qore_root_ns_private::RuntimeNamespaceReadLocker rnl(n ? n->getRoot() : nullptr);
+    ns_pgm_helper.lockRootOf(n);
     ClassAccess access;
     return priv->runtimeFindCommittedStaticMethod(nme, access, class_ctx);
 }
@@ -7323,7 +7357,7 @@ const QoreMethod* QoreClass::findStaticMethod(const char* nme, ClassAccess& acce
     // the namespace is used while the thread is in the Program that owns it (qore#8155)
     QoreNamespaceEntry ns_pgm_helper;
     const qore_ns_private* n = priv->enterNamespace(ns_pgm_helper);
-    qore_root_ns_private::RuntimeNamespaceReadLocker rnl(n ? n->getRoot() : nullptr);
+    ns_pgm_helper.lockRootOf(n);
     return priv->runtimeFindCommittedStaticMethod(nme, access, class_ctx);
 }
 
@@ -9358,10 +9392,12 @@ DLLLOCAL void qore_class_ns_test_hook(const QoreClass* cls, int point) {
 
 //! sets the test hook called by the public readers of the namespace of a class after they have read it and before
 //! they use it (qore#8155): 1 in QoreClass::getProgram(), 2 in QoreClass::getNamespace(), 3 in
-//! QoreClass::getNamespacePath(), all three with the class read, 4 when a reader has entered the Program that owns
-//! the namespace, and 5 in a call of a method of the class by name (qore_class_private::getMethodForEval()) after the
-//! deleted owner is tested and before the namespace is read again, both with the class that declared it
-//! (qore_class_private::cls); debug builds only, looked up by test modules with dlsym()
+//! QoreClass::getNamespacePath(), all three with the class read; 4 when a reader in a thread outside the Program that
+//! owns the namespace has taken the read lock of its root namespace's runtime namespace
+//! (qore_class_private::enterNamespace()), and 5 in a call of a method of the class by name
+//! (qore_class_private::getMethodForEval()) after the deleted owner is tested and before the namespace is read again,
+//! both with the class that declared it (qore_class_private::cls); 6, with no class, when the root namespace of a
+//! Program waits for those readers before it is destroyed; debug builds only, looked up by test modules with dlsym()
 /** The hook is called with no lock held: it can wait for another thread that destroys the namespace that declared the
     class
 */
@@ -11045,7 +11081,7 @@ const QoreMethod* qore_class_private::runtimeFindCallableStaticMethod(const char
         // the namespace is used while the thread is in the Program that owns it (qore#8155)
         QoreNamespaceEntry ns_pgm_helper;
         const qore_ns_private* n = enterNamespace(ns_pgm_helper);
-        qore_root_ns_private::RuntimeNamespaceReadLocker rnl(n ? n->getRoot() : nullptr);
+        ns_pgm_helper.lockRootOf(n);
         w = runtimeFindCommittedStaticMethod(nme, access, class_ctx);
         if (!w) {
             return nullptr;
@@ -11080,7 +11116,7 @@ bool qore_class_private::runtimeHasCallableMethod(const char* m, int mask) const
     // the namespace is used while the thread is in the Program that owns it (qore#8155)
     QoreNamespaceEntry ns_pgm_helper;
     const qore_ns_private* n = enterNamespace(ns_pgm_helper);
-    qore_root_ns_private::RuntimeNamespaceReadLocker rnl(n ? n->getRoot() : nullptr);
+    ns_pgm_helper.lockRootOf(n);
 
     if (mask & QCCM_NORMAL) {
         w = runtimeFindCommittedMethod(m, access, class_ctx);
@@ -11299,7 +11335,7 @@ const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProg
             raiseDeletedOwnerMethodCall(nme, xsink);
             return nullptr;
         }
-        qore_root_ns_private::RuntimeNamespaceReadLocker rnl(n ? n->getRoot() : nullptr);
+        ns_pgm_helper.lockRootOf(n);
 
         if (!(w = runtimeFindCommittedMethodForEval(nme, access, class_ctx))
             && !(w = runtimeFindCommittedStaticMethod(nme, access, class_ctx))) {
@@ -15085,25 +15121,15 @@ std::string QoreClass::getNamespacePath(bool anchored) const {
 #ifdef DEBUG
     qore_class_ns_test_hook(this, 3);
 #endif
-    if (!is_valid_qore_thread()) {
-        // a thread unknown to Qore cannot enter the Program that owns the namespace: the path is read under the lock
-        // that is taken before the namespace is destroyed (qore#8155)
-        bool found = false;
-        priv->withNamespaceLocked([&path, &found](const qore_ns_private& n) {
-            n.getPath(path);
-            found = true;
-        });
-        if (!found) {
-            return path;
-        }
-    } else {
-        // the namespace is used while the thread is in the Program that owns it (qore#8155)
-        QoreNamespaceEntry ns_pgm_helper;
-        const qore_ns_private* n = priv->enterNamespace(ns_pgm_helper);
-        if (!n) {
-            return path;
-        }
-        n->getPath(path);
+    // the path is read under the lock that is taken before the namespace is destroyed: no Program is entered, and
+    // the thread can be one that Qore does not know (qore#8155)
+    bool found = false;
+    priv->withNamespaceLocked([&path, &found](const qore_ns_private& n) {
+        n.getPath(path);
+        found = true;
+    });
+    if (!found) {
+        return path;
     }
     if (!path.empty()) {
         path += "::";
@@ -15144,20 +15170,14 @@ const QoreNamespace* QoreClass::getNamespace() const {
 #ifdef DEBUG
     qore_class_ns_test_hook(this, 2);
 #endif
-    if (!is_valid_qore_thread()) {
-        // a thread unknown to Qore cannot enter the Program that owns the namespace: it is read under the lock that is
-        // taken before the namespace is destroyed (qore#8155)
-        const QoreNamespace* rv = nullptr;
-        priv->withNamespaceLocked([&rv](const qore_ns_private& n) {
-            rv = n.ns;
-        });
-        return rv;
-    }
-    // the namespace is read while the thread is in the Program that owns it (qore#8155); the caller keeps the
-    // namespace returned from being destroyed while it uses it (see the API documentation)
-    QoreNamespaceEntry ns_pgm_helper;
-    const qore_ns_private* n = priv->enterNamespace(ns_pgm_helper);
-    return n ? n->ns : nullptr;
+    // read under the lock that is taken before the namespace is destroyed: no Program is entered, and the thread can
+    // be one that Qore does not know (qore#8155); the caller keeps the namespace returned from being destroyed while
+    // it uses it (see the API documentation)
+    const QoreNamespace* rv = nullptr;
+    priv->withNamespaceLocked([&rv](const qore_ns_private& n) {
+        rv = n.ns;
+    });
+    return rv;
 }
 
 QoreValue QoreClass::setKeyValue(const std::string& key, QoreValue val) {

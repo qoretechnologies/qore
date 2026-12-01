@@ -65,6 +65,10 @@
 
 class qore_root_ns_private;
 class qore_ns_private;
+#ifdef DEBUG
+//! calls the test hook of the readers of the namespace of a class (qore#8155); see qore_dbg_set_class_ns_hook()
+DLLLOCAL void qore_class_ns_test_hook(const QoreClass* cls, int point);
+#endif
 class qore_class_private;
 class QoreModuleContext;
 class BuiltinFunctionVariantBase;
@@ -1564,6 +1568,8 @@ DLLLOCAL int64 qore_dbg_runtime_variant_refreshes();
 class qore_root_ns_private : public qore_ns_private {
     friend class qore_ns_private;
     friend class QoreNamespace;
+    friend class QoreNamespaceEntry;
+    friend class qore_class_private;
 
 protected:
     //! The builtin variants of the namespace functions that the Program owns (not added to a namespace that no Program
@@ -1615,7 +1621,7 @@ protected:
 #endif
 
     //! Acquires the read lock unless this thread already owns the write lock
-    DLLLOCAL bool runtimeNamespaceReadLock() const {
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool runtimeNamespaceReadLock() const {
         if (runtime_namespace_writer_tid.load(std::memory_order_acquire) == q_gettid()) {
             return false;
         }
@@ -1625,6 +1631,23 @@ protected:
         ++runtime_namespace_read_depth;
 #endif
         return true;
+    }
+
+    //! Tries to take the read lock without waiting (qore#8155)
+    /** @return 1 if it was taken, 0 if this thread owns the write lock (no lock is needed), -1 if a writer holds it or
+        waits for it
+    */
+    DLLLOCAL int runtimeNamespaceTryReadLock() const {
+        if (runtime_namespace_writer_tid.load(std::memory_order_acquire) == q_gettid()) {
+            return 0;
+        }
+        if (runtime_namespace_lock.tryrdlock()) {
+            return -1;
+        }
+#ifdef DEBUG
+        ++runtime_namespace_read_depth;
+#endif
+        return 1;
     }
 
     DLLLOCAL void runtimeNamespaceReadUnlock(bool locked) const {
@@ -2840,6 +2863,18 @@ public:
         // first, while the data of the root namespace is intact: a reader in another thread looks up the Program that
         // owns the namespace of a class through it (qore#8155)
         clearClassNamespaces();
+        // a reader of the namespace of a class of the Program in a thread that is not in it takes the read lock of the
+        // runtime namespace under the lock of the class, before the namespace of the class is cleared above
+        // (qore_class_private::enterNamespaceSlow()): it is released before the lock is destroyed
+        if (pgm && runtime_namespace_writer_tid.load(std::memory_order_acquire) != q_gettid()) {
+#ifdef DEBUG
+            qore_class_ns_test_hook(nullptr, 6);
+#endif
+            [[maybe_unused]] int rc = runtime_namespace_lock.wrlock();
+            assert(!rc);
+            rc = runtime_namespace_lock.unlock();
+            assert(!rc);
+        }
         releaseRuntimeVariants();
     }
 
@@ -4257,6 +4292,69 @@ private:
 
     RuntimeNamespaceMergeLocker(const RuntimeNamespaceMergeLocker&) = delete;
     RuntimeNamespaceMergeLocker& operator=(const RuntimeNamespaceMergeLocker&) = delete;
+};
+
+//! Keeps the namespace of a class from being destroyed while it is used (qore_class_private::enterNamespace(),
+//! qore#8155)
+/** Holds the read lock of the runtime namespace of the namespace's root namespace, as RuntimeNamespaceReadLocker does,
+    and, when the namespace is read by a thread outside the Program that owns it, either that lock taken under the
+    lock of the class (the root namespace waits for it before it is destroyed) or an entry into the Program without
+    switching to it.  An unused entry costs one pointer test in its destructor.
+*/
+class QoreNamespaceEntry {
+public:
+    DLLLOCAL QoreNamespaceEntry() = default;
+
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE ~QoreNamespaceEntry() {
+        if (state) {
+            release();
+        }
+    }
+
+    QoreNamespaceEntry(const QoreNamespaceEntry&) = delete;
+    QoreNamespaceEntry& operator=(const QoreNamespaceEntry&) = delete;
+
+    //! Takes the read lock of the runtime namespace of the root namespace of \a n, unless the entry has it already
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE void lockRootOf(const qore_ns_private* n) {
+        if (!state && n) {
+            const qore_root_ns_private* r = n->getRoot();
+            if (r && r->runtimeNamespaceReadLock()) {
+                state = reinterpret_cast<uintptr_t>(r);
+            }
+        }
+    }
+
+private:
+    //! what the entry holds, in one word so that an unused entry costs one store and one test: 0 for nothing, the
+    //! address of a root namespace whose runtime namespace read lock it holds, or the address of a Program that it
+    //! has entered and referenced, with the low bit set
+    uintptr_t state = 0;
+
+    //! adopts the read lock of the runtime namespace of \a r, taken with runtimeNamespaceTryReadLock() (\a locked
+    //! false if this thread owns the write lock, in which case there is nothing to release)
+    DLLLOCAL void adoptRoot(const qore_root_ns_private* r, bool locked) {
+        if (locked) {
+            state = reinterpret_cast<uintptr_t>(r);
+        }
+    }
+
+    //! releases what the entry holds
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE void release() {
+        if (state & 1) {
+            leave(reinterpret_cast<QoreProgram*>(state & ~static_cast<uintptr_t>(1)));
+        } else {
+            reinterpret_cast<const qore_root_ns_private*>(state)->runtimeNamespaceReadUnlock(true);
+        }
+    }
+
+    //! takes over a reference to \a p and enters it without switching to it; returns 0 for OK, -1 if the Program
+    //! cannot be entered (its teardown has started), in which case the reference is released
+    DLLLOCAL int enterReferenced(QoreProgram* p);
+
+    //! leaves the Program \a p entered by this thread and releases the reference
+    DLLLOCAL static QORE_INTERN_NOINLINE void leave(QoreProgram* p);
+
+    friend class qore_class_private;
 };
 
 #endif

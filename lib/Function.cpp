@@ -9723,24 +9723,6 @@ void qore_program_dbg_teardown_waits_for_compile_hold() {
     qore_dbg_collect_cv.notify_all();
 }
 
-//! the test hook called when the teardown of a Program waits for the threads in it (qore#8155)
-static std::atomic<void (*)(const QoreProgram*, unsigned)> qore_dbg_teardown_threads_hook{nullptr};
-
-void qore_program_dbg_teardown_waits_for_threads(const QoreProgram* pgm, unsigned threads) {
-    if (void (*hook)(const QoreProgram*, unsigned) = qore_dbg_teardown_threads_hook.load(std::memory_order_acquire)) {
-        hook(pgm, threads);
-    }
-}
-
-//! sets the test hook called when the teardown of a Program waits for \a threads threads that are in it, before each
-//! wait (qore#8155); debug builds only, looked up by test modules with dlsym()
-/** The hook is called with the lock of the Program held: it must not enter nor leave the Program, but it can wake a
-    thread that leaves it once the teardown waits
-*/
-extern "C" DLLEXPORT void qore_dbg_set_program_teardown_wait_hook(void (*hook)(const QoreProgram*, unsigned)) {
-    qore_dbg_teardown_threads_hook.store(hook, std::memory_order_release);
-}
-
 void qore_dbg_count_batch_collection_refusals(const char* func) {
     std::lock_guard<std::mutex> lock(qore_dbg_collect_mutex);
     qore_dbg_refused_func = func;

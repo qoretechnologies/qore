@@ -588,9 +588,6 @@ DLLLOCAL int qore_program_check_code_creation(const QoreProgram* pgm, const char
 #ifdef DEBUG
 //! test hook: called with the Program's lock held when its teardown waits for a batch JIT compile's hold (qore#5874)
 DLLLOCAL void qore_program_dbg_teardown_waits_for_compile_hold();
-//! test hook: called with the Program's lock held when its teardown waits for \a threads threads that are in it
-//! (qore#8155); see qore_dbg_set_program_teardown_wait_hook()
-DLLLOCAL void qore_program_dbg_teardown_waits_for_threads(const QoreProgram* pgm, unsigned threads);
 //! test hook: holds the next batch collection or effect analysis of the named root function after it has held a
 //! Program other than the root function's (qore#5874); "collection" below means either
 DLLLOCAL void qore_dbg_hold_batch_collection(const char* func);
@@ -4226,9 +4223,6 @@ public:
 #ifdef DEBUG
             if (compile_holds) {
                 qore_program_dbg_teardown_waits_for_compile_hold();
-            }
-            if (thread_count - adj) {
-                qore_program_dbg_teardown_waits_for_threads(pgm, thread_count - adj);
             }
 #endif
             if (wait_us) {

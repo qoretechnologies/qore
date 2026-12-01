@@ -1912,16 +1912,17 @@ QoreClass* qore_ns_private::runtimeImportClass(ExceptionSink* xsink, const QoreC
         } else if (rns->pgm) {
             other_root = opriv->getNamespaceProgram() != rns->pgm;
         } else {
-            // the root namespace of no Program: a namespace that a Program owns is not in its tree; one that no Program
-            // owns is used as enterNamespace() returns it, without entering a Program
+            // the root namespace of no Program: a namespace that a Program owns is not in its tree; that of one that no
+            // Program owns is read under the lock of the class
             QoreProgram* op;
             qore_program_id_t oid;
             if (opriv->getNamespaceOwner(op, oid)) {
                 other_root = true;
             } else {
-                QoreNamespaceEntry ns_pgm_helper;
-                const qore_ns_private* ons = opriv->enterNamespace(ns_pgm_helper);
-                other_root = !ons || ons->getRoot() != rns;
+                other_root = true;
+                opriv->withNamespaceLocked([&other_root, rns](const qore_ns_private& ons) {
+                    other_root = ons.getRoot() != rns;
+                });
             }
         }
         npriv->refMortalImportSource(*opriv, other_root);

@@ -35,7 +35,7 @@ class ClassNamespaceRaceTest inherits QUnit::Test {
         addTestCase("getNamespace() of a copy while the declaring Program is destroyed", sub () { pausedTest(2); });
         addTestCase("getNamespacePath() of a copy while the declaring Program is destroyed",
             sub () { pausedTest(3); });
-        addTestCase("the teardown of the declaring Program waits for a reader of a copy", \enteredTest());
+        addTestCase("the root namespace of the declaring Program waits for a reader of a copy", \enteredTest());
         addTestCase("a method call of a copy refused once the declaring Program is destroyed", \methodCallTest());
         addTestCase("copies added and read while the declaring Program is destroyed", \concurrentTest());
         set_return_value(main());
@@ -64,13 +64,14 @@ class ClassNamespaceRaceTest inherits QUnit::Test {
         if (!h) {
             testSkip("the libqore test hooks are only available in debug builds");
         }
-        # the reader entered the Program that owns the namespace of the class
+        # the reader took the read lock of the root namespace of the Program that owns the namespace of the class
         assertTrue(h.paused);
-        # the teardown of the Program waited for the reader before it destroyed its namespaces
-        assertEq(1, h.teardown_waited);
+        # the root namespace waited for the reader before it was destroyed
+        assertTrue(h.teardown_waited);
         # the reader used the namespace before the teardown ended
         assertTrue(h.used_before_teardown_end);
-        assertEq("NsRace::NsRaceClass", h.path_read);
+        # m() is not a static method
+        assertFalse(h.static_found);
         assertEq("", h.path_after);
     }
 

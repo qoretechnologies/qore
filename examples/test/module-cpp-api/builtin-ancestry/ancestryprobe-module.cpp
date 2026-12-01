@@ -3936,7 +3936,7 @@ struct NsEnteredState {
     const QoreClass* target = nullptr;
     //! the Program whose teardown is watched
     const QoreProgram* pgm = nullptr;
-    //! the number of the threads that the teardown waited for first, 0 if it did not wait
+    //! 1 once a root namespace of a Program has waited for the readers (hook point 6)
     unsigned waited = 0;
     //! true once the deleting thread has destroyed the Program
     bool deleted = false;
@@ -3966,42 +3966,36 @@ std::atomic<NsEnteredState*> ns_entered{nullptr};
 
 void ns_entered_hook(const QoreClass* cls, int point) {
     NsEnteredState* r = ns_entered.load(std::memory_order_acquire);
-    if (!r || cls != r->target || point != 4) {
+    if (!r) {
         return;
     }
-    // the reader has entered the Program that owns the namespace; it uses the namespace once the teardown of the
-    // Program waits for it, or has ended
+    if (point == 6) {
+        // a root namespace of a Program waits for the readers of the namespaces of its classes
+        std::lock_guard<std::mutex> al(r->m);
+        r->waited = 1;
+        r->cv.notify_all();
+        return;
+    }
+    if (cls != r->target || point != 4) {
+        return;
+    }
+    // the reader holds the read lock of the root namespace of the declaring Program; it uses the namespace once the
+    // root namespace waits for it, or has been destroyed
     r->set(1);
     r->wait(2);
     std::lock_guard<std::mutex> al(r->m);
     r->reader_seq = ++r->seq;
 }
 
-void ns_teardown_hook(const QoreProgram* pgm, unsigned threads) {
-    NsEnteredState* r = ns_entered.load(std::memory_order_acquire);
-    if (!r || pgm != r->pgm) {
-        return;
-    }
-    std::lock_guard<std::mutex> al(r->m);
-    if (!r->waited) {
-        r->waited = threads;
-    }
-    r->cv.notify_all();
-}
-
-typedef void (*teardown_hook_setter_t)(void (*)(const QoreProgram*, unsigned));
-
 //! AncestryProbe::classNamespaceEntered(): a Program declares a class in one of its namespaces, which another Program
-//! has a copy of; a thread reads the namespace path of the copy and waits in the test hook of the readers
-//! (\c qore_dbg_set_class_ns_hook(), point 4) once it has entered the Program that owns the namespace, while another
-//! thread destroys the Program: the teardown must wait for the reader (\c qore_dbg_set_program_teardown_wait_hook())
-//! before it destroys the namespace, which the reader then uses (qore#8155); nothing in a release build
+//! has a copy of; a thread outside the declaring Program looks up a static method of the copy, which takes the read
+//! lock of the runtime namespace of the declaring Program's root namespace, and waits in the test hook of the readers
+//! (\c qore_dbg_set_class_ns_hook(), point 4) while another thread destroys the Program: the root namespace must wait
+//! for the reader (point 6) before it is destroyed (qore#8155); nothing in a release build
 QoreValue f_class_namespace_entered(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
     class_ns_hook_setter_t setter = reinterpret_cast<class_ns_hook_setter_t>(dlsym(RTLD_DEFAULT,
         "qore_dbg_set_class_ns_hook"));
-    teardown_hook_setter_t teardown_setter = reinterpret_cast<teardown_hook_setter_t>(dlsym(RTLD_DEFAULT,
-        "qore_dbg_set_program_teardown_wait_hook"));
-    if (!setter || !teardown_setter) {
+    if (!setter) {
         return QoreValue();
     }
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
@@ -4016,15 +4010,13 @@ QoreValue f_class_namespace_entered(const QoreListNode* args, RuntimeConfig&, Ex
     r.target = qc;
     r.pgm = declaring.get();
     bool paused = false;
-    std::string path_read;
+    bool static_found = true;
     {
-        // the threads are released and joined, and the hooks removed, also if the test fails
+        // the threads are released and joined, and the hook removed, also if the test fails
         struct Guard {
-            Guard(class_ns_hook_setter_t setter, teardown_hook_setter_t teardown_setter, NsEnteredState& r)
-                    : setter(setter), teardown_setter(teardown_setter), r(r) {
+            Guard(class_ns_hook_setter_t setter, NsEnteredState& r) : setter(setter), r(r) {
                 ns_entered.store(&r, std::memory_order_release);
                 setter(ns_entered_hook);
-                teardown_setter(ns_teardown_hook);
             }
             ~Guard() {
                 r.set(-1);
@@ -4035,27 +4027,25 @@ QoreValue f_class_namespace_entered(const QoreListNode* args, RuntimeConfig&, Ex
                     deleter.join();
                 }
                 setter(nullptr);
-                teardown_setter(nullptr);
                 ns_entered.store(nullptr, std::memory_order_release);
             }
             Guard(const Guard&) = delete;
             Guard& operator=(const Guard&) = delete;
 
             class_ns_hook_setter_t setter;
-            teardown_hook_setter_t teardown_setter;
             NsEnteredState& r;
             std::thread reader;
             std::thread deleter;
-        } g(setter, teardown_setter, r);
+        } g(setter, r);
 
-        // the copy is read in a thread whose current Program is not the declaring Program, which it enters
+        // the copy is read in a thread whose current Program is not the declaring Program
         g.reader = std::thread([&]() {
             QoreForeignThreadHelper foreign;
-            path_read = copy->getNamespacePath();
+            static_found = copy->findStaticMethod("m") != nullptr;
         });
         paused = r.wait(1);
         if (paused) {
-            // the declaring Program is destroyed in another thread, which waits for the reader
+            // the declaring Program is destroyed in another thread, whose root namespace waits for the reader
             g.deleter = std::thread([&]() {
                 {
                     QoreForeignThreadHelper foreign;
@@ -4075,9 +4065,9 @@ QoreValue f_class_namespace_entered(const QoreListNode* args, RuntimeConfig&, Ex
     }
     std::lock_guard<std::mutex> al(r.m);
     rv->setKeyValue("paused", paused, xsink);
-    rv->setKeyValue("teardown_waited", static_cast<int64>(r.waited), xsink);
+    rv->setKeyValue("teardown_waited", r.waited != 0, xsink);
     rv->setKeyValue("used_before_teardown_end", r.reader_seq && r.reader_seq < r.deleted_seq, xsink);
-    rv->setKeyValue("path_read", new QoreStringNode(path_read), xsink);
+    rv->setKeyValue("static_found", static_found, xsink);
     rv->setKeyValue("path_after", new QoreStringNode(copy->getNamespacePath()), xsink);
     return rv.release();
 }
