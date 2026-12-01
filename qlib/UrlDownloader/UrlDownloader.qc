@@ -156,6 +156,9 @@ public class UrlDownloader {
         file of a downloader whose creator is restricted from the file system, and for a local file (a \c file://
         URL) that the calling code may not read, also when a connection name gives it (the URL of a connection that
         the caller names is the caller's input)
+
+        @throw DOWNLOAD-ERROR also for an \c ftp or \c ftps URL of code restricted from the network (see
+            @ref sandbox_caller_domains, <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
     hash<UrlDownloadResult> download(string url, *UrlDownloadListener listener, *OutputStream output) {
         hash<UrlDownloadResult> res(<UrlDownloadResult>{"url": url});
@@ -523,6 +526,8 @@ public class UrlDownloader {
         if (!path || path =~ /\/$/) {
             throw "DOWNLOAD-URL-ERROR", sprintf("URL %y does not name a file", get_masked_url(url));
         }
+        # the server is the caller's input; the FtpClient of the module judges the module's access (qore#6943)
+        check_caller_domain_access(DOM_NETWORK, sprintf("downloading %y", get_masked_url(url)));
         FtpClient fc(UrlDownloader::getUrlWithoutUserInfo(url, info));
         if (opts.user) {
             (*string user, *string pass) = (opts.user =~ x/^([^:]*):?(.*)$/s);

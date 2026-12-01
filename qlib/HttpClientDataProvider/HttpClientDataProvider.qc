@@ -256,8 +256,12 @@ public class HttpClientDataProvider inherits HttpClientDataProviderBase {
 
         @deprecated the data providers make requests with a connection manager; use
         @ref HttpClientDataProviderBase::getHttpConnectionManager()
+
+        @note In the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from the network cannot
+            call it (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
-    static HTTPClient getHttpConnection(hash<auto> options) {
+    static HTTPClient getHttpConnection(hash<auto> options) [dom=NETWORK] {
         if (*string loc = remove options.ssl_cert_location) {
             if (loc =~ /^[a-z]+:\/\//) {
                 options.ssl_cert_data = options.ssl_cert_der
