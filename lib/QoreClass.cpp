@@ -856,6 +856,7 @@ static QoreProgram* qore_check_pgm_context(QoreProgram* pgm) {
 
 #ifdef DEBUG
 std::atomic<qore_class_private::dbg_source_program_taken_t> qore_class_private::dbg_source_program_taken{nullptr};
+std::atomic<qore_class_private::dbg_class_release_t> qore_class_private::dbg_class_release{nullptr};
 #endif
 
 //! Returns the Program that a method of the class runs in; \a holder keeps the source Program for the call
@@ -9412,11 +9413,65 @@ const QoreMethod* qore_class_private::runtimeFindCommittedMethodForEval(const ch
     return scl->runtimeFindCommittedMethod(nme, access, class_ctx, isClassContext(class_ctx));
 }
 
+#ifdef DEBUG
+//! Debug-only: the number of method lookups of getMethodForEval() in this thread
+static thread_local int64 method_eval_lookup_count = 0;
+
+//! Debug-only: returns the number of method lookups of getMethodForEval() in this thread (qore#8162)
+int64 qore_dbg_method_eval_lookup_count() {
+    return method_eval_lookup_count;
+}
+#endif
+
+// the checks of the context of getMethodForEval()'s lookup, for a call that a call site's cache resolved; a copy of
+// the block that getMethodForEval() runs around its lookup, kept out of it so that the code of the lookup does not
+// change: the two must stay the same (ir/AOTDispatchContextCheck.qtest compares the results of the calls that each
+// makes)
+template <typename F>
+QORE_INTERN_ALWAYS_INLINE void qore_class_private::inMethodEvalContext(const char* nme, QoreProgram* pgm,
+        ExceptionSink* xsink, F&& f) const {
+    // The namespace that declared this class is destroyed with the owning Program's namespace
+    // tree, while the class itself survives as long as anything still references it (an object
+    // holds only a dependency reference to the Program).  There is then no Program to switch
+    // into and the class data has already been cleared, so fail deterministically here rather
+    // than running the method against a stale context.  The holder keeps the source Program until the thread
+    // has left it (see QoreSourceProgramHolder); it is declared before the helper that enters the Program.
+    QoreSourceProgramHolder source_pgm_holder(this, xsink);
+    QoreProgram* source_pgm = source_pgm_holder.get();
+    // once the source Program has released the class (see deleteClassData()), its namespace is destroyed with
+    // it, possibly in another thread, so it is not used: the method can only be called by that Program itself
+    const qore_program_id_t released = source_pgm ? 0 : released_spgm_id.load();
+    QoreProgram* current_pgm = released ? getProgram() : nullptr;
+    // a source Program being deleted (see QoreSourceProgramHolder::sourceDeleted()) cannot run the method either
+    if (source_pgm_holder.sourceDeleted()
+            || (released ? (!current_pgm || released != current_pgm->getProgramId())
+                : (!source_pgm && !ns && ns_deleted))) {
+        xsink->raiseException("PROGRAM-ERROR", "cannot call method '%s::%s()'; the Program object "
+            "that owns class '%s' has already been deleted and therefore cannot be accessed at "
+            "runtime", name.c_str(), nme, name.c_str());
+        return;
+    }
+    QoreProgram* lookup_pgm = source_pgm ? source_pgm : (released ? pgm : (ns ? ns->getProgram() : pgm));
+    // Keep the owning Program alive and select its context without claiming parse ownership.
+    // A module loader can own parsing while waiting for an initializer in this thread, so
+    // runtime readers must only take the committed namespace's read lock, never its parse lock.
+    // The lookup runs none of the Program's code: a Program that refuses runtime entry while code is parsed in
+    // it is entered without its context (qore#6752)
+    ProgramRuntimeParseAccessHelper pch(xsink, lookup_pgm ? lookup_pgm : getProgram(), true);
+    if (*xsink) {
+        return;
+    }
+    f();
+}
+
 const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProgram* pgm,
         const qore_class_private* class_ctx, ExceptionSink* xsink) const {
     if (!initialized) {
         return nullptr;
     }
+#ifdef DEBUG
+    ++method_eval_lookup_count;
+#endif
 
     //printd(5, "qore_class_private::getMethodForEval() %s::%s() %s call attempted\n", name.c_str(), nme, runtimeCheckPrivateClassAccess() ? "external" : "internal" );
 
@@ -9429,6 +9484,8 @@ const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProg
     //printd(5, "qore_class_private::getMethodForEval() %s::%s() class_ctx: %p %s\n", name.c_str(), nme, class_ctx, class_ctx ? class_ctx->name.c_str() : "n/a");
 
     {
+        // the checks of this block up to the lookup are made by inMethodEvalContext() as well, for the calls that a
+        // call site's cache resolved: the two must stay the same (ir/AOTDispatchContextCheck.qtest)
         // The namespace that declared this class is destroyed with the owning Program's namespace
         // tree, while the class itself survives as long as anything still references it (an object
         // holds only a dependency reference to the Program).  There is then no Program to switch
@@ -9519,6 +9576,26 @@ const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProg
     }
 
     return w;
+}
+
+bool qore_class_private::enterMethodEvalContext(const char* nme, QoreProgram* pgm, ExceptionSink* xsink) const {
+    // the common case: the Program of the lookup is the current one, which inMethodEvalContext() neither checks nor
+    // enters: a class whose source Program is the current one, or a class without one (a builtin class) whose
+    // namespace's Program is the current one or none
+    QoreProgram* current = getProgram();
+    if (QoreProgram* source = spgm.load()) {
+        if (source == current) {
+            return true;
+        }
+    } else if (ns && !released_spgm_id.load()) {
+        QoreProgram* lookup_pgm = ns->getProgram();
+        if (!lookup_pgm || lookup_pgm == current) {
+            return true;
+        }
+    }
+    bool entered = false;
+    inMethodEvalContext(nme, pgm, xsink, [&entered]() { entered = true; });
+    return entered;
 }
 
 const QoreMethod* qore_class_private::raiseInaccessibleMethodError(const char* nme, const QoreMethod* w,
@@ -10281,6 +10358,11 @@ QoreValue qore_class_private::evalStableMissingMethodPseudoMethod(const QoreMeth
     if (qore_object_private::get(*self)->status == OS_DELETED) {
         qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has "
             "already been deleted", self->getClassName(), nme);
+        return QoreValue();
+    }
+    // the checks of the context of evalMethod()'s lookup, which depend on the state of the class's Program and on
+    // the calling code (see getMethodForEval(), which makes none for a class that is not initialized)
+    if (initialized && !enterMethodEvalContext(nme, qore_object_private::get(*self)->pgm, xsink)) {
         return QoreValue();
     }
     // the pseudo-method branch of qore_eval_missing_method(): the object is checked again after the arguments

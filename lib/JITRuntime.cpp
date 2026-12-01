@@ -26874,6 +26874,14 @@ static uint64_t qore_rt_dispatch_aot_object_method_by_name(
                     *hit.method, object, method_name, *arg_list, class_ctx, rc_get_current_ref(), xsink));
             }
             if (hit.method) {
+                // the checks of the context of evalMethod()'s lookup (getMethodForEval()), which depend on the state
+                // of the class's Program and on the calling code, not on the entry's key; as in the call without the
+                // cache, the arguments are released when the call cannot be made
+                if (!qore_class_private::get(*object->getClass())->enterMethodEvalContext(method_name,
+                        object->getProgram(), xsink)) {
+                    clearConsumedArgCleanups(arg_cleanups, nargs, xsink);
+                    return toBits(QoreValue());
+                }
                 const QoreMethod* cached_method = hit.method;
                 const AbstractQoreFunctionVariant* cached_variant = hit.variant;
                 uint64_t result;
