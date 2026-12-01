@@ -53,6 +53,19 @@ struct CallableQualifier {
     int64 dom;
 };
 
+class QoreStringNode;
+
+//! the modifiers of a declaration and the message of its \c deprecated("...") modifier (qore#96)
+/** a parser value: bison's %destructor releases the message of a value discarded in error recovery, and each rule
+    that takes the value takes ownership of the message
+*/
+struct ParseDeclModifiers {
+    //! the modifier bits (OFM_*)
+    int mod;
+    //! the message of the \c deprecated("...") modifier, or nullptr if none was given
+    QoreStringNode* deprecation_message;
+};
+
 class QoreParserLocation {
 public:
    int first_line = 1;

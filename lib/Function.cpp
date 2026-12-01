@@ -11452,6 +11452,24 @@ void QoreFunction::resolvePendingSignaturesIntern() {
     }
 }
 
+const QoreStringNode* QoreFunction::parseGetUniqueDeprecationMessage() const {
+    // the variants whose flags parseGetUniqueFlags() combines
+    bool nn = static_cast<bool>(parse_get_parse_options() & PO_REQUIRE_TYPES);
+    const QoreStringNode* rv = nullptr;
+    for (const AbstractQoreFunctionVariant* v : vlist) {
+        if (nn && (v->getFlags() & QCF_RUNTIME_NOOP)) {
+            continue;
+        }
+        const UserVariantBase* uvb = v->getUserVariantBase();
+        const QoreStringNode* msg = uvb ? uvb->getDeprecationMessage() : nullptr;
+        if (!msg || (rv && !rv->equal(*msg))) {
+            return nullptr;
+        }
+        rv = msg;
+    }
+    return rv;
+}
+
 int QoreFunction::addPendingVariant(AbstractQoreFunctionVariant* variant) {
     if (!vlist.empty() && parse_init_done) {
         UserSignature* sig = reinterpret_cast<UserSignature*>(variant->getSignature());
