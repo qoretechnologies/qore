@@ -111,6 +111,18 @@
           "source": "The string or binary data for the file",
           "message": "파일의 문자열 또는 바이너리 데이터"
         },
+        "app.RmlsZXN5c3RlbQ.action.Y3JlYXRl.option.ZXhjbHVzaXZl.display_name": {
+          "source": "Exclusive",
+          "message": "배타적"
+        },
+        "app.RmlsZXN5c3RlbQ.action.Y3JlYXRl.option.ZXhjbHVzaXZl.short_desc": {
+          "source": "Fail if the file exists",
+          "message": "파일이 있으면 실패"
+        },
+        "app.RmlsZXN5c3RlbQ.action.Y3JlYXRl.option.ZXhjbHVzaXZl.desc": {
+          "source": "Fail if the file exists. If True, the file is created exclusively, and the request fails with `PATH-EXISTS-ERROR` if it exists; otherwise an existing file is replaced",
+          "message": "파일이 있으면 실패합니다. True이면 파일이 배타적으로 생성되며, 파일이 있으면 요청이 `PATH-EXISTS-ERROR`(으)로 실패합니다. 그렇지 않으면 기존 파일이 교체됩니다"
+        },
         "app.RmlsZXN5c3RlbQ.action.Y3JlYXRl.option.bW9kZQ.display_name": {
           "source": "Mode",
           "message": "모드"
@@ -278,6 +290,18 @@
         "app.RmlsZXN5c3RlbQ.action.bWtkaXI.option.bW9kZQ.desc": {
           "source": "The mode for the new file (default `0775`)",
           "message": "새 파일의 모드(기본값: `0775`)"
+        },
+        "app.RmlsZXN5c3RlbQ.action.bWtkaXI.option.ZXhjbHVzaXZl.display_name": {
+          "source": "Exclusive",
+          "message": "배타적"
+        },
+        "app.RmlsZXN5c3RlbQ.action.bWtkaXI.option.ZXhjbHVzaXZl.short_desc": {
+          "source": "Fail if the directory exists",
+          "message": "디렉터리가 있으면 실패"
+        },
+        "app.RmlsZXN5c3RlbQ.action.bWtkaXI.option.ZXhjbHVzaXZl.desc": {
+          "source": "Fail if the directory exists. If True, the directory is created exclusively, and the request fails with `PATH-EXISTS-ERROR` if it exists",
+          "message": "디렉터리가 있으면 실패합니다. True이면 디렉터리가 배타적으로 생성되며, 디렉터리가 있으면 요청이 `PATH-EXISTS-ERROR`(으)로 실패합니다"
         },
         "app.RmlsZXN5c3RlbQ.action.bW92ZQ.display_name": {
           "source": "Move file",

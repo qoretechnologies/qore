@@ -43,7 +43,8 @@ string source = "%modern
 
 int reference_value = 2;
 
-class GenericBox<T> {
+# final: a call of a method that an override can replace gives its value boxed (qore#8037)
+final class GenericBox<T> {
     private {
         T value;
     }
@@ -69,7 +70,7 @@ class OptionalBox {
     }
 }
 
-class FloatBox {
+final class FloatBox {
     private {
         float value;
     }
@@ -80,7 +81,7 @@ class FloatBox {
     }
 }
 
-class BoolBox {
+final class BoolBox {
     private {
         bool value;
     }

@@ -542,7 +542,7 @@ int ConstantEntry::parseInit(ClassNs ptr) {
 
     ConstantEntryInitHelper ceih(*this);
 
-    if (!val.hasNode()) {
+    if (!val.hasNode() && !parseTypeInfo) {
         return 0;
     }
 
@@ -554,12 +554,8 @@ int ConstantEntry::parseInit(ClassNs ptr) {
         QoreParseContext parse_context;
         parse_context.setFlags(PF_CONST_EXPRESSION);
 
-        // the constant names only the type parameters of its class, if any, also when it is first used in generic
-        // code (qore#7136)
-        DeclarationTypeParamScopeHelper type_param_scope;
-
-        // push parse class context
         qore_class_private* p = ptr.getClass();
+        DeclarationTypeParamScopeHelper type_param_scope(p ? p->cls : nullptr, "constant", name.c_str());
         QoreParseClassHelper qpch(p ? p->cls : nullptr, ptr.getNs());
 
         // ensure that there is no accessible local variable state
@@ -595,7 +591,9 @@ int ConstantEntry::parseInit(ClassNs ptr) {
         {
             // the initializer is the value of the constant of the declared type (issue #5782)
             QoreParseTargetHelper target(parse_context, val, declaredTypeInfo);
-            err = parse_init_value(val, parse_context);
+            if (parse_init_value(val, parse_context)) {
+                err = -1;
+            }
         }
         if (declaredTypeInfo) {
             const QoreTypeInfo* exprTypeInfo = parse_context.typeInfo;

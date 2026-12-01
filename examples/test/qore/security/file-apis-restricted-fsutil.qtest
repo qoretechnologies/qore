@@ -194,6 +194,7 @@ string sub tamper(FileDataProvider::FileDataProvider dp, string path) {
             ("move_path", (file, dest), file),
             ("merge_path", (file, dest), file),
             ("copy_dir_structure", (tree, dest), tree),
+            ("create_file_no_replace", (dest, sub (File f) { f.write("data"); }), NOTHING),
         );
     }
 

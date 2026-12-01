@@ -394,7 +394,9 @@ constexpr AOTOpcodeLayout aot_opcode_layouts[] = {
     {O::NewComplexList, {G::NewComplexList}, true},
     {O::VrnConstruct, {G::VrnConstruct}, true},
     {O::HashSetKeyValue, {G::Base, G::TypedBase}},
-    {O::IteratorCreateReverse, {G::Base}},
+    // an iterator-create instruction, with the exit releases of a fold; its iterable is its operand (see
+    // QORE_AOT_FOLDR_EXIT_RELEASE_VERSION, qore#8076)
+    {O::IteratorCreateReverse, {G::IteratorCreate}},
     {O::Call, {G::Expr}, true},
     {O::CallDirect, {G::CallDirect}, true},
     {O::CallIndirect, {}},
@@ -566,6 +568,10 @@ constexpr bool aotOpcodeLayoutsIndexed() {
 static_assert(sizeof(aot_opcode_layouts) / sizeof(aot_opcode_layouts[0]) == QORE_IR_MAX_OPCODE + 1,
     "every opcode needs an explicit AOT layout contract");
 static_assert(aotOpcodeLayoutsIndexed(), "AOT opcode layout rows must be in opcode ID order");
+// the reader takes the reverse iterator of a foldr only in the IteratorCreate group, which the writer has used since
+// that version (qore#8076)
+static_assert(QORE_AOT_BINARY_MIN_VERSION >= QORE_AOT_FOLDR_EXIT_RELEASE_VERSION,
+    "the reader requires IteratorCreateReverse in the IteratorCreate group");
 
 std::string aotOpcodeDescription(uint16_t opcode) {
     const auto* info = getOpcodeInfo(opcode);

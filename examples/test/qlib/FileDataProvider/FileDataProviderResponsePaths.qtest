@@ -649,8 +649,8 @@ hash<auto> sub chain2(string root, string host_dir) {
             ("get", {"path": "in.txt", "text": True}, {"path": "in.txt", "data": "inside"}),
             ("get", {"path": "sub/../sub/f.txt", "text": True}, {"path": "sub/f.txt", "data": "sub"}),
             ("create", {"path": "new.txt", "data": "new"}, {"path": "new.txt"}),
-            ("mkdir", {"path": "d1/d2"}, {"path": "d1/d2"}),
-            ("mkdir", {"path": "."}, {"path": "."}),
+            ("mkdir", {"path": "d1/d2"}, {"path": "d1/d2", "created": True}),
+            ("mkdir", {"path": "."}, {"path": ".", "created": False}),
             ("copy", {"source": "in.txt", "target": "copy.txt"}, {"target": "copy.txt"}),
             # into a directory
             ("copy", {"source": "in.txt", "target": "d1"}, {"target": "d1/in.txt"}),

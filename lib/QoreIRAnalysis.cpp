@@ -787,11 +787,61 @@ void qore_ir_build_exception_release_groups(const QoreIRFunction& func, std::vec
     // operand of: the AST interpreter's operator holds the element (ValueOptionalRefHolder) and releases it when the
     // exception unwinds the operator, after the temporaries of the expression that raised (qore#5670)
     std::vector<uint8_t> loop_elements(groups.size(), 0);
+    // the elements of functional operators that their code gets as the implicit argument at run time (an operator
+    // over a list reads them from it, PushImplicitArg), which the operator holds as it holds an iterator's
+    std::vector<uint8_t> elements(groups.size(), 0);
+    // the values of the implicit arguments, which the code borrows from the argument list
+    std::vector<uint8_t> implicit_args(groups.size(), 0);
+    bool phis = false;
     for (const auto& block : func.blocks) {
         for (const auto& inst : block->instructions) {
             if (inst->opcode == QoreIROpcode::IteratorNext && inst->result.isValid()
                     && inst->result.id < loop_elements.size()) {
                 loop_elements[inst->result.id] = 1;
+                elements[inst->result.id] = 1;
+            } else if (inst->opcode == QoreIROpcode::PushImplicitArg && !inst->operands.empty()
+                    && inst->operands[0].isValid() && inst->operands[0].id < elements.size()) {
+                elements[inst->operands[0].id] = 1;
+            } else if (inst->opcode == QoreIROpcode::LoadImplicitArg && inst->result.isValid()
+                    && inst->result.id < implicit_args.size()) {
+                implicit_args[inst->result.id] = 1;
+            } else if (inst->opcode == QoreIROpcode::Phi) {
+                phis = true;
+            }
+        }
+    }
+    // a Phi that gives an element or an implicit argument, and at least one element (($2 ?? $1).n), is the element
+    // too: the AST interpreter's ?? and ?: operators give the value that they choose as their operand gives it, which
+    // the operator and the argument list hold, so a member read holds no receiver of its own, and the element is
+    // released when the exception unwinds the operator, before its partial result and its source, as a loop element
+    // is; given the class of a receiver, the frame released it after them (qore#8006)
+    for (bool changed = phis; changed;) {
+        changed = false;
+        for (const auto& block : func.blocks) {
+            for (const auto& inst : block->instructions) {
+                if (inst->opcode != QoreIROpcode::Phi || !inst->result.isValid()
+                        || inst->result.id >= elements.size() || elements[inst->result.id]) {
+                    continue;
+                }
+                bool element = false;
+                bool borrowed = true;
+                for (const auto& inc : static_cast<const QoreIRPhiInstruction*>(inst.get())->incoming) {
+                    if (!inc.value.isValid() || inc.value.id >= elements.size()) {
+                        borrowed = false;
+                        break;
+                    }
+                    if (elements[inc.value.id]) {
+                        element = true;
+                    } else if (!implicit_args[inc.value.id]) {
+                        borrowed = false;
+                        break;
+                    }
+                }
+                if (element && borrowed) {
+                    elements[inst->result.id] = 1;
+                    loop_elements[inst->result.id] = 1;
+                    changed = true;
+                }
             }
         }
     }
@@ -3796,9 +3846,13 @@ static bool qore_ir_rewrite_value_operands(QoreIRInstruction& inst,
         case QoreIROpcode::IteratorCreate:
         case QoreIROpcode::IteratorCreateIterate:
         case QoreIROpcode::IteratorCreateSelectors:
-        case QoreIROpcode::IteratorCreateSource: {
+        case QoreIROpcode::IteratorCreateSource:
+        // the iterable of a foldr's iterator is its operand (qore#8076)
+        case QoreIROpcode::IteratorCreateReverse: {
             auto& create = static_cast<QoreIRIteratorCreateInstruction&>(inst);
-            qore_ir_rewrite_value(create.iterable, replacements);
+            if (inst.opcode != QoreIROpcode::IteratorCreateReverse) {
+                qore_ir_rewrite_value(create.iterable, replacements);
+            }
             // the values that the frame's exit releases before the iterator follow their replacements
             // (QoreIRIteratorCreateInstruction::exit_release_values); a value replaced by another of them is released
             // once; compacted in place, so that the rewrite allocates nothing (see IteratorNext below)
@@ -8231,9 +8285,15 @@ static size_t qore_ir_prune_unreachable_blocks(QoreIRFunction& func) {
                         || inst.opcode == QoreIROpcode::IteratorNextSelectors) {
                     auto& values = static_cast<QoreIRIteratorNextInstruction&>(inst).release_values;
                     values.erase(std::remove_if(values.begin(), values.end(), is_removed_value), values.end());
-                } else if (inst.opcode == QoreIROpcode::IteratorCreate) {
+                } else if (inst.opcode == QoreIROpcode::IteratorCreate
+                        || inst.opcode == QoreIROpcode::IteratorCreateIterate
+                        || inst.opcode == QoreIROpcode::IteratorCreateSelectors
+                        || inst.opcode == QoreIROpcode::IteratorCreateSource
+                        || inst.opcode == QoreIROpcode::IteratorCreateReverse) {
                     // the values that the frame's exit releases before the iterator (qore#7930), and the temporaries
-                    // of a fold's expression, released before them (qore#7976)
+                    // of a fold's expression, released before them (qore#7976), also of a fold over a fused pipeline,
+                    // whose iterator can be created by any of them and whose expression a constant predicate can make
+                    // unreachable (qore#7974)
                     auto& create = static_cast<QoreIRIteratorCreateInstruction&>(inst);
                     for (std::vector<QoreIRValue>* values : {&create.exit_release_values, &create.exit_release_temps}) {
                         values->erase(std::remove_if(values->begin(), values->end(), is_removed_value),

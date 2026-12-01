@@ -44,6 +44,41 @@
     \c PROGRAM-INTERRUPTED if a request is pending.  Call it before starting a blocking operation and in long loops.
     It costs one atomic load when nothing is pending.
 
+    The request can be an external one (\c cancel_thread()), a sandbox limit, a %Program interrupt or the request of
+    a @ref cancel_scopes "cancellation scope" of the thread; the checks and the waits of this guide raise and wake for
+    all of them alike, so a module needs no change for scopes.
+
+    @section interruptible_io_scopes Bounding a Module's Own Code: Cancellation Scopes
+
+    A module that bounds its own work with a deadline (a protocol exchange, a retry budget) makes the deadline a
+    @ref cancel_scopes "cancellation scope" with \c qore_cancel_scope_enter() or \c QoreCancelScopeHelper (available
+    if \c _QORE_HAS_CANCEL_SCOPE is defined), and never cancels and then clears its own thread: a clear would discard
+    the request of any other requester, such as a shutdown, made meanwhile.  The scope's request raises
+    \c THREAD-CANCELLED at the module's checks and ends its waits; \c qore_cancel_scope_owns_exception() tells it from
+    any other request, which the module passes on unchanged.
+
+    @code{.cpp}
+#ifdef _QORE_HAS_CANCEL_SCOPE
+QoreCancelScopeHelper scope(timeout_ms, "broker exchange", xsink);
+if (*xsink) {
+    return -1;
+}
+int rc = exchange(xsink);  // qore_check_cancel(), qore_cancellable_poll(), ...
+if (rc && scope.ownsException(*xsink)) {
+    // our own deadline: withdraw it first, then report it as the module's own error
+    scope.leave();
+    xsink->clear();
+    return xsink->raiseException("BROKER-TIMEOUT", "no answer in %d ms", timeout_ms);
+}
+return rc;
+#endif
+    @endcode
+
+    Leaving the scope never throws and is not a cancellation point.  A scope covers only the calling thread: work that
+    the module hands to another thread is not bounded by it.  The cancel callbacks of a sandbox manager
+    (\c registerCancelCallback()) are not invoked for the request of a scope, as for \c cancel_thread(): a thread
+    blocked in a call that only such a callback could end sees the request when the call returns.
+
     @section interruptible_io_poll Waiting on Descriptors: qore_cancellable_poll()
 
     @code{.cpp}
