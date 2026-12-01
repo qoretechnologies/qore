@@ -3843,9 +3843,17 @@ public:
             {
                 std::lock_guard<std::mutex> cl(threadContainerLock());
                 tidmap.erase(i);
-                foreign_tids.erase(tid);
+                // the sets are empty in the usual case (no foreign thread is in the Program, and no code is parsed in
+                // it): erase() of a key from an empty std::set clears the tree through a call, about 47 instructions
+                // each, which every last exit of a thread from the Program paid, as each use of a reference or a call
+                // from another Program does (qore#5702)
+                if (!foreign_tids.empty()) {
+                    foreign_tids.erase(tid);
+                }
                 // the thread ends or leaves the Program: its TID can be given to another thread
-                parse_tids.erase(tid);
+                if (!parse_tids.empty()) {
+                    parse_tids.erase(tid);
+                }
             }
             // a thread that still holds the parse lock releases its deferred references when it releases the lock
             if (parse_tid != tid) {
