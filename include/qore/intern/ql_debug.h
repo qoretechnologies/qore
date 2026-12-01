@@ -506,6 +506,10 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! HttpClientConnectionManagerBase::acquireConnectionImpl() was called to acquire a connection for a request, before
     //! it checks whether the manager is shut down or retired (qore#7741)
     AcquireStart,
+    //! an HTTP/1.1, HTTP/2 or HTTP/3 client poll operation queued the end of a streamed response for its reader and
+    //! is about to close the stream's channel (the I/O thread, or for an HTTP/3 response that arrived before its
+    //! request was registered, the thread that registered it; qore#8145)
+    StreamEndClose,
     //! the number of hold points
     Count,
 };
