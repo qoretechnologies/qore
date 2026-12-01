@@ -23,12 +23,17 @@ The stop never happens inside a store, which holds the lvalue locks.
 
 - No debugger: +0.  The events do not run.
 - A write of a global variable that is not watched: +0.  The watched flag is a bit of `Var::write_flags`, which also
-  holds the finalized flag; `Var::checkFinalized()`, which every write of a global variable runs
-  (`Var::getLValueIntern()`), tests the byte once, as it tested the old `bool finalized`, and calls the out-of-line
-  `Var::checkWriteFlags()` only when a bit is set (tools/hot-inlining.txt checks that `checkFinalized()` stays
-  inline).  The byte is not atomic, as the old flag was not: a write tests it with the variable's lock held, and
-  `Var::setWatched()` changes it with the variable's write lock held; an atomic load would cost an address
-  computation and a test more on aarch64.  A `thread_local` variable, whose writes take no lock, is never watched.
+  holds the finalized flag; `Var::hasWriteFlags()`, which every write of a global variable runs
+  (`Var::getLValueIntern()`), tests the byte once, as the old `bool finalized` was tested, and only when a bit is set
+  does `getLValueIntern()` continue in the out-of-line, cold `Var::getLValueFlagged()`, which raises the exception of
+  a finalized variable or notes the write and sets the lvalue.  It is a tail call that keeps nothing live in
+  `getLValueIntern()`: had the write continued there after a call, `getLValueIntern()` would save a callee-saved
+  register in its prologue on every path (+2 instructions per write).  For the same reason
+  `get_no_narrow_lvalue_type()`, which both functions call, is inlined explicitly.  tools/hot-inlining.txt checks
+  that `hasWriteFlags()` and `get_no_narrow_lvalue_type()` stay inline in `getLValueIntern()`.  The byte is not
+  atomic, as the old flag was not: a write tests it with the variable's lock held, and `Var::setWatched()` changes it
+  with the variable's write lock held; an atomic load would cost an address computation and a test more on aarch64.
+  A `thread_local` variable, whose writes take no lock, is never watched.
   `Var::removeIntern()` (`delete`/`remove` of a global variable), which tests no flag otherwise, tests the watched
   bit (one load and branch): the only exception to +0.
 - A debugger with no watch: one relaxed load per event (`QoreDataWatchRegistry::active()`).
@@ -91,7 +96,7 @@ was destroyed.
 
 ## Which thread compares
 
-- **Global variables.**  A write of a watched variable (`Var::checkWriteFlags()`, `Var::removeIntern()`) calls
+- **Global variables.**  A write of a watched variable (`Var::getLValueFlagged()`, `Var::removeIntern()`) calls
   `qore_data_watch_note_write()`, which records the variable in a `thread_local` set of the writing thread (eight
   entries, then an overflow flag that makes the thread compare all the watches of global variables).  It runs while
   the variable's lock is held: it never allocates, never fails and never calls the debugger.  At the thread's next

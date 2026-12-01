@@ -63,5 +63,9 @@ QoreIntPreIncrementOperatorNode::evalImpl LValueHelper::preIncrementBigIntInline
 # call it out of line, about 105 bytes per level of recursion-frame-budget.qtest's ir method recursion)
 QoreIRInterpreter::execute qore_rt_try_self_call_fast_object
 # the test of the flags of a global variable on each write: finalized, and watched by a data breakpoint, in one load
-# (qore#5565: a write of a variable that is not watched runs the same instructions)
-Var::getLValueIntern Var::checkFinalized
+# (qore#5565: a write of a variable that is not watched runs the same instructions; one that is continues in the
+# out-of-line Var::getLValueFlagged(), which getLValueIntern() tail-calls)
+Var::getLValueIntern Var::hasWriteFlags
+# the lvalue type of a global declared with auto!, called by getLValueIntern() and getLValueFlagged(): out of line, the
+# call keeps the LValueHelper live in getLValueIntern(), which then saves a register in its prologue on every path
+Var::getLValueIntern get_no_narrow_lvalue_type

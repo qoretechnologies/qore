@@ -209,7 +209,7 @@ DLLLOCAL bool qore_weak_local_container_store(const LocalVar* lv, const Abstract
         int64 index, const QoreValue& val, ExceptionSink* xsink, QoreValue* res = nullptr);
 
 //! notes that the current thread wrote a variable watched by a data breakpoint (qore#5565)
-/** Called by the write of a variable whose watched flag is set (Var::checkWriteFlags(), Var::removeIntern()) with
+/** Called by the write of a variable whose watched flag is set (Var::getLValueFlagged(), Var::removeIntern()) with
     the variable that holds the value; it never fails and never allocates; the thread compares the watches of the
     variable at its next debugger event (see design/debugger-data-breakpoints.md)
 */
@@ -248,17 +248,18 @@ private:
     bool pub;                           // is this global var public (valid and set for modules only)
     //! the flags that every write of the variable tests (VAR_FINALIZED, VAR_WATCHED), tested at once
     /** VAR_FINALIZED: the variable has already been cleared during Program destruction; set by the Program clearing
-        its variables; a thread that ends finalizes its thread_local variables for itself only (see checkFinalized()):
+        its variables; a thread that ends finalizes its thread_local variables for itself only (see hasWriteFlags()):
         it set this flag, and so made the variable read-only in every other thread.
 
         VAR_WATCHED: a data breakpoint of a debugger watches the variable; a write then notes the writing thread, which
         compares the watches at its next debugger event (qore#5565; see design/debugger-data-breakpoints.md).
 
-        Both bits are tested in one load by checkFinalized(), as the finalized flag alone was, so a write of a
-        variable that is not watched runs the same instructions.  The flags are not atomic, as the finalized flag
-        was not: the writes of a variable that is not thread_local test them with the variable's lock held, and the
-        flags of such a variable are changed with its write lock held; a thread_local variable is never watched, and
-        its finalized flag is set as before.
+        Both bits are tested in one load by hasWriteFlags(), as the finalized flag alone was, and a write that finds
+        either one set continues in getLValueFlagged(), which getLValueIntern() tail-calls, keeping nothing live
+        after the call, so a write of a variable that is not watched runs the same instructions.  The flags are not
+        atomic, as the finalized flag was not: the writes of a variable that is not thread_local test them with the
+        variable's lock held, and the flags of such a variable are changed with its write lock held; a thread_local
+        variable is never watched, and its finalized flag is set as before.
     */
     mutable uint8_t write_flags = 0;
     bool is_thread_local;               // is this a thread_local var?
@@ -339,17 +340,24 @@ protected:
     //! a data breakpoint watches the variable (see write_flags)
     static constexpr uint8_t VAR_WATCHED = (1 << 1);
 
-    DLLLOCAL int checkFinalized(ExceptionSink* xsink) const {
-        // a thread_local variable is also finalized in a thread that is ending, for that thread only; one test of the
-        // flags covers finalization and data breakpoints (qore#5565)
-        if (write_flags || (is_thread_local && thread_local_vars_finalizing())) {
-            return checkWriteFlags(xsink);
-        }
-        return 0;
+    //! returns true if a write of the variable must take getLValueFlagged(): it is finalized or watched
+    /** A thread_local variable is also finalized in a thread that is ending, for that thread only; one test of the
+        flags covers finalization and data breakpoints (qore#5565)
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool hasWriteFlags() const {
+        return write_flags || (is_thread_local && thread_local_vars_finalizing());
     }
 
-    //! raises the exception of a finalized variable, or notes the write of a watched one (see checkFinalized())
-    DLLLOCAL int checkWriteFlags(ExceptionSink* xsink) const;
+    //! the write of a variable for which hasWriteFlags() is true (qore#5565)
+    /** Raises the exception of a finalized variable, or notes the write of a watched one and sets \a lvh to the
+        value as getLValueIntern() does.  getLValueIntern() tail-calls it, so the flagged path keeps nothing live in
+        the caller after the call, and the write of a variable that is neither finalized nor watched runs the
+        instructions that it ran before data breakpoints: no register is saved for it in the caller's prologue
+
+        @return 0 for OK, -1 if an exception was raised
+    */
+    DLLLOCAL __attribute__((noinline, cold)) int getLValueFlagged(LValueHelper& lvh,
+            QoreLValue<qore_gvar_ref_u>& val) const;
 
     QoreLValue<qore_gvar_ref_u>& getVal() const {
         if (is_thread_local) {
