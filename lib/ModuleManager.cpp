@@ -2705,6 +2705,11 @@ struct QoreModuleLoadFrame {
     //! the canonical directory of library code of a library module loaded into a container of code that is not
     //! trusted, beneath which the module reads its resources when it is initialized (qore#7518); empty otherwise
     std::string library_root = std::string();
+    //! true if the module is parsed with its own options, not those of the code loading it (qore#6874): library code
+    //! that the module search found in a directory of the process-wide module path, or that code that is not
+    //! restricted loads by a path; a file in such a directory that restricted code names by its path keeps the rule
+    //! of a module that is not library code for its options (it can be any file beneath such a directory)
+    bool own_options = false;
 };
 
 //! the innermost module load in progress in this thread
@@ -2753,6 +2758,11 @@ public:
         }
     }
 
+    //! records whether the module is parsed with its own options (see QoreModuleLoadFrame::own_options)
+    void setOwnOptions(bool own) {
+        frame.own_options = own;
+    }
+
     //! sets the directory of library code beneath which a library module loaded into a container reads its resources
     void setLibraryRoot(const char* dir) {
         if (char* canon = realpath(dir, nullptr)) {
@@ -2775,6 +2785,21 @@ private:
 bool qore_module_load_is_library() {
     const QoreModuleLoadFrame* f = module_load_frame;
     return f && f->trusted && !f->tenant_chosen;
+}
+
+//! returns true if the module that is being loaded on this thread is parsed with its own options (qore#6874)
+/** Library code (qore_module_load_is_library()) that the module search found in a directory of the process-wide
+    module path, or that code that is not restricted loads by a path (see QoreModuleLoadFrame::own_options)
+*/
+bool qore_module_load_has_own_options() {
+    const QoreModuleLoadFrame* f = module_load_frame;
+    return f && f->trusted && !f->tenant_chosen && f->own_options;
+}
+
+//! decides whether a library module is parsed with its own options; called before the module initialization barrier
+//! is set, which hides the code that loads it (see QoreModuleLoadFrame::own_options)
+bool qore_module_load_gets_own_options(bool trusted, const QoreModuleFoundIn* found_in) {
+    return trusted && ((found_in && found_in->process_path) || !qore_caller_is_untrusted_module_loader());
 }
 }
 
@@ -5159,12 +5184,16 @@ static thread_local QoreParseOptions qore_module_dependency_restrictions;
     gave it at its directive (qore_module_dependency_restrictions); see qore_module_load_is_library_aot_dependency()
 */
 static thread_local const QoreModuleLoadFrame* library_aot_dependency_parent = nullptr;
+//! the feature name of the dependency of the library AOT module whose load is in progress (see
+//! library_aot_dependency_parent): only that load is marked, not another load directly beneath the module's frame
+static thread_local std::string library_aot_dependency_feature;
 
 //! returns true if the load in progress in this thread is the load of a dependency of a library AOT module before the
 //! module's initialization: its own load, not a load that it makes (see library_aot_dependency_parent)
 static bool qore_module_load_is_library_aot_dependency() {
     const QoreModuleLoadFrame* f = module_load_frame;
-    return f && library_aot_dependency_parent && f->prev == library_aot_dependency_parent;
+    return f && library_aot_dependency_parent && f->prev == library_aot_dependency_parent && f->feature
+        && library_aot_dependency_feature == f->feature;
 }
 
 namespace {
@@ -5175,7 +5204,7 @@ public:
     //! of a library AOT module: its own dependencies are then required by code that inherits nothing from the Program
     //! given for their module search path either
     QoreLibraryAOTDependencyHelper() : old(library_aot_dependency_parent) {
-        if (qore_module_load_is_library() || qore_module_load_is_library_aot_dependency()) {
+        if (qore_module_load_has_own_options() || qore_module_load_is_library_aot_dependency()) {
             library_aot_dependency_parent = module_load_frame;
         }
     }
@@ -5189,6 +5218,28 @@ public:
 
 private:
     const QoreModuleLoadFrame* old;
+};
+
+//! Sets the feature name of the dependency of a library AOT module that is loaded in its scope (see
+//! library_aot_dependency_feature)
+class QoreLibraryAOTDependencyFeatureHelper {
+public:
+    QoreLibraryAOTDependencyFeatureHelper(const char* feature) {
+        // the new name is copied before anything is changed: a failed allocation changes nothing
+        std::string new_feature(feature ? feature : "");
+        old.swap(library_aot_dependency_feature);
+        library_aot_dependency_feature.swap(new_feature);
+    }
+
+    ~QoreLibraryAOTDependencyFeatureHelper() {
+        library_aot_dependency_feature.swap(old);
+    }
+
+    QoreLibraryAOTDependencyFeatureHelper(const QoreLibraryAOTDependencyFeatureHelper&) = delete;
+    QoreLibraryAOTDependencyFeatureHelper& operator=(const QoreLibraryAOTDependencyFeatureHelper&) = delete;
+
+private:
+    std::string old;
 };
 
 //! The scope of the load of a library module: the modules that it loads inherit nothing from the code loading it
@@ -5349,7 +5400,7 @@ static QoreParseOptions get_masked_module_parse_options(QoreProgram* p, const Qo
     // checked against the calling code: qore#5803, qore#6337), not to the module's code (qore#6874); a module loaded
     // into a Program container that the API provides for it (\a target) keeps the previous rule: the host chose the
     // container for the module, whose options are those of the container or of the Program loading it
-    const bool library = own_frame && qore_module_load_is_library() && !target;
+    const bool library = own_frame && qore_module_load_has_own_options() && !target;
     // a dependency of a library AOT module loaded before the module's initialization is required by the module's code,
     // not by the Program given (the one loading the module): it inherits only what the module's code gave it at its
     // directive (qore_module_dependency_restrictions), as when the module's source loads it with its own Program
@@ -5483,7 +5534,7 @@ static bool qore_module_load_is_own(const char* feature) {
 }
 
 bool qore_module_load_is_own_library_load(const char* feature) {
-    return qore_module_load_is_own(feature) && qore_module_load_is_library();
+    return qore_module_load_is_own(feature) && qore_module_load_has_own_options();
 }
 
 QoreParseOptions qore_get_masked_module_parse_options(QoreProgram* p, const QoreParseOptions& exclude,
@@ -5553,9 +5604,12 @@ QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink,
     }
     // recorded on the module when it is registered
     QoreModuleLoadFrameHelper load_frame(feature, trusted, tenant_chosen, owner, owner_pgm_id);
+    // whether the module is parsed with its own options (qore#6874), decided before the barrier below hides the loader
+    const bool own_options = qore_module_load_gets_own_options(trusted, found_in);
+    load_frame.setOwnOptions(own_options);
     // the modules that a library module requires inherit nothing from the code loading it (qore#6874); a module loaded
     // into a Program container keeps the previous rule (see get_masked_module_parse_options())
-    QoreLibraryModuleLoadScope library_scope(qore_module_load_is_library() && !mpgm);
+    QoreLibraryModuleLoadScope library_scope(own_options && !mpgm);
     // a library module loaded into a container reads its resources beneath its directory
     if (sep_library_file && !trusted) {
         load_frame.setLibraryRoot(trusted_path.c_str());
@@ -5600,7 +5654,7 @@ QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink,
     // a module that is not library code has the restrictions of the code on the call stack, locked (qore#7860)
     QoreParseOptions caller_restrictions;
     QoreParseOptions caller_positive;
-    if (q_module_caller_restrictions(trusted, caller_restrictions, caller_positive, xsink)) {
+    if (q_module_caller_restrictions(own_options, caller_restrictions, caller_positive, xsink)) {
         return nullptr;
     }
     parseOptions |= caller_restrictions;
@@ -6927,9 +6981,12 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
     }
     // recorded on the module when it is registered
     QoreModuleLoadFrameHelper load_frame(feature, trusted, tenant_chosen, owner, owner_pgm_id);
+    // whether the module is parsed with its own options (qore#6874), decided before the barrier below hides the loader
+    const bool own_options = qore_module_load_gets_own_options(trusted, found_in);
+    load_frame.setOwnOptions(own_options);
     // the modules that a library module requires inherit nothing from the code loading it (qore#6874); a module loaded
     // into a Program container keeps the previous rule (see get_masked_module_parse_options())
-    QoreLibraryModuleLoadScope library_scope(qore_module_load_is_library() && !mpgm);
+    QoreLibraryModuleLoadScope library_scope(own_options && !mpgm);
     // a library module loaded into a container reads its resources beneath its directory of library code
     if (library_file && !trusted) {
         std::string dir(trusted_path);
@@ -6974,7 +7031,7 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
     // a module that is not library code has the restrictions of the code on the call stack, locked (qore#7860)
     QoreParseOptions caller_restrictions;
     QoreParseOptions caller_positive;
-    if (q_module_caller_restrictions(trusted, caller_restrictions, caller_positive, xsink)) {
+    if (q_module_caller_restrictions(own_options, caller_restrictions, caller_positive, xsink)) {
         return nullptr;
     }
     po |= caller_restrictions;
@@ -7277,6 +7334,8 @@ int QoreModuleManager::loadAOTBinaryModuleDependencies(ExceptionSink& xsink,
         // dependency (qore#6351); the restrictions of its own code after its header are not removed
         QoreModuleDependencyRestrictionHelper restriction_helper(dep_restrictions ? *dep_restrictions
             : QoreParseOptions(), post_header ? (relief_dom & ~restricted_dom) : 0);
+        // only the load of this dependency is marked as a dependency of a library AOT module (qore#6874)
+        QoreLibraryAOTDependencyFeatureHelper library_dependency_feature(dep_feature.c_str());
         // Resolve native symbols before dlopen without importing private
         // dependencies into the host. A source module imports these into its
         // own Program, not the caller; generated AOT init does the same.
@@ -7646,8 +7705,11 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& x
     }
     // recorded on the module when it is registered; takes over the reference of owner
     QoreModuleLoadFrameHelper load_frame(feature, trusted, tenant_chosen, owner_holder.release(), owner_pgm_id);
+    // whether the module is parsed with its own options (qore#6874), decided before the barrier hides the loader
+    const bool own_options = qore_module_load_gets_own_options(trusted, found_in);
+    load_frame.setOwnOptions(own_options);
     // the modules that a library module requires inherit nothing from the code loading it (qore#6874)
-    QoreLibraryModuleLoadScope library_scope(qore_module_load_is_library());
+    QoreLibraryModuleLoadScope library_scope(own_options);
     // library code loaded by code that is not trusted does not resolve its dependencies through the module paths of
     // that code; checked before the barrier is set
     // as checkShadowingLoad() (qore#7737)

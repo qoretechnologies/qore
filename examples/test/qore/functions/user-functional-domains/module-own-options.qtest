@@ -233,5 +233,10 @@ class ModuleOwnOptionsTest inherits QUnit::Test {
             "restricted-after: wait=waited own loaded=1 " + Refused + "\n";
         check(fixture_dir + "/Q6874ByPath.qm", "Q6874ByPath", "Q6874ByPath", lib_dir, exp, "by path",
             ("restricted-first",));
+        # the same for a file in a directory of the module path that the restricted Program names by its path: the
+        # module search did not find it, so it is not parsed with its own options for that Program, which could
+        # otherwise name any file beneath such a directory
+        check(lib_dir + "/Q6874Sleep.qm", "Q6874Sleep", "Q6874Sleep", lib_dir, exp, "by path in the module path",
+            ("restricted-first",));
     }
 }

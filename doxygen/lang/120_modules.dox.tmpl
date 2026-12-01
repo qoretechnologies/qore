@@ -1897,8 +1897,8 @@ public class Lookup {
     A <b>library module</b>, a user module found in a directory of the process-wide module path (\c QORE_MODULE_DIR
     (see @ref environment_variables) and the built-in module directories, not a directory that a
     @ref Qore::Program "Program" adds with @ref append-module-path "%append-module-path" or
-    @ref prepend-module-path "%prepend-module-path", nor a module loaded by a path outside them), is parsed and
-    initialized with
+    @ref prepend-module-path "%prepend-module-path", nor a module loaded by a path outside them, nor a module that
+    restricted code names by its path), is parsed and initialized with
     its own options: those that its source sets, without the @ref parse_options "parse options" of the
     %Program that loads it (only @ref Qore::PO_ENABLE_DEBUG "PO_ENABLE_DEBUG" is inherited, from a %Program that may
     control the process).  It is therefore

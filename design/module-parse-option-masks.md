@@ -4,9 +4,12 @@ Copyright (C) 2026 Qore Technologies, s.r.o.
 
 ## Rules
 
-- A **library module** (a user module whose file is in a directory of the process-wide module path, also when it is
-  given by a path to that file, `QoreModuleManager::isTrustedModulePath()`, and not loaded into a container of code
-  that is not trusted: `qore_module_load_is_library()`) is parsed and initialized with its **own**
+- A **library module** (a user module whose file is in a directory of the process-wide module path,
+  `QoreModuleManager::isTrustedModulePath()`, not loaded into a container of code that is not trusted, and either
+  found by the module search there or given by a path by code that is not restricted:
+  `qore_module_load_has_own_options()`, decided before the module initialization barrier hides the loader; a file in
+  such a directory that restricted code names by its path keeps the rule below, as it can be any file there) is
+  parsed and initialized with its **own**
   options: it inherits nothing from the Program that loads it except `PO_ENABLE_DEBUG` (from a loader that may
   control the process), neither the loader's restrictions nor its explicitly-allowed options, nor the restrictions
   that the code of an AOT module gave it at its directive (`get_masked_module_parse_options()`; qore#6874).  It is

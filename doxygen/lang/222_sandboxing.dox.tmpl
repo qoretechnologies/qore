@@ -173,7 +173,9 @@ Program p(opts);
     module that is not library code and that the restricted %Program loads first inherits its restrictions and so
     cannot use it (see @ref module_parse_option_masks); module threads come from library modules, from modules that
     the host loaded already and from modules loaded with a parse option mask, which the host gives the %Program as
-    capabilities.
+    capabilities.  As library code runs with its own options for every %Program, also one that restricted code loads
+    it into, the directories of the process-wide module path must be writable only by those who may run unrestricted
+    code; a %Program that may load no library module at all needs @ref Qore::PO_NO_MODULES "PO_NO_MODULES".
 
     What the %Program's restrictions do guarantee when module code is involved:
     - code that the %Program authors is never run in another thread by the builtins that run code in other threads,
