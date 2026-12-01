@@ -82,7 +82,7 @@ module FsUtil {
     @section fsutil_relnotes Release Notes
 
     @subsection fsutil_v1_5 Version 1.5
-    - added @ref FsUtil::walk() to visit directory trees in top-down or bottom-up order
+    - added @ref FsUtil::walk() to visit directory trees in top-down or bottom-up order (issue #3000)
 
     @subsection fsutil_v1_4 Version 1.4
     - the functions that read, write, create or remove files at a path that their caller gives (and
