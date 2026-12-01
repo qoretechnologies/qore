@@ -1710,14 +1710,16 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
         \c END_STREAM, whatever the error code, or with an error code other than \c NO_ERROR before the end of the
         stream was delivered; \c RST_STREAM(NO_ERROR) after \c END_STREAM leaves the stream complete, RFC 9113
         section 8.1), \c HTTP2-STREAM-REFUSED (the server refused the stream, also with a \c GOAWAY frame whose last
-        stream ID excludes it), \c QUIC-STREAM-RESET (the server reset an HTTP/3 stream whose client side is closed,
-        whatever the error code, before its \c FIN), \c HTTP3-REQUEST-REJECTED (the server reset the HTTP/3 stream
-        with \c H3_REQUEST_REJECTED), or an error of the connection.
+        stream ID excludes it), \c QUIC-STREAM-RESET (the server reset the HTTP/3 stream, whatever the error code,
+        before its \c FIN), \c HTTP3-REQUEST-REJECTED (the server reset the HTTP/3 stream with
+        \c H3_REQUEST_REJECTED), or an error of the connection.
 
-        @note An HTTP/3 stream whose client side is still open (an extended CONNECT tunnel, or a request started with
-        \c body_streaming = \c True) is not ended for its reader by a \c RESET_STREAM of the server alone (without
-        \c STOP_SENDING); a \c FIN sent after it (writesDone()) does not end it either: the reader waits until the
-        stream is cancelled or the connection fails (issue #8113).
+        @note When the server resets an HTTP/3 stream whose client side is still open (an extended CONNECT tunnel, or
+        a request started with \c body_streaming = \c True) before its \c FIN, also with \c RESET_STREAM alone
+        (without \c STOP_SENDING), the client resets its side of the stream with the server's error code (RFC 9114
+        section 4.1.1), so that the stream closes and its reader gets the reset; nothing is sent on the stream after
+        that: after a reset with \c H3_NO_ERROR, a \c FIN (writesDone()) is a no-op and data raises
+        \c HTTPCLIENT-STREAM-CLOSED; after one with another error code, every send raises \c QUIC-STREAM-RESET
 
         @param timeout_ms timeout for waiting for data; if not specified, blocks indefinitely
 
@@ -1832,10 +1834,10 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
         \c RST_STREAM(NO_ERROR), or the \c FIN of an HTTP/3 stream) pushes \c NOTHING alone; a stream that ended
         otherwise pushes an untyped hash with the keys \c err and \c desc and no \c type, and then \c NOTHING:
         \c HTTP2-STREAM-RESET, \c HTTP2-STREAM-REFUSED, \c QUIC-STREAM-RESET, \c HTTP3-REQUEST-REJECTED or an error
-        of the connection, as for @ref readData() (an HTTP/3 stream whose client side is still open is not ended by
-        a \c RESET_STREAM of the server alone; see @ref readData()).  A stream queue registration of the same Queue on an HTTP/2 connection
-        (\c registerStreamQueue()) adds no end of its own; when the connection fails, it adds a hash with \c error and
-        \c end_stream set before the frame state's error.
+        of the connection, as for @ref readData() (also for an HTTP/3 stream that the server reset with
+        \c RESET_STREAM alone while its client side is open; see @ref readData()).  A stream queue registration of the
+        same Queue on an HTTP/2 connection (\c registerStreamQueue()) adds no end of its own; when the connection
+        fails, it adds a hash with \c error and \c end_stream set before the frame state's error.
 
         @param msg_queue Queue that will receive typed frame hashes
         @param initial_body optional body bytes already consumed by the caller,
