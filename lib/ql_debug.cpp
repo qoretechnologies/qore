@@ -41121,6 +41121,50 @@ static QoreValue f_dbg_restriction_change_resume(const QoreListNode* params, Run
 static QoreValue f_dbg_restriction_check_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     return qore_dbg_restriction_check_count();
 }
+
+//! Returns True once a sandbox manager has been created or a Program has been marked sandboxed (qore#7374)
+static QoreValue f_dbg_sandbox_seen(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_sandbox_seen();
+}
+//! Makes every classification of the calling code run in full (True), or lets the trusted-only fast path answer
+//! again (False); returns the old setting (qore#7374)
+static QoreValue f_dbg_sandbox_force_full_checks(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_sandbox_force_full_checks(get_param_value(params, 0).getAsBool());
+}
+//! Returns the number of answers of the trusted-only fast path (\c fast) and of the classifications of the calling
+//! code that ran in full (\c full) (qore#7374)
+static QoreValue f_dbg_sandbox_check_counts(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 fast, full;
+    qore_dbg_sandbox_check_counts(fast, full);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("fast", fast, xsink);
+    h->setKeyValue("full", full, xsink);
+    return h.release();
+}
+//! Makes the next answer of the trusted-only fast path in the given Qore thread pause (qore#7374)
+static QoreValue f_dbg_sandbox_fast_path_arm(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_sandbox_fast_path_arm(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+//! Waits until an answer of the fast path is paused; returns False if the timeout in milliseconds passed first
+//! (qore#7374)
+static QoreValue f_dbg_sandbox_fast_path_wait_paused(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_sandbox_fast_path_wait_paused(get_param_value(params, 0).getAsBigInt());
+}
+//! Clears the flag that tells that a sandbox was seen, so that a test can check that a way of sandboxing a Program
+//! sets it again (qore#7374; tests only: the checks then answer for trusted code)
+static QoreValue f_dbg_sandbox_seen_clear(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_sandbox_seen_clear();
+    return QoreValue();
+}
+//! Lets a paused answer of the fast path go on (qore#7374)
+static QoreValue f_dbg_sandbox_fast_path_resume(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_sandbox_fast_path_resume();
+    return QoreValue();
+}
 #endif
 
 #ifdef DEBUG
@@ -41819,6 +41863,19 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_restriction_check_count", f_dbg_restriction_check_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_sandbox_seen", f_dbg_sandbox_seen, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo);
+    qns.addBuiltinVariant("dbg_sandbox_seen_clear", f_dbg_sandbox_seen_clear, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_sandbox_force_full_checks", f_dbg_sandbox_force_full_checks, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "force");
+    qns.addBuiltinVariant("dbg_sandbox_check_counts", f_dbg_sandbox_check_counts, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo);
+    qns.addBuiltinVariant("dbg_sandbox_fast_path_arm", f_dbg_sandbox_fast_path_arm, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
+    qns.addBuiltinVariant("dbg_sandbox_fast_path_wait_paused", f_dbg_sandbox_fast_path_wait_paused, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_sandbox_fast_path_resume", f_dbg_sandbox_fast_path_resume, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_fail_next_program_creation_restrictions",
         f_dbg_fail_next_program_creation_restrictions, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");

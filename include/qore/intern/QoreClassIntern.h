@@ -163,6 +163,30 @@ static inline bool qore_sandboxed_code_active() {
     return __builtin_expect(qore_sandboxed_code_present.load(std::memory_order_relaxed), 0);
 }
 
+//! True once a sandbox manager has been created or the code of a Program has been marked sandboxed in the process;
+//! never cleared (qore#7374)
+/** Set with release ordering by qore_note_sandbox_seen(), which the constructor of QoreSandboxManager (the only one)
+    and qore_program_private::setSandboxedFlag() call before the manager or the Program's mark can be seen by other
+    code: while it is not set, no sandbox manager exists and no Program is sandboxed, so no code is sandboxed or
+    governed by a sandbox, and the checks that classify the calling code (qore_caller_sandbox_state_intern() and the
+    lookups of the governing sandbox managers) answer at once with what they answer for code that no sandbox governs.
+    Read with acquire ordering by qore_sandbox_seen().  See design/sandbox-trusted-fast-path.md.
+*/
+DLLLOCAL extern std::atomic<bool> qore_sandbox_seen_flag;
+
+//! Returns true once a sandbox manager has been created or a Program has been marked sandboxed (qore#7374)
+/** An acquire load: a thread that finds a sandbox manager or a sandboxed Program (through any synchronization) finds
+    the flag set in its later reads; a thread that finds the flag not set gets the answers of the checks as they were
+    when no sandbox existed (see qore_sandbox_seen_flag)
+*/
+static inline bool qore_sandbox_seen() {
+    return __builtin_expect(qore_sandbox_seen_flag.load(std::memory_order_acquire), 1);
+}
+
+//! Sets qore_sandbox_seen_flag (release); called by the constructor of QoreSandboxManager and by
+//! qore_program_private::setSandboxedFlag() (qore#7374)
+DLLLOCAL void qore_note_sandbox_seen();
+
 //! Process-wide epoch incremented whenever a callable method table changes or a class or hashdecl is destroyed
 /** A dispatch cache keyed by class, hashdecl or type pointers matches only entries made in the current epoch: the
     increment at destruction makes every entry naming the destroyed metadata stale before its memory can be reused
