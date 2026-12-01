@@ -1641,21 +1641,18 @@ xcrun notarytool submit MyModule.zip --keychain-profile my-notary-profile --wait
     - \c domains: (optional) if present, must be a string giving the @ref function_domains "functional domains" that
       the module's own code uses, separated by commas and without the \c QDOM_ prefix, as in the attribute list of a
       function (ex: <tt>domains = "PROCESS_CONTROL,THREAD_CONTROL";</tt>); only domains that a parse option restricts
-      can be given (not \c INJECTION, \c DEBUGGER nor \c IN_MODULE).  The module's @ref Qore::Program "Program" does
-      not have the restrictions of these domains, which it would otherwise inherit from the %Program that loads the
-      module, so a %Program restricted with @ref Qore::PO_NO_PROCESS_CONTROL "PO_NO_PROCESS_CONTROL" can load a module
-      that registers process-wide functionality when it is loaded.  The declaration applies only to a module found in a
-      directory of the process-wide module path (\c QORE_MODULE_DIR (see @ref environment_variables) and the built-in module
-      directories, not a directory that a %Program adds with @ref append-module-path "%append-module-path" or
-      @ref prepend-module-path "%prepend-module-path", nor a module loaded by its path): a module from anywhere else
-      has the restrictions of the %Program that loads it.  The code after the module declaration, including
-      @ref conditional_parsing "%ifdef" directives for the restricting parse options, sees the options without these
-      restrictions, as do the \c init and \c del closures.  The module's %Program has no
+      can be given (not \c INJECTION, \c DEBUGGER nor \c IN_MODULE).  The declaration applies only to library code:
+      a module found in a directory of the process-wide module path (\c QORE_MODULE_DIR (see
+      @ref environment_variables) and the built-in module directories, not a directory that a %Program adds with
+      @ref append-module-path "%append-module-path" or @ref prepend-module-path "%prepend-module-path", nor a module
+      loaded by a path outside them), which is parsed with its own options whatever %Program loads it (see
+      @ref module_parse_option_masks); a module from anywhere else has the restrictions of the %Program that loads it,
+      which the declaration does not remove.  The domains that library code declares are not restricted in its
+      \c init and \c del closures, and its code may use them for a sandboxed caller (see below).  The module's
+      %Program has no
       @ref conditional_parsing "parse defines" of the %Program that loads it, from its source as from its compiled
-      module: only %Qore's built-in defines, the defines of its parse options and those that it sets itself; the loading
-      %Program re-restricts a module through its parse options only (an @ref conditional_parsing "%ifdef" on a
-      restricting parse option after the declaration).  The code that calls the module is still checked against
-      its own restrictions.  Each module declares the domains that its own code uses; the modules that it requires do
+      module: only %Qore's built-in defines, the defines of its own parse options and those that it sets itself.  The
+      code that calls the module is still checked against its own restrictions.  Each module declares the domains that its own code uses; the modules that it requires do
       not get them.  A declaration must not make the module's public API a way around the caller's restrictions: the
       module's public functions and methods whose effect is the restricted capability itself (changing process-wide
       state such as environment variables, registrations, caches or settings, exiting the process, signal handlers,
@@ -1695,10 +1692,11 @@ xcrun notarytool submit MyModule.zip --keychain-profile my-notary-profile --wait
     - \c init and \c del closures are parsed with restricted capabilities; they are parsed with
       @ref Qore::PO_LOCKDOWN "PO_LOCKDOWN" permissions except that
       @ref Qore::PO_NO_REFLECTION "PO_NO_REFLECTION" is not set, and that the domains given with \c domains are not
-      restricted (unless the module inherits their restrictions from the %Program that loads it); calls of functions
-      and methods that declare @ref function_domains "functional domains" in %Qore source (such as the registration
-      APIs of the @ref dataproviderintro "DataProvider" module) are not restricted by these permissions either, only
-      by the restrictions that the module inherits from the %Program that loads it
+      restricted (unless the module, when it is not library code, inherits their restrictions from the %Program that
+      loads it); calls of functions and methods that declare @ref function_domains "functional domains" in %Qore
+      source (such as the registration APIs of the @ref dataproviderintro "DataProvider" module) are not restricted by
+      these permissions either, only by the restrictions that a module that is not library code inherits from the
+      %Program that loads it
 
     @anchor user_module_exit_hooks
     A module's \c del closure runs after the library has waited for every background thread of the process to end, so a
@@ -1779,12 +1777,12 @@ public namespace MyNamespace {
     objects, global variables also cannot be initialized at the top-level.  Use the \c init closure to initialize the
     module and any global variables requiring initialization.
 
-    User modules are only imported into a @ref Qore::Program "Program" if the importing @ref Qore::Program "Program"
-    can use all of the capabilities used in the user module.  It is not possible to partially import a user module (in
+    A user module that is not library code is only loaded by a @ref Qore::Program "Program" if that %Program can use
+    all of the capabilities used in the user module; a library module is parsed with its own options whatever
+    %Program loads it (see @ref module_parse_option_masks).  It is not possible to partially import a user module (in
     contrast with @ref binary_modules "binary modules", which can be imported even if they expose functionality not
     allowed in the importing @ref Qore::Program "Program", however that functionality will not be available in that
-    case).  User module @ref Qore::Program "Program" objects have a functional domain attribute set on the
-    @ref Qore::Program "Program" level, so either a user module is imported in its entirety or not at all.  The
+    case): either a user module is imported in its entirety or not at all.  The
     functions and methods of a user module can declare @ref function_domains "functional domains": an importing
     %Program that may not use a domain can import the module, and is refused only the code that declares the domain;
     a module whose own code uses a domain declares it with the \c domains key of its module declaration (see above).
@@ -1826,10 +1824,11 @@ public class Lookup {
     A module is a capability: once it is loaded, any code that imports it can use its functions, classes and methods,
     and module code runs with its own @ref Qore::Program "Program's" options.  At run time, it is governed by the
     @ref Qore::SandboxManager "SandboxManager" of the code that calls it: its filesystem and network policy, its
-    resource limits and its interrupts apply to module code as they apply to the caller (see @ref sandboxing).  What a
-    module may use is decided when it is loaded: a user module inherits the restrictions of the
-    @ref Qore::Program "Program" that loads it first, and cannot be loaded by it if its code uses functionality that
-    those restrictions forbid (see @ref module_parse_option_masks).
+    resource limits and its interrupts apply to module code as they apply to the caller (see @ref sandboxing).  A
+    library module (one found in the process-wide module path) is parsed with its own options, whatever
+    @ref Qore::Program "Program" loads it first; any other user module inherits the restrictions of the %Program that
+    loads it first, and cannot be loaded by it if its code uses functionality that those restrictions forbid (see
+    @ref module_parse_option_masks).
 
     The restrictions of a caller that is sandboxed (code of a @ref Qore::Program "Program" with a
     @ref Qore::SandboxManager "SandboxManager", or that sandboxed code created, and threads, pool tasks and
@@ -1883,9 +1882,32 @@ public class Lookup {
 
     @subsection module_parse_option_masks Module Restrictions and Parse Option Masks
 
-    A user module inherits the restrictions (the @ref parse_options "parse options" that restrict functionality) of
-    the @ref Qore::Program "Program" that loads it first, and a module whose code uses functionality that its loader
-    may not use cannot be loaded by it.  Source modules (<tt>.qm</tt>) and @ref exec_mode_aot "AOT modules"
+    A <b>library module</b>, a user module found in a directory of the process-wide module path (\c QORE_MODULE_DIR
+    (see @ref environment_variables) and the built-in module directories, not a directory that a
+    @ref Qore::Program "Program" adds with @ref append-module-path "%append-module-path" or
+    @ref prepend-module-path "%prepend-module-path", nor a module loaded by a path outside them), is parsed and
+    initialized with
+    its own options: those that its source sets, without the @ref parse_options "parse options" of the
+    %Program that loads it (only @ref Qore::PO_ENABLE_DEBUG "PO_ENABLE_DEBUG" is inherited, from a %Program that may
+    control the process).  It is therefore
+    the same module whichever %Program loads it first: a %Program restricted from a
+    @ref function_domains "functional domain" can load a library module whose own code uses that domain, as it could
+    always import it after another %Program had loaded it, and the modules that the library module requires are
+    loaded with the library module's own options as well.  The restrictions of the loading %Program apply to its own
+    code: its calls of the module's functions and methods that declare a functional domain are refused (see
+    @ref function_domains), and for a sandboxed caller the module's code also runs with the caller's restrictions (see
+    @ref user_module_runtime_context).  A library module whose public functions or methods give their caller a
+    capability of a restricted domain declares that domain on them, or checks its caller (see the \c domains key
+    under @ref user_module_declarations).  Since %Qore 3.0; before, a library module inherited the restrictions of the
+    %Program that loaded it first, so whether a restricted %Program could load it depended on which %Program had
+    loaded it first.
+
+    Any other user module (a module loaded by a path outside the process-wide module path, found in a directory
+    that a %Program added, or loaded into a Program container with Program::loadApplyToUserModule() or
+    Program::loadUserModuleWithProgram(); for a module that a library module requires, the %Program loading it is
+    the library module's) inherits the
+    restrictions of the %Program that loads it first, and a module whose code uses functionality that its loader may
+    not use cannot be loaded by it.  Source modules (<tt>.qm</tt>) and @ref exec_mode_aot "AOT modules"
     (<tt>.qmod</tt>) are treated the same way: an AOT module records the restrictions that its code would conflict
     with, which are checked when it is loaded.  A refused AOT module raises \c AOT-MODULE-RESTRICTED, with the
     restrictions that refuse it; if the module's source is found, the source module is loaded instead, and the refusal
@@ -1901,12 +1923,12 @@ public class Lookup {
     A @ref thread_local "thread_local" variable declared in a user module does not count as thread control:
     a module that keeps per-thread state can be loaded by code with @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL".
 
-    A process can let code with fewer privileges load trusted modules that use more functionality with a
-    <b>module parse option mask</b>: the restrictions that a mask strips are not inherited by a module, and the
-    restrictions that it adds are added to the module.  For example, a
+    A process can let code with fewer privileges load modules that are not library code and that use more
+    functionality with a <b>module parse option mask</b>: the restrictions that a mask strips are not inherited by a
+    module, and the restrictions that it adds are added to the module, a library module included.  For example, a
     process that runs sandboxed code without threads strips @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL"
-    and @ref Qore::PO_NO_THREAD_CLASSES "PO_NO_THREAD_CLASSES", so that the sandboxed code can use modules that use
-    threads internally:
+    and @ref Qore::PO_NO_THREAD_CLASSES "PO_NO_THREAD_CLASSES", so that the sandboxed code can use application modules
+    outside the process-wide module path that use threads internally:
     - set_module_parse_option_mask() sets the mask that applies to every module loaded from then on; call it before
       the modules are loaded
     - load_module_masked() loads a module with a mask of its own, which applies also to the modules it loads
@@ -1929,8 +1951,9 @@ public class Lookup {
 set_module_parse_option_mask(PO_NO_THREAD_CONTROL | PO_NO_THREAD_CLASSES);
 
 Program p(PO_NEW_STYLE | PO_NO_THREAD_CONTROL | PO_NO_THREAD_CLASSES);
-# the module uses thread-local variables and locks internally, which the mask allows it to use
-p.loadModule("SoapClient");
+# the module, which is not in the process-wide module path, uses thread-local variables and locks internally, which
+# the mask allows it to use
+p.loadModule("/opt/app/modules/AppWorker.qm");
     @endcode
 
     @subsection user_module_children Child Modules

@@ -93,6 +93,12 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par Library Modules Are Parsed With Their Own Options
+    A module of the process-wide module path no longer inherits the restrictions and allowed options of the %Program
+    that loads it first, so a restricted %Program can load it in any order; the %Program's own calls of the module's
+    members that declare a functional domain are still refused (see @ref module_parse_option_masks;
+    <a href="https://github.com/qoretechnologies/qore/issues/6874">issue 6874</a>).
+
     @par Code Restricted from External Information Cannot Change the Environment
     @ref Qore::setenv() "setenv()", @ref Qore::unsetenv() "unsetenv()" and setting the process-information variables
     of another %Program raise \c SANDBOX-ACCESS-ERROR for code restricted with

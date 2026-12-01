@@ -26,7 +26,9 @@
 
     Each case runs a script in a new process, as a module is loaded once per process.  The AOT module is compiled
     from a source that uses the \c background operator and is loaded by a Program with
-    @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL"; in the "both" layout its source sits beside it and is
+    @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL", which a module parse option mask adds to every module, as
+    a module of the module path is library code that does not inherit the restrictions of the Program loading it
+    (qore#6874); in the "both" layout its source sits beside it and is
     refused too, in the "split" layout another source of the module, which does not use threads, is found later in
     the module path.
 */
@@ -100,6 +102,27 @@ public namespace RestrictedWrap {
 }
 ";
 
+        #! a module whose constant adds PO_NO_THREAD_CONTROL to the modules loaded after it with the module parse
+        #! option mask, when it is initialized
+        const MaskSource = "%modern
+module RestrictedMask {
+    version = \"1.0\";
+    desc = \"AOT module restriction refusal test mask module\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+public namespace RestrictedMask {
+    public const Set = Priv::set();
+}
+namespace Priv {
+    bool sub set() {
+        set_module_parse_option_mask(0, PO_NO_THREAD_CONTROL);
+        return True;
+    }
+}
+";
+
         #! the driver script: loads the module with the API given and prints what happened
         const Driver = "%modern
 %allow-injection
@@ -107,6 +130,10 @@ public namespace RestrictedWrap {
 string api = ARGV[0];
 int mask = ARGV[1].toInt();
 const PO = PO_NEW_STYLE | PO_NO_THREAD_CONTROL;
+# the modules of the module path are library code, which is parsed with its own options whatever Program loads it
+# (qore#6874): the restriction is added to every module by the module parse option mask, so that the AOT module, which
+# uses thread control, is refused
+set_module_parse_option_mask(0, PO_NO_THREAD_CONTROL);
 
 sub print_chain(string label, *hash<ExceptionInfo> ex) {
     while (ex) {
@@ -167,6 +194,8 @@ try {
     }
     print_chain(\"returned\", w);
     printf(\"loaded: %s\\n\", get_module_hash().RestrictedBg.filename);
+    # the module is loaded by an unrestricted Program from here on, without the restriction
+    set_module_parse_option_mask(0, 0);
     Program c(PO_NEW_STYLE);
     c.loadModule(\"RestrictedBg\", 0);
     c.parse(\"int sub get() { return RestrictedBg::run(); }\", \"call\");
@@ -405,16 +434,19 @@ try {
 
     testRequiresNestedWarnings() {
         # the main program of qore parses with a warning sink: a module loaded by a %requires directive of a module
-        # source that the script requires reports its warning as a parse warning of the script
+        # source that the script requires reports its warning as a parse warning of the script; the modules are
+        # library code, which does not inherit the restrictions of the script (qore#6874), so the module required
+        # first adds the restriction to the modules loaded after it with the module parse option mask
         string module_path = split_aot_dir + ":" + split_src_dir + ":" + wrap_dir;
-        string script = writeFile(tmp.path + "/nested.q", "%modern\n%requires RestrictedWrap\n"
-            "printf(\"run: %d\\n\", RestrictedWrap::run());\n");
+        writeFile(wrap_dir + "/RestrictedMask.qm", MaskSource);
+        string script = writeFile(tmp.path + "/nested.q", "%modern\n%requires RestrictedMask\n"
+            "%requires RestrictedWrap\nprintf(\"run: %d\\n\", RestrictedWrap::run());\n");
         TmpFile err("qore-aot-module-restricted-fallback-", ".err");
         int rc;
         compileModule();
         # the default one-line format of parse diagnostics, and the legacy format
         foreach string fmt in (("", " --diag-format=legacy")) {
-            string out = backquote(sprintf("%s %s -b --enable-debug -pno-thread-control%s %s 2>%s", env(module_path),
+            string out = backquote(sprintf("%s %s -b --enable-debug%s %s 2>%s", env(module_path),
                 qore_bin, fmt, script, err.path), \rc);
             string err_text = ReadOnlyFile::readTextFile(err.path) ?? "";
             assertEq(0, rc, out + err_text);
@@ -422,7 +454,7 @@ try {
             string fallback = "BINARY-MODULE-SOURCE-FALLBACK: binary module '.*RestrictedBg\\.qmod' for feature "
                 "'RestrictedBg' failed to load; loading source module '.*RestrictedBg\\.qm' instead: ";
             # a parse warning of the script at the line of its %requires directive
-            assertRegex(fmt ? "warning encountered at .*\n" + fallback : "(^|\n)[^\n]*nested\\.q:2(:[0-9]+)?: warning: "
+            assertRegex(fmt ? "warning encountered at .*\n" + fallback : "(^|\n)[^\n]*nested\\.q:3(:[0-9]+)?: warning: "
                 + fallback, err_text, "format: " + (fmt ?: "default"));
             assertNRegex("(^|\n)warning: ", err_text, "format: " + (fmt ?: "default"));
         }

@@ -232,9 +232,14 @@ override.  Builtin base methods are not covered (their class domain is inherited
 
 ## Module opt-in (`domains` module key)
 
-A module Program inherits the loader's restriction options, so module code using a tagged API (or a builtin of a
-domain) cannot be loaded by a restricted Program.  `module X { ...; domains = "PROCESS_CONTROL"; }`
-(`QoreModuleDefContext::setDomains()`):
+A module Program that is not library code inherits the loader's restriction options, so module code using a tagged
+API (or a builtin of a domain) cannot be loaded by a restricted Program.  Since qore#6874 a library module inherits no
+options from its loader (`design/module-parse-option-masks.md`), so it loads in a restricted Program whatever loads it
+first, and the declaration no longer decides whether a restricted Program can load it; it still documents the domains
+of the module's own code, relieves its `init`/`del` closures of the header's lockdown, lets its code use the declared
+builtin domains for a sandboxed caller and for calls resolved at run time (C2, `module_trusted_dom`), and the public
+members that hand such a capability to callers declare it (`[dom=...]`) or check the caller (qore#6954).
+`module X { ...; domains = "PROCESS_CONTROL"; }` (`QoreModuleDefContext::setDomains()`):
 
 - only restriction domains (not `INJECTION`, `DEBUGGER`, `IN_MODULE`);
 - recorded always (`qore_program_private_base::module_own_dom`, written to the AOT `MODULE_DOMAINS` section);
@@ -290,7 +295,9 @@ A declaration must not turn the module's public API into a bypass, so for each m
   code, and `background` in module code is checked against the module's options, see `222_sandboxing.dox.tmpl`),
   thread data it keeps, waits between retries or polls (`usleep()`, `sleep()`: these let a caller wait, as
   `Counter::waitForZero()` with a timeout already does; decided (David, 2026-11-12): modules that wait declare `PROCESS`;
-  a module loaded from outside a process-wide module directory inherits the loader's restrictions (C1);
+  a module loaded from outside a process-wide module directory inherits the loader's restrictions (C1); since
+  qore#6874 a library module inherits none, so the modules left undeclared below load in restricted Programs too,
+  and only their members that declare a domain are refused to restricted callers;
 - **guard** module code that would use a capability for its caller: QUnit exits the process for a usage error and
   installs its `SIGUSR1` handler only if no Program in the call stack restricts process control
   (`QUnit::Priv::callersMayControlProcess()`), as `ConnectionSchemeCache::deregisterScheme()` and

@@ -5149,6 +5149,74 @@ QoreParseOptions qore_get_inherited_module_parse_options(const QoreParseOptions&
 */
 static thread_local QoreParseOptions qore_module_dependency_restrictions;
 
+//! the load frame of the library AOT module whose dependencies this thread loads before the module's initialization
+/** The Program given for the load of such a dependency (the one loading the module, for the module search path) is not
+    the code that requires the dependency: the library module's code is, which inherits no options from the Program
+    loading it (qore#6874).  A dependency loaded in its scope inherits only the restrictions that the module's code
+    gave it at its directive (qore_module_dependency_restrictions); see qore_module_load_is_library_aot_dependency()
+*/
+static thread_local const QoreModuleLoadFrame* library_aot_dependency_parent = nullptr;
+
+//! returns true if the load in progress in this thread is the load of a dependency of a library AOT module before the
+//! module's initialization: its own load, not a load that it makes (see library_aot_dependency_parent)
+static bool qore_module_load_is_library_aot_dependency() {
+    const QoreModuleLoadFrame* f = module_load_frame;
+    return f && library_aot_dependency_parent && f->prev == library_aot_dependency_parent;
+}
+
+namespace {
+//! Marks the loads of the dependencies of a library AOT module before its initialization (qore#6874)
+class QoreLibraryAOTDependencyHelper {
+public:
+    //! marks them if the module whose load is the current load frame is library code, or is itself such a dependency
+    //! of a library AOT module: its own dependencies are then required by code that inherits nothing from the Program
+    //! given for their module search path either
+    QoreLibraryAOTDependencyHelper() : old(library_aot_dependency_parent) {
+        if (qore_module_load_is_library() || qore_module_load_is_library_aot_dependency()) {
+            library_aot_dependency_parent = module_load_frame;
+        }
+    }
+
+    ~QoreLibraryAOTDependencyHelper() {
+        library_aot_dependency_parent = old;
+    }
+
+    QoreLibraryAOTDependencyHelper(const QoreLibraryAOTDependencyHelper&) = delete;
+    QoreLibraryAOTDependencyHelper& operator=(const QoreLibraryAOTDependencyHelper&) = delete;
+
+private:
+    const QoreModuleLoadFrame* old;
+};
+
+//! The scope of the load of a library module: the modules that it loads inherit nothing from the code loading it
+/** A library module's own options do not depend on the Program loading it (qore#6874), so neither do those of the
+    modules that its code requires: the restrictions that the code of an AOT module loading it gave it at its directive
+    (qore_module_dependency_restrictions) do not apply to the modules that it loads in turn
+*/
+class QoreLibraryModuleLoadScope {
+public:
+    //! @param library true if the module being loaded is library code (see qore_module_load_is_library())
+    QoreLibraryModuleLoadScope(bool library) : old(qore_module_dependency_restrictions), set(library) {
+        if (set) {
+            qore_module_dependency_restrictions = QoreParseOptions();
+        }
+    }
+
+    ~QoreLibraryModuleLoadScope() {
+        if (set) {
+            qore_module_dependency_restrictions = old;
+        }
+    }
+
+    QoreLibraryModuleLoadScope(const QoreLibraryModuleLoadScope&) = delete;
+    QoreLibraryModuleLoadScope& operator=(const QoreLibraryModuleLoadScope&) = delete;
+
+private:
+    QoreParseOptions old;
+    bool set;
+};
+} // anonymous namespace
+
 //! Adds restrictions that the modules loaded in its scope inherit (see qore_module_dependency_restrictions)
 class QoreModuleDependencyRestrictionHelper {
 public:
@@ -5258,17 +5326,38 @@ QoreAOTDependencyReliefHelper::~QoreAOTDependencyReliefHelper() {
 //! Returns the parse options a user module loaded by a Program inherits from it, with a parse option mask applied
 /** PO_ENABLE_DEBUG is inherited only from a Program that may control the process; the mask, which holds only
     restrictions (QoreModuleParseOptionMask::maskable()), strips restrictions from the inherited options and adds
-    restrictions to them, also when there is no loading Program.
+    restrictions to them, also when there is no loading Program.  A library module (qore_module_load_is_library())
+    inherits only PO_ENABLE_DEBUG: its code has its own options, whatever Program loads it first (qore#6874).
 
     @param p the Program loading the module, if any
     @param exclude the options the module does not inherit
     @param mask the module parse option mask
     @param added if not nullptr, receives the restrictions that the mask adds and that are not inherited
+    @param target the Program container that the API provides for the module, if any
 */
 static QoreParseOptions get_masked_module_parse_options(QoreProgram* p, const QoreParseOptions& exclude,
         const QoreModuleParseOptionMask& mask, QoreParseOptions* added = nullptr, const QoreProgram* target = nullptr) {
+    // a library module is parsed and initialized with its own options, whatever Program loads it, so that it is the
+    // same module for every Program that it is given to, whichever loads it first: the restrictions of the loading
+    // code apply to that code's own calls into the module (the functional domains that the module's code declares are
+    // checked against the calling code: qore#5803, qore#6337), not to the module's code (qore#6874); a module loaded
+    // into a Program container that the API provides for it (\a target) keeps the previous rule: the host chose the
+    // container for the module, whose options are those of the container or of the Program loading it
+    const bool library = qore_module_load_is_library() && !target;
+    // a dependency of a library AOT module loaded before the module's initialization is required by the module's code,
+    // not by the Program given (the one loading the module): it inherits only what the module's code gave it at its
+    // directive (qore_module_dependency_restrictions), as when the module's source loads it with its own Program
+    const bool own_loader_ignored = library
+        || (qore_module_load_is_library_aot_dependency() && !target);
     QoreParseOptions inherited;
-    if (p) {
+    if (p && own_loader_ignored) {
+        // PO_ENABLE_DEBUG, which enables assertions and debug statements and restricts nothing, is still inherited from
+        // a parent that may control the process (there is no \a target here)
+        QoreParseOptions parent_po = p->getParseOptions();
+        if ((parent_po & PO_ENABLE_DEBUG) && !(parent_po & PO_NO_PROCESS_CONTROL)) {
+            inherited |= PO_ENABLE_DEBUG;
+        }
+    } else if (p) {
         // the options that replace the Program's own options of \a target are computed from its own options, not
         // from the scoped options of a parse of it in this thread (issue #6207)
         QoreParseOptions parent_po = p == target
@@ -5287,8 +5376,11 @@ static QoreParseOptions get_masked_module_parse_options(QoreProgram* p, const Qo
             inherited |= PO_ENABLE_DEBUG;
         }
     }
-    // the restrictions of the code of an AOT module whose dependency is being loaded (qore#6406)
-    inherited |= qore_module_dependency_restrictions;
+    // the restrictions of the code of an AOT module whose dependency is being loaded (qore#6406), which a library
+    // module does not inherit either
+    if (!library) {
+        inherited |= qore_module_dependency_restrictions;
+    }
     if (added) {
         *added = mask.add & ~(inherited & ~mask.strip);
     }
@@ -5374,6 +5466,9 @@ QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink,
     }
     // recorded on the module when it is registered
     QoreModuleLoadFrameHelper load_frame(feature, trusted, tenant_chosen, owner, owner_pgm_id);
+    // the modules that a library module requires inherit nothing from the code loading it (qore#6874); a module loaded
+    // into a Program container keeps the previous rule (see get_masked_module_parse_options())
+    QoreLibraryModuleLoadScope library_scope(qore_module_load_is_library() && !mpgm);
     // a library module loaded into a container reads its resources beneath its directory
     if (sep_library_file && !trusted) {
         load_frame.setLibraryRoot(trusted_path.c_str());
@@ -6723,6 +6818,9 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
     }
     // recorded on the module when it is registered
     QoreModuleLoadFrameHelper load_frame(feature, trusted, tenant_chosen, owner, owner_pgm_id);
+    // the modules that a library module requires inherit nothing from the code loading it (qore#6874); a module loaded
+    // into a Program container keeps the previous rule (see get_masked_module_parse_options())
+    QoreLibraryModuleLoadScope library_scope(qore_module_load_is_library() && !mpgm);
     // a library module loaded into a container reads its resources beneath its directory of library code
     if (library_file && !trusted) {
         std::string dir(trusted_path);
@@ -7000,6 +7098,9 @@ int QoreModuleManager::loadAOTBinaryModuleDependencies(ExceptionSink& xsink,
             }
         }
     }
+    // the dependencies of a library module are required by its code, which has its own options, not by the Program
+    // given for their module search path (qore#6874)
+    QoreLibraryAOTDependencyHelper library_dependency_helper;
     // loads one dependency, with the restrictions that the module's code gives it, if known
     auto load_dep = [&](const std::string& dep, const QoreParseOptions* dep_restrictions) -> int {
         // a dependency that the module's source requires only after its header, which removes the domains that the
@@ -7392,6 +7493,8 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& x
     }
     // recorded on the module when it is registered; takes over the reference of owner
     QoreModuleLoadFrameHelper load_frame(feature, trusted, tenant_chosen, owner_holder.release(), owner_pgm_id);
+    // the modules that a library module requires inherit nothing from the code loading it (qore#6874)
+    QoreLibraryModuleLoadScope library_scope(qore_module_load_is_library());
     // library code loaded by code that is not trusted does not resolve its dependencies through the module paths of
     // that code; checked before the barrier is set
     // as checkShadowingLoad() (qore#7737)
