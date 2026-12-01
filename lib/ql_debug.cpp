@@ -38423,6 +38423,43 @@ static QoreValue f_dbg_quic_wait_dropped_client_datagrams(const QoreListNode* pa
     }, static_cast<int>(timeout_ms));
 }
 
+//! the readers of StreamPipe input streams that wait for data (qore_dbg_stream_pipe_reader_waits(), qore#8159)
+static std::mutex dbg_pipe_readers_m;
+static std::condition_variable dbg_pipe_readers_cv;
+static int64_t dbg_pipe_readers_waiting = 0;
+
+void qore_dbg_stream_pipe_reader_waits(bool start) {
+    std::lock_guard<std::mutex> lk(dbg_pipe_readers_m);
+    if (start) {
+        ++dbg_pipe_readers_waiting;
+    } else {
+        --dbg_pipe_readers_waiting;
+    }
+    dbg_pipe_readers_cv.notify_all();
+}
+
+//! Debug-only: waits until at least the given number of readers of StreamPipe input streams wait for data (qore#8159)
+/** A reader is counted with the pipe's mutex held, right before its wait releases the mutex: a writer of the pipe that
+    this function released takes the mutex once the reader waits, so its write wakes a reader that waits already
+
+    @param count the number of readers
+    @param timeout_ms the maximum time to wait in milliseconds
+
+    @return True if they wait, False if the wait timed out
+*/
+static QoreValue f_dbg_stream_pipe_wait_readers(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64_t count = get_param_value(params, 0).getAsBigInt();
+    int64_t timeout_ms = get_param_value(params, 1).getAsBigInt();
+    if (timeout_ms < 0 || timeout_ms > INT_MAX) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_stream_pipe_wait_readers(): invalid timeout %lld",
+            (long long)timeout_ms);
+        return QoreValue();
+    }
+    std::unique_lock<std::mutex> lk(dbg_pipe_readers_m);
+    return dbg_pipe_readers_cv.wait_for(lk, std::chrono::milliseconds(timeout_ms),
+        [count] { return dbg_pipe_readers_waiting >= count; });
+}
+
 std::atomic<bool> qore_dbg_h2_fail_next_submit{false};
 
 //! the link that dbg_fs_swap_on_open() replaces, and its new target; protected by dbg_fs_swap_lock
@@ -42476,6 +42513,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_quic_dropped_client_datagrams", f_dbg_quic_dropped_client_datagrams, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_stream_pipe_wait_readers", f_dbg_stream_pipe_wait_readers, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "count", timeoutTypeInfo,
+        QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_quic_wait_dropped_client_datagrams", f_dbg_quic_wait_dropped_client_datagrams,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "count", timeoutTypeInfo,
         QORE_PARAM_NO_ARG, "timeout_ms");
