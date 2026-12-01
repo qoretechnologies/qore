@@ -590,6 +590,14 @@ private:
     //! Pending responses buffered during submit race window: stream_id -> ref'd hashes
     std::unordered_map<std::string, std::vector<QoreHashNode*>> pending_responses;
 
+    //! The streams whose registration took the end of their response from @ref pending_responses, and whose
+    //! registering thread dispatches it (dispatchBufferedResponses())
+    /** Their actions stay registered when the connection fails meanwhile (notifyPendingStreams()), so that the
+        response that arrived whole is the request's only result, and is not preceded by the connection's error
+        (qore#8200); removed by completeStream() and cancelStream().  Guarded by stream_lock.
+    */
+    std::unordered_set<std::string> buffered_end_dispatch;
+
     //! Stream IDs registered for onStreamData() notifications
     /** Populated by registerStreamNotify(); checked in handleReading() to signal
         data_ready_streams after ChannelAction dispatch, and in notifyPendingStreams(), which removes the streams that

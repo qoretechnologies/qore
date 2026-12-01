@@ -171,6 +171,7 @@ void Http3ClientPollOperationPriv::cleanup(ExceptionSink* xsink) {
         old_pending_responses.swap(pending_responses);
         pending_stream_ids.clear();
         pending_header_events.clear();
+        buffered_end_dispatch.clear();
         active_stream_count = 0;
         submits_in_progress = 0;
 
@@ -861,7 +862,16 @@ void Http3ClientPollOperationPriv::notifyPendingStreams(const char* err, const c
         actions_copy = std::move(stream_actions);
         stream_actions.clear();
         old_completed_channel_actions.swap(completed_channel_actions);
-        active_stream_count = 0;
+        // a request whose registering thread dispatches its whole response (taken from the buffered responses) keeps
+        // its action: the response is its only result (qore#8200)
+        for (const std::string& sid : buffered_end_dispatch) {
+            auto i = actions_copy.find(sid);
+            if (i != actions_copy.end()) {
+                stream_actions.insert(*i);
+                actions_copy.erase(i);
+            }
+        }
+        active_stream_count = (int)stream_actions.size();
     }
     // in the order of the release under the lock before: the completed requests' actions first
     for (auto& [sid, action] : old_completed_channel_actions) {
@@ -901,17 +911,33 @@ void Http3ClientPollOperationPriv::notifyPendingStreams(const char* err, const c
 
 void Http3ClientPollOperationPriv::cleanupPendingState() {
     AutoLocker al(stream_lock);
-    for (auto& [sid, resps] : pending_responses) {
-        for (auto* h : resps) {
+    // the whole response of a request that is not registered yet (its end is buffered) is kept, with its header, for
+    // the registration, which delivers it (see registerStream()): a server can answer a request and close the
+    // connection before the request is registered, as one that stops accepting does once the request is answered,
+    // and a close seen by a later read pass than the one that buffered the response discarded it here, so that the
+    // request failed although its whole response had arrived (qore#8200); the other buffered responses are released,
+    // and the kept ones are released by the registration, by a cancel of the stream, or with the operation
+    for (auto i = pending_responses.begin(); i != pending_responses.end();) {
+        if (hasBufferedResponseEndLocked(i->first)) {
+            ++i;
+            continue;
+        }
+        for (auto* h : i->second) {
             if (h) {
                 ExceptionSink xsink;
                 h->deref(&xsink);
             }
         }
+        i = pending_responses.erase(i);
     }
-    pending_responses.clear();
     pending_stream_ids.clear();
-    pending_header_events.clear();
+    for (auto i = pending_header_events.begin(); i != pending_header_events.end();) {
+        if (pending_responses.count(i->first)) {
+            ++i;
+        } else {
+            i = pending_header_events.erase(i);
+        }
+    }
     submits_in_progress = 0;
     if (stream_blocked_waiters > 0) {
         stream_capacity_cond.broadcast();
@@ -1212,7 +1238,8 @@ QoreListNode* Http3ClientPollOperationPriv::registerStream(int64_t stream_id,
     // a connection that died after the whole response of the request arrived (its end is buffered) still delivers the
     // response: a server can answer a request and close the connection before the request's action is registered,
     // as a server that stops accepting does once the request is answered (qore#8180)
-    if (cur_state != H3State::READING && cur_state != H3State::WAIT_READ && !hasBufferedResponseEndLocked(sid)) {
+    const bool buffered_end = hasBufferedResponseEndLocked(sid);
+    if (cur_state != H3State::READING && cur_state != H3State::WAIT_READ && !buffered_end) {
         // Connection died — clean up any buffered responses
         auto pr_it = pending_responses.find(sid);
         if (pr_it != pending_responses.end()) {
@@ -1256,6 +1283,11 @@ QoreListNode* Http3ClientPollOperationPriv::registerStream(int64_t stream_id,
             buffered->push(h, xsink);  // transfer ownership
         }
         pending_responses.erase(pr_it);
+        // the caller dispatches the whole response: a failure of the connection before the dispatch leaves the action
+        // registered for it (see notifyPendingStreams(), qore#8200)
+        if (buffered_end) {
+            buffered_end_dispatch.insert(sid);
+        }
     }
 
     return buffered;
@@ -1285,6 +1317,7 @@ bool Http3ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
         AutoLocker al(stream_lock);
         pending_stream_ids.erase(sid);
         pending_header_events.erase(sid);
+        buffered_end_dispatch.erase(sid);
 
         auto pr_it = pending_responses.find(sid);
         if (pr_it != pending_responses.end()) {
@@ -1342,6 +1375,9 @@ bool Http3ClientPollOperationPriv::completeStream(int64_t stream_id, ExceptionSi
     AutoLocker al(stream_lock);
     pending_stream_ids.erase(sid);
     pending_header_events.erase(sid);
+    if (!buffered_end_dispatch.empty()) {
+        buffered_end_dispatch.erase(sid);
+    }
 
     auto it = stream_actions.find(sid);
     if (it == stream_actions.end()) {
