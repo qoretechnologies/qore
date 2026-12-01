@@ -1357,6 +1357,12 @@ public:
     */
     DLLLOCAL void flushCallbacks();
 
+    //! Returns true if the calling thread runs a callback of this controller that flushCallbacks() waits for
+    /** A callback (the completion of an operation, a timer, a task) that a flush made by another thread waits for:
+        not a continuePoll() dispatch, which no flush waits for (qore#8109)
+    */
+    DLLLOCAL bool inCallback() const;
+
     //! Wait for in-flight callbacks belonging to a specific owner to drain
     /** Narrowed-scope companion to @ref flushCallbacks() that only waits for
         callbacks whose operations were submitted with the given \a owner.

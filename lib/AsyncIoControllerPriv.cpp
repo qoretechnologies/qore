@@ -5180,6 +5180,13 @@ void AsyncIoControllerPriv::flushCallbacks() {
     deref(&xsink);
 }
 
+bool AsyncIoControllerPriv::inCallback() const {
+    // only compared, never dereferenced: the dispatcher that the thread works for, if any, is set and cleared by the
+    // thread itself
+    const QoreCallDispatcher* own = counted_callback_dispatcher;
+    return own && own == call_dispatcher.load(std::memory_order_acquire);
+}
+
 void AsyncIoControllerPriv::flushCallbacksByOwner(const std::string& owner) {
     if (forked()) {
         return;

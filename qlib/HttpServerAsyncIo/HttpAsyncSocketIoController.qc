@@ -216,6 +216,20 @@ public class HttpAsyncSocketIoController {
         #! The number of stops of the controller after it was stopped (see stop(), qore#8088)
         int repeated_stops = 0;
 
+        #! True while a stop of the running controller runs; a stop that starts then joins it (see joinStop(),
+        #! qore#8109)
+        bool stop_running;
+
+        #! Signaled, with \c m held, when the stop that runs ends (see stop_running)
+        Condition stop_cond();
+
+        #! The number of tasks of the handler pool that wait for the stop that runs (see beginTaskStopWait())
+        int stop_task_waiters;
+
+        #! The wait of the stop that runs for the handler pool, which a task that waits for the stop releases (see
+        #! waitPoolStop())
+        *Priv::HttpPoolStopWait pool_stop_wait;
+
         #! True while the server or a listener drains: from startDrain() or startListenerDrain() until the
         #! controller stops
         /** Every write of a connection's entry tests only this flag (see withDrainToken()), so that a server that
@@ -332,6 +346,15 @@ public class HttpAsyncSocketIoController {
     public {
         #! The prefix of a session token (see getSessionToken())
         const SessionTokenPrefix = "st1-";
+    }
+
+    private:internal {
+        #! stopIntern(): the stop stopped the running controller
+        const StopRan = 0;
+        #! stopIntern(): the controller was stopped already
+        const StopRepeated = 1;
+        #! stopIntern(): the stop joined a stop of the running controller in another thread
+        const StopJoined = 2;
     }
 
     #! Creates the HTTP controller with an explicit I/O controller
@@ -1087,8 +1110,37 @@ public class HttpAsyncSocketIoController {
         handler) is answered, and its connection is closed after the response.  A stop of a stopped controller, as by
         its destructor, cancels the operations that such a result left (the lingering close of its connection) and
         closes their connections; nothing is registered after it until the controller is started again (qore#8088)
+
+        A stop that starts while another thread stops the controller joins that stop (qore#8109): it returns when that
+        stop has ended, except in a callback of the async I/O controller, which that stop waits for, where it returns
+        at once; in a task of the handler pool, the task no longer counts as an active task of the pool, so that the
+        stop does not wait for it.  The destructor of the controller therefore returns only when a stop in progress has
+        ended.  The stop runs with thread cancellation deferred, so it also completes in a cancelled thread; the
+        cancellation is raised at the next cancellation point after it
     */
     stop() {
+        # the stop runs with thread cancellation deferred, so that it completes in a cancelled thread: each lock and
+        # wait of the stop is a cancellation point, which raised the cancellation again there and skipped the rest of
+        # the stop, leaving the controller partly stopped; the cancellation is raised at the first cancellation point
+        # after the stop (qore#8109).  The destructor of the controller runs with the cancellation deferred already.
+        # The deferral is refused only for code that is not the module's own, which this closure is; if it is
+        # refused nevertheless, the stop runs without it
+        bool ran;
+        try {
+            defer_thread_cancel(sub () {
+                ran = True;
+                stopDeferred();
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            if (ran) {
+                rethrow;
+            }
+            stopDeferred();
+        }
+    }
+
+    #! Stops the controller (see stop()); raises no exception
+    private:internal stopDeferred() {
         # the number of stops of the stopped controller before this stop (see below)
         int repeated_before;
         try {
@@ -1097,12 +1149,21 @@ public class HttpAsyncSocketIoController {
         } catch (hash<ExceptionInfo> ex) {
             logShutdownException("reading the stop count", ex);
         }
-        # True if the controller was stopped already
-        bool stopped_already;
+        # how the stop ran: it stopped the running controller, joined a stop in progress, or found the controller
+        # stopped already
+        int how = StopJoined;
+        # True if this stop claimed the stop of the running controller (stop_running)
+        bool claimed;
         try {
-            stopped_already = stopIntern();
+            how = stopIntern(\claimed);
         } catch (hash<ExceptionInfo> ex) {
+            # a stop that did not claim the stop has nothing to end
+            how = claimed ? StopRan : StopJoined;
             logShutdownException("stopping controller", ex);
+        }
+        # a stop that joined the stop in progress leaves the end of the stop to it
+        if (how == StopJoined) {
+            return;
         }
         # Reset stopping flag so that the result of a request handled after the stop can still be answered (its
         # connection is closed after the response, see closesAfterResult()); a stop of a stopped controller keeps it
@@ -1110,7 +1171,13 @@ public class HttpAsyncSocketIoController {
         # while this stop ended (qore#8088)
         try {
             AutoWriteLock al(m);
-            if (!stopped_already && repeated_stops == repeated_before) {
+            # the stops that joined this one end with it (qore#8109); first, so that it is done also when a step below
+            # fails
+            if (how == StopRan) {
+                stop_running = False;
+                stop_cond.broadcast();
+            }
+            if (how == StopRan && repeated_stops == repeated_before) {
                 stopping = False;
             }
             draining = False;
@@ -1128,8 +1195,110 @@ public class HttpAsyncSocketIoController {
         }
     }
 
-    #! Stops the controller; returns @ref True if it was stopped already (see stop())
-    private:internal bool stopIntern() {
+    #! Waits for the stop of the running controller that runs in another thread (see stopIntern(), qore#8109)
+    /** The stop that runs waits for the tasks of the handler pool and for the callbacks of the async I/O controller
+        (it flushes them):
+        - in a callback, this stop cannot wait for it, which waits for the callback: it returns at once, and the stop
+          that runs ends when the callback has returned
+        - in a task of the handler pool, the task no longer counts as an active task of the pool, and the stop that
+          runs does not wait for the task's worker (see beginTaskStopWait()); this stop returns when the stop that
+          runs has ended
+        - in another thread, this stop returns when the stop that runs has ended
+
+        Raises no exception that it does not catch: the stop runs with thread cancellation deferred
+    */
+    private:internal joinStop() {
+        {
+            AutoReadLock al(m);
+            if (!stop_running) {
+                return;
+            }
+        }
+        bool in_callback;
+        try {
+            in_callback = AsyncIoController::inCallback();
+        } catch (hash<ExceptionInfo> ex) {
+            logShutdownException("checking for a callback", ex);
+        }
+        if (in_callback) {
+            return;
+        }
+        bool task = beginTaskStopWait(False);
+        on_exit if (task) {
+            endTaskStopWait();
+        }
+        # the lock is released before the on_exit block above runs, which takes it again
+        {
+            AutoWriteLock al(m);
+            while (stop_running) {
+                stop_cond.wait(m);
+            }
+        }
+    }
+
+    #! Ends the counts of the work that the calling task of the handler pool runs, for a wait for a stop of the
+    #! controller in another thread; returns @ref True if the caller is such a task, which calls endTaskStopWait()
+    #! when its wait has ended (qore#8109)
+    /** The task no longer counts as an active task of the pool, as when it stops the controller itself, and is
+        registered as a task that waits for a stop: the stop that runs, or that starts while the task waits, does not
+        wait for the task's worker (see waitPoolStop()).  Raises no exception that it does not catch
+
+        @param end_dispatch if @ref True, the HTTP/1.1 dispatch that the task runs, if any, ends too, as for a drain in
+        the thread of the dispatch (see waitDrain()): for a wait for the stop of a server, which waits for the
+        dispatches of its listeners
+    */
+    private:internal bool beginTaskStopWait(bool end_dispatch) {
+        Priv::HttpHandlerPool pool = handler_pool;
+        if (Priv::running_handler_pool !== pool) {
+            return False;
+        }
+        # the count is not given back when the wait ends: the task resumes after the stop, as after a stop that runs
+        # in a task (see stopIntern())
+        if (*Counter count = Priv::handler_task_count) {
+            Priv::handler_task_count = NOTHING;
+            count.dec();
+        }
+        if (end_dispatch) {
+            if (*Counter own = Priv::running_dispatch) {
+                Priv::running_dispatch = NOTHING;
+                own.dec();
+            }
+        }
+        AutoWriteLock al(m);
+        ++stop_task_waiters;
+        if (pool_stop_wait) {
+            pool_stop_wait.release();
+        }
+        return True;
+    }
+
+    #! Ends a wait registered with beginTaskStopWait(); raises no exception that it does not catch
+    private:internal endTaskStopWait() {
+        AutoWriteLock al(m);
+        --stop_task_waiters;
+    }
+
+    #! @cond nodoc
+    #! Calls code that waits for a stop of the server of this controller that runs in another thread (qore#8109)
+    /** For a server whose destructor waits for its stop in progress: in a task of the handler pool, the stop would
+        wait for the task, whose wait would not end.  The task no longer counts as an active task of the pool, nor its
+        HTTP/1.1 dispatch, and the stop of the controller does not wait for the task's worker (see
+        beginTaskStopWait()); in another thread, the code is just called.
+
+        @param wait the code that waits for the stop
+    */
+    waitForStopInProgress(code<nothing()> wait) {
+        bool task = beginTaskStopWait(True);
+        on_exit if (task) {
+            endTaskStopWait();
+        }
+        wait();
+    }
+    #! @endcond
+
+    #! Stops the controller; returns how (see stopDeferred()): @ref StopRan if it stopped the running controller,
+    #! @ref StopRepeated if the controller was stopped already, @ref StopJoined if it joined a stop in progress
+    private:internal int stopIntern(reference<bool> claimed) {
         # Set stopping flag first — prevents handler tasks from submitting new operations
         # Copy keys under lock, then cancel without holding the lock
         # to avoid deadlock with controller callbacks that also acquire m
@@ -1157,6 +1326,8 @@ public class HttpAsyncSocketIoController {
         *hash<string, hash<HttpActiveConnectionInfo>> left_connections;
         # True if the controller was stopped already
         bool repeated;
+        # True if a stop of the running controller runs in another thread
+        bool join;
         {
             AutoWriteLock al(m);
             # Guard against multiple stop() calls (e.g., explicit stop + destructor)
@@ -1174,7 +1345,15 @@ public class HttpAsyncSocketIoController {
                     left_connections = connections;
                     connections = {};
                 }
+            } else if (stop_running) {
+                # two stops of the running controller at the same time waited for each other: one in a callback of the
+                # async I/O controller waited for the tasks of the handler pool, and one in a task of the pool for the
+                # callbacks; this stop joins the stop that runs (qore#8109)
+                join = True;
             } else {
+                # cleared at the end of the stop (see stopDeferred())
+                stop_running = True;
+                claimed = True;
                 stopping = True;
                 has_been_stopped = True;
                 listener_keys = keys listeners;
@@ -1227,7 +1406,14 @@ public class HttpAsyncSocketIoController {
             if (left_connections) {
                 cancelLeftConnections(left_connections);
             }
-            return True;
+            # the first stop can still run, after its stop of the handler pool: a stop of the stopped controller
+            # returns when it has ended, so that the destructor does not free the controller under it (qore#8109)
+            joinStop();
+            return StopRepeated;
+        }
+        if (join) {
+            joinStop();
+            return StopJoined;
         }
         # released outside the lock: their destructors decrement the Counters of the drains
         h3_listener_tokens = ();
@@ -1363,7 +1549,7 @@ public class HttpAsyncSocketIoController {
             pool_stopped = True;  # Mark for recreation in start()
         } else {
             try {
-                pool.stopWait();
+                waitPoolStop(pool);
                 pool_stopped = True;  # Mark for recreation in start()
             } catch (hash<ExceptionInfo> ex) {
                 logShutdownException("stopping handler pool", ex);
@@ -1475,7 +1661,52 @@ public class HttpAsyncSocketIoController {
                 logShutdownException("closing an HTTP/3 listener socket", ex);
             }
         }
-        return False;
+        return StopRan;
+    }
+
+    #! Stops the handler pool in a stop that does not run in a task of the pool, and waits for it (qore#8109)
+    /** The pool is stopped with ThreadPool::stopWait(), which runs every queued task, in a thread of its own, which
+        this stop waits for: a task of the pool that waits for this stop (it joins it, or the destructor of the
+        server waits for it; see beginTaskStopWait()) ends only when this stop has ended, so it releases this wait,
+        and this stop then waits only for the other tasks that run, as a stop in a task of the pool does.  If no
+        thread can be started (a thread limit), the pool is stopped in this thread, unless a task waits for this stop
+
+        @param pool the handler pool
+
+        @throw THREADPOOL-ERROR the pool cannot be stopped
+    */
+    private:internal waitPoolStop(Priv::HttpHandlerPool pool) {
+        Priv::HttpPoolStopWait w();
+        {
+            AutoWriteLock al(m);
+            pool_stop_wait = w;
+            if (stop_task_waiters) {
+                w.release();
+            }
+        }
+        on_exit {
+            AutoWriteLock al(m);
+            remove pool_stop_wait;
+        }
+        try {
+            # work of the module cleanup that stops the pool hands itself over to the thread that stops it (qore#7339);
+            # the call is created by a static method, as this stop can run in the destructor, where a closure created
+            # here would refer to the object being destroyed, which background refuses
+            code<nothing()> stop_pool = AsyncIoController::wrapModuleCleanupWork(
+                HttpAsyncSocketIoController::getPoolStopWait(pool, w, logger));
+            background stop_pool();
+        } catch (hash<ExceptionInfo> ex) {
+            logShutdownException("starting the thread that stops the handler pool", ex);
+            # no task waits for this stop: the pool is stopped in this thread
+            if (!w.released()) {
+                pool.stopWait();
+                return;
+            }
+        }
+        # released by a task that waits for this stop: the other tasks that run are waited for
+        if (w.wait()) {
+            pool.active.waitForZero();
+        }
     }
 
     #! Cancels and closes the connections of a stopped controller (see stopIntern(), qore#8088)
@@ -1600,6 +1831,22 @@ public class HttpAsyncSocketIoController {
     private:internal static code<nothing()> getSendResultCall(code<nothing(bool)> callback, bool sent) {
         return sub () {
             callback(sent);
+        };
+    }
+
+    #! Returns a call that stops a handler pool and ends the given wait for it; static, so that it does not refer to
+    #! an object (see waitPoolStop())
+    private:internal static code<nothing()> getPoolStopWait(Priv::HttpHandlerPool pool, Priv::HttpPoolStopWait w,
+            *LoggerInterface stop_logger) {
+        return sub () {
+            on_exit w.setDone();
+            try {
+                pool.stopWait();
+            } catch (hash<ExceptionInfo> ex) {
+                if (stop_logger) {
+                    stop_logger.error("Async HTTP shutdown stopping handler pool failed: %s: %s", ex.err, ex.desc);
+                }
+            }
         };
     }
 
@@ -8258,6 +8505,48 @@ class HttpHandlerPool inherits ThreadPool {
         if (cancel_data instanceof HttpHandlerHandoff) {
             cast<HttpHandlerHandoff>(cancel_data).abortDispatch();
         }
+    }
+}
+
+#! The wait of a stop of the controller for its handler pool, which a task of the pool can release (qore#8109)
+/** See HttpAsyncSocketIoController::waitPoolStop(): the thread that stops the pool sets it done; a task of the pool
+    that waits for the stop releases it, so that the stop does not wait for the task's worker
+*/
+class HttpPoolStopWait {
+    private {
+        Mutex lck();
+        Condition cond();
+        bool done;
+        bool rel;
+    }
+
+    #! The pool has stopped
+    setDone() {
+        AutoLock al(lck);
+        done = True;
+        cond.broadcast();
+    }
+
+    #! A task of the pool waits for the stop
+    release() {
+        AutoLock al(lck);
+        rel = True;
+        cond.broadcast();
+    }
+
+    #! Returns @ref True if a task of the pool released the wait
+    bool released() {
+        AutoLock al(lck);
+        return rel;
+    }
+
+    #! Waits until the pool has stopped or a task released the wait; returns @ref True if the pool had not stopped
+    bool wait() {
+        AutoLock al(lck);
+        while (!done && !rel) {
+            cond.wait(lck);
+        }
+        return !done;
     }
 }
 

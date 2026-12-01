@@ -3008,17 +3008,46 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         \a wait_in_progress, when the stop in progress has ended
     */
     private bool beginStop(bool wait_in_progress) {
-        AutoLock al(stop_m);
-        if (stopping && wait_in_progress) {
-            while (stopping) {
-                stop_cond.wait(stop_m);
-            }
+        stop_m.lock();
+        on_exit stop_m.unlock();
+        while (stopping && wait_in_progress) {
+            # the stop in progress is waited for without the lock, which it takes when it ends
+            stop_m.unlock();
+            on_exit stop_m.lock();
+            waitForStopInProgress();
         }
         if (stopped || stopping) {
             return False;
         }
         stopping = True;
         return True;
+    }
+
+    #! Waits for a stop of the server that is in progress in another thread (see beginStop())
+    /** The stop waits for the requests of the server and for the tasks of its handler pool: the request that the
+        calling thread runs, the destructor of the server that the request runs (it deleted the server, or released
+        the last reference to it), would wait for the stop forever while the stop waited for it.  The request no
+        longer counts for the stops of its listener, nor its dispatch and its task of the handler pool for the stop of
+        the async I/O controller, as when the request stops the server itself (qore#8109)
+    */
+    private waitForStopInProgress() {
+        # the listeners are read without their lock, which the stop in progress holds while it waits for the stops of
+        # the listeners; a listener whose stop has ended no longer waits for its requests
+        if (Priv::current_request) {
+            map $1.releaseCurrentRequestForStop(), listeners.iterator();
+        }
+        code<nothing()> wait = sub () {
+            stop_m.lock();
+            on_exit stop_m.unlock();
+            while (stopping) {
+                stop_cond.wait(stop_m);
+            }
+        };
+        if (asyncIo) {
+            asyncIo.waitForStopInProgress(wait);
+        } else {
+            wait();
+        }
     }
 
     #! Runs a stop claimed with beginStop()
@@ -9386,6 +9415,17 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     */
     bool isDraining() {
         return draining;
+    }
+
+    #! Ends the count of the request of this listener that the calling thread runs, if any, for a wait for a stop of
+    #! the server in another thread (see HttpServer::waitForStopInProgress(), qore#8109)
+    /** The stop waits for the requests of the listener, and the request ends only when that stop has ended; the
+        request does not count from here on, as for a stop of the listener in the request's thread (see stop())
+    */
+    releaseCurrentRequestForStop() {
+        if (*Priv::RequestHelper own_request = Priv::current_request) {
+            own_request.releaseForStop(cThreads);
+        }
     }
 
     #! Returns @ref True if the calling thread runs a request of this listener or of its paired QUIC listener

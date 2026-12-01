@@ -1,0 +1,394 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - stops of an HTTP I/O controller in async I/O callback workers, handler-pool threads and cancelled threads
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qore#8109: stops of one HTTP I/O controller that run at the same time, a deletion of the controller during a stop,
+    and a stop in a cancelled thread.
+    - A stop in a callback of the async I/O controller and a stop in a task of the controller's handler pool, at the
+      same time, waited for each other: the stop in the callback waited for the pool's tasks, and the stop in the
+      task waited for the callbacks.  A stop that starts while another one runs now joins it: in a task of the pool
+      it no longer counts as a task of the pool, and waits for the stop to end; in a callback it returns at once, as
+      the stop in progress waits for the callback.
+    - The deletion of the controller in a task of its pool while another thread was in its stop freed the controller
+      under that stop, which waited for the task: the destructor now waits for the stop in progress, which no longer
+      waits for the task.
+    - A stop in a cancelled thread raised the cancellation at its first lock and did nothing; it now runs with the
+      cancellation deferred.
+
+    The callbacks and the tasks are held at a point of the test's choice with Queues, and the test synchronizes on
+    the controller's log, never on time; each wait has a bound that only a regression reaches, and a regression that
+    deadlocks ends the process with an error, as its threads cannot end.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+
+%exec-class HttpControllerConcurrentStopsTest
+
+#! Upper bound for any wait that a regression turns into a hang
+const HangTimeout = 30s;
+
+#! A target whose callbacks are not called: the tests submit tasks to the pool directly
+class NoTarget inherits HttpAsyncTarget {
+    hash<HttpRequestResultInfo> onHttpRequest(hash<HttpConnectionInfo> info) {
+        throw "NO-TARGET", "not expected";
+    }
+    onIdleTimeout(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+    }
+    onError(Socket sock, hash<ExceptionInfo> ex, *HttpServer::HttpListenerInterface listener, *hash<auto> cx) {
+    }
+    onSseDisconnect(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+    }
+    onWebSocketFrame(Socket sock, hash<WebSocketFrameInfo> frame, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+    }
+    onWebSocketClose(Socket sock, int code, string reason, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+    }
+}
+
+#! Signals each stop that the controller runs, from its log
+class StopLog inherits LoggerAppenderWithLayout {
+    public {
+        #! receives True for each stop that stops the running controller
+        Queue stopping();
+        #! the messages logged
+        list<string> messages = ();
+    }
+
+    private {
+        Mutex lck();
+    }
+
+    constructor() : LoggerAppenderWithLayout("concurrent-stops", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG) {
+            return;
+        }
+        {
+            AutoLock al(lck);
+            messages += params;
+        }
+        if (params =~ /Async HTTP controller stopping/) {
+            stopping.push(True);
+        }
+    }
+
+    list<string> getMessages() {
+        AutoLock al(lck);
+        return messages;
+    }
+}
+
+class HttpControllerConcurrentStopsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HTTP I/O controller: concurrent stops, deletion during a stop, stop when cancelled",
+            "1.0", \ARGV) {
+        addTestCase("a stop in a handler-pool task and then one in a callback end", \taskThenCallbackTest());
+        addTestCase("a stop in a callback and then one in a handler-pool task end", \callbackThenTaskTest());
+        addTestCase("a stop in a thread waits for a stop in progress in a handler-pool task",
+            \threadJoinsTaskStopTest());
+        addTestCase("a deletion in a handler-pool task waits for a stop in progress in another thread",
+            \deleteInTaskDuringStopTest());
+        addTestCase("a stop in a cancelled thread stops the controller", \cancelledStopTest());
+        set_return_value(main());
+    }
+
+    #! Returns the next value of the queue; ends the process if none arrives in time, as a deadlock cannot be undone
+    private auto getOrExit(Queue q, string what) {
+        try {
+            return q.get(HangTimeout);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+            stderr.printf("FAILED: %s did not happen in %y; the threads are deadlocked\n", what,
+                HangTimeout);
+            exit(1);
+        }
+    }
+
+    #! Creates a started controller that logs to the given appender
+    private HttpAsyncSocketIoController createController(AsyncSocketIoController io_ctrl, StopLog log) {
+        Logger logger("concurrent-stops", LoggerLevel::getLevelInfo());
+        logger.addAppender(log);
+        HttpAsyncSocketIoController ctl(io_ctrl, logger);
+        ctl.start();
+        return ctl;
+    }
+
+    #! Submits a task to the controller's pool that waits for the test's release and then runs the action
+    /** @param ctl the controller
+        @param entered receives "entered" when the task runs
+        @param release the task runs the action when a value is pushed here
+        @param action the action
+        @param done receives "done", or the error of the action, when the action has returned
+    */
+    private submitHeldTask(HttpAsyncSocketIoController ctl, Queue entered, Queue release, code action, Queue done) {
+        ctl.submitToHandlerPool(new NoTarget(), sub () {
+            entered.push("entered");
+            try {
+                release.get(HangTimeout);
+                action();
+                done.push("done");
+            } catch (hash<ExceptionInfo> ex) {
+                done.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        });
+    }
+
+    #! Adds a callback (a timer) of the async I/O controller that waits for the test's release, then runs the action
+    private addHeldCallback(Queue entered, Queue release, code action, Queue done) {
+        AsyncIoController::addTimerDelay(0s, sub () {
+            entered.push("entered");
+            try {
+                release.get(HangTimeout);
+                action();
+                done.push("done");
+            } catch (hash<ExceptionInfo> ex) {
+                done.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        });
+    }
+
+    #! Checks that the controller is stopped: it is not running and its pool takes no task
+    /** @param pool_stopped True if the pool is stopped when the stop returns: a stop that runs in a task of the pool
+        stops the pool in another thread, which it does not wait for
+    */
+    private checkStopped(HttpAsyncSocketIoController ctl, bool pool_stopped = False) {
+        assertFalse(ctl.running(), "the controller is stopped");
+        if (pool_stopped) {
+            *string err;
+            try {
+                ctl.submitToHandlerPool(new NoTarget(), sub () {});
+            } catch (hash<ExceptionInfo> ex) {
+                err = sprintf("%s: %s", ex.err, ex.desc);
+            }
+            assertRegex("^THREADPOOL-ERROR", err ?? "no error", "the stopped pool takes no task");
+        }
+    }
+
+    #! The stop in the task starts first and waits for the callbacks; the stop in the callback joins it
+    taskThenCallbackTest() {
+        AsyncSocketIoController io_ctrl(False);
+        on_exit io_ctrl.stop();
+        StopLog log();
+        HttpAsyncSocketIoController ctl = createController(io_ctrl, log);
+        on_exit delete ctl;
+
+        Queue task_entered();
+        Queue task_release();
+        Queue task_done();
+        submitHeldTask(ctl, task_entered, task_release, sub () { ctl.stop(); }, task_done);
+        getOrExit(task_entered, "the start of the task");
+
+        Queue cb_entered();
+        Queue cb_release();
+        Queue cb_done();
+        addHeldCallback(cb_entered, cb_release, sub () { ctl.stop(); }, cb_done);
+        getOrExit(cb_entered, "the start of the callback");
+
+        # the stop in the task starts and waits for the callback
+        task_release.push(True);
+        getOrExit(log.stopping, "the start of the stop in the task");
+        # the stop in the callback starts while the one in the task runs
+        cb_release.push(True);
+        assertEq("done", getOrExit(cb_done, "the end of the stop in the callback"));
+        assertEq("done", getOrExit(task_done, "the end of the stop in the task"));
+        checkStopped(ctl);
+        assertEq(1, (select log.getMessages(), $1 =~ /Async HTTP controller stopping/).size(),
+            "the controller is stopped once");
+    }
+
+    #! The stop in the callback starts first and waits for the pool's tasks; the stop in the task joins it
+    callbackThenTaskTest() {
+        AsyncSocketIoController io_ctrl(False);
+        on_exit io_ctrl.stop();
+        StopLog log();
+        HttpAsyncSocketIoController ctl = createController(io_ctrl, log);
+        on_exit delete ctl;
+
+        Queue task_entered();
+        Queue task_release();
+        Queue task_done();
+        submitHeldTask(ctl, task_entered, task_release, sub () { ctl.stop(); }, task_done);
+        getOrExit(task_entered, "the start of the task");
+
+        Queue cb_entered();
+        Queue cb_release();
+        Queue cb_done();
+        addHeldCallback(cb_entered, cb_release, sub () { ctl.stop(); }, cb_done);
+        getOrExit(cb_entered, "the start of the callback");
+
+        # the stop in the callback starts and waits for the task
+        cb_release.push(True);
+        getOrExit(log.stopping, "the start of the stop in the callback");
+        # the stop in the task starts while the one in the callback runs
+        task_release.push(True);
+        assertEq("done", getOrExit(task_done, "the end of the stop in the task"));
+        assertEq("done", getOrExit(cb_done, "the end of the stop in the callback"));
+        checkStopped(ctl);
+        assertEq(1, (select log.getMessages(), $1 =~ /Async HTTP controller stopping/).size(),
+            "the controller is stopped once");
+    }
+
+    #! A stop in a thread that is neither a callback nor a task returns when the stop in progress has ended
+    threadJoinsTaskStopTest() {
+        AsyncSocketIoController io_ctrl(False);
+        on_exit io_ctrl.stop();
+        StopLog log();
+        HttpAsyncSocketIoController ctl = createController(io_ctrl, log);
+        on_exit delete ctl;
+
+        # the stop in the task waits for the callback, which is held
+        Queue cb_entered();
+        Queue cb_release();
+        Queue cb_done();
+        addHeldCallback(cb_entered, cb_release, sub () {}, cb_done);
+        getOrExit(cb_entered, "the start of the callback");
+
+        Queue task_entered();
+        Queue task_release();
+        Queue task_done();
+        submitHeldTask(ctl, task_entered, task_release, sub () { ctl.stop(); }, task_done);
+        getOrExit(task_entered, "the start of the task");
+        task_release.push(True);
+        getOrExit(log.stopping, "the start of the stop in the task");
+
+        # a stop in another thread while the stop in the task waits for the callback
+        Queue thread_done();
+        Queue thread_started();
+        background sub () {
+            thread_started.push(True);
+            try {
+                ctl.stop();
+                thread_done.push("done");
+            } catch (hash<ExceptionInfo> ex) {
+                thread_done.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        getOrExit(thread_started, "the start of the thread");
+        cb_release.push(True);
+        assertEq("done", getOrExit(cb_done, "the end of the callback"));
+        assertEq("done", getOrExit(task_done, "the end of the stop in the task"));
+        assertEq("done", getOrExit(thread_done, "the end of the stop in the thread"));
+        checkStopped(ctl);
+        assertEq(1, (select log.getMessages(), $1 =~ /Async HTTP controller stopping/).size(),
+            "the controller is stopped once");
+    }
+
+    #! A task deletes the controller while another thread is in its stop, which waits for the task
+    deleteInTaskDuringStopTest() {
+        AsyncSocketIoController io_ctrl(False);
+        on_exit io_ctrl.stop();
+        StopLog log();
+        HttpAsyncSocketIoController ctl = createController(io_ctrl, log);
+
+        Queue task_entered();
+        Queue task_release();
+        Queue task_done();
+        # receives "stop returned" when the stop in the other thread has returned
+        Queue stop_done();
+        # what the task saw when the deletion returned: the stop in progress had ended
+        Queue seen();
+        submitHeldTask(ctl, task_entered, task_release, sub () {
+            delete ctl;
+            seen.push(stop_done.size());
+        }, task_done);
+        getOrExit(task_entered, "the start of the task");
+
+        # the stop in another thread waits for the task
+        background sub () {
+            try {
+                ctl.stop();
+                stop_done.push("stop returned");
+            } catch (hash<ExceptionInfo> ex) {
+                stop_done.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        getOrExit(log.stopping, "the start of the stop in the thread");
+        # the task deletes the controller during the stop
+        task_release.push(True);
+        assertEq("done", getOrExit(task_done, "the end of the deletion in the task"));
+        assertEq(1, getOrExit(seen, "the result of the deletion"),
+            "the deletion returns when the stop in progress has returned");
+        assertEq("stop returned", getOrExit(stop_done, "the end of the stop in the thread"));
+        assertEq((), (select log.getMessages(), $1 =~ /shutdown .* failed/),
+            "no step of the stop in progress failed");
+    }
+
+    #! A thread that was cancelled stops the controller
+    cancelledStopTest() {
+        AsyncSocketIoController io_ctrl(False);
+        on_exit io_ctrl.stop();
+        StopLog log();
+        HttpAsyncSocketIoController ctl = createController(io_ctrl, log);
+        on_exit delete ctl;
+
+        # a listener, whose accept operation the stop cancels
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        on_exit listener.close();
+        ctl.addListener(listener, new NoTarget());
+
+        Queue started();
+        Queue wait_q();
+        # receives the state of the thread and the result of its stop
+        Queue result();
+        background sub () {
+            started.push(gettid());
+            try {
+                wait_q.get(HangTimeout);
+                result.push("not cancelled");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+            # the cancellation is still pending: every cancellation point raises it
+            result.push(thread_cancelled());
+            try {
+                ctl.stop();
+                result.push("stop returned");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        int tid = getOrExit(started, "the start of the thread");
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", getOrExit(result, "the cancellation of the thread"));
+        assertTrue(getOrExit(result, "the state of the cancelled thread"), "the cancellation is pending");
+        assertEq("stop returned", getOrExit(result, "the end of the stop in the cancelled thread"));
+        checkStopped(ctl, True);
+        assertEq(1, (select log.getMessages(), $1 =~ /Async HTTP controller stopping/).size(),
+            "the controller is stopped");
+        assertEq((), (select log.getMessages(), $1 =~ /shutdown .* failed/), "no step of the stop failed");
+    }
+}

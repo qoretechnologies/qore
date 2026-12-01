@@ -739,6 +739,29 @@ static nothing AsyncIoController::flushCallbacks() {
     ctrl->flushCallbacks();
 }
 
+//! Returns @ref True "True" if the calling thread runs a callback of the global singleton that a flush waits for
+/** A callback (the completion of an operation, its cancellation, a timer) runs on a callback worker, and
+    @ref flushCallbacks() called by another thread waits for it to return.  Code that can run in a callback and would
+    wait for work that flushes the callbacks (for example the stop of a server that another thread is stopping) must
+    not wait then: the flush waits for the callback.  A task submitted with @ref submitTask(), which no flush waits
+    for, is not a callback.
+
+    @return @ref True "True" if the calling thread runs a callback of the global singleton that
+    @ref flushCallbacks() waits for, @ref False "False" if not
+
+    @since %Qore 3.0
+*/
+static bool AsyncIoController::inCallback() {
+    QoreObject* obj;
+    AsyncIoControllerPriv* ctrl = get_singleton(obj, xsink);
+    if (!ctrl) {
+        return false;
+    }
+    ReferenceHolder<AsyncIoControllerPriv> ctrl_holder(ctrl, xsink);
+    ReferenceHolder<QoreObject> obj_holder(obj, xsink);
+    return ctrl->inCallback();
+}
+
 //! Waits for in-flight callbacks tagged with the given owner to drain
 /** Narrowed-scope companion to @ref flushCallbacks() that only waits for
     callbacks whose operations were submitted with the matching @a owner.
