@@ -5829,7 +5829,7 @@ public:
             case NT_NOTHING:
                 break;
             case NT_HASH: {
-                hdr = rv.release().get<QoreHashNode>();
+                hdr = rv.releaseAs<QoreHashNode>();
                 break;
             }
             default:

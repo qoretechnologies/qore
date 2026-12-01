@@ -249,16 +249,23 @@ module HttpServerUtil {
     The trusted code of the hierarchy of a request handler gets the raw request of the request that it serves with
     @ref HttpServer::AbstractHttpRequestHandler::getRawRequest() "getRawRequest()", and a handler that dispatches
     requests to the code of other components withholds their credentials with
-    @ref HttpServer::AbstractHttpRequestHandler::withholdRequestCredentials() "withholdRequestCredentials()"; both
-    are private, and getRawRequest() refuses restricted callers.  The raw request is the request being served on the
-    thread while the code that serves it runs, which only the HTTP server's own dispatch makes current, or the
-    trusted code of a host that dispatches requests to handlers itself with the capability that it claims
-    (@ref HttpServer::AbstractHttpRequestHandler::claimHostDispatch() "claimHostDispatch()"): a handler that other code
-    calls directly, also with a request that the caller made, has no raw request, and its stream requests are refused
-    (\c HTTP-SERVER-ERROR).  The request context that the serving code gets has no reference to
-    it, and the concurrent streams of an HTTP/2 or HTTP/3 connection are served on threads of their own.  At most
-    @ref HttpServer::HttpRawRequestScope::MaxDepth "8" requests can be dispatched in the dispatch of others on a
-    thread; a further one is refused with \c HTTP-SERVER-ERROR.
+    @ref HttpServer::AbstractHttpRequestHandler::withholdRequestCredentials() "withholdRequestCredentials()"; both are
+    private, and getRawRequest() refuses restricted callers.  A request handler that calls the code of an application
+    with the request (a closure or call reference, such as an RPC method or a callback, or an object, such as an
+    authorizer) gives the code of a restricted %Program the request without its credentials, also when trusted code
+    registered it with the handler: see @ref HttpServer::AbstractHttpRequestHandler::getContextForCode()
+    "getContextForCode()", @ref HttpServer::AbstractHttpRequestHandler::getContextForObject() "getContextForObject()"
+    and @ref HttpServer::AbstractHttpRequestHandler::filterRequestForCode() "filterRequestForCode()", which give the
+    code the keys of the request that the filter gives and the handler's own keys of plain data
+    (@ref HttpServer::AbstractHttpRequestHandler::getDispatchContextKeys() "getDispatchContextKeys()").  The raw request
+    is the request being served on the thread while the code that serves it runs, which only the HTTP server's own
+    dispatch makes current, or the trusted code of a host that dispatches requests to handlers itself with the
+    capability that it claims (@ref HttpServer::AbstractHttpRequestHandler::claimHostDispatch() "claimHostDispatch()"):
+    a handler that other code calls directly, also with a request that the caller made, has no raw request, and its
+    stream requests are refused (\c HTTP-SERVER-ERROR).  The request context that the serving code gets has no reference
+    to it, and the concurrent streams of an HTTP/2 or HTTP/3 connection are served on threads of their own.  At most
+    @ref HttpServer::HttpRawRequestScope::MaxDepth "8" requests can be dispatched in the dispatch of others on a thread;
+    a further one is refused with \c HTTP-SERVER-ERROR.
 
     The socket of an HTTP/1.x request is the socket of the connection, which also carries the requests that the
     client sends after it: when the handler serves restricted code (the code is restricted, the handler is of a
@@ -274,15 +281,6 @@ module HttpServerUtil {
     restricted %Program that gets the socket of the connection refuses the request (\c HTTP-HANDLER-ERROR).  A socket
     of the request alone is a handler socket of the HTTP server, or of a class that a host registers with its
     dispatch capability; an open socket of any other class is the socket of a connection.
-
-    A request handler that calls the code of an application with the request (a closure or call reference, such as an
-    RPC method or a callback, or an object, such as an authorizer) gives the code of a restricted %Program the request
-    without its credentials, also when trusted code registered it with the handler: see
-    @ref HttpServer::AbstractHttpRequestHandler::getContextForCode() "getContextForCode()",
-    @ref HttpServer::AbstractHttpRequestHandler::getContextForObject() "getContextForObject()" and
-    @ref HttpServer::AbstractHttpRequestHandler::filterRequestForCode() "filterRequestForCode()", which give the code
-    the keys of the request that the filter gives and the handler's own keys of plain data
-    (@ref HttpServer::AbstractHttpRequestHandler::getDispatchContextKeys() "getDispatchContextKeys()").
 
     See @subpage httpserverutil_relnotes "HttpServerUtil Module Release Notes" for the changes in each version.
 */
@@ -5460,6 +5458,16 @@ class PersistentThreadHandlers {
     }
 }
 
+#! the authenticator of a handler found trusted and the restriction epoch at which it was (qore#7303, qore#7856)
+/** Not public: only AbstractHttpRequestHandler keeps it, in a \c private:internal member; the epoch is never 0
+*/
+hashdecl HttpAuthenticatorTrustInfo {
+    #! the authenticator found trusted
+    AbstractAuthenticator authenticator;
+    #! the restriction epoch of the answer (see @ref sandbox_restriction_epoch)
+    int epoch;
+}
+
 #! abstract class that all HTTP request handler objects must inherit from
 /** Reimplement handleRequest() in subclasses
 
@@ -5547,9 +5555,10 @@ public class AbstractHttpRequestHandler {
         #! the authenticator found trusted and the restriction epoch at which it was (qore#7303); see
         #! authenticateRequest()
         /** One hash, so that the authenticator and its epoch are always read together; an epoch is kept only for a
-            trusted authenticator (see @ref sandbox_restriction_epoch)
+            trusted authenticator (see @ref sandbox_restriction_epoch); a hashdecl, so that compiled code reads its
+            epoch as an int (qore#7856)
         */
-        *hash<auto> auth_trust;
+        *hash<HttpAuthenticatorTrustInfo> auth_trust;
 
         #! the number of requests that authenticateRestrictedRequest() dispatches to the handler's own
         #! authenticateRequest() (qore#7303)
@@ -5561,7 +5570,10 @@ public class AbstractHttpRequestHandler {
 
     #! create the object optionally with the given AbstractAuthenticator
     /** @param n_auth the authentication object to use to authenticate connections (see AbstractAuthenticator); if no
-        AbstractAuthenticator object is passed, then by default no authentication will be required
+        AbstractAuthenticator object is passed, then by default no authentication will be required; a deleted object
+        is no value for this parameter, so an authenticator that was deleted before the handler is created gives a
+        handler that requires no authentication, as @ref nothing does (an authenticator that is deleted later fails
+        closed: see authenticateRequest())
         @param n_stream if @ref True "True" then stream (i.e. HTTP chunked) requests and responses are handled and
         getStreamRequestImpl() will be used to return a valid AbstractStreamRequest object to handle requests
     */
@@ -6005,17 +6017,54 @@ public class AbstractHttpRequestHandler {
     */
     *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
             reference<hash<auto>> cx) {
+        # an authenticator of restricted code gets the request without its credentials, also when it is the
+        # authenticator of a trusted handler (qore#7303)
+        # the decision is kept while the restriction epoch does not change (see @ref sandbox_restriction_epoch); the
+        # epoch of the hashdecl is an int, never 0, which restricted callers get
+        # a request with a decision kept for the handler's authenticator at the current epoch, while
+        # authenticateRestrictedRequest() dispatches no request of this handler (so that no mark of one exists: the
+        # server did not authenticate it itself, and no other authenticator was decided for it), does only the check
+        # here, and is given to the authenticator of the decision, which is the handler's authenticator: the decision
+        # and the call are for the same object; any other request, also one of a handler without an authenticator
+        # (!auth: also one whose authenticator was deleted, whether or not a decision is kept, which fails closed
+        # there), is authenticated by authenticateUncheckedRequest() (qore#7856, qore#7903)
+        *hash<HttpAuthenticatorTrustInfo> trust = auth_trust;
+        if (restricted_dispatches || !auth || !exists trust || trust.authenticator !== auth
+                || trust.epoch != SandboxManager::getRestrictionEpoch()) {
+            return authenticateUncheckedRequest(listener, hdr, \cx);
+        }
+        if (*hash<HttpResponseInfo> ah = trust.authenticator.authenticateRequest(listener, hdr, \cx)) {
+            return ah;
+        }
+        if (exists cx.user) {
+            listener.log("Handler %y: authenticated request with user %y", cx.handler_name, cx.user);
+        } else {
+            listener.log("Handler %y: authenticated request without a user context", cx.handler_name);
+        }
+    }
+
+    #! Authenticates the request when authenticateRequest() cannot use a decision kept for the handler's
+    #! authenticator at the current restriction epoch (qore#7303, qore#7856)
+    /** Uses the authenticator that authenticateRestrictedRequest() decided for a request that it dispatches, else
+        @ref auth; decides whether the authenticator is of a restricted %Program unless a decision is kept for it at
+        the current epoch (authenticatorIsRestricted(), which keeps a decision that it is trusted), and authenticates
+        the request as authenticateRequest() does
+    */
+    private:internal *hash<HttpResponseInfo> authenticateUncheckedRequest(HttpListenerInterface listener,
+            hash<auto> hdr, reference<hash<auto>> cx) {
         # the request that authenticateRestrictedRequest() dispatches here uses the authenticator that it decided for
         # the request, which is in its mark; no mark of this handler exists while it dispatches none (qore#7303)
         *hash<auto> mark;
         if (restricted_dispatches) {
             mark = HttpPlatformAuthentication::get(self, cx);
         }
-        # the authenticator is read once: the decision and the call are for the same object
-        *AbstractAuthenticator authenticator = mark ? mark.authenticator : auth;
+        # the authenticator is read once: the decision and the call are for the same object; it is read without a
+        # class type first, as a deleted object is no value for one (it would be read as no authenticator)
+        auto configured = mark ? mark.authenticator : auth;
+        *AbstractAuthenticator authenticator = configured;
         if (!authenticator) {
             # a deleted object is falsy but exists: a handler whose authenticator was deleted fails closed
-            if (exists authenticator) {
+            if (exists configured) {
                 AbstractHttpRequestHandler::throwAuthenticatorDeleted(cx);
             }
             listener.log("Handler %y: no authentication required", cx.handler_name);
@@ -6026,12 +6075,10 @@ public class AbstractHttpRequestHandler {
         if (mark.platform && handlerClassIsRestricted()) {
             return;
         }
-        # an authenticator of restricted code gets the request without its credentials, also when it is the
-        # authenticator of a trusted handler (qore#7303)
-        # the decision is kept while the restriction epoch does not change (see @ref sandbox_restriction_epoch)
-        *hash<auto> trust = auth_trust;
+        # a decision kept for the authenticator used here at the current epoch is used, as in authenticateRequest()
+        *hash<HttpAuthenticatorTrustInfo> trust = auth_trust;
         bool restricted;
-        if (!trust || trust.authenticator !== authenticator
+        if (!exists trust || trust.authenticator !== authenticator
                 || trust.epoch != SandboxManager::getRestrictionEpoch()) {
             restricted = authenticatorIsRestricted(authenticator);
         }
@@ -6049,8 +6096,8 @@ public class AbstractHttpRequestHandler {
 
     #! Returns @ref True if the authenticator is of a restricted %Program, and keeps a decision that it is trusted
     #! with the restriction epoch (qore#7303)
-    /** Called by authenticateRequest() when no decision is kept for the authenticator at the current epoch; fails
-        closed
+    /** Called by authenticateUncheckedRequest() when no decision is kept for the authenticator at the current epoch;
+        fails closed
     */
     private:internal bool authenticatorIsRestricted(AbstractAuthenticator authenticator) {
         int epoch;
@@ -6062,7 +6109,7 @@ public class AbstractHttpRequestHandler {
             restricted = True;
             epoch = 0;
         }
-        auth_trust = epoch ? {"authenticator": authenticator, "epoch": epoch} : NOTHING;
+        auth_trust = epoch ? <HttpAuthenticatorTrustInfo>{"authenticator": authenticator, "epoch": epoch} : NOTHING;
         return restricted;
     }
 
@@ -6605,8 +6652,11 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         *HttpPlatformAuthentication mark;
         on_exit delete mark;
         # the authenticator is read once for the request: a change of the handler's member while the request is
-        # authenticated or served (by the code of the handler) does not change how it is authenticated or filtered
-        *AbstractAuthenticator authenticator = auth;
+        # authenticated or served (by the code of the handler) does not change how it is authenticated or filtered; it
+        # is read without a class type first, as a deleted object is no value for one (it would be read as no
+        # authenticator)
+        auto configured = auth;
+        *AbstractAuthenticator authenticator = configured;
         bool trusted;
         if (authenticator) {
             try {
@@ -6614,7 +6664,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
             } catch (hash<ExceptionInfo> ex) {
                 trusted = False;
             }
-        } else if (exists authenticator) {
+        } else if (exists configured) {
             # a deleted authenticator fails closed before the handler's own code gets the request
             AbstractHttpRequestHandler::throwAuthenticatorDeleted(cx);
         }
@@ -6630,7 +6680,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         }
         # the filter of the request for the handler's code, for the rest of the request (see
         # withholdCredentialsForDispatch())
-        changes = (changes ?? {}) + {"filter_options": getRequestFilterOptionsFor(authenticator)};
+        changes = (changes ?? {}) + {"filter_options": getRequestFilterOptionsFor(configured)};
         # the handler's own code gets the request without its credentials
         hash<HttpFilteredRequestInfo> filtered = withholdCredentialsForDispatch(cx, hdr, changes);
         hash<auto> fcx = filtered.cx;
@@ -6960,10 +7010,15 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
     }
 
     #! returns the options of the filter of this handler with the given authenticator, which is read once
-    private:internal hash<HttpRequestFilterOptions> getRequestFilterOptionsFor(*AbstractAuthenticator authenticator) {
+    /** The argument is not of a class type: a deleted authenticator is no value for one, and counts as an
+        authenticator here (its credentials are withheld), as it fails closed when it authenticates
+    */
+    private:internal hash<HttpRequestFilterOptions> getRequestFilterOptionsFor(auto configured) {
+        *AbstractAuthenticator authenticator = configured;
         hash<HttpRequestFilterOptions> opts = <HttpRequestFilterOptions>{
-            # the handler's authenticator consumed the credentials that it reads, unless it accepts every request
-            "platform_authenticated": exists authenticator && !(authenticator instanceof PermissiveAuthenticator),
+            # the handler's authenticator consumed the credentials that it reads, unless it accepts every request; a
+            # deleted one (no value for the class type of authenticator) counts as one
+            "platform_authenticated": exists configured && !(authenticator instanceof PermissiveAuthenticator),
             "own_headers": request_credential_headers,
         };
         # the authorization context that the authenticator of trusted code sets

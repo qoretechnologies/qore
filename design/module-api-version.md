@@ -64,8 +64,12 @@ Adding new exported functions, or new types that old modules do not use, needs n
 
 `QoreExternalConstant::getDomain()` adds a nonvirtual accessor for reflection under API 2.3 (#7506).
 
+- 2.4 (Qore 3.0): value holders transfer an opaque tag together with its owned registration (#6049).
+  Modules compiled with the 2.3 inline `releaseAs()` would lose track of that registration when they
+  extract a raw node from the new library. Rebuild them with the matching headers.
+
 `QoreCallContext` and `QoreCallContextHelper` (new opaque classes in the new header `qore/QoreCallContext.h`, feature
-macro `_QORE_HAS_CALL_CONTEXT`) are added under API 2.3 (#8158).
+macro `_QORE_HAS_CALL_CONTEXT`) are added under API 2.4 (#8158).
 
 ## Guard
 

@@ -1469,6 +1469,11 @@ held through an opaque value is registered with the target's owning `QoreProgram
 reference, so each copy must take its own registration, or the first release would untrack a target
 other copies still hold.
 
+Moving an owned value out of a value holder transfers its tag and registration. Returning an owned
+copy of a borrowed opaque value acquires another registration. A transfer to a raw node pointer ends
+only the registration for the reference being transferred. For example, a native caller taking a
+raw list from a `ValueHolder` uses `releaseAs<QoreListNode>()`.
+
 A value read through an opaque reference keeps its opaque representation, and with it one registration,
 until it is stored somewhere that converts it, so **every release of a value that can be opaque must end
 its registration with its reference**: through `QoreValue::discard()` or `takeNode()`, never by

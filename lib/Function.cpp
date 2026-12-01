@@ -2040,8 +2040,21 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImpl(const QoreFunction
     if (getContext()) [[unlikely]] {
         // the receiver's provenance does not count for a builtin method that serializes it (qore#7146)
         qore_mark_serializing_receiver_call(static_cast<const QoreSandboxProvenanceHelper&>(*this), func);
+        // the receiver frame of a builtin method's call: a method of a builtin class (qore#7039)
+        const QoreClass* method_class = func ? func->getClass() : nullptr;
+        if (method_class && method_class->isSystem()) {
+            qore_mark_builtin_receiver_frame(static_cast<const QoreSandboxProvenanceHelper&>(*this));
+        }
         // the receiver's code is of another tenant than the trusted build that a tenant called (qore#6536)
         if (qore_sandbox_check_isolation(xsink, "calling a method")) {
+            return;
+        }
+    }
+    // the restrictions that an object of a class that inherits a builtin class records for the builtin methods that it
+    // inherits (qore#7039)
+    if (self && qore_object_private::get(*self)->builtin_origin) [[unlikely]] {
+        const QoreClass* method_class = func ? func->getClass() : nullptr;
+        if (method_class && method_class->isSystem() && builtin_origin_frame.push(self, xsink)) {
             return;
         }
     }
@@ -2298,7 +2311,8 @@ CodeEvaluationHelper::PreparedCall CodeEvaluationHelper::prepareCallArgumentsImp
         const AbstractQoreFunctionVariant* v = variant;
         ExceptionSink xsink2;
         CodeEvaluationArgRestoreHelper saved(xsink);
-        // A parse-time commitment may fail because a value is NOTHING (a deleted object keeps its class, issue #6159).
+        // A parse-time commitment may fail because a value is NOTHING, or is no value for a type (a deleted object,
+        // or a list or hash freed under a weak reference: qore#7760, qore#7779).
         // Retry with the caller's original arguments; the newly selected variant supplies its own argument-binding
         // entry.
         if (prepareDefaultArgsImpl<ARG_OTHER>(&xsink2, sig, variant, is_copy, self, &saved.args, policy)) {
@@ -2337,7 +2351,10 @@ CodeEvaluationHelper::PreparedCall CodeEvaluationHelper::prepareCallArgumentsImp
                 bool runtime_state = dbg_runtime_chosen_variant;
                 for (size_t i = 0, e = tmp.size(); i < e && !runtime_state; ++i) {
                     QoreValue a = tmp->retrieveEntry(i);
-                    runtime_state = a.isNothing() || (a.getType() == NT_OBJECT && !a.get<const QoreObject>()->isValid());
+                    // a deleted object, or a list or hash freed under a weak reference, is no value for a type
+                    // (qore#7760)
+                    runtime_state = a.isNothing()
+                        || (QoreTypeInfo::mayBeDeadType(a.getType()) && QoreTypeInfo::isDeadValue(a));
                 }
                 if (!runtime_state) {
                     printd(0, "CodeEvaluationHelper::init() %s(): the variant committed at parse time %s(%s) does "
@@ -4162,7 +4179,11 @@ static int qore_bind_runtime_named_args(const AbstractFunctionSignature* sig, co
         }
         supplied[target] = true;
         source_to_param[i] = target;
-        qore_list_private::get(**bound_args)->initEntry(target, args->retrieveEntry(i).refSelf());
+        // the slot is made before the argument's reference is taken: a slot whose storage cannot be allocated fails
+        // the call with std::bad_alloc, and the reference would be lost (qore#7466)
+        qore_list_private* bound = qore_list_private::get(**bound_args);
+        bound->getEntryReference(target);
+        bound->initEntry(target, args->retrieveEntry(i).refSelf());
     }
     return 0;
 }
@@ -6888,8 +6909,8 @@ const AbstractQoreFunctionVariant* QoreFunction::parseNamedBindingConflict(
     };
     // for a committed variant, the positions where an argument can make it resolved again: an argument without a
     // value that it does not accept; another variant is selected then only if it accepts that argument there.  An
-    // object for a typed parameter is counted as well, though a deleted object keeps its class for the selection of
-    // a variant (issue #6159): it can only keep a named call from being bound at parse time
+    // object for a typed parameter is counted as well: a deleted object is no value for the selection of a variant
+    // (qore#7760)
     std::vector<bool> nothing_trigger(supplied.size(), false), object_trigger(supplied.size(), false);
     if (committed) {
         bool may_reresolve = false;
@@ -7003,8 +7024,8 @@ const AbstractQoreFunctionVariant* QoreFunction::parseNamedBindingConflict(
 // args_with_value tells which arguments always have a value (parse_arg_always_has_value()), so that a literal, a
 // call or a definitely assigned local variable does not keep the call from being committed.  The arguments can then
 // not match the committed variant only because of the state of a value (no value in an unassigned member or
-// variable), which CodeEvaluationHelper::init() handles by resolving the variant again (issue #5686); a deleted object
-// keeps its class for the selection of a variant, at parse time and at run time (issue #6159).
+// variable), which CodeEvaluationHelper::init() handles by resolving the variant again (issue #5686), as for a deleted
+// object, or a list or hash freed under a weak reference, which are no value for a type (qore#7760).
 const AbstractQoreFunctionVariant* QoreFunction::parseFindVariant(const QoreProgramLocation* loc,
         const type_vec_t& argTypeInfo, const qore_class_private* class_ctx, int& err,
         const QoreTypeInfo* receiver_type_info, QoreTypeParamInstantiation* type_param_inst,
@@ -8348,15 +8369,6 @@ void UserVariantBase::publishIRContextFlags(const IRContextFlags& flags) const {
     uses_self.store(flags.uses_self, std::memory_order_release);
 }
 
-const std::vector<LocalVar*>& UserVariantBase::getASTVisibleBodyLocals() const {
-    if (QoreAOTContext* ctx = cached_aot_ctx.load(std::memory_order_acquire)) {
-        return ctx->runtime_body_locals;
-    }
-    const QoreIRFunction* ir = getCachedIR();
-    assert(ir);
-    return ir->ast_visible_body_locals;
-}
-
 void UserVariantBase::setCachedIR(QoreIRFunction* ir, bool promote_to_ir) const {
     // Own the body for the whole preparation phase: nothing below may leak it if an
     // allocation throws, and the claim-then-publish CAS at the end may reject it.
@@ -8374,11 +8386,12 @@ void UserVariantBase::setCachedIR(QoreIRFunction* ir, bool promote_to_ir) const 
             ir->needs_call_frame = true;
             ir->reflective_frame = true;
             if (!ir->ir_only_locals.empty() || !ir->reference_slot_locals.empty()
-                    || !ir->real_reference_locals.empty()) {
+                    || !ir->real_reference_locals.empty() || !ir->remove_slot_locals.empty()) {
                 ir->ir_only_locals.clear();
                 ir->reference_slot_locals.clear();
                 ir->real_reference_locals.clear();
                 ir->real_reference_ir_only_locals.clear();
+                ir->remove_slot_locals.clear();
                 ir->ast_visible_body_locals = ir->all_body_locals;
             }
         }
@@ -8637,12 +8650,11 @@ int UserVariantBase::setupCall(CodeEvaluationHelper *ceh, ReferenceHolder<QoreLi
                     : signature.getParamTypeInfo(i);
             // the value's type is read once for the checks below (QoreValue::getType() is not inlined)
             qore_type_t val_type = val.getType();
-            // Apply type filtering for complex hash parameters, and strip the complex type of a list passed to an
-            // untyped parameter (`any`), as the IR engines do (instantiateFastCallParams()); a typed list parameter
-            // was filtered with the arguments (qore#6032)
-            if (paramTypeInfo && (val_type == NT_HASH
-                    || (val_type == NT_LIST && !QoreTypeInfo::hasType(paramTypeInfo)
-                        && QoreTypeInfo::mayRequireFilter(paramTypeInfo, val)))) {
+            // strip the complex type of a list or hash passed to an untyped parameter (`any`), as the IR engines do
+            // (instantiateFastCallParams()); a typed parameter was filtered with the arguments
+            // (CodeEvaluationHelper::prepareDefaultArgsImpl(), qore#6032), and is accepted once per call (qore#7850)
+            if (paramTypeInfo && (val_type == NT_HASH || val_type == NT_LIST) && !QoreTypeInfo::hasType(paramTypeInfo)
+                    && QoreTypeInfo::mayRequireFilter(paramTypeInfo, val)) {
                 QoreTypeInfo::acceptInputParam(paramTypeInfo, i, signature.getName(i), val, xsink);
                 if (*xsink) {
                     return -1;
@@ -8878,7 +8890,7 @@ void UserVariantBase::buildCallName() const {
 QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::string& unique_name,
         const QoreTypeInfo* specialization_receiver_type_info,
         const QoreTypeParamInstantiation* specialization_type_param_instantiation,
-        bool mark_failure, bool raise_on_failure) const {
+        bool mark_failure, bool raise_on_failure, bool native_throw_terminates) const {
     assert(pgm);
     assert(statements);
 
@@ -8888,6 +8900,7 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
     const char* class_name = variant ? variant->className() : nullptr;
     QoreIRFunction* func = new QoreIRFunction(unique_name.c_str(),
         class_name ? std::string(class_name) + "::" + name : std::string());
+    func->native_throw_terminates = native_throw_terminates;
     func->source_qf = source_qf;
     func->source_variant = variant;
     // the parse-time type checks of the lowering and of the analysis of its IR are made in the class context of the
@@ -9079,11 +9092,12 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
         func->needs_call_frame = true;
         func->reflective_frame = true;
         if (!func->ir_only_locals.empty() || !func->reference_slot_locals.empty()
-                || !func->real_reference_locals.empty()) {
+                || !func->real_reference_locals.empty() || !func->remove_slot_locals.empty()) {
             func->ir_only_locals.clear();
             func->reference_slot_locals.clear();
             func->real_reference_locals.clear();
             func->real_reference_ir_only_locals.clear();
+            func->remove_slot_locals.clear();
             func->ast_visible_body_locals = func->all_body_locals;
         }
     }
@@ -9149,6 +9163,7 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
     qore_ir_fold_debug_statements(*func);
     // the interpreter makes the check of a call's target in the load of the target (issue #5784)
     qore_ir_fuse_call_target_checks(*func);
+    qore_ir_compact_source_statement_ends(*func);
     if (QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
         fprintf(stderr, "IR-OPT: %s: loops=%zu hoisted=%zu scalar-loads=%zu local-value-facts=%zu dense-list-facts=%zu dense-joins=%zu native-local-loads=%zu native-local-stores=%zu scalar-cse=%zu scalar-lists=%zu scalar-hashes=%zu literal-list-queries=%zu typed-foreach=%zu branches=%zu unreachable=%zu borrowed-list=%zu bounded-list=%zu boxed-direct=%zu inplace-push=%zu inplace-string=%zu pure-calls=%zu pure-cse=%zu phi-elided=%zu return-checks-elided=%zu constant-loads=%zu\n",
             name,
@@ -9255,6 +9270,14 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
         && all_params_direct_safe && !signature.argvid;
     qore_ir_compute_param_take_over(*func, signature.lv.data(), signature.numParams());
 
+    if (func->has_throw_dismissal) {
+        func->native_throw_body.reset(lowerIRFunction(name, unique_name, specialization_receiver_type_info,
+            specialization_type_param_instantiation, mark_failure, raise_on_failure, true));
+        if (!func->native_throw_body) {
+            delete func;
+            return nullptr;
+        }
+    }
     printd(3, "UserVariantBase::lowerIRFunction() '%s' lowered to IR (%d guards)\n", name, func->num_guards);
     return func;
 }
@@ -9687,6 +9710,7 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                     continue;
                 }
 
+                callee_ir = &callee_ir->nativeBody();
                 std::vector<const LocalVar*> capture_locals;
                 if (batch_only && closure_captures && !closure_captures->empty()
                         && !qore_ir_get_readonly_scalar_closure_captures(
@@ -9734,6 +9758,9 @@ void UserVariantBase::attemptJITCompilation() const {
     // One acquire load for the whole function: the published body never changes.
     QoreIRFunction* ir = cached_ir.load(std::memory_order_acquire);
     assert(ir);
+    if (ir->native_throw_body) {
+        ir = ir->native_throw_body.get();
+    }
 
     // --exec-mode=ir executes code with the IR interpreter only: its functions are never compiled to native code,
     // whatever their execution count or the hot loops the interpreter detects.  Every native promotion of a
@@ -9828,7 +9855,7 @@ void UserVariantBase::attemptJITCompilation() const {
         if (statements && !QORE_ENV_IS_SET("QORE_DISABLE_JIT_INTERPROCEDURAL_REWRITES")) {
             compile_ir.reset(lowerIRFunction(
                 ir->getDisplayName().c_str(), ir->name,
-                nullptr, nullptr, false, false));
+                nullptr, nullptr, false, false, true));
         }
         if (QORE_ENV_IS_SET("QORE_BATCH_DEBUG")) {
             printd(5, "BATCH: '%s' enqueued with %d callees:",
@@ -10053,12 +10080,18 @@ QoreSpecializedIRRef UserVariantBase::getOrCreateSpecializedIR(const char* name,
     QoreSpecializedIR* entry = new QoreSpecializedIR(ir.get());
     // the native code compiled from the specialization is its own, and is removed when it is freed (qore#5772)
     ir->jit_owner = entry;
+    if (ir->native_throw_body) {
+        ir->native_throw_body->jit_owner = entry;
+    }
     ir.release();
     QoreSpecializedIRRef rv(entry);
     // a thread that runs a background helper of the specialization takes a reference to it
     {
         std::unordered_set<const QoreIRFunction*> visited_handlers;
         qore_mark_specialization_helpers(*rv.get(), rv.getEntry(), visited_handlers);
+        if (rv.get()->native_throw_body) {
+            qore_mark_specialization_helpers(*rv.get()->native_throw_body, rv.getEntry(), visited_handlers);
+        }
     }
     SpecializedIRCache* registration;
     {

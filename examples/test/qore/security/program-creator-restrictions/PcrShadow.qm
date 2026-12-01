@@ -1,0 +1,22 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a library module of program-creator-restrictions-modules.qtest (PcrShadowChild.q): the library module named
+# PcrShadow
+
+%modern
+
+module PcrShadow {
+    version = "1.0";
+    desc = "the library module named PcrShadow";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace PcrShadow {
+#! returns which module this is
+public string sub who() {
+    return "library";
+}
+}

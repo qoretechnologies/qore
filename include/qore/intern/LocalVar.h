@@ -463,6 +463,43 @@ public:
         return val.get<ReferenceNode>()->refRefSelf();
     }
 
+    //! Reads the variable's value if it is an int, under the variable's lock, as its read at run time takes it
+    /** For the call-reference entries of closures, which read the captured values of a closure when it is called
+        (qore#5578; see qore_rt_call_ref_closure_t() in JITRuntime.cpp); no reference is evaluated and no user code
+        runs
+
+        @param result set to the value only if the variable holds an int
+        @return false if the variable holds no value, a reference or a value of another type
+    */
+    DLLLOCAL bool tryReadNativeInt(int64_t& result) const {
+        QoreSafeVarRWReadLocker sl(rml, !frameExclusive());
+        if (!val.assigned || val.getType() != NT_INT) {
+            return false;
+        }
+        result = val.getAsBigInt();
+        return true;
+    }
+
+    //! Reads the variable's value if it is a float; see tryReadNativeInt()
+    DLLLOCAL bool tryReadNativeFloat(double& result) const {
+        QoreSafeVarRWReadLocker sl(rml, !frameExclusive());
+        if (!val.assigned || val.getType() != NT_FLOAT) {
+            return false;
+        }
+        result = val.getAsFloat();
+        return true;
+    }
+
+    //! Reads the variable's value if it is a bool; see tryReadNativeInt()
+    DLLLOCAL bool tryReadNativeBool(bool& result) const {
+        QoreSafeVarRWReadLocker sl(rml, !frameExclusive());
+        if (!val.assigned || val.getType() != NT_BOOLEAN) {
+            return false;
+        }
+        result = val.getAsBool();
+        return true;
+    }
+
     DLLLOCAL const void* getLValueId() const;
 
     // returns true if the value could contain an object or a closure

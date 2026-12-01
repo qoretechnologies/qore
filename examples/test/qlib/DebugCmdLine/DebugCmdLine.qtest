@@ -120,6 +120,7 @@ public class DebugCmdLineTest inherits QUnit::Test {
         addTestCase("color output tests", \colorOutputTests());
         addTestCase("version command tests", \versionCommandTests());
         addTestCase("output events", \outputEventTests());
+        addTestCase("warning events", \warningEventTests());
         addTestCase("eval command", \evalCommandTests());
         addTestCase("thread names", \threadNameTests());
         addTestCase("threads that start", \threadStartTests());
@@ -522,6 +523,27 @@ public class DebugCmdLineTest inherits QUnit::Test {
         dcl.printData({"type": DebugResponseType::Event, "cmd": DebugEventCmd::Output, "stamp": now_us(),
             "category": "stdout", "output": "line 1\nline 2"});
         assertEq(("line 1\nline 2",), dcl.outputLines);
+    }
+
+    #! a warning of the runtime about a debugged program (qore#7789): shown as "warning: " and its description, and in
+    #! JSON mode as an event object with its text and its data
+    warningEventTests() {
+        hash<auto> ev = {"type": DebugResponseType::Event, "cmd": DebugEventCmd::Warning, "pgmid": 3,
+            "stamp": now_us(), "err": "AOT-CODE-WITHOUT-DEBUGGING", "desc": "a debugger is attached ... (bin)",
+            "info": {"label": "bin"}};
+        TestDebugCommandLine dcl();
+        dcl.printData(ev);
+        assertEq(("warning: a debugger is attached ... (bin)\n",), dcl.outputLines);
+
+        TestJsonCommandLine jdcl();
+        jdcl.printData(ev);
+        assertEq(1, jdcl.objects.size());
+        assertEq("event", jdcl.objects[0].type);
+        assertEq("warning", jdcl.objects[0].event);
+        assertEq("warning: a debugger is attached ... (bin)", jdcl.objects[0].text);
+        assertEq("AOT-CODE-WITHOUT-DEBUGGING", jdcl.objects[0].data.err);
+        assertEq("bin", jdcl.objects[0].data.info.label);
+        assertEq(3, jdcl.objects[0].data.pgmid);
     }
 
     # each command gives one result object with its output; the commands that a command runs are a part of it

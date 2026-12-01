@@ -3,9 +3,10 @@ returned hash: {}
 returned softlist: []
 in place: [] {}
 copies: [] {}
-typed copies: [] {}
+typed list copy: RUNTIME-TYPE-ERROR
+typed hash copy: RUNTIME-TYPE-ERROR
 in a list: [[], {}]
-arguments: [] {}
+arguments: null null
 after the copies: [] {}
 list +=: LIST-ERROR
 list index: LIST-ERROR
@@ -22,7 +23,8 @@ copy after its weak holder: []
 weak holder after the copy: []
 copy through its weak holder: LIST-ERROR
 new containers: [1, 2, 3] {a: 1, b: 2}
-computed: [1] [2, 1] {b: 1, c: 2}
+sorted: null
+computed: [2, 1] {b: 1, c: 2}
 weak holder after the reference: [] {}
 reference after the weak holder: [] {}
 list entry destructor: list nothing
