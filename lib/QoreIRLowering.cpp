@@ -23696,6 +23696,16 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
         // Preheader: create empty result list (filtered, size unknown)
         // Preserve input element type so the result has correct type info
         builder.setBlock(preheader_block);
+        // a predicate that needs the implicit arguments runs in an implicit-argument context that the loop begins
+        // once and ends at its exit (qore#7917): only when no handler encloses the loop, which has no cleanup block
+        // that would end it; an exception then leaves the frame, whose exit ends it
+        bool predicate_needs_context = qore_ir_body_needs_implicit_context(select->getRight(), 1);
+        QoreIRValue loop_ctx;
+        if (predicate_needs_context && !getCurrentExceptionTarget() && useImplicitLoopContext()) {
+            QoreIRInstruction* push_ctx = builder.createPushImplicitLoopContext(select->loc);
+            push_ctx->restore_on_exception_exit = QoreIRExceptionExitRestore::BeforeHandlers;
+            loop_ctx = push_ctx->result;
+        }
         QoreIRValue list_size = builder.createListSize(input_list, select->loc)->result;
         QoreIRValue zero = builder.createConstInt(0, select->loc)->result;
         QoreIRInstruction* result_inst = use_typed_scalar_construction
@@ -23742,23 +23752,26 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
         }
 
         QoreIRValue predicate_bool;
-        if (qore_ir_body_needs_implicit_context(select->getRight(), 1)) {
+        if (predicate_needs_context) {
             // the predicate runs with the element as the implicit argument list, which the thread-local stack also
             // holds, and is converted to a bool before its temporaries are released; see lowerWithImplicitContext()
             // (qore#5680)
-            predicate_bool = lowerWithImplicitContext(element_val, index_val, select->loc, nullptr, error,
-                [&]() -> QoreIRValue {
-                    QoreIRValue predicate_result = lowerElementExpression(select->getRight(), select->loc, error);
-                    if (!predicate_result.isValid()) {
-                        return QoreIRValue();
-                    }
-                    QoreIRValue rv = builder.createUnaryOp(QoreIROpcode::ToBool, predicate_result,
-                        select->loc)->result;
-                    // the predicate's value is released when the element has been decided on, as in the AST
-                    // interpreter (see releasePredicateValue())
-                    releasePredicateValue(predicate_result, select->getRight(), element_val, select->loc);
-                    return rv;
-                });
+            auto lower_predicate = [&]() -> QoreIRValue {
+                QoreIRValue predicate_result = lowerElementExpression(select->getRight(), select->loc, error);
+                if (!predicate_result.isValid()) {
+                    return QoreIRValue();
+                }
+                QoreIRValue rv = builder.createUnaryOp(QoreIROpcode::ToBool, predicate_result,
+                    select->loc)->result;
+                // the predicate's value is released when the element has been decided on, as in the AST
+                // interpreter (see releasePredicateValue())
+                releasePredicateValue(predicate_result, select->getRight(), element_val, select->loc);
+                return rv;
+            };
+            predicate_bool = loop_ctx.isValid()
+                ? lowerWithImplicitLoopElement(loop_ctx, element_val, index_val, select->loc, nullptr, error,
+                    lower_predicate)
+                : lowerWithImplicitContext(element_val, index_val, select->loc, nullptr, error, lower_predicate);
             if (!predicate_bool.isValid()) {
                 return QoreIRValue();
             }
@@ -23862,6 +23875,10 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
         // Exit block: result_list is the result (empty for size 0)
         body_region.end();
         builder.setBlock(exit_block);
+        // the loop's implicit-argument context ends with the loop (qore#7917)
+        if (loop_ctx.isValid()) {
+            builder.createPopImplicitLoopContext(loop_ctx, select->loc);
+        }
         if (use_typed_scalar_construction) {
             builder.createListSetLength(result_list, output_index, select->loc);
         }

@@ -215,6 +215,8 @@ class ImplicitLoopContextTest inherits QUnit::Test {
         # an exception in the body restores the context of the code around the loop
         assertEq(("caught 3:x:0", "caught 3:y:1"),
             (map ImplicitLoopContextTest::catchInnerRt(ints) + sprintf(":%s:%d", $2 ?? $1, $#), ("x", "y")));
+        assertEq(("caught 3:x:0", "caught 3:y:1"),
+            (map ImplicitLoopContextTest::catchInnerSelectRt(ints) + sprintf(":%s:%d", $2 ?? $1, $#), ("x", "y")));
         # the temporaries of each element end with the element
         Queue q();
         list<string> names = map ImplicitLoopContextTest::record(q, $2 ?? $#,
@@ -225,6 +227,15 @@ class ImplicitLoopContextTest inherits QUnit::Test {
             push log, q.get();
         }
         assertEq(("body 0", "e0", "body 1", "e1"), log);
+    }
+
+    static string catchInnerSelectRt(list<int> l) {
+        try {
+            list<int> unused = select l, ($2 ?? $1) == 30 ? ImplicitLoopContextTest::raise(3) : True;
+            return sprintf("no exception: %y", unused);
+        } catch (hash<ExceptionInfo> ex) {
+            return "caught " + ex.arg;
+        }
     }
 
     static string catchInnerRt(list<int> l) {
