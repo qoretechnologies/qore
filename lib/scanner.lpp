@@ -190,6 +190,10 @@ static ssize_t qore_scanner_read(QoreParseState* state, FILE* in, char* buf, siz
 
 #define YY_USER_ACTION { yylloc->update(yylineno, yyleng, yytext); \
     set_native_token_info(yylloc, yyextra); \
+    if (yyextra->deprecated_message_ends >= 0 && (YY_START == INITIAL || YY_START == generic_rescan) && yyleng == 1 \
+            && (yytext[0] == ';' || yytext[0] == '{' || yytext[0] == '}') && ++yyextra->deprecated_message_ends > 1) { \
+        yyextra->deprecated_message_ends = -1; \
+    } \
     if (yyextra->line_start_directive_active && (YY_START == INITIAL || YY_START == generic_rescan) && yyleng == 1 \
             && (yytext[0] == ';' || yytext[0] == '{' || yytext[0] == '}')) { \
         yyextra->line_start_directive_active = false; \
@@ -1722,12 +1726,13 @@ static bool scanner_match_ends_with(const char* text, size_t len, const char* kw
 }
 
 //! returns the length of the "deprecated" token at the start of a match of "deprecated" with a message (qore#96)
-/** The match is "deprecated", '(', string literals, ')' and the start of the token after it: an identifier, keyword or
-    '*'.  A deprecated modifier with a message must be followed by another modifier, "sub", a type or the name of a
-    method, so the match is the modifier (TOK_DEPRECATED_MSG) unless the word after ')' is "instanceof", "in" or
-    "where" (of the find operator), which can only follow an expression: then it is a call to a function named
-    "deprecated" (KW_IDENTIFIER_OPENPAREN), as is a match that ends in a token that cannot follow a modifier, which
-    this rule does not match.
+/** The match is "deprecated", '(', string literals, ')' and the start of the token after it: a word, "::" and a word
+    (a root-namespace type) or '*' and either (an or-nothing type), with white space and comments between the tokens.
+    A deprecated modifier with a message must be followed by another modifier, "sub", a type or the name of a method,
+    so the match is the modifier (TOK_DEPRECATED_MSG) unless the word is "instanceof", "in" or "where" (of the find
+    operator) without "::" before it, which can only follow an expression: then it is a call to a function named
+    "deprecated" (KW_IDENTIFIER_OPENPAREN), as is a match that ends in a token that cannot follow a modifier, such as
+    '*' and a number or an expression in parentheses, which this rule does not match.
     @param text the matched text
     @param len the length of the matched text
     @param modifier set to true if the match is the modifier, false if it is a call
@@ -1739,9 +1744,13 @@ static size_t scan_deprecated_message(const char* text, size_t len, bool& modifi
     while (ws > 0 && (isalnum((unsigned char)text[ws - 1]) || text[ws - 1] == '_')) {
         --ws;
     }
+    assert(ws < len);
     size_t wl = len - ws;
-    modifier = !((wl == 10 && !memcmp(text + ws, "instanceof", 10)) || (wl == 2 && !memcmp(text + ws, "in", 2))
-        || (wl == 5 && !memcmp(text + ws, "where", 5)));
+    // a word after "::" is the name of a type in the root namespace; a comment or white space before the word never
+    // ends with ':'
+    bool scoped = text[ws - 1] == ':';
+    modifier = scoped || !((wl == 10 && !memcmp(text + ws, "instanceof", 10))
+        || (wl == 2 && !memcmp(text + ws, "in", 2)) || (wl == 5 && !memcmp(text + ws, "where", 5)));
     if (modifier) {
         return 10;
     }
@@ -3590,7 +3599,7 @@ delete                                  return TOK_DELETE;
 remove                                  return TOK_REMOVE;
 background                              return TOK_BACKGROUND;
 synchronized                            return TOK_SYNCHRONIZED;
-deprecated{WS}*\({DEPR_SKIP}*{DEPR_STR}({DEPR_SKIP}*{DEPR_STR})*{DEPR_SKIP}*\){DEPR_SKIP}*(\*|{WORD}) {
+deprecated{WS}*\({DEPR_SKIP}*{DEPR_STR}({DEPR_SKIP}*{DEPR_STR})*{DEPR_SKIP}*\){DEPR_SKIP}*(\*{DEPR_SKIP}*(::)?{WORD}|::{WORD}|{WORD}) {
                                            // "deprecated" with a message, or a call to a function named "deprecated"
                                            // with one string literal argument; the rest of the match is given back
                                            // (qore#96)
@@ -3601,6 +3610,8 @@ deprecated{WS}*\({DEPR_SKIP}*{DEPR_STR}({DEPR_SKIP}*{DEPR_STR})*{DEPR_SKIP}*\){D
                                            yylloc->update(yylineno, yyleng, yytext);
                                            set_native_token_info(yylloc, yyextra);
                                            if (modifier) {
+                                               yyextra->deprecated_message_loc = get_loc(yylloc);
+                                               yyextra->deprecated_message_ends = 0;
                                                return TOK_DEPRECATED_MSG;
                                            }
                                            yylval->string = strdup("deprecated");

@@ -3256,6 +3256,9 @@ public:
     /** the variants are those whose flags parseGetUniqueFlags() combines; returns nullptr if any of them has no
         message or if their messages differ; only called for the DEPRECATED warning of a call that is not resolved
         to one variant at parse time (qore#96)
+
+        @note a call to user variants does not reach it yet, as addPendingVariant() does not combine the flags of the
+        variants that parseGetUniqueFlags() returns, so such a call gives no DEPRECATED warning (qore#8201)
     */
     DLLLOCAL const QoreStringNode* parseGetUniqueDeprecationMessage() const;
 

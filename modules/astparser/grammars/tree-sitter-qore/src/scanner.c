@@ -278,8 +278,8 @@ static bool deprecated_string(TSLexer* lexer) {
 }
 
 /* Returns true if the characters after "deprecated" and '(' are those of a deprecated modifier with a message, as the
- * rule of lib/scanner.lpp that returns TOK_DEPRECATED_MSG matches them: string literals, ')' and '*' or a word that
- * is not "instanceof", "in" or "where" (qore#96); otherwise "deprecated(" is a call
+ * rule of lib/scanner.lpp that returns TOK_DEPRECATED_MSG matches them: string literals, ')' and, optionally after '*',
+ * "::" and a word or a word that is not "instanceof", "in" or "where" (qore#96); otherwise "deprecated(" is a call
  */
 static bool deprecated_message_follows(TSLexer* lexer) {
     if (!skip_deprecated_space(lexer) || !deprecated_string(lexer)) {
@@ -300,8 +300,22 @@ static bool deprecated_message_follows(TSLexer* lexer) {
     if (!skip_deprecated_space(lexer)) {
         return false;
     }
+    // '*' and a word or "::" and a word: an or-nothing type; '*' before anything else is a multiplication after a
+    // call
     if (lexer->lookahead == '*') {
-        return true;
+        lexer->advance(lexer, false);
+        if (!skip_deprecated_space(lexer)) {
+            return false;
+        }
+    }
+    // "::" and a word: the name of a type in the root namespace
+    if (lexer->lookahead == ':') {
+        lexer->advance(lexer, false);
+        if (lexer->lookahead != ':') {
+            return false;
+        }
+        lexer->advance(lexer, false);
+        return word_start(lexer->lookahead);
     }
     if (!word_start(lexer->lookahead)) {
         return false;

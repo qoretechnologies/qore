@@ -178,6 +178,12 @@ struct QoreParseState {
    //! true from line_start_directive until the scanner matches the end of a statement or block (;, { or }): a
    //! syntax error before it is that of the directive, whose name the scanner gave as a context reference (issue #56)
    bool line_start_directive_active = false;
+   //! the location of the last deprecated modifier with a message (TOK_DEPRECATED_MSG), or nullptr if there is none
+   const QoreProgramLocation* deprecated_message_loc = nullptr;
+   //! the number of ends of a statement or block (;, { or }) that the scanner matched after deprecated_message_loc,
+   //! or -1 after the second one: a syntax error up to the first one, which can be the token of the error, explains
+   //! that "deprecated" with a message there is a modifier and not a call (qore#96)
+   int deprecated_message_ends = -1;
    //! Provenance of the current legacy options; tokens copy it before later directives can restore %modern.
    QoreNativeParseInfo native_parse_info;
    //! the line of the last text that no scanner rule matched, which is reported once per line (issue #6512)
