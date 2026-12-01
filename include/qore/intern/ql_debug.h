@@ -218,6 +218,12 @@ DLLLOCAL extern std::atomic<bool> qore_dbg_h2_fail_next_submit;
 */
 DLLLOCAL void qore_dbg_fs_swap_on_open(const char* fn);
 
+//! Debug-only test hook: a reader of a StreamPipe input stream starts (\a start) or ends a wait for data (qore#8159)
+/** Called with the pipe's mutex held, right before the wait releases it and right after it took it again: a writer
+    that dbg_stream_pipe_wait_readers() released takes the mutex only once the reader waits
+*/
+DLLLOCAL void qore_dbg_stream_pipe_reader_waits(bool start);
+
 //! the stateless resets that the QUIC listeners of the process sent and that its QUIC clients received (qore#6931);
 //! see dbg_quic_stateless_reset_counts()
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_stateless_resets_sent;
