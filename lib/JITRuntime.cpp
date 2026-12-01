@@ -16878,8 +16878,8 @@ static QORE_INTERN_ALWAYS_INLINE QoreFunctionReferenceAdmission qore_rt_admit_fu
         return Admission::Miss;
     }
     // a debugger attached to the callee's Program, which is allocated (the caller's, or a module's)
-    // fastCallBlocked(): its Program is being deleted, or it runs in another Program, as the other fast paths test it
-    // (qore#5822, qore#7202)
+    // fastCallBlocked(): its Program is being deleted, it runs in another Program, or it is synchronized
+    // (qore#5822, qore#7202, qore#8235)
     if (uvb->fastCallBlocked() || qore_rt_debugger_attached(uvb)) {
         return Admission::Miss;
     }
@@ -17351,8 +17351,8 @@ static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_closure_t(c
         return QoreCallRefOutcome::Miss;
     }
     // a debugger attached to the closure's Program, which is allocated (the caller's, or a module's)
-    // the variant's fast-call blocks: its Program's deletion has started, or a closure of its code runs in another
-    // Program (qore#7202)
+    // the variant's fast-call blocks: its Program's deletion has started, a closure of its code runs in another
+    // Program, or the variant is synchronized (qore#7202, qore#8235)
     if (uvb->fastCallBlocked() || qore_rt_debugger_attached(uvb)
             || !runtime_call_context_is_plain(td, caller_pgm) || *xsink) {
         return QoreCallRefOutcome::Miss;
