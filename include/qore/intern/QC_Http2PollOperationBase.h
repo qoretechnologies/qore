@@ -571,8 +571,11 @@ private:
     QoreHashNode* dbg_drain_read_pass_info = nullptr;
 
     //! Fails the stream queue drain's read of a stream's data when the dbg_h2_server_fail_drain_read() hook is armed
-    /** The read fails only in a pass whose step returned a poll info; the hook then takes a reference to the poll
-        info, which shows at the end of the pass whether the pass released its own (see dbgFinishDrainReadPass())
+    /** Called after a read that has the stream's data; the read fails only in a pass whose step returned a poll info,
+        and a pass without data for the stream (one that only flushed a response, for example) leaves the hook armed,
+        so that the read that fails is the one of the data that the test sends (issue #8112); the hook then takes a
+        reference to the poll info, which shows at the end of the pass whether the pass released its own (see
+        dbgFinishDrainReadPass())
 
         @return true if the read fails (an exception was raised in \a xsink)
     */
