@@ -3752,8 +3752,9 @@ binary key = scrypt("my passphrase", salt, 32768, 8, 1, 32);
     @note
     - A string password or salt is used with the bytes of its own encoding, as with @ref Qore::pbkdf2() "pbkdf2()";
       for password storage, use @ref Qore::password_hash() "password_hash()"
-    - The memory is allocated by OpenSSL and is not counted by the @ref sandbox_memory_limit "sandbox memory limit"
-      (see @ref password_hash_limits)
+    - The memory is allocated by OpenSSL; it is charged to the @ref sandbox_memory_limit "sandbox memory limit" of
+      the calling code while the derivation runs, and a derivation whose memory does not fit is refused with
+      \c SANDBOX-MEMORY-LIMIT (see @ref password_hash_limits)
     - The derivation cannot be interrupted: a cancelled thread does not start it, and a cancellation or a sandbox
       timeout that arrives while it runs takes effect when it returns
 
@@ -3794,8 +3795,9 @@ binary key = argon2id("my passphrase", salt, 3, 65536, 4, 32);
     @note
     - A string password, salt, secret or associated data value is used with the bytes of its own encoding; for
       password storage, use @ref Qore::password_hash() "password_hash()"
-    - The memory is allocated by OpenSSL and is not counted by the @ref sandbox_memory_limit "sandbox memory limit"
-      (see @ref password_hash_limits)
+    - The memory is allocated by OpenSSL; it is charged to the @ref sandbox_memory_limit "sandbox memory limit" of
+      the calling code while the derivation runs, and a derivation whose memory does not fit is refused with
+      \c SANDBOX-MEMORY-LIMIT (see @ref password_hash_limits)
     - The derivation cannot be interrupted: a cancelled thread does not start it, and a cancellation or a sandbox
       timeout that arrives while it runs takes effect when it returns
 
@@ -4014,9 +4016,11 @@ bool sub check_login(string user, string password) {
       check for a cancellation (see @ref Qore::cancel_thread() "cancel_thread()") and a pending sandbox timeout
       before they start one; a cancellation or a @ref sandbox_resource_limits "sandbox time limit" that arrives while
       it runs takes effect at the next cancellation point after it returns.  The caps above bound the time.
-    - The memory of scrypt and Argon2 is allocated by OpenSSL and is not counted by the
-      @ref sandbox_memory_limit "sandbox memory limit"; a sandbox that may call these functions can use up to the
-      1 GiB cap per call in each of its threads (issue #8191 tracks charging it to the limit).
+    - The memory of scrypt and Argon2 is allocated by OpenSSL; it is charged to the
+      @ref sandbox_memory_limit "sandbox memory limit" of the calling code while the derivation runs (the memory that
+      the parameters need: \c 128 * r * (N + 2 + p) bytes for scrypt, \c memory_kib KiB for Argon2id), so a
+      derivation whose memory does not fit the limit is refused with \c SANDBOX-MEMORY-LIMIT before it starts
+      (<a href="https://github.com/qoretechnologies/qore/issues/8191">issue 8191</a>).
     - The passwords, derived keys and decoded salts and hashes that the functions copy are cleared with
       \c OPENSSL_cleanse() when they are no longer needed, and hashes are compared in constant time
       (\c CRYPTO_memcmp()).  The caller's own string or binary value with the password cannot be cleared, and

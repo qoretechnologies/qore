@@ -3418,8 +3418,9 @@ sm.setCPUTimeLimit(1000);  # 1 second of CPU time per call
     - <b>Nested sandboxes.</b>  The memory is charged to the sandbox of the call that created it and to every
       enclosing sandbox call with a memory limit, so an inner sandbox cannot use more memory than its caller has.
     - <b>What is not counted.</b>  Memory allocated inside third-party libraries, by modules that do not use
-      \c q_sb_malloc(), or by the interpreter itself (code, caches, stacks); this includes the memory of the scrypt
-      and Argon2 password hashes and KDFs, up to 1 GiB per call (see @ref password_hash_limits).
+      \c q_sb_malloc(), or by the interpreter itself (code, caches, stacks).  The working memory of the scrypt and
+      Argon2 password hashes and KDFs, which OpenSSL allocates, is an exception: it is charged while the derivation
+      runs, and a derivation whose memory does not fit is refused (see @ref password_hash_limits).
 
     When the memory in use exceeds the limit, the thread that exceeded it raises a \c SANDBOX-MEMORY-LIMIT exception
     (with <tt>arg = {"memory_limit": </tt><em>bytes</em><tt>}</tt>) at its next

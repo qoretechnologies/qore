@@ -37,6 +37,7 @@
 #include <qore/Qore.h>
 #include "qore/intern/QorePasswordHash.h"
 #include "qore/intern/QoreBcrypt.h"
+#include "qore/intern/QoreSandboxMemory.h"
 
 #include <openssl/crypto.h>
 #include <openssl/err.h>
@@ -254,6 +255,20 @@ uint64_t ph_scrypt_memory(uint64_t n, uint64_t r, uint64_t p) {
     return 128 * r * (n + 2) + 128 * r * p;
 }
 
+//! returns the working memory of the KDF of a password hash, which the sandbox memory limit is charged with
+//! (qore#8191): scrypt's and Argon2id's; PBKDF2 needs no memory of its own
+uint64_t ph_kdf_memory(const PhParams& p) {
+    switch (p.alg) {
+        case PhAlg::Scrypt:
+            return ph_scrypt_memory(static_cast<uint64_t>(1) << p.log_n, static_cast<uint64_t>(p.block_size),
+                static_cast<uint64_t>(p.parallelism));
+        case PhAlg::Argon2id:
+            return static_cast<uint64_t>(p.memory_kib) * 1024;
+        default:
+            return 0;
+    }
+}
+
 #ifdef DEBUG
 // the algorithms that qore_dbg_password_hash_set_unavailable() made unavailable, a bit for each PhAlg
 std::atomic<unsigned> ph_dbg_unavailable{0};
@@ -367,7 +382,7 @@ void ph_raise_openssl(const char* err, const char* what, ExceptionSink* xsink) {
     @param what a description of the operation for exception messages
 */
 int ph_derive(const char* kdf_name, bool available, const char* unavailable_err, const char* err, const char* what,
-        const OSSL_PARAM* params, unsigned char* out, size_t out_len, ExceptionSink* xsink) {
+        const OSSL_PARAM* params, unsigned char* out, size_t out_len, uint64_t memory, ExceptionSink* xsink) {
     kdf_ptr_t kdf;
     if (available) {
         kdf = ph_fetch_kdf(kdf_name);
@@ -384,6 +399,12 @@ int ph_derive(const char* kdf_name, bool available, const char* unavailable_err,
     }
     // a derivation cannot be interrupted, so a cancelled thread does not start one
     if (qore_check_cancel(xsink, what)) {
+        return -1;
+    }
+    // the working memory that OpenSSL allocates for the derivation is charged to the sandbox memory limit of the
+    // calling code while the derivation runs; a derivation whose memory does not fit is not started (qore#8191)
+    QoreSandboxMemoryReservation reservation;
+    if (memory && reservation.reserve(static_cast<size_t>(memory), xsink, what)) {
         return -1;
     }
     if (EVP_KDF_derive(ctx.get(), out, out_len, params) <= 0) {
@@ -448,7 +469,7 @@ int ph_derive_key(const PhParams& p, const QoreSecureBuffer& pw, const unsigned 
 
     QoreStringMaker what("password hash derivation with %s", ph_alg_name(p.alg));
     return ph_derive(ph_kdf_name(p.alg), !ph_dbg_is_unavailable(p.alg), PH_UNAVAILABLE, PH_ERR, what.c_str(),
-        params, out, out_len, xsink);
+        params, out, out_len, ph_kdf_memory(p), xsink);
 }
 
 //! copies the password into a secure buffer: a string is converted to UTF-8, a binary value is used as is
@@ -1180,7 +1201,7 @@ BinaryNode* qore_scrypt(const QoreValue password, const QoreValue salt, int64 n,
     // the key is derived into a secure buffer, so that nothing is left behind if the derivation fails
     QoreSecureBuffer key(key_length);
     if (ph_derive("SCRYPT", !ph_dbg_is_unavailable(PhAlg::Scrypt), err, err, "scrypt key derivation", params,
-            key.data(), key.size(), xsink)) {
+            key.data(), key.size(), mem, xsink)) {
         return nullptr;
     }
     SimpleRefHolder<BinaryNode> rv(new BinaryNode);
@@ -1249,7 +1270,7 @@ BinaryNode* qore_argon2id(const QoreValue password, const QoreValue salt, int64 
 
     QoreSecureBuffer key(key_length);
     if (ph_derive("ARGON2ID", !ph_dbg_is_unavailable(PhAlg::Argon2id), err, err, "argon2id key derivation", params,
-            key.data(), key.size(), xsink)) {
+            key.data(), key.size(), static_cast<uint64_t>(memory_kib) * 1024, xsink)) {
         return nullptr;
     }
     SimpleRefHolder<BinaryNode> rv(new BinaryNode);
