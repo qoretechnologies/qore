@@ -1701,6 +1701,9 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         #! the test hook that a stop of a listener calls when it waits for the stop that another call runs (see
         #! dbgSetListenerStopWaitHook())
         static *code<*bool(HttpServer, int)> dbg_stop_wait_hook;
+        #! the test hook that a wait for the stop of the server in progress in another thread calls before it waits
+        #! (see dbgSetStopInProgressWaitHook())
+        static *code<nothing(HttpServer)> dbg_stop_in_progress_wait_hook;
         #! The capability of the server's dispatch to make the raw request of a request current (qore#6843)
         /** Claimed by the initialization of the module; without it, no raw request is current, and stream requests are
             refused (see AbstractHttpRequestHandler::claimServerDispatch())
@@ -1883,7 +1886,11 @@ if (!server.acceptsHttpMethod("PROPFIND")) {
     }
 
     #! calls stop() and destroys the object
-    /** If a stop is in progress (for example one started with stopNoWait()), waits for it to end first
+    /** If a stop is in progress (for example one started with stopNoWait()), waits for it to end first; in a request
+        that the handler pool runs, the stop in progress does not wait for that request (qore#8109).  In a callback of
+        the async I/O controller (an inline request, for example), the stop in progress waits for the callback when it
+        flushes the callbacks, so a server must not be deleted (or released for the last time) in such a callback
+        while another thread stops it: the two would wait for each other
 
         A request holds its server until its response has been handed to the server's I/O, so a server whose last
         reference the program releases while requests run is destroyed after the last of them, in its thread (see
@@ -3069,17 +3076,57 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         \a wait_in_progress, when the stop in progress has ended
     */
     private bool beginStop(bool wait_in_progress) {
-        AutoLock al(stop_m);
-        if (stopping && wait_in_progress) {
-            while (stopping) {
-                stop_cond.wait(stop_m);
-            }
+        stop_m.lock();
+        on_exit stop_m.unlock();
+        while (stopping && wait_in_progress) {
+            # the stop in progress is waited for without the lock, which it takes when it ends
+            stop_m.unlock();
+            on_exit stop_m.lock();
+            waitForStopInProgress();
         }
         if (stopped || stopping) {
             return False;
         }
         stopping = True;
         return True;
+    }
+
+    #! Waits for a stop of the server that is in progress in another thread (see beginStop())
+    /** The stop waits for the requests of the server and for the tasks of its handler pool: the request that the
+        calling thread runs, the destructor of the server that the request runs (it deleted the server, or released
+        the last reference to it), would wait for the stop forever while the stop waited for it.  The request no
+        longer counts for the stops of its listener, nor its dispatch and its task of the handler pool for the stop of
+        the async I/O controller, as when the request stops the server itself (qore#8109)
+    */
+    private waitForStopInProgress() {
+        # the listeners are read without their lock, which the stop in progress holds while it waits for the stops of
+        # the listeners; a listener whose stop has ended no longer waits for its requests
+        if (Priv::current_request) {
+            map $1.releaseCurrentRequestForStop(), listeners.iterator();
+        }
+        code<nothing()> wait = sub () {
+            # test hook (a debug build of the library only): the counts of the request have ended
+            if (Option::HAVE_LIBRARY_DEBUGGING && dbg_stop_in_progress_wait_hook) {
+                try {
+                    dbg_stop_in_progress_wait_hook(self);
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            }
+            stop_m.lock();
+            on_exit stop_m.unlock();
+            while (stopping) {
+                stop_cond.wait(stop_m);
+            }
+        };
+        # in a callback of the async I/O controller (an inline request), the destructor waits as well, and the stop in
+        # progress waits for the callback in its flushes of the callbacks: the destructor must not return before the
+        # stop has ended, as the server's members are freed then; see the follow-up issue for waiting outside a
+        # callback flush
+        if (asyncIo) {
+            asyncIo.waitForStopInProgress(wait);
+        } else {
+            wait();
+        }
     }
 
     #! Runs a stop claimed with beginStop()
@@ -3423,6 +3470,31 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 "restricted process control";
         }
         dbg_stop_wait_hook = hook;
+    }
+
+    #! Sets the test hook that a wait for the stop of a server in progress in another thread calls before it waits; a
+    #! debug build of the library only
+    /** For tests: the hook is called in the thread that waits (the destructor of the server), once the counts of the
+        request that the thread runs have ended (see waitForStopInProgress()).  It is process-wide (it is called for
+        every server in the process), so only trusted code with process control can set it, and the method exists only
+        in a debug build of the library
+
+        @param hook the hook, called with the server, or @ref nothing to remove it; an exception that it raises is
+        ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetStopInProgressWaitHook(*code<nothing(HttpServer)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the stop wait hook of HTTP servers", hook);
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the stop wait hook of HTTP servers from a context with restricted "
+                "process control";
+        }
+        dbg_stop_in_progress_wait_hook = hook;
     }
     #! @endcond
 %endif
@@ -9449,6 +9521,19 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     bool isDraining() {
         return draining;
     }
+
+    #! @cond nodoc
+    #! Ends the count of the request of this listener that the calling thread runs, if any, for a wait for a stop of
+    #! the server in another thread (see HttpServer::waitForStopInProgress(), qore#8109); internal
+    /** The stop waits for the requests of the listener, and the request ends only when that stop has ended; the
+        request does not count from here on, as for a stop of the listener in the request's thread (see stop())
+    */
+    releaseCurrentRequestForStop() {
+        if (*Priv::RequestHelper own_request = Priv::current_request) {
+            own_request.releaseForStop(cThreads);
+        }
+    }
+    #! @endcond
 
     #! Returns @ref True if the calling thread runs a request of this listener or of its paired QUIC listener
     /** A call that would wait for the stop of the listener does not wait then: the stop waits for that request
