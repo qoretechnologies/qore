@@ -166,9 +166,20 @@ printf(\"end\\n\");
             assertEq("loaded\nend\n", run(InterfaceRestrictions, "DiscordDataProvider",
                 "DiscordDataProvider::DiscordDataProviderBase::threadWait(1ms);", sandbox));
         }
-        # A source loaded outside the library path inherits its loader's restrictions.
-        string source = tmp.path + "/DiscordWebSocketClient.qm";
-        copy_file(qlib_dir + "/DiscordWebSocketClient.qm", source);
+        # A source loaded outside the library path inherits its loader's restrictions: a copy with a name of its own,
+        # as a module that a parse directive of restricted code requests by its path cannot have the name of a
+        # library module (qore#7908)
+        string library_copy = tmp.path + "/DiscordWebSocketClient.qm";
+        copy_file(qlib_dir + "/DiscordWebSocketClient.qm", library_copy);
+        assertEq("loaded\nend\n", run(0, library_copy));
+        assertRegex("^LOAD-MODULE-ERROR: ", run(PO_NO_THREAD_CONTROL, library_copy));
+        string source = tmp.path + "/QmdDiscordWebSocketClientCopy.qm";
+        {
+            File f();
+            f.open2(source, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(replace(ReadOnlyFile::readTextFile(library_copy), "DiscordWebSocketClient",
+                "QmdDiscordWebSocketClientCopy"));
+        }
         assertEq("loaded\nend\n", run(0, source));
         string denied = run(PO_NO_THREAD_CONTROL, source);
         assertRegex("^PARSE-EXCEPTION: .*background.*PO_NO_THREAD_CONTROL", denied);

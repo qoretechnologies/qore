@@ -366,6 +366,30 @@ automatically:
   of the positive and free options, with which the loader compares them), which
   are therefore in `_qcc_format_sources`: a change of a value, of a mask or of
   the restriction that a domain maps to changes the identity (qore#7526).
+- **Layout of the values tested inline.** The private data of lists, hashes and
+  objects (`qore_list_private.h`, `QoreHashNodeIntern.h`, `QoreObjectIntern.h`)
+  is not fingerprinted, so AOT code never compiles its offsets in. The inline
+  tests that read it (the live-value check of a guarded call, qore#7850, and the
+  weak share test of a store, qore#7342) read them from `qore_rt_value_layout`
+  (`QoreValueLayout`, `include/qore/intern/JITRuntime.h`), which `qore_init()`
+  fills from the running libqore (`qore_init_value_layout()`); when that
+  libqore does not know the layout (`known` is 0) the code calls the runtime
+  helper of the test (`qore_rt_value_is_live()`,
+  `qore_rt_value_is_weak_shared()`). The symbol is referenced weakly: with a
+  libqore that does not have it, the code reads a private table of an unknown
+  layout (all 0) in its place, so that the libqore refuses it with its own error
+  instead of failing in `dlopen()`. The code reads the table through a private
+  pointer (`qore_aot_value_layout_ptr`), which a constructor of the code
+  (`qore_aot_value_layout_init`, in `llvm.global_ctors`) sets to the table or to
+  the unknown one when the image is loaded, before `qore_init()` fills the
+  table and before any of its code runs: its loads, and those of the fields,
+  are invariant and of a dereferenceable table, so LLVM hoists them out of
+  loops, which it cannot do for loads through the weak symbol, which may be
+  null. A change of
+  that private data therefore needs no new identity (qore#7946). JIT code takes
+  the offsets of the running libqore as constants. A debug build of the library
+  leaves the layout unknown with `QORE_DEBUG_VALUE_LAYOUT_UNKNOWN`, for the
+  tests of that path (`examples/test/ir/AOTValueLayout.qtest`).
 - **Builtin functional domains.** An AOT module records the functional domains
   that its code used when it was compiled (`FUNCTIONAL_DOMAIN`), and loading it
   into a restricted Program checks that record; the builtins that it calls are
@@ -1144,10 +1168,11 @@ compiler's outlining pass no longer calls into it.
 
 Both halves of the binary format belong in the fingerprint, not just the
 writer. The reader checks that a `.qo` is within its supported version
-range. Each format bump sets the minimum to the version that it writes: v55,
-whose format changes the AOT4 batch shares (among them the deprecated flag of
-user variant signatures, qore#7899), is the minimum, so artifacts from
-v54 and earlier require recompilation; a qcc executable checks the version of the
+range. Each format bump sets the minimum to the version that it writes: v56,
+whose format changes the AOT5 batch shares (among them the civil fields of
+ambient date literals, qore#8045, and the exit releases of foldr's reverse
+iterator, qore#8076), is the minimum, so artifacts from
+v55 and earlier require recompilation; a qcc executable checks the version of the
 program image that it embeds when it starts, before it reads anything else. A reader change within the supported range
 still needs to invalidate cached artifacts when it changes their interpretation.
 

@@ -136,8 +136,15 @@ constexpr unsigned QCR_THREAD_CANCEL = (1u << 0);
 /** Cannot be cleared with clear_thread_cancel(); see design/sandbox-resource-limits.md
 */
 constexpr unsigned QCR_SANDBOX_LIMIT = (1u << 1);
+//! cancellation request bit: a cancellation scope of the thread may have been requested; raises THREAD-CANCELLED
+/** A hint: set by the requester of a scope (its deadline or CancellationScope::cancel()) after the scope's state is
+    REQUESTED, and cleared by the thread itself under thread_list.lck when none of its linked scopes is requested
+    (see QoreThreadList::clearScopeCancel()).  Cannot be cleared with clear_thread_cancel(); see "Cancellation
+    scopes" in design/cooperative-cancellation.md
+*/
+constexpr unsigned QCR_SCOPE_CANCEL = (1u << 2);
 //! all cancellation request bits
-constexpr unsigned QCR_ALL = QCR_THREAD_CANCEL | QCR_SANDBOX_LIMIT;
+constexpr unsigned QCR_ALL = QCR_THREAD_CANCEL | QCR_SANDBOX_LIMIT | QCR_SCOPE_CANCEL;
 
 // this structure holds all thread data that can be addressed with the qore tid
 class ThreadEntry {
@@ -152,8 +159,8 @@ public:
     /** only changed under thread_list.lck */
     uint64_t release_count = 0;
 
-    //! per-thread cooperative cancellation request bits (@ref QCR_THREAD_CANCEL, @ref QCR_SANDBOX_LIMIT), checked at
-    //! cancellation points
+    //! per-thread cooperative cancellation request bits (@ref QCR_THREAD_CANCEL, @ref QCR_SANDBOX_LIMIT,
+    //! @ref QCR_SCOPE_CANCEL), checked at cancellation points
     /** Any set bit wakes a cancellable wait and makes the next cancellation point evaluate the request; see "Reason
         codes" in design/sandbox-resource-limits.md.
     */
@@ -606,6 +613,28 @@ public:
         @return true if the bit was cleared, false if it stays set
     */
     DLLLOCAL bool clearSandboxLimit(int tid, const QoreSandboxBudgetStack& budgets);
+
+    //! Sets the cancellation scope bit of a thread and wakes it if it is blocked; acquires lck; never throws
+    /** Called by the requester of a scope once its state is REQUESTED.
+
+        @param tid the scope owner's TID
+        @param serial the release count of the TID when the scope was created: a thread that has the TID since then is
+        not the owner, and gets no bit
+
+        @return 0 if the bit was set, -1 if the owner no longer runs
+    */
+    DLLLOCAL int requestScopeCancel(int tid, uint64_t serial);
+
+    //! Clears the current thread's cancellation scope bit unless one of its linked scopes is requested; acquires lck
+    /** The scopes are checked under lck: a requester sets the state of a scope to REQUESTED before it takes lck to set
+        the bit, so a request made concurrently is either seen here or sets the bit again afterwards.
+
+        @param tid the current thread's TID
+        @param td the current thread's data
+
+        @return true if the bit was cleared, false if it stays set
+    */
+    DLLLOCAL bool clearScopeCancel(int tid, const ThreadData* td);
 
     //! Registers the condition and mutex the current thread is about to block on in a cancellable wait
     /** The caller holds \a m and must check for a cancellation request after this returns and before it blocks,

@@ -61,6 +61,7 @@ class AotStandaloneFormatFloorTest inherits QUnit::Test {
         addTestCase("newer format refused", \newerFormatTest());
         addTestCase("v51 runtime refuses the wildcard image", \oldRuntimeTest());
         addTestCase("v51 runtime refuses the wildcard qmod", \oldModuleRuntimeTest());
+        addTestCase("v55 runtime refuses the ambient date qmod", \oldAmbientDateRuntimeTest());
         addTestCase("a v51 executable is refused", \v51ImageTest());
         addTestCase("a v51 qmod is refused", \v51ModuleTest());
         set_return_value(main());
@@ -105,6 +106,37 @@ class AotStandaloneFormatFloorTest inherits QUnit::Test {
         assertRegex("unsupported binary format version [0-9]+ \\(supported 51-51\\)", out);
         assertTrue(out.find("please update your Qore installation") >= 0, out);
         assertFalse(out.find("standalone program ran") >= 0, out);
+    }
+
+    oldAmbientDateRuntimeTest() {
+        *string libdir = ENV.QORE_TEST_AOT_V55_LIBDIR;
+        if (!libdir) {
+            testSkip("set QORE_TEST_AOT_V55_LIBDIR to a v55 build with its qore and libqore");
+        }
+        TmpDir tmp("aot-v55-ambient-date-");
+        string image = tmp.path + "/TzAmbient.qmod";
+        string fixture = dir + "/../../qore/misc/set-time-zone-compiled/TzAmbient.qm";
+        int rc;
+        string out = backquote(sprintf("%s %s -O0 -m --strip-source -o %s %s 2>&1",
+            env, shellQuote(qcc_bin), shellQuote(image), shellQuote(fixture)), \rc);
+        assertEq(0, rc, out);
+        binary data = ReadOnlyFile::readBinaryFile(image);
+        assertTrue(getU16(data, formatVersionOffset(data)) > 55, "a v55 reader predates ambient date records");
+        string load = sprintf("QORE_MODULE_DIR_ONLY=1 QORE_MODULE_DIR=%s", shellQuote(tmp.path));
+        string program = shellQuote("%requires TzAmbient\nprintf(\"ambient date ran: %y\\n\", TzAmbient::fromDefault());");
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
+            sprintf("%s %s %s -b -ne %s", env, load, shellQuote(qore_bin), program), NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.out);
+        assertTrue(r.stdout.find("ambient date ran:") >= 0, r.out);
+        assertEq("", r.stderr, r.out);
+        r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s %s -b -ne %s",
+            shellQuote(libdir), shellQuote(libdir), load, shellQuote(libdir + "/qore"), program),
+            NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(2, r.rc, r.out);
+        assertTrue(r.stderr.find("TzAmbient.qmod") >= 0, r.out);
+        assertTrue(r.stderr.find("compiled for AOT runtime identity") >= 0
+            || r.stderr.find("unsupported binary format version") >= 0, r.out);
+        assertEq("", r.stdout, r.out);
     }
 
     oldModuleRuntimeTest() {
