@@ -8103,8 +8103,9 @@ static bool executeInterpreterInlineIRMethodTarget(DirectMethodInst* inst, const
     // the method's code belongs to the Program of its class, which is kept for the whole inlined call (see
     // QoreSourceProgramHolder); a class without a source Program is not inlined: the regular call path reports it
     const QoreClass* method_class = method ? method->getClass() : nullptr;
+    // the lookup of the source Program is inlined on this path only, where an out-of-line call costs every call
     QoreSourceProgramHolder exec_pgm_holder(method_class ? qore_class_private::get(*method_class) : nullptr,
-        xsink);
+        xsink, QoreSourceProgramInlineTag());
     QoreProgram* exec_pgm = exec_pgm_holder.get();
     if (!exec_pgm) {
         inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
@@ -8453,8 +8454,9 @@ static bool tryExecuteInterpreterInlineIRStaticMethod(QoreIRCallStaticDirectInst
     // the method's code belongs to the Program of its class, which is kept for the whole inlined call (see
     // QoreSourceProgramHolder); a class without a source Program is not inlined: the regular call path reports it
     const QoreClass* method_class = inst->method ? inst->method->getClass() : nullptr;
+    // the lookup of the source Program is inlined on this path only, where an out-of-line call costs every call
     QoreSourceProgramHolder exec_pgm_holder(method_class ? qore_class_private::get(*method_class) : nullptr,
-        xsink);
+        xsink, QoreSourceProgramInlineTag());
     QoreProgram* exec_pgm = exec_pgm_holder.get();
     if (!exec_pgm) {
         inst->inline_ir_state.store(QORE_IR_INLINE_INELIGIBLE, std::memory_order_release);
