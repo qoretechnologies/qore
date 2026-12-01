@@ -28,14 +28,15 @@
     - A stop in a callback of the async I/O controller and a stop in a task of the controller's handler pool, at the
       same time, waited for each other: the stop in the callback waited for the pool's tasks, and the stop in the
       task waited for the callbacks.  A stop that starts while another one runs now joins it: in a task of the pool
-      it no longer counts as a task of the pool, and waits for the stop to end; in a callback it waits outside the
-      flushes of the callbacks (AsyncIoController::waitOutsideCallback(), qore#8182), so that the stop in progress
-      does not wait for the callback.
+      it no longer counts as a task of the pool, and waits for the stop to end; in a callback it returns at once, as
+      the stop in progress waits for the callback.
     - The deletion of the controller in a task of its pool while another thread was in its stop freed the controller
       under that stop, which waited for the task: the destructor now waits for the stop in progress, which no longer
       waits for the task.  The same holds in a callback of the async I/O controller: the destructor waits for the
-      stop in progress, outside the flushes of the callbacks; before qore#8182 a stop in progress that still had a
-      flush of the callbacks to make waited for the callback, which waited for it, forever.
+      stop in progress, outside the flushes of the callbacks made by the thread of that stop
+      (AsyncIoController::waitOutsideCallback()); before qore#8182 a stop in progress that still had a flush of the
+      callbacks to make waited for the callback, which waited for it, forever.  The flushes of other threads still
+      wait for the callback.
     - A stop in a cancelled thread raised the cancellation at its first lock and did nothing; it now runs with the
       cancellation deferred.
     - The joins have their own cases: a stop that waited for a stop in progress while the controller was started
@@ -153,8 +154,10 @@ class HttpControllerConcurrentStopsTest inherits QUnit::Test {
             \deleteInCallbackBeforeLastFlushTest());
         addTestCase("a deletion in a callback that the first flush of a stop in progress waits for",
             \deleteInCallbackDuringFirstFlushTest());
-        addTestCase("a stop in a callback waits for a stop in progress that has its last flush to make",
+        addTestCase("a stop in a callback returns at once while a stop in progress has its last flush to make",
             \stopInCallbackBeforeLastFlushTest());
+        addTestCase("a flush of another thread waits for a deletion in a callback that waits for a stop in progress",
+            \otherFlushWaitsForDeletionTest());
         addTestCase("a stop that waits for a stop in progress stops the controller started meanwhile",
             \restartDuringStopTest(), False);
         addTestCase("a stop after a start, while the stop before the start runs, stops the controller",
@@ -910,8 +913,8 @@ class HttpControllerConcurrentStopsTest inherits QUnit::Test {
     }
 
     #! A callback stops the controller while another thread's stop is held before its last flush of the callbacks
-    /** The stop in the callback joins the stop in progress and waits for it to end, outside the flushes of the
-        callbacks (qore#8182; it returned at once before, as it could not wait)
+    /** The stop in the callback returns at once: it frees nothing, and the stop in progress, which ends when the
+        callback has returned, stops the controller (qore#8109; unlike the destructor, qore#8182)
     */
     stopInCallbackBeforeLastFlushTest() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
@@ -936,29 +939,83 @@ class HttpControllerConcurrentStopsTest inherits QUnit::Test {
         assertEq("last-flush", getOrExit(last, "the last flush of the stop in the thread"));
 
         Queue cb_done();
-        # receives the number of stops that had made their last flush and whether the controller ran when the stop returned
+        # receives the number of stops that had made their last flush when the stop in the callback returned
         Queue seen();
         AsyncIoController::addTimerDelay(0s, sub () {
             try {
                 ctl.stop();
                 seen.push(ended_count.getCount());
-                seen.push(ctl.running());
                 cb_done.push("done");
             } catch (hash<ExceptionInfo> ex) {
                 cb_done.push(sprintf("%s: %s", ex.err, ex.desc));
             }
         });
-        assertEq("join-wait", getOrExit(joined, "the wait of the stop in the callback for the stop in progress"));
-        assertEq(0, seen.size(), "the stop in the callback has not returned while the stop in progress runs");
+        # the stop in progress is held: the stop in the callback returns without waiting for it
+        assertEq("done", getOrExit(cb_done, "the end of the stop in the callback"));
+        assertEq(0, getOrExit(seen, "the result of the stop in the callback"),
+            "the stop in the callback returns while the stop in progress runs");
+        assertEq(0, joined.size(), "the stop in the callback does not wait for the stop in progress");
         hold.push(True);
         assertEq("ended", getOrExit(ended, "the end of the stop's last flush"));
         assertEq("stop returned", getOrExit(stop_done, "the end of the stop in the thread"));
-        assertEq("done", getOrExit(cb_done, "the end of the stop in the callback"));
-        assertEq(1, getOrExit(seen, "the result of the stop in the callback"),
-            "the stop in the callback returns when the stop in progress has ended");
-        assertFalse(getOrExit(seen, "the state after the stop in the callback"),
-            "the controller is stopped when the stop in the callback returns");
         checkStopped(ctl, True);
+        checkCompleteStop(log);
+    }
+
+    #! A callback deletes the controller while another thread's stop is held before its last flush; a flush of the
+    #! callbacks made by a third thread waits for the deletion
+    /** The destructor waits outside the flushes of the thread of the stop only (qore#8182): another teardown's flush
+        must not return while the callback is suspended, as the callback can resume into what that teardown frees
+    */
+    otherFlushWaitsForDeletionTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for HttpAsyncSocketIoController::dbgSetStopPhaseHook()");
+        }
+        AsyncSocketIoController io_ctrl(False);
+        on_exit io_ctrl.stop();
+        StopLog log();
+        HttpAsyncSocketIoController ctl = createController(io_ctrl, log);
+
+        Queue last();
+        Queue hold();
+        Queue joined();
+        Queue ended();
+        on_exit hold.push(True);
+        Counter ended_count();
+        setLastFlushHook(ctl, last, hold, joined, ended, ended_count);
+        on_exit setStopPhaseHook();
+
+        Queue stop_done = stopInThread(ctl);
+        assertEq("last-flush", getOrExit(last, "the last flush of the stop in the thread"));
+
+        Queue events();
+        AsyncIoController::addTimerDelay(0s, sub () {
+            try {
+                delete ctl;
+                events.push("deleted");
+            } catch (hash<ExceptionInfo> ex) {
+                events.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        });
+        assertEq("join-wait", getOrExit(joined, "the wait of the destructor for the stop in progress"));
+
+        # a flush of the callbacks in a third thread, as another teardown would make
+        Counter flusher_done(1);
+        on_exit flusher_done.waitForZero(HangTimeout);
+        background sub () {
+            on_exit flusher_done.dec();
+            AsyncIoController::flushCallbacks();
+            events.push("other flush returned");
+        }();
+        # called by name: the function exists only in a debug build of the library
+        assertTrue(call_function("dbg_async_io_wait_flush_blocked", HangTimeout),
+            "the flush of the third thread waits for the callback that waits for the stop");
+        assertEq(0, events.size(), "the flush of the third thread has not returned while the callback waits");
+        hold.push(True);
+        assertEq("stop returned", getOrExit(stop_done, "the end of the stop in the thread"));
+        assertEq("deleted", getOrExit(events, "the deletion in the callback"),
+            "the deletion returns before the flush of the third thread");
+        assertEq("other flush returned", getOrExit(events, "the flush of the third thread"));
         checkCompleteStop(log);
     }
 

@@ -406,25 +406,39 @@ one, with three exceptions, all of callbacks that cannot end before the flush re
 - the callback of the calling worker, when a callback flushes (qore#6508);
 - for a callback caller, the callbacks of the other workers that flush at the same time (`callback_idle_waiters`,
   qore#7509);
-- for every caller, the callbacks that wait in `AsyncIoController::waitOutsideCallback()` (`outside_callbacks`,
-  qore#8182).
+- for the thread that a callback names in `AsyncIoController::waitOutsideCallback()`, that callback while it waits
+  (`outside_waits`, qore#8182).
 
-`waitOutsideCallback(code)` lets a callback wait for work that flushes the callbacks: the destructor of an
-`HttpAsyncSocketIoController` or an `HttpServer` that runs in a callback while another thread stops it must not
-return before that stop has ended (the object's members are freed when it returns), and the stop flushes the
-callbacks.  While the code runs, the worker counts in `outside_callbacks` and, under its item's owner (the
-thread-local `counted_callback_owner`, set with `counted_callback_dispatcher`), in `outside_per_owner`, which
-`waitForOwnerIdle()` subtracts from `active_per_owner`; both changes broadcast `idle_cond` and `owner_idle_cond`.
-A callback that flushes while it waits outside the flushes counts only in `outside_callbacks`, not in
-`callback_idle_waiters`, so that it is subtracted once.  Nested calls count once (thread-local depth), the count is
-restored by a guard on every exit (an exception, a cancellation), not in a child that the code forked, and outside a
-callback the code is just called.  `waitForProgramIdle()` (Program teardown) is not affected: it still waits for a
-Program's callbacks.
+`waitOutsideCallback(flusher_tid, code)` lets a callback wait for work of another thread that flushes the callbacks:
+the destructor of an `HttpAsyncSocketIoController` or an `HttpServer` that runs in a callback while another thread
+stops it must not return before that stop has ended (the object's members are freed when it returns), and the stop
+flushes the callbacks.  While the code runs, the worker has an entry in `outside_waits` (the flushing thread, the
+owner of its item from the thread-local `counted_callback_owner`, set with `counted_callback_dispatcher`, and a
+`flushing` count); `waitForIdle()` called by that thread subtracts it from the callbacks that it waits for, and
+`waitForOwnerIdle()` called by that thread for that owner from `active_per_owner`.  The flushes of every other thread
+still wait for the callback: an exemption from every flush let another teardown (a stop of another server, a
+`removeListener()` or the destruction of a connection manager for the callback's owner) return while the callback was
+suspended, and the callback resumed into what that teardown had freed.  The controller's `joinStop()` names the thread
+of the stop that runs (`stop_tid`), `HttpServer` the thread of its `runStop()` (`stop_tid`, known once the stop runs;
+`stopNoWait()` starts it in a thread of its own, which has flushed nothing before).
 
-The cost is the flush guarantee: a callback in such a wait counts as done and resumes after the flush has returned.
-That is sound only when the work that flushes is what the callback waits for and the wait ends only once that work no
-longer uses what the callback goes on to use; the controller's `joinStop()` waits for `stop_running` to be cleared,
-which the stop does as its last access to the controller.
+A callback that flushes while it waits counts as a callback that flushes (`callback_idle_waiters`, qore#7509) as
+before; its entries are marked `flushing`, so that a callback caller that its entries name does not subtract it twice
+(`outsideWaitsLocked(tid, own)`).  Each change of the list broadcasts `idle_cond` and `owner_idle_cond`, and so does a
+decrement of `active_per_owner` while the list is not empty (`decOwnerActiveLocked()`), as the flushes of the owner may
+then wait only for exempt callbacks.  A nested call for the same thread adds no entry, one for another thread adds one
+(thread-local `outside_wait_stack`); a guard removes the entry on every exit (an exception, a cancellation), not in a
+child that the code forked; outside a callback, and for the calling thread itself, the code is just called.
+`waitForProgramIdle()` (Program teardown) is not affected: it still waits for a Program's callbacks.  The builtin
+requires `THREAD_CONTROL` (`MODULE_OWNED`): restricted code cannot exempt its callbacks from the flushes of other code.
+
+What remains: a callback that waits for the work of thread F is still waited for by a flush of another thread that F
+waits for (F joins a stop in another thread, or waits for a callback that flushes while the callback waits for F), so
+these wait for each other, as every such wait did before qore#8182.  The cost for F is the flush guarantee: the
+callback counts as done for F and resumes after F's flush has returned, which is sound only when the wait ends once F's
+work no longer uses what the callback goes on to use; `joinStop()` waits for `stop_running` to be cleared, which the
+stop does as its last access to the controller, and `HttpServer` for `stopping` to be cleared at the end of
+`runStop()`.
 
 ### cancel() / cancelByKey()
 

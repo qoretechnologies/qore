@@ -53,6 +53,7 @@
 #include <queue>
 #include <set>
 #include <functional>
+#include <list>
 #include <string>
 #include <thread>
 #include <mutex>
@@ -645,24 +646,50 @@ public:
         not wait for the callback that the worker runs, which ends only when this call has returned (qore#6508), nor
         for the callbacks of the other workers that wait here, for the same reason (qore#7509).
 
-        No caller waits for a callback that waits outside the flushes of the callbacks (see beginOutsideCallback(),
-        qore#8182): it resumes once its wait has ended, which can be after this call has returned.
+        The calling thread does not wait for a callback that waits outside its flushes (see beginOutsideCallback(),
+        qore#8182): the callback resumes once its wait has ended, which can be after this call has returned.  The
+        flushes of other threads wait for it.
     */
     DLLLOCAL void waitForIdle();
 
-    //! Starts a wait of the callback that the calling worker runs outside the flushes of the callbacks (qore#8182)
-    /** Until the matching endOutsideCallback(), waitForIdle() and waitForOwnerIdle() for the callback's \a owner do
-        not wait for the callback, which counts in @ref outside_callbacks (and in @ref outside_per_owner); the threads
-        that wait there are woken, as the callback may be the last one that they wait for.  Called only by a worker of
-        this dispatcher that runs a counted callback (see AsyncIoControllerPriv::waitOutsideCallback()), once for the
-        outermost of nested waits
+    //! A wait of a callback outside the flushes of one thread (see beginOutsideCallback(), qore#8182)
+    struct OutsideWait {
+        //! the thread whose flushes do not wait for the callback
+        int flusher_tid;
+        //! the owner of the item whose callback waits, or an empty string
+        std::string owner;
+        //! the number of waitForIdle() calls of the callback in progress, in which it counts in
+        //! @ref callback_idle_waiters
+        int flushing;
+    };
+    using OutsideWaitIterator = std::list<OutsideWait>::iterator;
 
+    //! Starts a wait of the callback that the calling worker runs outside the flushes of another thread (qore#8182)
+    /** Until the matching endOutsideCallback(), waitForIdle() called by the thread \a flusher_tid, and
+        waitForOwnerIdle() for the callback's \a owner called by that thread, do not wait for the callback; the flushes
+        of other threads wait for it.  The threads that wait there are woken, as the callback may be the last one that
+        they wait for.  Called only by a worker of this dispatcher that runs a counted callback (see
+        AsyncIoControllerPriv::waitOutsideCallback())
+
+        @param flusher_tid the thread whose flushes do not wait for the callback
         @param owner the owner of the item that the worker processes, or an empty string
-    */
-    DLLLOCAL void beginOutsideCallback(const std::string& owner);
 
-    //! Ends a wait started with beginOutsideCallback() with the same \a owner; the flushes wait for the callback again
-    DLLLOCAL void endOutsideCallback(const std::string& owner) noexcept;
+        @return the entry of the wait, for endOutsideCallback()
+    */
+    DLLLOCAL OutsideWaitIterator beginOutsideCallback(int flusher_tid, const std::string& owner);
+
+    //! Ends a wait started with beginOutsideCallback(); the flushes of its thread wait for the callback again
+    DLLLOCAL void endOutsideCallback(OutsideWaitIterator i) noexcept;
+
+    //! Returns the number of callbacks that wait outside the flushes of the thread \a tid, with m held
+    /** @param tid the thread that flushes
+        @param own true if the caller is a callback of this dispatcher, which subtracts the callbacks that flush
+        already: those that flush are not counted then
+    */
+    DLLLOCAL int outsideWaitsLocked(int tid, bool own) const;
+
+    //! Returns the number of callbacks of \a owner that wait outside the flushes of the thread \a tid, with m held
+    DLLLOCAL int outsideOwnerWaitsLocked(int tid, const std::string& owner) const;
 
     //! Counts down the in-flight count of an owner (@ref active_per_owner) for an item that ended or was dropped,
     //! with m held
@@ -843,7 +870,7 @@ public:
         callbacks tagged with \a owner.  This avoids deadlock when the caller
         holds a lock that callbacks from OTHER owners also need.
 
-        A callback of the owner that waits outside the flushes of the callbacks (see beginOutsideCallback()) is not
+        A callback of the owner that waits outside the flushes of the calling thread (see beginOutsideCallback()) is not
         waited for (qore#8182).
 
         Only callbacks a worker has already popped are waited for; queued items
@@ -884,14 +911,10 @@ private:
     /** Subset of @ref active_processing less @ref active_continue_poll.  waitForIdle() does not wait for them: each
         ends only when its own wait has returned (qore#7509) */
     int callback_idle_waiters = 0;
-    //! Number of workers whose callback waits outside the flushes of the callbacks (see beginOutsideCallback())
-    /** Subset of @ref active_processing less @ref active_continue_poll.  waitForIdle() does not wait for them, for any
-        caller; a callback that flushes while it waits outside the flushes counts here, not in
-        @ref callback_idle_waiters, so that it is subtracted once (qore#8182) */
-    int outside_callbacks = 0;
-    //! The workers of @ref outside_callbacks per owner of their item, subtracted from @ref active_per_owner by
-    //! waitForOwnerIdle() (qore#8182)
-    std::unordered_map<std::string, int> outside_per_owner;
+    //! The waits of callbacks outside the flushes of other threads (see beginOutsideCallback(), qore#8182)
+    /** Each callback is a subset of @ref active_processing less @ref active_continue_poll, with at most one entry per
+        flushing thread; waitForIdle() and waitForOwnerIdle() called by that thread do not wait for it */
+    std::list<OutsideWait> outside_waits;
 #ifdef DEBUG
     //! Debug-only: the number of onComplete() calls dispatched so far (see dbgOnCompleteDispatched())
     std::atomic<int64_t> dbg_on_complete_dispatched{0};
@@ -1398,21 +1421,24 @@ public:
     */
     DLLLOCAL bool inCallback() const;
 
-    //! Calls code during which no flush of the callbacks waits for the callback that the calling thread runs (qore#8182)
+    //! Calls code during which the flushes of the callbacks made by one thread do not wait for the callback that the
+    //! calling thread runs (qore#8182)
     /** In a callback of this controller (see inCallback()), flushCallbacks() and, for the callback's owner,
-        flushCallbacksByOwner(), called by any thread, do not wait for the callback while the code runs; the callback
-        resumes when the code has returned, also after such a flush has returned.  Nested calls count once.  Outside a
-        callback (and in a forked child), the code is just called.  The wait ends on every exit, also when the code
+        flushCallbacksByOwner(), called by the thread \a flusher_tid, do not wait for the callback while the code
+        runs; the flushes of other threads wait for it.  The callback resumes when the code has returned, also after
+        such a flush has returned.  Nested calls for the same thread count once.  Outside a callback, for the calling
+        thread itself and in a forked child, the code is just called.  The wait ends on every exit, also when the code
         raises an exception
 
+        @param flusher_tid the thread whose flushes do not wait for the callback
         @param code the code to call
         @param args the arguments for the code
         @param xsink for exceptions raised by the code
 
         @return the return value of the code
     */
-    DLLLOCAL QoreValue waitOutsideCallback(const ResolvedCallReferenceNode* code, const QoreListNode* args,
-            ExceptionSink* xsink);
+    DLLLOCAL QoreValue waitOutsideCallback(int flusher_tid, const ResolvedCallReferenceNode* code,
+            const QoreListNode* args, ExceptionSink* xsink);
 
     //! Wait for in-flight callbacks belonging to a specific owner to drain
     /** Narrowed-scope companion to @ref flushCallbacks() that only waits for

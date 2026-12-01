@@ -1565,6 +1565,8 @@ public class HttpServer inherits HttpServer::AbstractLogger {
 
         #! Signaled with stop_m when a stop in progress has ended
         Condition stop_cond();
+        #! the TID of the thread that runs the stop of the server, while it runs (see runStop()); protected by stop_m
+        *int stop_tid;
 
         #! The maximum time that stop() waits for the requests in progress (the \c drain_timeout option)
         timeout drain_timeout = DefaultDrainTimeout;
@@ -1887,8 +1889,11 @@ if (!server.acceptsHttpMethod("PROPFIND")) {
         that the handler pool runs, the stop in progress does not wait for that request (qore#8109).  In a callback of
         the async I/O controller (an inline request, for example), the stop in progress does not wait for the
         callback, nor for the inline request, while the destructor waits: it waits outside the flushes of the
-        callbacks (see @ref Qore::AsyncIoController::waitOutsideCallback() "AsyncIoController::waitOutsideCallback()",
-        qore#8182), and the request resumes when the stop has ended
+        callbacks made by the thread of the stop (see
+        @ref Qore::AsyncIoController::waitOutsideCallback() "AsyncIoController::waitOutsideCallback()", qore#8182), and
+        the request resumes when the stop has ended.  The flushes of other threads still wait for the callback, so a
+        stop of the server's async I/O controller that the stop joins in another thread (a stop of the controller
+        returned by getHttpAsyncIo()) and a listener stopped in another thread with the callback's owner wait for it
 
         A request holds its server until its response has been handed to the server's I/O, so a server whose last
         reference the program releases while requests run is destroyed after the last of them, in its thread (see
@@ -3059,10 +3064,21 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             }
         };
         # in a callback of the async I/O controller (an inline request), the destructor waits as well, as the server's
-        # members are freed when it returns: outside the flushes of the callbacks, so that the stop in progress does
-        # not wait for the callback, nor for the inline request's dispatch, which ends first (qore#8182)
+        # members are freed when it returns: outside the flushes of the callbacks made by the thread of the stop, so
+        # that the stop does not wait for the callback, nor for the inline request's dispatch, which ends first
+        # (qore#8182).  The thread is known once the stop has started to run (stopNoWait() starts it in a thread of its
+        # own); it has made no flush before
         if (asyncIo) {
-            asyncIo.waitForStopInProgress(wait);
+            *int flusher_tid;
+            {
+                stop_m.lock();
+                on_exit stop_m.unlock();
+                while (stopping && !exists stop_tid) {
+                    stop_cond.wait(stop_m);
+                }
+                flusher_tid = stop_tid;
+            }
+            asyncIo.waitForStopInProgress(wait, flusher_tid);
         } else {
             wait();
         }
@@ -3070,10 +3086,18 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
 
     #! Runs a stop claimed with beginStop()
     private runStop(bool drain) {
+        # the thread of the stop, whose flushes of the callbacks do not wait for a destructor in a callback that waits
+        # for the stop (see waitForStopInProgress(), qore#8182)
+        {
+            AutoLock al(stop_m);
+            stop_tid = gettid();
+            stop_cond.broadcast();
+        }
         # the stop is ended (and waiting destructors woken) whatever happens below
         on_exit {
             AutoLock al(stop_m);
             stopping = False;
+            remove stop_tid;
             stop_cond.broadcast();
         }
         # the global controller logs through this server's logger until the server has stopped

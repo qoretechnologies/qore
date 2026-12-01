@@ -659,7 +659,7 @@ public class HttpAsyncSocketIoController {
 
     #! Destructor stops the controller
     /** A stop of the controller in progress in another thread is waited for, also in a callback of the async I/O
-        controller, where the stop in progress does not wait for the callback meanwhile (see stop())
+        controller, where the flushes of the stop in progress do not wait for the callback meanwhile (see stop())
     */
     destructor() {
         # test hook (a debug build of the library only, qore#6967)
@@ -1220,20 +1220,16 @@ public class HttpAsyncSocketIoController {
         closes their connections; nothing is registered after it until the controller is started again (qore#8088)
 
         A stop that starts while another thread stops the controller joins that stop (qore#8109): it returns when that
-        stop has ended, also in a callback of the async I/O controller, which waits outside the flushes of the
-        callbacks then (see @ref Qore::AsyncIoController::waitOutsideCallback(), qore#8182): the stop in progress does
-        not wait for the callback, which resumes when that stop has ended; in a task of the handler pool, the task no
-        longer counts as an active task of the pool, so that the stop does not wait for it.  The destructor of the
-        controller also returns only when a stop in progress has ended, so that the controller's members are not freed
-        under that stop, also when it runs in a callback.  A stop that waited for a stop in progress stops the
-        controller again if it was started after the stop in progress started (in another thread, before this stop or
-        while it waited).
-
-        A stop in a callback waits for the stop in progress, as in any other thread, rather than return at once
-        (before qore#8182, when it could not wait): a caller can then rely on the controller being stopped when
-        stop() returns (and start it again), wherever it runs.  So, as for the destructor, a callback that stops the
-        controller must not be one that a task of the handler pool waits for: the stop in progress waits for the
-        task, which would wait for the callback.
+        stop has ended, except in a callback of the async I/O controller, which that stop waits for, where it returns
+        at once (it frees nothing); in a task of the handler pool, the task no longer counts as an active task of the
+        pool, so that the stop does not wait for it.  The destructor of the controller returns only when a stop in
+        progress has ended, so that the controller's members are not freed under that stop, also in a callback: it
+        waits outside the flushes of the callbacks made by the thread of that stop
+        (@ref Qore::AsyncIoController::waitOutsideCallback(), qore#8182), which do not wait for the callback; the
+        flushes of other threads still wait for it.  So a controller must not be deleted (or released for the last
+        time) in a callback that a task of its handler pool waits for while another thread stops it: the stop waits for
+        the task, which waits for the callback.  A stop that waited for a stop in progress stops the controller again
+        if it was started after the stop in progress started (in another thread, before this stop or while it waited).
 
         The stop runs with thread cancellation deferred, so it also completes in a cancelled thread; the cancellation
         is raised at the next cancellation point after it.  The stop therefore cannot be cancelled for its whole
@@ -1324,10 +1320,11 @@ public class HttpAsyncSocketIoController {
     #! Waits for the stop of the running controller that runs in another thread (see stopIntern(), qore#8109)
     /** The stop that runs waits for the tasks of the handler pool and for the callbacks of the async I/O controller
         (it flushes them):
-        - in a callback, this stop waits outside the flushes of the callbacks
-          (@ref Qore::AsyncIoController::waitOutsideCallback()): the stop that runs does not wait for the callback,
-          which resumes when that stop has ended (qore#8182); in the destructor, the controller's members are freed
-          only then
+        - in a callback, this stop returns at once, and the stop that runs ends when the callback has returned; except
+          in the destructor, which must not free the controller while the stop that runs uses it: it waits outside
+          the flushes of the callbacks made by the thread of the stop that runs
+          (@ref Qore::AsyncIoController::waitOutsideCallback(), qore#8182), which do not wait for the callback, which
+          resumes when that stop has ended
         - in a task of the handler pool, the task no longer counts as an active task of the pool, and the stop that
           runs does not wait for the task's worker (see beginTaskStopWait()); this stop returns when the stop that
           runs has ended
@@ -1339,7 +1336,10 @@ public class HttpAsyncSocketIoController {
         started for it, see waitPoolStop()): it returns at once then, except in the destructor, which waits (the two
         wait for each other, as before qore#8109)
 
-        Raises no exception that it does not catch: the stop runs with thread cancellation deferred
+        Raises no exception that it does not catch: the stop runs with thread cancellation deferred.  If the wait
+        raises an exception (it takes a lock and waits on a Condition with the cancellation deferred, so it does not in
+        practice), the stop is waited for once more without waitOutsideCallback(), so that the destructor does not
+        return before the stop has ended
 
         @return @ref True if this stop waited for the stop that runs, and the controller was started after that stop
         started (before this stop started, or while it waited): the caller stops it again
@@ -1347,16 +1347,30 @@ public class HttpAsyncSocketIoController {
     private:internal bool joinStop() {
         # the number of starts when the stop that runs started
         int gen;
+        # the thread of the stop that runs, whose flushes of the callbacks do not wait for a destructor in a callback
+        int flusher_tid;
         {
             AutoReadLock al(m);
             if (!stop_running) {
                 return False;
             }
             gen = stop_gen;
+            flusher_tid = stop_tid;
             # the stop that runs stops the controller again in its own thread: it would wait for itself
-            if (stop_tid == gettid()) {
+            if (flusher_tid == gettid()) {
                 return False;
             }
+        }
+        bool in_callback;
+        try {
+            in_callback = AsyncIoController::inCallback();
+        } catch (hash<ExceptionInfo> ex) {
+            logShutdownException("checking for a callback", ex);
+        }
+        # a stop in a callback returns at once (it frees nothing), and the stop that runs ends when the callback has
+        # returned; the destructor waits (see below)
+        if (in_callback && destructor_tid != gettid()) {
+            return False;
         }
         int task = beginTaskStopWait(False);
         on_exit if (task == TaskWaits) {
@@ -1369,10 +1383,7 @@ public class HttpAsyncSocketIoController {
         if (Option::HAVE_LIBRARY_DEBUGGING && dbg_stop_phase_hook) {
             callStopPhaseHook("join-wait");
         }
-        # True once the wait has started
-        bool waiting;
         code<bool()> wait = bool sub () {
-            waiting = True;
             # the lock is released before the on_exit block above runs, which takes it again
             AutoWriteLock al(m);
             while (stop_running) {
@@ -1380,17 +1391,19 @@ public class HttpAsyncSocketIoController {
             }
             return start_gen != gen;
         };
-        # in a callback of the async I/O controller, the stop that runs does not wait for this callback while it
-        # waits, as it would wait for this wait (qore#8182); elsewhere the code is just called
+        # in a callback of the async I/O controller (the destructor), the flushes of the stop that runs do not wait for
+        # this callback while it waits, as they would wait for this wait (qore#8182); elsewhere the code is just called
         try {
-            return AsyncIoController::waitOutsideCallback(wait);
+            return AsyncIoController::waitOutsideCallback(flusher_tid, wait);
         } catch (hash<ExceptionInfo> ex) {
             logShutdownException("waiting for the stop in progress", ex);
-            # the wait did not start (the async I/O controller is gone): the stop is waited for here; the destructor
-            # must not return before it has ended
-            if (!waiting) {
-                return wait();
-            }
+        }
+        # the destructor must not return before the stop has ended: it is waited for here, also if the wait above
+        # started and failed
+        try {
+            return wait();
+        } catch (hash<ExceptionInfo> ex) {
+            logShutdownException("waiting for the stop in progress again", ex);
         }
         return False;
     }
@@ -1457,38 +1470,36 @@ public class HttpAsyncSocketIoController {
         (@ref Qore::AsyncIoController::waitOutsideCallback(), qore#8182).  In another thread, the code is just called.
 
         @param wait the code that waits for the stop
+        @param flusher_tid the thread of the stop of the server, whose flushes of the callbacks do not wait for the
+        calling callback while it waits; if not set, the code is just called
     */
-    waitForStopInProgress(code<nothing()> wait) {
+    waitForStopInProgress(code<nothing()> wait, *int flusher_tid) {
         # a task that the stop of the pool in the stop's own thread waits for (no thread could be started for it, see
         # waitPoolStop()) waits as well: the destructor must not return before the stop has ended
         int task = beginTaskStopWait(True);
         on_exit if (task == TaskWaits) {
             endTaskStopWait();
         }
-        # the dispatch of an inline request (or of the preparation of a request) that the calling callback runs ends
-        # here, as in a task (qore#8182); the request resumes after the stop, which no longer waits for it
+        # the dispatch of an inline request (or of the preparation of a request) of this controller that the calling
+        # callback runs ends here, as in a task (qore#8182); the request resumes after the stop, which no longer waits
+        # for it.  Only a dispatch of this controller: the thread's dispatch can be one of another server's request
+        # that deletes this server
         if (task == TaskNone) {
-            if (*Counter own = Priv::running_dispatch) {
-                Priv::running_dispatch = NOTHING;
-                own.dec();
-            }
+            endOwnDispatch(getDispatchCounters());
         }
-        # True once the wait has started
-        bool waiting;
-        code<nothing()> outside_wait = sub () {
-            waiting = True;
+        if (!flusher_tid) {
             wait();
-        };
+            return;
+        }
         try {
-            AsyncIoController::waitOutsideCallback(outside_wait);
+            AsyncIoController::waitOutsideCallback(flusher_tid, wait);
+            return;
         } catch (hash<ExceptionInfo> ex) {
-            # the wait did not start (the async I/O controller is gone): the stop is waited for here
-            if (waiting) {
-                rethrow;
-            }
             logShutdownException("waiting for the stop of the server in progress", ex);
-            wait();
         }
+        # the destructor of the server must not return before the stop has ended: it is waited for here, also if the
+        # wait above started and failed
+        wait();
     }
     #! @endcond
 

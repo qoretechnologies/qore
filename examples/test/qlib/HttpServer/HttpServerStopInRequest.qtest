@@ -310,7 +310,9 @@ class HttpServerStopInRequestTest inherits QUnit::Test {
         addTestCase("an inline request deletes its server while another thread's stop waits for it in a flush",
             \inlineDeleteDuringStopTest(), False);
         addTestCase("a request deletes another server that another thread stops while its own server drains",
-            \deleteOtherDuringDrainTest());
+            \deleteOtherDuringDrainTest(), False);
+        addTestCase("an inline request deletes another server that another thread stops while its own server drains",
+            \deleteOtherDuringDrainTest(), True);
         set_return_value(main());
     }
 
@@ -430,8 +432,12 @@ class HttpServerStopInRequestTest inherits QUnit::Test {
     /** The destructor of B ends the counts of the request that its thread runs, so that B's stop does not wait for
         it: only B's own counts; the request is A's, and A's drain must go on counting it until it has ended.  A
         request of B that the test holds keeps B's stop in progress while A's request waits for it
+
+        @param inline_request if @ref True, A's request is answered inline, in a callback of the async I/O controller
+        (the destructor of B waits outside the flushes of the thread of B's stop then, qore#8182); if @ref False, it
+        runs in a task of A's handler pool
     */
-    deleteOtherDuringDrainTest() {
+    deleteOtherDuringDrainTest(bool inline_request) {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("needs a debug build of the library for HttpServer::dbgSetStopInProgressWaitHook()");
         }
@@ -454,7 +460,7 @@ class HttpServerStopInRequestTest inherits QUnit::Test {
         string b_hash = b.uniqueHash();
 
         # server A: its request deletes B
-        DeletingHandler a_handler();
+        DeletingHandler a_handler = inline_request ? new InlineDeletingHandler() : new DeletingHandler();
         a_handler.setServer(b);
         StopProgressLog a_progress();
         Logger a_logger("delete-other-a", LoggerLevel::getLevelInfo());
