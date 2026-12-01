@@ -127,6 +127,7 @@
 #include "qore/intern/QoreHttpManagerSysEnvOps.h"
 #include "qore/intern/QoreIoClassesOps.h"
 #include "qore/intern/QoreMiscMembersOps.h"
+#include "qore/intern/QorePasswordHash.h"
 
 #include <llvm/MC/TargetRegistry.h>
 #include <llvm/TargetParser/Host.h>
@@ -28029,6 +28030,17 @@ static QoreValue f_dbg_h2_server_fail_drain_read(const QoreListNode* params, Run
     return QoreValue();
 }
 
+//! Debug-only: makes password hash algorithms unavailable, as with an OpenSSL configuration without their KDFs
+/** Takes a list of PasswordHashAlgorithm values; an empty list (or NOTHING) makes all available again.  Tests use it
+    for the PASSWORD-HASH-UNAVAILABLE paths and get_password_hash_algorithms() (issue #2259); a test must reset it
+    (also when it fails).
+ */
+static QoreValue f_dbg_password_hash_set_unavailable(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_password_hash_set_unavailable(get_param_value(params, 0).get<const QoreListNode>(), xsink);
+    return QoreValue();
+}
+
 //! Debug-only: waits until the read pass whose drain read dbg_h2_server_fail_drain_read() failed has ended
 /** Returns what the pass did with the poll info of its step: \c "released", \c "returned" or \c "leaked"; NOTHING
     if the wait timed out (issue #7846)
@@ -42069,6 +42081,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_h2_server_fail_drain_read", f_dbg_h2_server_fail_drain_read,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         boolTypeInfo, QORE_PARAM_NO_ARG, "arm");
+    qns.addBuiltinVariant("dbg_password_hash_set_unavailable", f_dbg_password_hash_set_unavailable,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        listOrNothingTypeInfo, QORE_PARAM_NO_ARG, "algorithms");
     qns.addBuiltinVariant("dbg_h2_server_wait_drain_read_pass", f_dbg_h2_server_wait_drain_read_pass,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, stringOrNothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");

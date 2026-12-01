@@ -2068,6 +2068,8 @@ set(LIBQORE_CPP_SRC
     lib/Transform.cpp
     lib/QorePseudoMethods.cpp
     lib/xxhash.cpp
+    lib/QoreBcrypt.cpp
+    lib/QorePasswordHash.cpp
     lib/FunctionalOperator.cpp
     lib/FunctionalOperatorInterface.cpp
     lib/QoreQuestionMarkOperatorNode.cpp
@@ -2594,6 +2596,8 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_SOURCE_DIR}/lib/QorePseudoMethods.cpp\"
 
 #include \"${CMAKE_SOURCE_DIR}/lib/xxhash.cpp\"
+#include \"${CMAKE_SOURCE_DIR}/lib/QoreBcrypt.cpp\"
+#include \"${CMAKE_SOURCE_DIR}/lib/QorePasswordHash.cpp\"
 
 #ifndef HAVE_GLOB
 #include \"${CMAKE_SOURCE_DIR}/lib/glob.cpp\"

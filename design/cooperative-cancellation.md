@@ -863,6 +863,11 @@ uses of the same locks are not cancellation points.
 - `ManagedDatasource.cpp` — database operations
 - `StreamPipe.cpp` — stream pipe I/O
 - `BackquoteNode.cpp` — command execution
+- `QorePasswordHash.cpp` — before a password hash or KDF derivation (`password_hash()`, `password_verify()`,
+  `scrypt()`, `argon2id()`), labelled `"password hash derivation with <algorithm>"`, `"scrypt key derivation"` and
+  `"argon2id key derivation"`.  The derivation itself (OpenSSL's KDFs, the vendored bcrypt) has no progress callback
+  and is not interruptible; a request that arrives while it runs is seen at the next check point after it returns,
+  and the parameter caps bound its time (`design/password-hashing.md`).
 
 #### Debugger callbacks
 
