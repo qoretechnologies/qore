@@ -1563,6 +1563,11 @@
 
     @subsection qore_3_0_0_new_features New Features in Qore
 
+    @par Deprecated Classes
+    A class can be declared \c deprecated, and each reference to it by name in parsed code then raises a
+    @ref deprecated-warning "deprecated warning" (see @ref deprecated_classes;
+    <a href="https://github.com/qoretechnologies/qore/issues/95">issue 95</a>).
+
     @par Machine-readable FTP listings
     @ref Qore::FtpClient::getFeatures() "FtpClient::getFeatures()", @ref Qore::FtpClient::mlsd() "mlsd()", and
     @ref Qore::FtpClient::mlst() "mlst()" expose server capabilities and machine-readable file facts.

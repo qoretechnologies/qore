@@ -8629,6 +8629,8 @@ static const QoreTypeInfo* qore_resolve_parse_parameterized_class_type(const Qor
     if (!qc) {
         return nullptr;
     }
+    // a type that names a deprecated class (qore#95)
+    qore_class_private::get(*qc)->parseCheckDeprecated(loc);
 
     if (!qc->hasTypeParameters()) {
         parseException(*loc, "PARSE-TYPE-ERROR", "cannot resolve '%s'; class '%s' does not declare type "
@@ -9557,6 +9559,10 @@ const QoreTypeInfo* QoreParseTypeInfo::resolveClass(const QoreProgramLocation* l
 
     // resolve class (don't raise error - we'll check for enum as fallback)
     const QoreClass* qc = qore_root_ns_private::parseFindScopedClass(loc, cscope, false);
+    // a type that names a deprecated class (qore#95)
+    if (qc) {
+        qore_class_private::get(*qc)->parseCheckDeprecated(loc);
+    }
 
     if (qc && or_nothing) {
         const QoreTypeInfo* rv = qc->getOrNothingTypeInfo();

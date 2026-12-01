@@ -2207,6 +2207,7 @@ int ScopedObjectCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
         if (!defer_source_class && (oc = qore_root_ns_private::parseFindScopedClass(loc, *name, false))) {
             qore_aot_record_resolved_source_parse_class_import(
                 parse_context.pgm ? parse_context.pgm : getProgram(), loc, oc);
+            qore_class_private::get(*oc)->parseCheckDeprecated(loc);
             // check if parse options allow access to this class
             int64 cflags = oc->getDomain();
             if (cflags && qore_program_private::parseAddDomain(parse_context.pgm, cflags)) {
@@ -2777,6 +2778,11 @@ int StaticMethodCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
                 }
             }
             return -1;
+        }
+
+        // a call that names a deprecated class (qore#95)
+        if (scope->size() > 1) {
+            qore_class_private::get(*qc)->parseCheckDeprecated(loc);
         }
 
         // check class capabilities against parse options

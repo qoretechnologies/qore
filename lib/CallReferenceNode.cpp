@@ -2466,6 +2466,10 @@ int UnresolvedStaticMethodCallReferenceNode::parseInit(QoreValue& val, QoreParse
             "call the method, or reference a function", scope->ostr);
         return -1;
     }
+    // a call reference that names a deprecated class (qore#95)
+    if (qc && scope->size() > 1) {
+        qore_class_private::get(*qc)->parseCheckDeprecated(loc);
+    }
     // a reference to a function defined in a namespace
     auto make_function_ref = [&](const FunctionEntry* fe) -> int {
         LocalFunctionCallReferenceNode* fr = new LocalFunctionCallReferenceNode(loc, fe->getFunction());
