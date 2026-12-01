@@ -232,6 +232,9 @@ class UtilDomainsBase inherits QUnit::Test {
     }
 
     testUtil(string src) {
+        if (src == "qmod" && !is_file(qlib_dir + "/Util.qmod")) {
+            testSkip("Util.qmod was not built; this case requires the AOT image of Util");
+        }
         foreach string mode in (Modes) {
             foreach string restriction in (keys Restrictions + ("MODULES",)) {
                 foreach string order in (Orders) {
