@@ -1260,6 +1260,14 @@ void qore_root_ns_private::clearClassNamespaces() {
     clear_class_namespaces(*this);
 }
 
+#ifdef DEBUG
+//! takes (\a lock true) or releases the runtime namespace write lock of the root namespace of \a pgm in the current
+//! thread (qore#8155); debug builds only, for tests (see dlsym())
+extern "C" DLLEXPORT void qore_dbg_program_runtime_ns_write_lock(QoreProgram* pgm, bool lock) {
+    qore_root_ns_private::get(*pgm->getRootNS())->dbgRuntimeNamespaceWriteLock(lock);
+}
+#endif
+
 //! Adds the builtin variants of the functions of a namespace that were not added to a namespace that no Program owns
 //! to the runtime variants of the root namespace (qore_root_ns_private::runtime_variants; qore#7540)
 static void add_runtime_function_variants(qore_ns_private& ns, qore_root_ns_private& rns) {

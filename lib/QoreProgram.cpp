@@ -1173,11 +1173,26 @@ qore_program_private::CallerCreationRestrictions qore_program_private::takeCalle
     return getCallerCreationRestrictions();
 }
 
+#ifdef DEBUG
+namespace {
+//! the number of the private data of Programs allocated (qore#8155); see qore_dbg_program_alive_count()
+std::atomic<int64> qore_dbg_programs_alive{0};
+}
+
+//! returns the number of the private data of Programs allocated (qore#8155); debug builds only, for tests (see dlsym())
+extern "C" DLLEXPORT int64 qore_dbg_program_alive_count() {
+    return qore_dbg_programs_alive.load(std::memory_order_acquire);
+}
+#endif
+
 qore_program_private::qore_program_private(QoreProgram* n_pgm, const QoreParseOptions& n_parse_options,
         QoreProgram* p_pgm, const QoreParseOptions* p_parse_options, ExceptionSink* xsink,
         const CallerCreationRestrictions& cr)
         : qore_program_private_base(n_pgm, applyCallerCreationRestrictions(n_parse_options, cr), p_pgm,
             p_parse_options) {
+#ifdef DEBUG
+    qore_dbg_programs_alive.fetch_add(1, std::memory_order_acq_rel);
+#endif
     // a Program created while restricted code is on the call stack, by whatever code (module or library code that
     // the restricted code called, a thread or task that it started, a callback that it gave), takes and locks the
     // restrictions of that code, as a Program that the code creates itself does (qore#7860); the base has them
@@ -1468,6 +1483,9 @@ void qore_program_private::registerProgram() {
 }
 
 qore_program_private::~qore_program_private() {
+#ifdef DEBUG
+    qore_dbg_programs_alive.fetch_sub(1, std::memory_order_acq_rel);
+#endif
     // each user variant of the Program's code holds a dependency reference to it until it unregisters
     assert(!user_variants);
     // the old values of process-information variables emptied after the Program's data were released

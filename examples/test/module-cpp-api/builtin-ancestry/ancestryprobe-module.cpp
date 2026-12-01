@@ -99,7 +99,8 @@
       of a class to their Programs (QoreNamespace::addSystemClass()) while the copies are resolved and a method of
       the class is called; the flags of a system class are not written again (qore#7993)
     - <tt>AncestryProbe::classNamespaceRace(int point)</tt>, <tt>AncestryProbe::classNamespaceEntered()</tt>,
-      <tt>AncestryProbe::classNamespaceMethodCall()</tt>,
+      <tt>AncestryProbe::classNamespaceMethodCall()</tt>, <tt>AncestryProbe::classNamespaceWriterWait()</tt>,
+      <tt>AncestryProbe::programAliveCount()</tt>,
       <tt>AncestryProbe::classNamespaceConcurrent(int threads, int rounds, int reads)</tt>: the namespace of copies
       of a class (sharing its private data) is read while the Program whose namespace declared the class is destroyed;
       a reader must not use the namespace destroyed (qore#8155)
@@ -3779,6 +3780,11 @@ QoreValue ns_race_m(QoreObject*, AbstractPrivateData*, const QoreListNode*, Runt
     return QoreValue(static_cast<int64>(1));
 }
 
+//! the static method \c NsRaceClass::sm(): returns 2
+QoreValue ns_race_sm(const QoreListNode*, RuntimeConfig&, ExceptionSink*) {
+    return QoreValue(static_cast<int64>(2));
+}
+
 //! creates the class \c NsRace::NsRaceClass in a namespace of \a pgm, at run time: the namespace of the Program
 //! declares it, and it is destroyed with the Program (qore#8155); returns the class, owned by the namespace
 QoreClass* create_ns_race_class(QoreProgram* pgm) {
@@ -3787,6 +3793,7 @@ QoreClass* create_ns_race_class(QoreProgram* pgm) {
     qc->addConstructor(nullptr, ns_race_constructor);
     qc->setDestructor(ns_race_destructor);
     qc->addMethod("m", ns_race_m, Public, QCF_CONSTANT, QDOM_DEFAULT, bigIntTypeInfo);
+    qc->addStaticMethod("sm", ns_race_sm, Public, QCF_CONSTANT, QDOM_DEFAULT, bigIntTypeInfo);
     ns->addSystemClass(qc);
     return qc;
 }
@@ -3946,6 +3953,8 @@ struct NsEnteredState {
     int seq = 0;
     int reader_seq = 0;
     int deleted_seq = 0;
+    //! the order of the root namespace's acquisition of the write lock (hook point 8)
+    int barrier_seq = 0;
 
     void set(int s) {
         std::lock_guard<std::mutex> al(m);
@@ -3969,13 +3978,6 @@ void ns_entered_hook(const QoreClass* cls, int point) {
     if (!r) {
         return;
     }
-    if (point == 6) {
-        // a root namespace of a Program waits for the readers of the namespaces of its classes
-        std::lock_guard<std::mutex> al(r->m);
-        r->waited = 1;
-        r->cv.notify_all();
-        return;
-    }
     if (cls != r->target || point != 4) {
         return;
     }
@@ -3987,6 +3989,24 @@ void ns_entered_hook(const QoreClass* cls, int point) {
     r->reader_seq = ++r->seq;
 }
 
+void ns_root_hook(const QoreProgram* pgm, int point) {
+    NsEnteredState* r = ns_entered.load(std::memory_order_acquire);
+    if (!r || pgm != r->pgm) {
+        return;
+    }
+    std::lock_guard<std::mutex> al(r->m);
+    if (point == 6) {
+        // the root namespace of the declaring Program waits for the readers of the namespaces of its classes
+        r->waited = 1;
+    } else if (point == 8) {
+        // it has the write lock: no reader holds the read lock any more
+        r->barrier_seq = ++r->seq;
+    }
+    r->cv.notify_all();
+}
+
+typedef void (*root_ns_hook_setter_t)(void (*)(const QoreProgram*, int));
+
 //! AncestryProbe::classNamespaceEntered(): a Program declares a class in one of its namespaces, which another Program
 //! has a copy of; a thread outside the declaring Program looks up a static method of the copy, which takes the read
 //! lock of the runtime namespace of the declaring Program's root namespace, and waits in the test hook of the readers
@@ -3995,7 +4015,9 @@ void ns_entered_hook(const QoreClass* cls, int point) {
 QoreValue f_class_namespace_entered(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
     class_ns_hook_setter_t setter = reinterpret_cast<class_ns_hook_setter_t>(dlsym(RTLD_DEFAULT,
         "qore_dbg_set_class_ns_hook"));
-    if (!setter) {
+    root_ns_hook_setter_t root_setter = reinterpret_cast<root_ns_hook_setter_t>(dlsym(RTLD_DEFAULT,
+        "qore_dbg_set_root_ns_hook"));
+    if (!setter || !root_setter) {
         return QoreValue();
     }
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
@@ -4010,13 +4032,15 @@ QoreValue f_class_namespace_entered(const QoreListNode* args, RuntimeConfig&, Ex
     r.target = qc;
     r.pgm = declaring.get();
     bool paused = false;
-    bool static_found = true;
+    bool static_found = false;
     {
-        // the threads are released and joined, and the hook removed, also if the test fails
+        // the threads are released and joined, and the hooks removed, also if the test fails
         struct Guard {
-            Guard(class_ns_hook_setter_t setter, NsEnteredState& r) : setter(setter), r(r) {
+            Guard(class_ns_hook_setter_t setter, root_ns_hook_setter_t root_setter, NsEnteredState& r)
+                    : setter(setter), root_setter(root_setter), r(r) {
                 ns_entered.store(&r, std::memory_order_release);
                 setter(ns_entered_hook);
+                root_setter(ns_root_hook);
             }
             ~Guard() {
                 r.set(-1);
@@ -4027,21 +4051,23 @@ QoreValue f_class_namespace_entered(const QoreListNode* args, RuntimeConfig&, Ex
                     deleter.join();
                 }
                 setter(nullptr);
+                root_setter(nullptr);
                 ns_entered.store(nullptr, std::memory_order_release);
             }
             Guard(const Guard&) = delete;
             Guard& operator=(const Guard&) = delete;
 
             class_ns_hook_setter_t setter;
+            root_ns_hook_setter_t root_setter;
             NsEnteredState& r;
             std::thread reader;
             std::thread deleter;
-        } g(setter, r);
+        } g(setter, root_setter, r);
 
         // the copy is read in a thread whose current Program is not the declaring Program
         g.reader = std::thread([&]() {
             QoreForeignThreadHelper foreign;
-            static_found = copy->findStaticMethod("m") != nullptr;
+            static_found = copy->findStaticMethod("sm") != nullptr;
         });
         paused = r.wait(1);
         if (paused) {
@@ -4067,9 +4093,127 @@ QoreValue f_class_namespace_entered(const QoreListNode* args, RuntimeConfig&, Ex
     rv->setKeyValue("paused", paused, xsink);
     rv->setKeyValue("teardown_waited", r.waited != 0, xsink);
     rv->setKeyValue("used_before_teardown_end", r.reader_seq && r.reader_seq < r.deleted_seq, xsink);
+    rv->setKeyValue("used_before_write_lock", r.reader_seq && r.reader_seq < r.barrier_seq, xsink);
     rv->setKeyValue("static_found", static_found, xsink);
     rv->setKeyValue("path_after", new QoreStringNode(copy->getNamespacePath()), xsink);
     return rv.release();
+}
+
+//! the state of classNamespaceWriterWait()
+struct NsWriterState {
+    std::mutex m;
+    std::condition_variable cv;
+    const QoreClass* target = nullptr;
+    //! true once the reader is about to take the read lock (hook point 7)
+    bool reading = false;
+    int seq = 0;
+    int released_seq = 0;
+    int done_seq = 0;
+};
+
+std::atomic<NsWriterState*> ns_writer{nullptr};
+
+void ns_writer_hook(const QoreClass* cls, int point) {
+    NsWriterState* r = ns_writer.load(std::memory_order_acquire);
+    if (!r || cls != r->target || point != 7) {
+        return;
+    }
+    std::lock_guard<std::mutex> al(r->m);
+    r->reading = true;
+    r->cv.notify_all();
+}
+
+typedef void (*runtime_ns_write_lock_t)(QoreProgram*, bool);
+
+//! AncestryProbe::classNamespaceWriterWait(): a Program declares a class in one of its namespaces, which another
+//! Program has a copy of; while this thread holds the runtime namespace write lock of the declaring Program
+//! (\c qore_dbg_program_runtime_ns_write_lock()), a thread outside that Program looks up a static method of the copy:
+//! the lookup must wait for the writer, as a lookup in the Program does (qore#8155); nothing in a release build
+QoreValue f_class_namespace_writer_wait(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    class_ns_hook_setter_t setter = reinterpret_cast<class_ns_hook_setter_t>(dlsym(RTLD_DEFAULT,
+        "qore_dbg_set_class_ns_hook"));
+    runtime_ns_write_lock_t write_lock = reinterpret_cast<runtime_ns_write_lock_t>(dlsym(RTLD_DEFAULT,
+        "qore_dbg_program_runtime_ns_write_lock"));
+    if (!setter || !write_lock) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    OwnedProgram other(xsink);
+    OwnedProgram declaring(xsink);
+    QoreClass* qc = create_ns_race_class(declaring.get());
+    QoreClass* copy = qc->copy();
+    other.get()->getRootNS()->addSystemClass(copy);
+
+    NsWriterState r;
+    r.target = qc;
+    bool found = false;
+    {
+        // the reader is joined and the lock and the hook released, also if the test fails
+        struct Guard {
+            Guard(class_ns_hook_setter_t setter, runtime_ns_write_lock_t write_lock, QoreProgram* pgm, NsWriterState& r)
+                    : setter(setter), write_lock(write_lock), pgm(pgm) {
+                ns_writer.store(&r, std::memory_order_release);
+                setter(ns_writer_hook);
+                write_lock(pgm, true);
+                locked = true;
+            }
+            ~Guard() {
+                if (locked) {
+                    write_lock(pgm, false);
+                }
+                if (reader.joinable()) {
+                    reader.join();
+                }
+                setter(nullptr);
+                ns_writer.store(nullptr, std::memory_order_release);
+            }
+            Guard(const Guard&) = delete;
+            Guard& operator=(const Guard&) = delete;
+
+            //! releases the write lock
+            void unlock() {
+                write_lock(pgm, false);
+                locked = false;
+            }
+
+            class_ns_hook_setter_t setter;
+            runtime_ns_write_lock_t write_lock;
+            QoreProgram* pgm;
+            bool locked = false;
+            std::thread reader;
+        } g(setter, write_lock, declaring.get(), r);
+
+        g.reader = std::thread([&]() {
+            QoreForeignThreadHelper foreign;
+            found = copy->findStaticMethod("sm") != nullptr;
+            std::lock_guard<std::mutex> al(r.m);
+            r.done_seq = ++r.seq;
+        });
+        {
+            std::unique_lock<std::mutex> al(r.m);
+            r.cv.wait(al, [&] { return r.reading || r.done_seq; });
+            // the writer releases the lock now: a reader that waits for it ends after this
+            r.released_seq = ++r.seq;
+        }
+        g.unlock();
+    }
+    std::lock_guard<std::mutex> al(r.m);
+    rv->setKeyValue("found", found, xsink);
+    rv->setKeyValue("waited_for_writer", r.done_seq > r.released_seq, xsink);
+    return rv.release();
+}
+
+typedef int64 (*program_alive_count_t)();
+
+//! AncestryProbe::programAliveCount(): the number of the private data of Programs allocated
+//! (\c qore_dbg_program_alive_count(), qore#8155); nothing in a release build
+QoreValue f_program_alive_count(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    program_alive_count_t count = reinterpret_cast<program_alive_count_t>(dlsym(RTLD_DEFAULT,
+        "qore_dbg_program_alive_count"));
+    if (!count) {
+        return QoreValue();
+    }
+    return count();
 }
 
 //! AncestryProbe::classNamespaceMethodCall(): a Program declares a class in one of its namespaces, which another
@@ -4453,6 +4597,10 @@ static void ancestryprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink&
         autoHashOrNothingTypeInfo);
     module_ns->addBuiltinVariant("classNamespaceMethodCall", f_class_namespace_method_call, QCF_NO_FLAGS, QDOM_DEFAULT,
         autoHashOrNothingTypeInfo);
+    module_ns->addBuiltinVariant("classNamespaceWriterWait", f_class_namespace_writer_wait, QCF_NO_FLAGS, QDOM_DEFAULT,
+        autoHashOrNothingTypeInfo);
+    module_ns->addBuiltinVariant("programAliveCount", f_program_alive_count, QCF_NO_FLAGS, QDOM_DEFAULT,
+        bigIntOrNothingTypeInfo);
     module_ns->addBuiltinVariant("classNamespaceConcurrent", f_class_namespace_concurrent, QCF_NO_FLAGS,
         QDOM_DEFAULT, autoHashTypeInfo, 3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "threads", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "rounds", bigIntTypeInfo, QORE_PARAM_NO_ARG, "reads");

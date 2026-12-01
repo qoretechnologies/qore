@@ -37,6 +37,9 @@ class ClassNamespaceRaceTest inherits QUnit::Test {
             sub () { pausedTest(3); });
         addTestCase("the root namespace of the declaring Program waits for a reader of a copy", \enteredTest());
         addTestCase("a method call of a copy refused once the declaring Program is destroyed", \methodCallTest());
+        addTestCase("a lookup of a copy from another Program waits for a writer of the declaring Program",
+            \writerWaitTest());
+        addTestCase("a retired class releases the Program that owned its namespace", \retiredClassTest());
         addTestCase("copies added and read while the declaring Program is destroyed", \concurrentTest());
         set_return_value(main());
     }
@@ -68,10 +71,11 @@ class ClassNamespaceRaceTest inherits QUnit::Test {
         assertTrue(h.paused);
         # the root namespace waited for the reader before it was destroyed
         assertTrue(h.teardown_waited);
-        # the reader used the namespace before the teardown ended
+        # the reader used the namespace before the root namespace took the write lock and before the teardown ended
+        assertTrue(h.used_before_write_lock);
         assertTrue(h.used_before_teardown_end);
-        # m() is not a static method
-        assertFalse(h.static_found);
+        # the static method was found under the lock
+        assertTrue(h.static_found);
         assertEq("", h.path_after);
     }
 
@@ -86,6 +90,34 @@ class ClassNamespaceRaceTest inherits QUnit::Test {
         # the call is refused, as a call made after the Program was destroyed is
         assertEq("PROGRAM-ERROR", h.err_after);
         assertEq(-1, h.result_after);
+    }
+
+    writerWaitTest() {
+        *hash<auto> h = AncestryProbe::classNamespaceWriterWait();
+        if (!h) {
+            testSkip("the libqore test hooks are only available in debug builds");
+        }
+        # the lookup waited for the writer of the runtime namespace of the declaring Program and then found the method
+        assertTrue(h.waited_for_writer);
+        assertTrue(h.found);
+    }
+
+    retiredClassTest() {
+        *int c0 = AncestryProbe::programAliveCount();
+        if (!exists c0) {
+            testSkip("the libqore test hooks are only available in debug builds");
+        }
+        {
+            Program p(PO_NEW_STYLE);
+            # a class named by a derived type, which is retired, not freed, when its Program is destroyed; the method
+            # call looks up the Program that owns its namespace
+            p.parse("class RetiredFoo { int m() { return 1; } } int sub f() { list<RetiredFoo> l = (new RetiredFoo(),); "
+                "return l[0].m(); }", "retired");
+            assertEq(1, p.callFunction("f"));
+            delete p;
+        }
+        # the private data of the Program is freed once it is destroyed
+        assertEq(c0, AncestryProbe::programAliveCount());
     }
 
     concurrentTest() {
