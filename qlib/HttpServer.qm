@@ -1703,6 +1703,9 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         #! the test hook that a wait for the stop of the server in progress in another thread calls before it waits
         #! (see dbgSetStopInProgressWaitHook())
         static *code<nothing(HttpServer)> dbg_stop_in_progress_wait_hook;
+        #! the test hook that a stop calls when its body has ended, before its on_exit blocks (see
+        #! dbgSetRunStopEndHook())
+        static *code<nothing(HttpServer)> dbg_run_stop_end_hook;
         #! The capability of the server's dispatch to make the raw request of a request current (qore#6843)
         /** Claimed by the initialization of the module; without it, no raw request is current, and stream requests are
             refused (see AbstractHttpRequestHandler::claimServerDispatch())
@@ -3093,7 +3096,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             stop_tid = gettid();
             stop_cond.broadcast();
         }
-        # the stop is ended (and waiting destructors woken) whatever happens below
+        # the stop is ended (and waiting destructors woken) whatever happens below; declared first, so that it runs
+        # last, after the other on_exit blocks, and after it nothing accesses the server, which a waiting destructor
+        # can free once the lock is released (qore#8206)
         on_exit {
             AutoLock al(stop_m);
             stopping = False;
@@ -3201,10 +3206,19 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
 
         threadPool.stop();
 
+        # the stop is marked as ended (stopping cleared, waiters woken) only by the on_exit block above, as its last
+        # access to the server: a destructor that waits for the stop returns then and frees the server's members,
+        # which the on_exit blocks still use (restoreControllerLogger(), stop_tid; qore#8206)
         {
             AutoLock al(stop_m);
             stopped = True;
-            stopping = False;
+        }
+        # test hook (a debug build of the library only): the body of the stop has ended, its on_exit blocks run next
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_run_stop_end_hook) {
+            try {
+                dbg_run_stop_end_hook(self);
+            } catch (hash<ExceptionInfo> ex) {
+            }
         }
     }
 
@@ -3458,6 +3472,30 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 "process control";
         }
         dbg_stop_in_progress_wait_hook = hook;
+    }
+
+    #! Sets the test hook that a stop of a server calls when its body has ended, before its on_exit blocks run; a
+    #! debug build of the library only
+    /** For tests (qore#8206): the hook is called in the thread of the stop.  It is process-wide (it is called for
+        every server in the process), so only trusted code with process control can set it, and the method exists only
+        in a debug build of the library
+
+        @param hook the hook, called with the server, or @ref nothing to remove it; an exception that it raises is
+        ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetRunStopEndHook(*code<nothing(HttpServer)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the stop end hook of HTTP servers", hook);
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the stop end hook of HTTP servers from a context with restricted "
+                "process control";
+        }
+        dbg_run_stop_end_hook = hook;
     }
     #! @endcond
 %endif

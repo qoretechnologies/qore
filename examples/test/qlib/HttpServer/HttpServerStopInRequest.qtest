@@ -45,6 +45,8 @@
     - the same with an inline request (answered on the callback dispatcher worker): the stop also waited for the
       request's callback in its flushes of the callbacks; the destructor now waits outside them
       (AsyncIoController::waitOutsideCallback()), and the request's dispatch no longer counts (qore#8182)
+    - a destructor that waits for a stop in progress in another thread returned when the stop had ended its body,
+      before the stop's on_exit blocks, which still use the server's members, had run (qore#8206)
 */
 
 %modern
@@ -313,6 +315,8 @@ class HttpServerStopInRequestTest inherits QUnit::Test {
             \deleteOtherDuringDrainTest(), False);
         addTestCase("an inline request deletes another server that another thread stops while its own server drains",
             \deleteOtherDuringDrainTest(), True);
+        addTestCase("a deletion waits for the end of a stop in another thread, after the stop's on_exit blocks",
+            \deleteAfterStopBodyTest());
         set_return_value(main());
     }
 
@@ -527,6 +531,73 @@ class HttpServerStopInRequestTest inherits QUnit::Test {
         assertEq("stopped", getOrExit(a_stop_done, "the end of A's stop"));
         assertEq(0, a_client_done.waitForZero(HangTimeout), "A's client's request ends");
         assertEq(0, b_client_done.waitForZero(HangTimeout), "B's client's request ends");
+    }
+
+    #! A thread deletes a server while another thread's stop has ended its body, before its on_exit blocks
+    /** The destructor waits for the stop in progress until the stop's last on_exit block marks it as ended: it returned
+        as soon as the body had ended, and freed the server's members while the stop's on_exit blocks used them
+        (qore#8206)
+    */
+    deleteAfterStopBodyTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for HttpServer::dbgSetRunStopEndHook()");
+        }
+        *HttpServer server = new HttpServer(<HttpServerOptionInfo>{});
+        server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0});
+        server.waitForAsyncIo();
+        string server_hash = server.uniqueHash();
+
+        # receives True when the stop has ended its body; the stop goes on when a value is pushed to hold
+        Queue reached();
+        Queue hold();
+        # receives "waiting" when the destructor waits for the stop in progress, and "deleted" when it has returned
+        Queue events();
+        # called by name: the methods exist only in a debug build of the library
+        call_static_method("HttpServer::HttpServer", "dbgSetRunStopEndHook", sub (HttpServer s) {
+            if (s.uniqueHash() == server_hash) {
+                reached.push(True);
+                hold.get(HangTimeout);
+            }
+        });
+        on_exit call_static_method("HttpServer::HttpServer", "dbgSetRunStopEndHook");
+        call_static_method("HttpServer::HttpServer", "dbgSetStopInProgressWaitHook", sub (HttpServer s) {
+            if (s.uniqueHash() == server_hash) {
+                events.push("waiting");
+            }
+        });
+        on_exit call_static_method("HttpServer::HttpServer", "dbgSetStopInProgressWaitHook");
+        on_exit hold.push(True);
+
+        Queue stop_done();
+        background sub () {
+            try {
+                server.stop();
+                stop_done.push("stopped");
+            } catch (hash<ExceptionInfo> ex) {
+                stop_done.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        assertTrue(getOrExit(reached, "the end of the body of the stop"));
+
+        Counter deleter_done(1);
+        on_exit deleter_done.waitForZero(HangTimeout);
+        background sub () {
+            on_exit deleter_done.dec();
+            try {
+                delete server;
+                events.push("deleted");
+            } catch (hash<ExceptionInfo> ex) {
+                events.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        # the stop is held between its body and its on_exit blocks: the destructor waits
+        assertEq("waiting", getOrExit(events, "the wait of the destructor"),
+            "the destructor waits for the stop whose on_exit blocks have not run");
+        assertEq(0, events.size(), "the destructor has not returned");
+        hold.push(True);
+        assertEq("deleted", getOrExit(events, "the end of the deletion"),
+            "the destructor returns when the stop has ended");
+        assertEq("stopped", getOrExit(stop_done, "the end of the stop"));
     }
 
     releaseInRequestTest() {
