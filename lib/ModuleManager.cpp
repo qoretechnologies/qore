@@ -5476,14 +5476,22 @@ private:
     QoreProgram* pgm;
 };
 
+//! returns true if the innermost module load in this thread is the load of \a feature
+static bool qore_module_load_is_own(const char* feature) {
+    const QoreModuleLoadFrame* f = module_load_frame;
+    return f && feature && f->feature && !strcmp(f->feature, feature);
+}
+
+bool qore_module_load_is_own_library_load(const char* feature) {
+    return qore_module_load_is_own(feature) && qore_module_load_is_library();
+}
+
 QoreParseOptions qore_get_masked_module_parse_options(QoreProgram* p, const QoreParseOptions& exclude,
         const QoreModuleParseOptionMask& mask, const char* feature) {
     // the module is library code, or a dependency of a library AOT module, only if the innermost load in this thread
     // is its own: an initialization outside its load (an init function called directly by native code, possibly while
     // another module is being loaded) inherits the restrictions of the loading Program (qore#6874)
-    const QoreModuleLoadFrame* f = module_load_frame;
-    const bool own_frame = f && feature && f->feature && !strcmp(f->feature, feature);
-    return get_masked_module_parse_options(p, exclude, mask, nullptr, nullptr, own_frame);
+    return get_masked_module_parse_options(p, exclude, mask, nullptr, nullptr, qore_module_load_is_own(feature));
 }
 
 QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink, ExceptionSink& wsink,
