@@ -3275,6 +3275,7 @@ struct QoreAOTDebugMetadata {
     // Borrowed input: the open of the reader that this object is made from, whose decompressed metadata getReader()
     // reads instead of opening the input again while it is alive (qore#6702)
     QoreAOTBinaryReaderRef open_ref;
+    const std::optional<const AbstractQoreZoneInfo*> ambient_literal_zone;
 
     // the sections that the reader of this object reads
     static constexpr QoreAOTSectionType retained_types[] = {
@@ -3284,7 +3285,8 @@ struct QoreAOTDebugMetadata {
     };
 
     QoreAOTDebugMetadata(const QoreAOTBinaryReader& reader, const uint8_t* data, uint32_t size,
-            AOTMetadataStorage storage = AOTMetadataStorage::Copy, bool keep_decoded = false) {
+            AOTMetadataStorage storage = AOTMetadataStorage::Copy, bool keep_decoded = false)
+            : ambient_literal_zone(reader.ambient_literal_zone) {
         if (!data || !size) {
             return;
         }
@@ -3375,6 +3377,7 @@ struct QoreAOTDebugMetadata {
         std::string open_error;
         // the copy is made from metadata that the reader of the module checked against its checksum (qore#6451)
         if (retained_reader->open(metadata.data(), static_cast<uint32_t>(metadata.size()), open_error, false)) {
+            retained_reader->ambient_literal_zone = ambient_literal_zone;
             this->reader = std::move(retained_reader);
         }
     }
@@ -3395,6 +3398,7 @@ struct QoreAOTDebugMetadata {
                 return nullptr;
             }
         }
+        retained_reader->ambient_literal_zone = ambient_literal_zone;
         // Force retained sections to decode before publishing the reader for
         // concurrent immutable access.
         for (QoreAOTSectionType type : retained_types) {
@@ -10467,9 +10471,12 @@ static bool applyAOTTimeZoneToProgram(QoreProgram* pgm, const QoreAOTBinaryReade
     restrictions that the header's domains leave; -1 if it is the same as \a ignore_time_zone
 */
 static bool applyAOTModuleCommandsToProgram(QoreProgram* pgm,
-        const QoreAOTBinaryReader& reader,
+        QoreAOTBinaryReader& reader,
         const char* label, std::string& error, bool ignore_time_zone = false,
         int ignore_time_zone_after_header = -1) {
+    // A literal before the first directive uses the zone inherited by this image, even if its value is read
+    // from a lazy function context after the directive has changed the Program.
+    reader.ambient_literal_zone = pgm->currentTZ();
     // the directives of the image also set the Program's time zone (qore#6270)
     if (!applyAOTTimeZoneToProgram(pgm, reader, label, error, ignore_time_zone,
             ignore_time_zone_after_header < 0 ? ignore_time_zone : static_cast<bool>(ignore_time_zone_after_header))) {
@@ -10983,15 +10990,42 @@ static void inheritAOTModulePathLists(QoreProgram* local_pgm, QoreProgram* paren
     // with the directories of the AOT modules whose dependencies this thread is loading for it (this module is
     // loaded as one of them; see QoreModulePathScope)
     std::vector<std::string> parent_prepended, parent_appended;
+    // the directories that code that is not trusted added that the module's Program takes
+    std::set<std::string> local_tenant;
     if (parent_pgm && parent_pgm != local_pgm) {
         // library code does not resolve its own dependencies and child modules through the module paths of code that
         // is not trusted that loads it, nor through the directories of the modules found with them; a library
         // module's own Program has only library code's own
         const qore_program_private* parent_priv = qore_program_private::get(*parent_pgm);
+        qore_program_private::getEffectiveModulePathLists(parent_pgm, parent_prepended, parent_appended);
+        // a copy taken after the lists: a parse in the parent can add to them meanwhile, and a directory is marked
+        // before it is added
+        const std::set<std::string> tenant = qore_program_private::getEffectiveTenantModulePaths(parent_pgm);
         if (!qore_module_init_untrusted_loader() || parent_priv->library_module) {
-            qore_program_private::getEffectiveModulePathLists(parent_pgm, parent_prepended, parent_appended);
+            // the directories that code that is not trusted added stay its choice in the module's Program
+            // (qore#7908); marked before they are added
+            local_tenant = tenant;
+        } else {
+            // library code that code that is not trusted loads takes only the directories that the host added, not
+            // those that that code added (qore#7908)
+            auto is_tenant = [&tenant] (const std::string& dir) -> bool {
+                return tenant.find(dir) != tenant.end();
+            };
+            parent_prepended.erase(std::remove_if(parent_prepended.begin(), parent_prepended.end(), is_tenant),
+                parent_prepended.end());
+            parent_appended.erase(std::remove_if(parent_appended.begin(), parent_appended.end(), is_tenant),
+                parent_appended.end());
         }
     }
+    // the module's own compiled directives, as applyModulePathDirective() records them for a source module: those of
+    // a Program whose code is not trusted are that code's choice (qore#7908); marked before they are added
+    if (!local_priv->library_module && qore_program_code_is_untrusted(local_pgm)) {
+        local_tenant.insert(module_prepended.begin(), module_prepended.end());
+        local_tenant.insert(module_appended.begin(), module_appended.end());
+    }
+
+    AutoLocker al(local_priv->module_path_lock);
+    local_priv->tenant_module_paths.insert(local_tenant.begin(), local_tenant.end());
 
     // Source modules inherit the importing Program's path lists, then apply
     // their own directives while parsing. Recreate the equivalent qmod search
@@ -14450,6 +14484,12 @@ int qore_aot_run_pending_constant_init(ConstantEntry* ce, ExceptionSink* xsink) 
         // Initializers can load further modules; mark this thread as being inside a module load so the
         // module-lock-ordering debug net sees the same state it sees during module-load initialization.
         QoreModuleLoadLockHelper aot_init_al;
+        // the constant of a module is the module's state, also when the code that reads it first runs its
+        // initializer: what the initializer creates is not lent (qore#7870); a script's constant is its own Program's
+        std::optional<QoreModuleStateInitMarker> module_state;
+        if (rec->pgm) {
+            module_state.emplace();
+        }
 
         std::unique_ptr<ProgramThreadCountContextHelper> shadow_ctx;
         std::unique_ptr<ProgramCallContextHelper> shadow_call_ctx;

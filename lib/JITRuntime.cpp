@@ -792,6 +792,7 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_object_is_valid", reinterpret_cast<void*>(&qore_rt_object_is_valid) },
     { "qore_rt_date_kind_matches", reinterpret_cast<void*>(&qore_rt_date_kind_matches) },
     { "qore_rt_value_is_live", reinterpret_cast<void*>(&qore_rt_value_is_live) },
+    { "qore_rt_value_is_weak_shared", reinterpret_cast<void*>(&qore_rt_value_is_weak_shared) },
     { "qore_rt_check_valid_object_call_receiver",
         reinterpret_cast<void*>(&qore_rt_check_valid_object_call_receiver) },
     { "qore_rt_object_has_exact_aot_target_class",
@@ -2303,6 +2304,60 @@ static std::unique_ptr<QoreJITObjectLayout> qore_jit_compute_object_layout() {
 const QoreJITObjectLayout* qore_jit_object_layout() {
     static std::unique_ptr<QoreJITObjectLayout> layout = qore_jit_compute_object_layout();
     return layout.get();
+}
+
+static_assert(std::is_same<decltype(qore_list_private::weak_holders), std::atomic<unsigned>>::value
+    && sizeof(std::atomic<unsigned>) == sizeof(uint32_t),
+    "the inline weak share test reads qore_list_private::weak_holders as a 32-bit int");
+static_assert(std::is_same<decltype(qore_list_private::valid), bool>::value
+    && std::is_same<decltype(qore_hash_private::valid), bool>::value && sizeof(bool) == 1,
+    "the inline live-value check reads valid as a byte");
+static_assert(std::is_standard_layout<QoreValueLayout>::value && sizeof(QoreValueLayout) == 12 * sizeof(uint32_t),
+    "AOT code reads QoreValueLayout's fields by their offsets");
+
+// documented in JITRuntime.h
+QoreValueLayout qore_rt_value_layout = {};
+
+// documented in JITRuntime.h
+void qore_init_value_layout() {
+#ifndef NDEBUG
+    // a test hook: the code generated for an unknown layout takes the runtime helpers (qore#7850)
+    if (getenv("QORE_DEBUG_VALUE_LAYOUT_UNKNOWN")) {
+        return;
+    }
+#endif
+    const QoreJITObjectLayout* obj = qore_jit_object_layout();
+    if (!obj) {
+        return;
+    }
+    QoreValueLayout l = {};
+    size_t list_priv, list_holders, hash_priv, hash_holders;
+    qore_list_private::weakSharedOffsets(list_priv, list_holders);
+    qore_hash_private::weakSharedOffsets(hash_priv, hash_holders);
+    l.type_byte_offset = obj->type_byte_offset;
+    l.type_shift = obj->type_shift;
+    l.list_priv_offset = static_cast<uint32_t>(list_priv);
+    l.list_holders_offset = static_cast<uint32_t>(list_holders);
+    l.list_valid_offset = static_cast<uint32_t>(qore_list_private::validOffset());
+    l.hash_priv_offset = static_cast<uint32_t>(hash_priv);
+    l.hash_holders_offset = static_cast<uint32_t>(hash_holders);
+    l.hash_valid_offset = static_cast<uint32_t>(qore_hash_private::validOffset());
+    l.object_priv_offset = obj->priv_offset;
+    l.object_status_offset = obj->status_offset;
+    l.deleted_status = obj->deleted_status;
+    l.known = 1;
+    qore_rt_value_layout = l;
+}
+
+// documented in JITRuntime.h
+const QoreValueLayout* qore_jit_value_layout() {
+    return qore_rt_value_layout.known ? &qore_rt_value_layout : nullptr;
+}
+
+//! Returns 1 if \a value is a list or hash that a new holder takes as a copy of its own (qore_weak_shared()), else 0:
+//! the test that code makes inline when the layout is known (QoreValueLayout, qore#7946)
+extern "C" DLLEXPORT int qore_rt_value_is_weak_shared(uint64_t value) {
+    return qore_weak_shared(fromBits(value)) ? 1 : 0;
 }
 
 extern "C" DLLEXPORT bool qore_rt_call_target_is_valid_object(uint64_t target_bits, const QoreClass* qc,
@@ -15097,8 +15152,8 @@ namespace {
 //! sets the receiver type of a call for its frame (execJITWithDeopt(), QoreNativeMethodContext)
 /** The constructor and the destructor are always inlined: when this type replaced the function-local struct of
     execJITWithDeopt() to be shared with QoreNativeMethodContext, without it, GCC 15 made every fast-call frame that
-    inlines execJITWithDeopt() (try_dispatch_method_fast(), qore_rt_call_fast() and the other fast call paths) 16
-    bytes larger, which each level of a recursion of interpreted code pays (issue #7514)
+    inlines execJITWithDeopt() (try_dispatch_method_fast_borrow(), qore_rt_call_fast() and the other fast call
+    paths) 16 bytes larger, which each level of a recursion of interpreted code pays (issue #7514)
 */
 struct QoreRtReceiverTypeInfoGuard {
     const QoreTypeInfo* old = nullptr;
@@ -26274,6 +26329,18 @@ DLLLOCAL bool try_dispatch_method_fast_consume(QoreObject* o, const QoreMethod* 
 #endif
 
 #ifndef QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
+//! the fast call of a method that does not give the references of its temporary arguments
+/** Out of line, so that try_dispatch_method_fast() stays a test and two tail calls: with this body inlined into it,
+    GCC gave it the whole frame of the call (the saved registers, the stack protector and the spills of its
+    arguments), which every call paid before the test of its arguments (the AOT5 mmse jit row)
+*/
+static QORE_INTERN_NOINLINE bool try_dispatch_method_fast_borrow(QoreObject* o, const QoreMethod* method,
+        const QoreClass* qc, const AbstractQoreFunctionVariant* variant,
+        uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink,
+        uint64_t& result) {
+    return try_dispatch_method_fast_t<false>(o, method, qc, variant, args, arg_cleanups, nargs, xsink, result);
+}
+
 static bool try_dispatch_method_fast(QoreObject* o, const QoreMethod* method,
         const QoreClass* qc, const AbstractQoreFunctionVariant* variant,
         uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink,
@@ -26283,7 +26350,7 @@ static bool try_dispatch_method_fast(QoreObject* o, const QoreMethod* method,
     if (arg_cleanups) {
         return try_dispatch_method_fast_consume(o, method, qc, variant, args, arg_cleanups, nargs, xsink, result);
     }
-    return try_dispatch_method_fast_t<false>(o, method, qc, variant, args, arg_cleanups, nargs, xsink, result);
+    return try_dispatch_method_fast_borrow(o, method, qc, variant, args, arg_cleanups, nargs, xsink, result);
 }
 #endif // QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 

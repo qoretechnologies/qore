@@ -625,6 +625,43 @@ int main() {
                     : QoreIRExceptionExitRestore::None, nullptr, &c.releases, {1}) && ok;
             ++count;
         }
+        // the reverse iterator of a foldr is an iterator-create instruction, whose iterable is its operand and whose
+        // iterable member is invalid (id 0), with the exit releases of a fold (QORE_AOT_FOLDR_EXIT_RELEASE_VERSION,
+        // qore#8076); the reader takes it only in the IteratorCreate group
+        auto no_iterable = [](QoreAOTBinaryWriter& w) { w.writeU32(0); };
+        std::function<bool(const QoreIRFunction&)> read_reverse = [&read_values](const QoreIRFunction& func) {
+            const auto* create = qore_ir_inst_cast<const QoreIRIteratorCreateInstruction*>(
+                func.blocks.front()->instructions[1].get());
+            if (!create || create->opcode != O::IteratorCreateReverse || create->iterable.isValid()
+                    || create->operands.size() != 1 || create->operands[0].id != 1) {
+                fprintf(stderr, "foldr iterator: not read as an iterator-create instruction with its operand\n");
+                return false;
+            }
+            return read_values(func);
+        };
+        const ExitReleaseCase reverse_cases[] = {
+            {"foldr iterator exit releases", &before, releases({{1, {3, 1}, {}}}), nullptr, &read_reverse},
+            {"foldr iterator exit releases of an iterator that the exit does not release", &none,
+                releases({{1, {3}, {}}}),
+                "an entry of the exit release table is not an iterator that the frame's exit releases"},
+        };
+        for (const ExitReleaseCase& c : reverse_cases) {
+            ok = check(pgm, c.label, O::IteratorCreateReverse, static_cast<uint8_t>(G::IteratorCreate), {1},
+                no_iterable, c.error, false, false, QORE_AOT_BINARY_VERSION, 3, 0, nullptr, nullptr,
+                c.error ? nullptr : c.inspect,
+                c.restores, c.restores == &before ? QoreIRExceptionExitRestore::BeforeHandlers
+                    : QoreIRExceptionExitRestore::None, nullptr, &c.releases) && ok;
+            ++count;
+        }
+        // the Base group of the format before it is refused, with or without exit releases
+        ok = check(pgm, "foldr iterator in the Base group", O::IteratorCreateReverse, static_cast<uint8_t>(G::Base),
+            {1}, empty, pairing) && ok;
+        ++count;
+        ok = check(pgm, "foldr iterator in the Base group with exit releases", O::IteratorCreateReverse,
+            static_cast<uint8_t>(G::Base), {1}, empty, pairing, false, false, QORE_AOT_BINARY_VERSION, 3, 0, nullptr,
+            nullptr, nullptr, &before, QoreIRExceptionExitRestore::BeforeHandlers, nullptr, &reverse_cases[0].releases)
+            && ok;
+        ++count;
     }
     // the exit releases of a fold's iterator written by qore_aot_write_ir_catch_tables() are read back by
     // qore_aot_read_ir_catch_tables() (qore#7930), with the temporaries of its expression (qore#7976); the writer
@@ -1033,8 +1070,10 @@ int main() {
     // of v53 (qore#7379), the typed ReleaseOwnedTemp checks (qore#7022), the three implicit argument cases
     // (qore#5809), the eleven exit release cases, the two truncated exit release tables and the writer's round trip
     // and refusal of v55 (qore#7930), with the five cases of the temporaries of a fold's expression (qore#7976), and
-    // the eight exception cleanup release cases of v55 (qore#7975)
-    constexpr unsigned expected_count = QORE_AOT_BINARY_VERSION >= QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION ? 231
+    // the eight exception cleanup release cases of v55 (qore#7975), and the four cases of the reverse iterator of a
+    // foldr in the IteratorCreate group (qore#8076)
+    constexpr unsigned expected_count = QORE_AOT_BINARY_VERSION >= QORE_AOT_FOLDR_EXIT_RELEASE_VERSION ? 235
+        : QORE_AOT_BINARY_VERSION >= QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION ? 231
         : QORE_AOT_BINARY_VERSION >= QORE_AOT_EXIT_RELEASE_VALUES_VERSION ? 223
         : QORE_AOT_BINARY_VERSION >= QORE_AOT_EXIT_RESTORE_VERSION ? 203
         : (QORE_AOT_BINARY_VERSION >= QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION ? 182 : 172);

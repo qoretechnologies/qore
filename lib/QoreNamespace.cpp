@@ -108,6 +108,7 @@ DLLLOCAL void init_alloc_tracking_functions(QoreNamespace& ns);
 #include "qore/intern/ql_websocket.h"
 #include "qore/intern/ql_list.h"
 #include "qore/intern/ql_thread.h"
+#include "qore/intern/QoreCancelScope.h"
 #include "qore/intern/ql_crypto.h"
 #include "qore/intern/ql_object.h"
 #include "qore/intern/ql_file.h"
@@ -269,6 +270,8 @@ StaticSystemNamespace* staticSystemNamespace;
 const TypedHashDecl* hashdeclRuntimeDiagnosticInfo = nullptr;
 const TypedHashDecl* hashdeclImmediateCallerInfo = nullptr;
 const TypedHashDecl* hashdeclSandboxTimeZonePathInfo = nullptr;
+//! the cancellation request of a thread (THREAD-CANCELLED); see qore_make_thread_cancel_info()
+const TypedHashDecl* hashdeclThreadCancelInfo = nullptr;
 
 const TypedHashDecl* hashdeclStatInfo,
     * hashdeclDirStatInfo,
@@ -2242,6 +2245,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     hashdeclDateTimeInfo = init_hashdecl_DateTimeInfo(qns);
     hashdeclIsoWeekInfo = init_hashdecl_IsoWeekInfo(qns);
     hashdeclCallStackInfo = init_hashdecl_CallStackInfo(qns);
+    hashdeclThreadCancelInfo = init_hashdecl_ThreadCancelInfo(qns);
     hashdeclExceptionInfo = init_hashdecl_ExceptionInfo(qns);
     hashdeclStatementInfo = init_hashdecl_StatementInfo(qns);
     hashdeclStepInTargetInfo = init_hashdecl_StepInTargetInfo(qns);
@@ -4214,7 +4218,12 @@ QoreListNode* qore_root_ns_private::runtimeFindCallVariants(const char* name, Ex
 }
 
 int qore_ns_private::parseInitGlobalVars() {
-    int err = var_list.parseInit();
+    int err;
+    {
+        // a name in the type of a variable refers to what it refers to in the namespace that declares the variable
+        NamespaceParseContextHelper nspch(this);
+        err = var_list.parseInit();
+    }
     if (nsl.parseInitGlobalVars() && !err) {
         err = -1;
     }
@@ -4382,17 +4391,23 @@ void qore_ns_private::parseAddGlobalVarDecl(const QoreProgramLocation* loc, char
     checkGlobalVarDecl(e.var, *e.name);
 }
 
-int qore_root_ns_private::parseInit() {
+int qore_root_ns_private::parseInitDeclarationTypes() {
     // the typedefs declared in this parse are resolved first, each in the namespace that declares it, before the
     // declarations that use them: a use resolves a typedef in the context of the use otherwise, and a module would
     // export, and an AOT module would serialize, only the typedefs that it uses itself
     int err = qore_ns_private::parseInitTypedefs();
+    // then the types of the global variables, each in the namespace that declares it, before any code that refers to
+    // them is parse-initialized: the code reads the type of the variable, which would otherwise be unresolved, or be
+    // resolved in the namespace of the code that refers to it first (qore#8047)
     if (qore_ns_private::parseInitGlobalVars() && !err) {
         err = -1;
     }
-    if (qore_ns_private::parseInitConstants() && !err) {
-        err = -1;
-    }
+    return err;
+}
+
+int qore_root_ns_private::parseInit() {
+    // the typedefs and the types of the global variables have been resolved by parseInitDeclarationTypes()
+    int err = qore_ns_private::parseInitConstants();
     if (qore_ns_private::parseInit() && !err) {
         err = -1;
     }
