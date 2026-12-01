@@ -38,6 +38,8 @@
 #include "qore/intern/QoreLibIntern.h"
 #include "qore/intern/qore_thread_intern.h"
 
+#include <optional>
+
 DLLEXPORT extern qore_classid_t CID_CALLCONTEXT;
 DLLLOCAL extern QoreClass* QC_CALLCONTEXT;
 DLLLOCAL QoreClass* initCallContextClass(QoreNamespace& ns);
@@ -45,12 +47,16 @@ DLLLOCAL QoreClass* initCallContextClass(QoreNamespace& ns);
 //! The context of a call, captured so that work that a worker thread runs for the call runs in it (qore#6245)
 /** It captures what a thread pool task captures (see ThreadTask): the sandbox that governs the thread, the run-time
     parse options with the application that the code runs for and its restrictions, and the caller Program, and also
-    the Program that the capturing code runs in.  It is immutable.
+    the Program that the capturing code runs in.  It is immutable and reference-counted.
+
+    It is the private data of the CallContext class of the language (get_call_context(), with_call_context()) and
+    the capture of the public QoreCallContext class (qore#8158): both capture and apply a context only through this
+    class and QoreCallContextScope, so that they cannot differ.
 */
-class QoreCallContext : public AbstractPrivateData {
+class qore_call_context_private : public AbstractPrivateData {
 public:
     //! captures the context of the current call
-    DLLLOCAL QoreCallContext();
+    DLLLOCAL qore_call_context_private();
 
     //! returns true if the captured context has restrictions or a sandbox
     DLLLOCAL bool restricted() const {
@@ -68,14 +74,21 @@ public:
     }
 
     //! runs the code with its arguments in the captured context on the current thread and returns its value
-    /** The checks of with_call_context() are made first (see its documentation); the previous context is restored
-        when the code returns or raises an exception
+    /** The context is applied with QoreCallContextScope in \a mode, then the code is checked as code that a
+        MODULE_OWNED builtin runs for its caller in another thread, and runs; the previous context is restored when the
+        code returns or raises an exception
+
+        @param code the code to run
+        @param args its arguments
+        @param mode see QoreCallContextScope::Mode
+        @param name the name of the API for the messages of the code checks
+        @param xsink for the exceptions
     */
-    DLLLOCAL QoreValue run(const ResolvedCallReferenceNode* code, const QoreListNode* args,
-            ExceptionSink* xsink) const;
+    DLLLOCAL QoreValue run(const ResolvedCallReferenceNode* code, const QoreListNode* args, int mode,
+            const char* name, ExceptionSink* xsink) const;
 
 protected:
-    DLLLOCAL virtual ~QoreCallContext();
+    DLLLOCAL virtual ~qore_call_context_private();
 
 private:
     //! the sandbox that governed the capturing thread
@@ -86,12 +99,80 @@ private:
     const QoreCallerProgramCapture caller;
     //! the Program that the capturing code ran in, with a dependency reference; compared by identity only
     QoreProgram* pgm;
+    //! the ID of \a pgm, or 0 if none; to find it in the registry of Programs (QoreCallContextScope::EnterProgram)
+    const qore_program_id_t pgm_id;
     //! true if the capturing code had restrictions (see hasRestrictions())
     const bool has_restrictions;
 
     //! returns true if this context's restrictions include all of \a cur's, and it grants nothing that \a cur does
     //! not grant
     DLLLOCAL bool coversRestrictionsOf(const QoreThreadRuntimeParseOptions& cur) const;
+
+    friend class QoreCallContextScope;
+};
+
+//! Applies a captured call context to the current thread while the object exists (qore#6245, qore#8158)
+/** The one implementation of the checks and of the installation of a context: with_call_context() and
+    qore_call_context_private::run() use it in SameProgram mode, QoreCallContextHelper and QoreCallContext::run() of
+    the C++ API in EnterProgram mode.  See design/call-context.md.
+
+    It holds a reference to the context, and restores everything that it installed in the reverse order when it is
+    destroyed, which must be on the thread that created it, in the reverse order of creation of nested scopes.
+*/
+class QoreCallContextScope {
+public:
+    //! how the Program that the context was captured in is treated
+    enum Mode : int {
+        //! the current Program must be the one that the context was captured in, else CALL-CONTEXT-ERROR
+        //! (with_call_context(): a CallContext object is not a capability of another Program)
+        SameProgram = 0,
+        //! the Program that the context was captured in is entered for the time that the context is applied, if the
+        //! thread does not run in it; CALL-CONTEXT-ERROR if it no longer exists (the C++ API: a binary module has no
+        //! Program of its own, so its worker thread never runs in the Program of the call)
+        EnterProgram = 1,
+    };
+
+    //! checks the context and applies it; on failure, active() returns false and the exception is in \a xsink
+    /** @param ctx the context; the scope takes a reference to it
+        @param mode see Mode
+        @param xsink for the exceptions; must remain valid until the scope is destroyed
+    */
+    DLLLOCAL QoreCallContextScope(const qore_call_context_private& ctx, Mode mode, ExceptionSink* xsink);
+
+    //! restores the context in effect before
+    DLLLOCAL ~QoreCallContextScope();
+
+    //! returns true if the context was applied
+    DLLLOCAL bool active() const {
+        return is_active;
+    }
+
+    DLLLOCAL QoreCallContextScope(const QoreCallContextScope&) = delete;
+    DLLLOCAL QoreCallContextScope& operator=(const QoreCallContextScope&) = delete;
+
+private:
+    //! the context, referenced; released last
+    SimpleRefHolder<qore_call_context_private> ctx;
+    //! for the release of the Program references
+    ExceptionSink* xsink;
+    //! the application of the context, referenced while the context is applied
+    ReferenceHolder<QoreProgram> app;
+    //! the Program of the context, referenced while it is entered (EnterProgram)
+    ReferenceHolder<QoreProgram> ctx_pgm;
+    //! the installed captures, in ThreadTask::run()'s order; destroyed in the reverse order
+    std::optional<QoreThreadRuntimeParseOptionsHelper> po_helper;
+    ProgramThreadCountContextHelper pch;
+    std::optional<QoreSandboxCaptureHelper> sandbox_helper;
+    std::optional<QoreCallerProgramScope> caller_scope;
+#ifdef DEBUG
+    //! the thread that created the scope
+    int tid;
+#endif
+    //! true if the context was applied
+    bool is_active = false;
+
+    //! checks the context and installs it; returns 0 if applied, -1 with an exception in xsink if refused
+    DLLLOCAL int apply(Mode mode);
 };
 
 #endif // _QORE_CLASS_CALLCONTEXT_H
