@@ -145,9 +145,13 @@ public:
             return;
         }
 
-        // this thread set the statement's datasource, and only this thread changes it until the action ends
+        // this thread set the statement's datasource, and only this thread changes it until the action ends, unless
+        // the action ran code that released the connection and closed the statement (recovery code that a mutation
+        // observer runs when the connection is lost; qore#8226): there is nothing left to release then
         Datasource* ds = stmt.priv->ds;
-        assert(ds);
+        if (!ds) {
+            return;
+        }
 
         if (close) {
             assert(cmd == DAH_ACQUIRE);
@@ -663,7 +667,10 @@ int QoreSQLStatement::execIntern(DBActionHelper& dba, ExceptionSink* xsink) {
 
     stmt_mutation_post(dsp, SQL_STMT_CLASS_STMT_EXEC, rc, xsink);
 
-    priv->ds->priv->statementExecuted(rc);
+    // recovery code run by the observer can have released the connection and closed the statement
+    if (priv->ds) {
+        priv->ds->priv->statementExecuted(rc);
+    }
     return rc;
 }
 
@@ -682,7 +689,10 @@ int QoreSQLStatement::execDescribeIntern(DBActionHelper& dba, ExceptionSink* xsi
 
     stmt_mutation_post(dsp, SQL_STMT_CLASS_READ, rc, xsink);
 
-    priv->ds->priv->statementExecuted(rc);
+    // recovery code run by the observer can have released the connection and closed the statement
+    if (priv->ds) {
+        priv->ds->priv->statementExecuted(rc);
+    }
     return rc;
 }
 
