@@ -32,8 +32,10 @@ class CMakeOutsideInputsTest inherits CMakeBuildHelpersTestBase::CMakeBuildTest 
             \testDeletedOutsideInput(), "outside.cmake");
         addTestCase("a deleted input of a rule outside a case fails the build", \testDeletedOutsideInput(),
             "input.txt");
-        addTestCase("outside inputs whose paths hold a parenthesis, a hash sign and a space",
-            \testSpecialOutsidePaths());
+        addTestCase("outside inputs whose paths hold a parenthesis, a hash sign, a space and an equals sign",
+            \testSpecialOutsidePaths(), "a) b#c=d");
+        addTestCase("outside inputs whose paths hold the makefile escape of an equals sign and an equals sign",
+            \testSpecialOutsidePaths(), "e$(EQUALS)f=g");
         set_return_value(main());
     }
 
@@ -153,13 +155,16 @@ add_custom_target(outside-inputs ALL DEPENDS \"${CMAKE_BINARY_DIR}/output.txt\")
         assertTrue(outsideBuildInputs(tmp.path).contains(path), "a deleted outside input is still named");
     }
 
-    #! The inputs outside the case are read from the build trees whatever their paths hold: a parenthesis (which ends
-    #! the CMAKE_MAKEFILE_DEPENDS list of a Makefile.cmake only on a line of its own), a hash sign (which a makefile
-    #! escapes) and a space (which a makefile and build.ninja escape)
-    testSpecialOutsidePaths() {
+    #! The inputs outside the case are read from the build trees whatever their paths hold
+    /** The directory \a name of the inputs holds a parenthesis (which ends the CMAKE_MAKEFILE_DEPENDS list of a
+        Makefile.cmake only on a line of its own), a hash sign (which a makefile escapes), a space (which a makefile and
+        build.ninja escape) and an equals sign (which a makefile writes as \c $(EQUALS)), or a literal \c $(EQUALS)
+        (which a makefile writes as \c $$(EQUALS), so its \c $$ must be decoded before \c $(EQUALS))
+    */
+    testSpecialOutsidePaths(string name) {
         TmpDir tmp("qore-cmake-outside-special-", NOTHING, cmakeTmpBase());
         TmpDir outside("qore-cmake-outside-files-", NOTHING, cmakeTmpBase());
-        string outside_dir = outside.path + "/a) b#c";
+        string outside_dir = outside.path + "/" + name;
         mkdir(outside_dir);
         string build_dir = configureCase(tmp.path, outside_dir);
         string cmd = sprintf("cmake --build %s", shellQuote(build_dir));
