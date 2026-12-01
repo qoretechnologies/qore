@@ -398,6 +398,19 @@ class HttpServerDeletedTargetRequestsTest inherits QUnit::Test {
     }
 
     #! Makes an HTTP/2 or HTTP/3 request; returns the response, or the exception of the request
+    #! Returns the number of connections that the requests of \a mgr used; closes its connections
+    /** The connections that the pool has are not the connections used: a server that refuses a request can close the
+        connection once the refusal was sent, as an HTTP/3 listener whose target was deleted does (it drains its
+        sessions), and the client takes the closed connection out of its pool when it sees the close, which can be
+        before or after the test looks (qore#8180).  The manager records each connection that leaves its pool once
+        (HttpClientConnectionManager::getStats(): \c recent_closes), so after all its connections were closed, the
+        records are the connections used
+    */
+    private static int connectionsUsed(HttpClientIo::HttpClientConnectionManager mgr) {
+        mgr.closeAll();
+        return mgr.getStats().recent_closes.size();
+    }
+
     private static hash<auto> request(string proto, string url, string path, *data body) {
         HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
             "protocol": proto,
@@ -417,7 +430,7 @@ class HttpServerDeletedTargetRequestsTest inherits QUnit::Test {
                 } catch (hash<ExceptionInfo> ex) {
                     resp.next = {"error": ex.err + ": " + ex.desc};
                 }
-                resp.connections = mgr.getStats().total_connections;
+                resp.connections = HttpServerDeletedTargetRequestsTest::connectionsUsed(mgr);
             }
             return resp;
         } catch (hash<ExceptionInfo> ex) {
@@ -683,7 +696,7 @@ class HttpServerDeletedTargetRequestsTest inherits QUnit::Test {
                 } catch (hash<ExceptionInfo> ex) {
                     next = {"error": ex.err + ": " + ex.desc};
                 }
-                connections = mgr.getStats().total_connections;
+                connections = HttpServerDeletedTargetRequestsTest::connectionsUsed(mgr);
                 break;
             }
         }

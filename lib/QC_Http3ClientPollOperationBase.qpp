@@ -1176,6 +1176,19 @@ int64_t Http3ClientPollOperationPriv::submitRequest(const char* method, const ch
     return stream_id;
 }
 
+bool Http3ClientPollOperationPriv::hasBufferedResponseEndLocked(const std::string& sid) const {
+    auto pr_it = pending_responses.find(sid);
+    if (pr_it == pending_responses.end()) {
+        return false;
+    }
+    for (const QoreHashNode* h : pr_it->second) {
+        if (h && h->getKeyValue("end_stream").getAsBool()) {
+            return true;
+        }
+    }
+    return false;
+}
+
 QoreListNode* Http3ClientPollOperationPriv::registerStream(int64_t stream_id,
         AbstractAsyncAction* action, bool& need_cancel, ExceptionSink* xsink) {
     std::string sid = std::to_string(stream_id);
@@ -1192,7 +1205,10 @@ QoreListNode* Http3ClientPollOperationPriv::registerStream(int64_t stream_id,
     pending_stream_ids.erase(sid);
 
     H3State cur_state = h3_state.load(std::memory_order_acquire);
-    if (cur_state != H3State::READING && cur_state != H3State::WAIT_READ) {
+    // a connection that died after the whole response of the request arrived (its end is buffered) still delivers the
+    // response: a server can answer a request and close the connection before the request's action is registered,
+    // as a server that stops accepting does once the request is answered (qore#8180)
+    if (cur_state != H3State::READING && cur_state != H3State::WAIT_READ && !hasBufferedResponseEndLocked(sid)) {
         // Connection died — clean up any buffered responses
         auto pr_it = pending_responses.find(sid);
         if (pr_it != pending_responses.end()) {
