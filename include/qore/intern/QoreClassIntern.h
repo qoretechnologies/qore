@@ -7833,6 +7833,17 @@ public:
         pgm = c ? c->getSourceProgramForCall(referenced, &deleted) : nullptr;
     }
 
+    //! takes the source Program of the class as set() does, inlined explicitly; may be called once
+    /** For the inline calls of methods in the IR interpreter (executeInterpreterInlineIRMethodTarget(),
+        tryExecuteInterpreterInlineIRStaticMethod()), which are on the path of a recursion of interpreted code: called
+        out of line there, set() puts the holder in their frames (16 bytes each; GCC stopped inlining it when the unit
+        grew, qore#8170, see tools/hot-inlining.txt), while set() stays as GCC compiles it for its other callers
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE void setInline(const qore_class_private* c) {
+        assert(!pgm);
+        pgm = c ? c->getSourceProgramForCall(referenced, &deleted) : nullptr;
+    }
+
     //! takes the Program that defined a user variant (the code of a function); may be called once
     /** The Program is identified by its address and ID (UserVariantBase::pgm and UserVariantBase::pgm_id), as it can
         have been deleted: a reference is taken only if it is still registered, and \a sourceDeleted() is true if it
