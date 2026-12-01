@@ -115,15 +115,8 @@ HostDyn sub host_dyn() {
     return new HostDyn();
 }
 
-#! a class of the host with a public member x
+#! a class of the host with a private:internal member x, which a merge in its methods writes
 class HostIntBase {
-    public {
-        auto x;
-    }
-}
-
-#! a class of the host with a private:internal member x of its own, which a merge in its methods writes
-class HostInt inherits HostIntBase {
     private:internal {
         auto x;
     }
@@ -138,6 +131,13 @@ class HostInt inherits HostIntBase {
 
     mergeIn(hash<auto> h) {
         self += h;
+    }
+}
+
+#! a class of the host with a public member x of its own
+class HostInt inherits HostIntBase {
+    public {
+        auto x;
     }
 }
 
@@ -337,7 +337,12 @@ string sub merge_move(string key) {
 
 #! the tenant merges the values that the members m0 .. m<n - 1> hold already
 string sub remerge(string key, int n) {
-    return run(sub () { hash<auto> h; map h{'m' + $1} = kept{key}{'m' + $1}, xrange(n); kept{key} += h; return 'changed'; });
+    return run_desc(sub () { hash h; map h{'m' + $1} = kept{key}{'m' + $1}, xrange(n); kept{key} += h; return 'changed'; });
+}
+
+#! the tenant merges a hash into the object that it kept; returns the error and its description if refused
+string sub merge_into_desc(string key, hash<auto> h) {
+    return run_desc(sub () { kept{key} += h; return 'changed'; });
 }
 
 #! the tenant calls the merge method of the object that it kept
@@ -1014,16 +1019,16 @@ public namespace %s {
         object h = get_app_registry(k);
         # 300 members that share one list of 4,000 objects: merging the values that they hold already drops nothing
         # (a member whose new value is its old value is unchanged), however many members share the list
-        list<HostBox> l = map new HostBox(), xrange(4000);
+        # (an untyped list: a list with a complex type is copied when the tenant stores it in its untyped hash)
+        list l = map new HostBox(), xrange(4000);
         map h{"m" + $1} = l, xrange(300);
         assertEq("\"changed\"", p.callFunction("remerge", k, 300));
         # a member whose value is just under the bound of a registration (900,000 values) can be changed: its old and
         # its new value are bounded each as the value of a registration is
-        list<auto> big = map new HostBox(), xrange(1000);
-        big += map $1, xrange(899000);
+        list big = map ($1 < 1000 ? new HostBox() : $1), xrange(900000);
         h.big = big;
-        list<auto> nbig = big + (1,);
-        assertEq("\"changed\"", p.callFunction("merge_into", k, {"big": nbig}));
+        list nbig = big + (1,);
+        assertEq("\"changed\"", p.callFunction("merge_into_desc", k, {"big": nbig}));
         assertEq(900001, h.big.size());
     }
 
@@ -1053,8 +1058,8 @@ public namespace %s {
         HostInt h = get_app_registry(k);
         HostBox b();
         h.setInternal(b);
-        # a merge in a method of the class writes its private:internal member x, not the public x of its parent: the
-        # old value checked is the internal member's, so dropping its object is refused
+        # a merge in a method of the base class writes its private:internal member x, not the public x of the class:
+        # the old value checked is the internal member's, so dropping its object is refused
         assertRegex("^error: SANDBOX-REGISTRATION-ERROR: .*drops an object or code that the member held",
             p.callFunction("merge_in", k, {"x": 1}));
         assertTrue(h.getInternal() == b, "the internal member still holds the object");
