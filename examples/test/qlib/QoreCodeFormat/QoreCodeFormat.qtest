@@ -231,6 +231,8 @@ public   deprecated( 'it''s' ) int sub f2() { return 1; }
 deprecated(\"a\\tb \\\"q\\\"\"   \" c\") *int sub f3() { return 1; }
 deprecated( /* c1 */ \"x\" # c2
     \"z\") sub f4() {}
+namespace Ns { class T {} }
+deprecated(\"root\") ::Ns::T sub f5() { return new Ns::T(); }
 class C {
     deprecated(\"use C(int)\") constructor() {}
     public deprecated(\"m\") static int s() { return 1; }
@@ -252,6 +254,7 @@ sub t() {
         # comments between the literals are kept with the comments of the declaration
         assertRegex("literals with comments between them", "\ndeprecated\\(\"x\" \"z\"\\) sub f4\\(\\) \\{", result);
         assertRegex("block comment kept", "/\\* c1 \\*/", result);
+        assertRegex("root namespace return type", "\ndeprecated\\(\"root\"\\) ::Ns::T sub f5\\(\\) \\{", result);
         assertRegex("line comment kept", "# c2", result);
         assertRegex("constructor message", "deprecated\\(\"use C\\(int\\)\"\\) constructor\\(\\) \\{", result);
         assertRegex("static method message", "public deprecated\\(\"m\"\\) static int s\\(\\) \\{", result);

@@ -72,6 +72,13 @@ class DeprecatedMessageTest inherits QUnit::Test {
             warnings("public deprecated(\"m1\") int sub foo() { return 1; } int x = foo();"));
         assertEq((warning("function foo", "m2"),),
             warnings("deprecated(\"m2\") *int sub foo() { return 1; } *int x = foo();"));
+        assertEq((warning("function foo", "m2b"),),
+            warnings("deprecated(\"m2b\") * /* c */ int sub foo() { return 1; } *int x = foo();"));
+        # a return type in the root namespace
+        assertEq((warning("function foo", "m2c"),), warnings("namespace Ns { class T {} } "
+            "deprecated(\"m2c\") ::Ns::T sub foo() { return new Ns::T(); } Ns::T t = foo();"));
+        assertEq((warning("function foo", "m2d"),), warnings("namespace Ns { class T {} } "
+            "deprecated(\"m2d\") *::Ns::T sub foo() { return new Ns::T(); } *Ns::T t = foo();"));
         assertEq((warning("function foo", "m3"),),
             warnings("deprecated (\"m3\") synchronized sub foo() {} foo();"));
         # the declaration alone gives no warning
@@ -265,10 +272,39 @@ string sub ret() { return deprecated(\"p\"); }
 auto sub fnd() { return find %s in deprecated(\"q\") where (%s == \"q2\"); }", "find");
         assertEq("q2", pf.callFunction("fnd"));
 
-        # an expression after the call that starts with '*' or a name other than "instanceof", "in" and "where" makes
-        # it the modifier, as only that can follow a modifier
-        hash<ExceptionInfo> ex = parseError("string sub deprecated(string s) { return s; } "
-            "any x = deprecated(\"a\") * 2;");
+        # '*' and anything but a name after the call is a multiplication
+        Program pm(PO_NEW_STYLE);
+        pm.parse("int sub deprecated(string s) { return s.size(); }
+int sub m1() { return deprecated(\"ab\") * 2; }
+int sub m2() { return deprecated(\"abc\") * (1 + 1); }
+int sub m3() { int n = 3; return (deprecated(\"ab\")) * n; }
+int sub m4() { return deprecated(\"ab\") *
+    # comment
+    2; }", "mult");
+        assertEq(4, pm.callFunction("m1"));
+        assertEq(6, pm.callFunction("m2"));
+        assertEq(6, pm.callFunction("m3"));
+        assertEq(4, pm.callFunction("m4"));
+
+        # '*' and a name after the call (an or-nothing type), or a name other than "instanceof", "in" and "where",
+        # makes it the modifier, as only that can follow a modifier; the error explains it
+        foreach string bad in (
+            "int sub deprecated(string s) { return s.size(); } int n = 2; int x = deprecated(\"a\") * n;",
+            "int sub deprecated(string s) { return s.size(); } deprecated(\"a\") foo;",
+            "int sub deprecated(string s) { return s.size(); } int x = deprecated(\"a\") ::n;",
+            ) {
+            hash<ExceptionInfo> ex = parseError(bad);
+            assertEq("PARSE-EXCEPTION", ex.err, bad);
+            assertRegex("'deprecated\\(\\.\\.\\.\\)' at line 1 is read as a deprecated modifier with a message.*"
+                "put the call in parentheses: '\\(deprecated\\(\\.\\.\\.\\)\\)'", ex.desc, bad);
+        }
+        # the explanation is only given for an error in the statement of the modifier
+        hash<ExceptionInfo> ex = parseError("deprecated(\"a\") sub f() {} sub g() { int x = ; }");
+        assertEq("PARSE-EXCEPTION", ex.err);
+        assertFalse(ex.desc =~ /deprecated modifier with a message/, ex.desc);
+
+        # a parse directive line between the message and the declaration makes it a call
+        ex = parseError("deprecated(\"d\")\n%ifdef Qore\nsub f() {}\n%endif\n");
         assertEq("PARSE-EXCEPTION", ex.err);
     }
 
