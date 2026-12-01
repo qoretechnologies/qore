@@ -171,6 +171,30 @@ public class HttpAsyncSocketIoController {
 
     private {
         #! Lock for atomic operations — RWLock allows concurrent read-only access
+        /** @anchor httpasyncio_lock_pin
+            Every method that locks this lock, or the controller's other locks (\c recent_closes_lock,
+            \c accept_submit_m, \c persistent_queue_mutex), pins it in a local first:
+            @code
+            RWLock m_pin = m;
+            @endcode
+
+            The controller's methods run in the threads of its I/O callbacks, timers and handler pool, and the
+            controller can be deleted (explicitly with @c delete, or by its owner dropping the last reference) while
+            one of them is inside it.  %Qore frees an object's members only @b after its destructor returns: a thread
+            that waits for the lock while the destructor's stop() holds it gets it when the stop releases it, and the
+            member cleanup that follows deleted the lock while that thread held it, which raised \c "LOCK-ERROR: TID N
+            deleted RWLock object while TID M was holding the lock" in the thread that deleted the controller
+            (qore#8166).  The lock guards (@ref Qore::Thread::AutoWriteLock "AutoWriteLock" and the others) reference
+            only the lock's private data, not the lock object.
+
+            With the pin, the member cleanup leaves the lock object to the method, which deletes it when it returns,
+            after the lock was released; a member access that the method makes after the cleanup raises
+            \c OBJECT-ALREADY-DELETED, and its lock guard releases the lock while it unwinds.  A lock that is taken
+            with @ref Qore::Thread::AutoLock "AutoLock" (not @c lock() and an @c on_exit @c unlock()) is released also
+            when the member that names it is gone.  This is the idiom of \c PollingConnectionMonitor (in the
+            ConnectionProvider module); no blocking wait in the destructor replaces it, as the destructor can run in a
+            thread of the controller's own callbacks.
+        */
         RWLock m();
 
         #! Logger
@@ -552,6 +576,8 @@ public class HttpAsyncSocketIoController {
 
     #! Starts the I/O controller
     start() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         {
             AutoWriteLock al(m);
             # a restarted controller counts its drains from zero: a stop leaves no dispatch or connection of the
@@ -600,8 +626,9 @@ public class HttpAsyncSocketIoController {
         Safe to call multiple times.
     */
     signalPersistentQueuesToClose() {
-        persistent_queue_mutex.lock();
-        on_exit persistent_queue_mutex.unlock();
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pqm_pin = persistent_queue_mutex;
+        AutoLock pqm_al(persistent_queue_mutex);
         foreach string key in (keys persistent_queues) {
             persistent_queues{key}.queue.push({"type": "close"});
         }
@@ -661,6 +688,8 @@ public class HttpAsyncSocketIoController {
         @since HttpServerAsyncIo 1.0
     */
     startDrain() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         list<string> accept_owners = ();
         list<Socket> accept_socks = ();
         list<Socket> h3_socks = ();
@@ -823,6 +852,8 @@ public class HttpAsyncSocketIoController {
         @since HttpServerAsyncIo 1.0
     */
     bool waitDrain(timeout timeout_ms) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         if (!server_draining) {
             return False;
         }
@@ -897,6 +928,8 @@ public class HttpAsyncSocketIoController {
         submitted again
     */
     private bool endH3Drain(string owner) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         if (!draining && !h3_stop_tokens) {
             return False;
         }
@@ -1001,6 +1034,8 @@ public class HttpAsyncSocketIoController {
     #! Returns @ref True if a connection of the given listener drains; only called while #draining is set, without the
     #! lock (see drainsConnUnlocked())
     private bool drainsConn(*HttpServer::HttpListenerInterface listener) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         if (server_draining) {
             return True;
         }
@@ -1072,6 +1107,8 @@ public class HttpAsyncSocketIoController {
         itself, so that it pays no call
     */
     private endDispatch(string uh, Counter dispatch_counter) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         if (draining) {
             AutoWriteLock al(m);
             *hash<HttpActiveConnectionInfo> ci = connections{uh};
@@ -1089,6 +1126,8 @@ public class HttpAsyncSocketIoController {
         closes their connections; nothing is registered after it until the controller is started again (qore#8088)
     */
     stop() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         # the number of stops of the stopped controller before this stop (see below)
         int repeated_before;
         try {
@@ -1130,6 +1169,8 @@ public class HttpAsyncSocketIoController {
 
     #! Stops the controller; returns @ref True if it was stopped already (see stop())
     private:internal bool stopIntern() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         # Set stopping flag first — prevents handler tasks from submitting new operations
         # Copy keys under lock, then cancel without holding the lock
         # to avoid deadlock with controller callbacks that also acquire m
@@ -1959,9 +2000,10 @@ public class HttpAsyncSocketIoController {
 
     */
     registerPersistentQueue(string key, Queue q, *code<bool(hash<auto>)> filter, *object owner) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pqm_pin = persistent_queue_mutex;
         string token = getSessionToken(key);
-        persistent_queue_mutex.lock();
-        on_exit persistent_queue_mutex.unlock();
+        AutoLock pqm_al(persistent_queue_mutex);
         persistent_queues{key} = {"queue": q, "filter": filter, "owner": owner};
         persistent_session_tokens{token} = key;
     }
@@ -2001,8 +2043,9 @@ public class HttpAsyncSocketIoController {
 
     */
     deregisterPersistentQueue(string key, *Queue expected_queue) {
-        persistent_queue_mutex.lock();
-        on_exit persistent_queue_mutex.unlock();
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pqm_pin = persistent_queue_mutex;
+        AutoLock pqm_al(persistent_queue_mutex);
         if (expected_queue && persistent_queues{key}.queue !== expected_queue) {
             return;
         }
@@ -2022,13 +2065,14 @@ public class HttpAsyncSocketIoController {
     */
     bool pushPersistentQueue(string key, *hash<auto> hdr, hash<auto> entry,
             *code<nothing()> before_push) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pqm_pin = persistent_queue_mutex;
         # Copy references under the lock, then release before invoking the filter
         # to avoid holding the mutex during a user-provided callback
         *code<bool(hash<auto>)> filter;
         *Queue queue;
         {
-            persistent_queue_mutex.lock();
-            on_exit persistent_queue_mutex.unlock();
+            AutoLock pqm_al(persistent_queue_mutex);
             if (!persistent_queues{key}) {
                 return False;
             }
@@ -2040,8 +2084,7 @@ public class HttpAsyncSocketIoController {
             return False;
         }
 
-        persistent_queue_mutex.lock();
-        on_exit persistent_queue_mutex.unlock();
+        AutoLock pqm_al(persistent_queue_mutex);
         if (!persistent_queues{key} || persistent_queues{key}.queue !== queue) {
             return False;
         }
@@ -2079,6 +2122,8 @@ public class HttpAsyncSocketIoController {
     }
 
     private bool routeRequestToPersistentQueue(string uh, hash<HttpConnectionInfo> conn_info) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         if (!pushPersistentQueue(uh, conn_info.hdr, {
             "type": "request",
             "conn_info": conn_info,
@@ -2115,8 +2160,9 @@ public class HttpAsyncSocketIoController {
             persistent queue was registered for @p uh
     */
     bool signalPersistentQueuesForConnection(string uh, *Queue close_ack, *object owner) {
-        persistent_queue_mutex.lock();
-        on_exit persistent_queue_mutex.unlock();
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pqm_pin = persistent_queue_mutex;
+        AutoLock pqm_al(persistent_queue_mutex);
         return signalPersistentQueueIntern(uh, close_ack, owner);
     }
 
@@ -2136,8 +2182,9 @@ public class HttpAsyncSocketIoController {
         @since HttpServerAsyncIo 1.0
     */
     bool signalPersistentQueuesForSessionToken(string token, *Queue close_ack, *object owner) {
-        persistent_queue_mutex.lock();
-        on_exit persistent_queue_mutex.unlock();
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pqm_pin = persistent_queue_mutex;
+        AutoLock pqm_al(persistent_queue_mutex);
         *string uh = persistent_session_tokens{token};
         if (!uh) {
             return False;
@@ -2173,8 +2220,9 @@ public class HttpAsyncSocketIoController {
         @param prefix the persistent queue key prefix to match
     */
     private signalPersistentQueuesForPrefix(string prefix) {
-        persistent_queue_mutex.lock();
-        on_exit persistent_queue_mutex.unlock();
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex pqm_pin = persistent_queue_mutex;
+        AutoLock pqm_al(persistent_queue_mutex);
         foreach string key in (keys persistent_queues) {
             if (key.startsWith(prefix)) {
                 log(LoggerLevel::DEBUG, "signalling persistent queue for closed connection: %y", key);
@@ -2203,6 +2251,8 @@ public class HttpAsyncSocketIoController {
             int ssl_verify_flags = SSL_VERIFY_NONE, bool ssl_accept_all_certs = True,
             bool get_remote_certs = False, int max_request_body_size = 0,
             *HttpServer::HttpListenerInterface http_listener) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         @assert(listener, "listener socket cannot be null");
         @assert(target, "target cannot be null");
         @assert(!ssl || (cert && key), "SSL mode requires certificate and key");
@@ -2256,6 +2306,8 @@ public class HttpAsyncSocketIoController {
             string http_version, string owner, int delay) {
         HttpAsyncSocketIoController ctrl @= self;
         controller.addTimerDelay(delay, sub () {
+            # pinned for the callback: see @ref httpasyncio_lock_pin
+            RWLock ctrl_m_pin = ctrl.m;
             bool go;
             {
                 AutoReadLock al(ctrl.m);
@@ -2295,6 +2347,8 @@ public class HttpAsyncSocketIoController {
             HttpServer::HttpListenerInterface http_listener,
             int ssl_verify_flags = SSL_VERIFY_NONE, bool ssl_accept_all_certs = True,
             bool get_remote_certs = False, int max_request_body_size = 0) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         @assert(listener, "listener socket cannot be null");
         @assert(target, "target cannot be null");
         @assert(cert && key, "QUIC requires certificate and key for TLS 1.3");
@@ -2388,6 +2442,9 @@ public class HttpAsyncSocketIoController {
         @since HttpServerAsyncIo 1.0
     */
     stopAccepting(Socket listener) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
+        Mutex asm_pin = accept_submit_m;
         string lhash = listener.uniqueHash();
         *hash<HttpListenerInfo> linfo;
         {
@@ -2412,8 +2469,7 @@ public class HttpAsyncSocketIoController {
         if (linfo.http_version != HttpVersionMode::H3) {
             # an accept operation that is being replenished is either submitted before the cancel, or sees the flag set
             # above and is not submitted (see submitAcceptOp())
-            accept_submit_m.lock();
-            on_exit accept_submit_m.unlock();
+            AutoLock asm_al(accept_submit_m);
             try {
                 controller.cancelByOwner(lhash);
             } catch (hash<ExceptionInfo> ex) {
@@ -2440,6 +2496,8 @@ public class HttpAsyncSocketIoController {
 
     #! Returns True if the listener with the given hash accepts no new connections or sessions (see stopAccepting())
     private bool stopsAccepting(string lhash) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         AutoReadLock al(m);
         return stopped_accepting{lhash} ?? False;
     }
@@ -2470,6 +2528,8 @@ public class HttpAsyncSocketIoController {
         @since HttpServerAsyncIo 1.0
     */
     bool startListenerDrain(Socket listener, timeout drain_timeout) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         # no new connection or session is accepted first; for an HTTP/3 listener, this sends the GOAWAY notices
         stopAccepting(listener);
         string lhash;
@@ -2534,6 +2594,8 @@ public class HttpAsyncSocketIoController {
         @since HttpServerAsyncIo 1.0
     */
     bool waitListenerDrain(Socket listener) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         *HttpListenerDrainState lds;
         {
             AutoReadLock al(m);
@@ -2565,6 +2627,8 @@ public class HttpAsyncSocketIoController {
         no longer waits for the listener's operation
     */
     private endOwnStreamConnection(HttpListenerDrainState lds, string uh) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         *HttpDrainToken h3_token;
         {
             AutoWriteLock al(m);
@@ -2606,6 +2670,8 @@ public class HttpAsyncSocketIoController {
         @since HttpServerAsyncIo 1.0
     */
     closeListenerConnections(Socket listener) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         string lhash;
         *hash<HttpListenerInfo> linfo;
         {
@@ -2758,6 +2824,8 @@ public class HttpAsyncSocketIoController {
         @since HttpServerAsyncIo 1.0
     */
     waitListenerDispatches(Socket listener) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         *Counter dc;
         {
             AutoReadLock al(m);
@@ -2781,6 +2849,8 @@ public class HttpAsyncSocketIoController {
         @param listener the listener (an HttpListener, or the UDP socket of an HTTP/3 listener)
     */
     bool isCallerRequestOf(Socket listener) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         *Counter own = Priv::running_dispatch;
         *string own_uh = Priv::running_stream_conn;
         if (!own && !own_uh) {
@@ -2809,6 +2879,8 @@ public class HttpAsyncSocketIoController {
         listener's view for its handlers)
     */
     int getListenerConnectionCount(HttpServer::HttpListenerInterface listener) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         AutoReadLock al(m);
         *HttpListenerDrainState lds = lookupListenerStateUnlocked(listener);
         int rv = 0;
@@ -2839,6 +2911,8 @@ public class HttpAsyncSocketIoController {
     /** @param listener the listener to remove
     */
     removeListener(Socket listener) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         # the drain token of an HTTP/3 listener that stopped accepting and whose operation has not ended
         *HttpDrainToken h3_token;
         string listener_hash = listener.uniqueHash();
@@ -2975,6 +3049,8 @@ public class HttpAsyncSocketIoController {
     */
     bool reloadListenerCertificateByHttpListener(HttpServer::HttpListenerInterface http_listener,
             *union<SSLCertificate, string, binary> cert, *union<SSLPrivateKey, string, binary> key) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         @assert(http_listener, "http_listener cannot be null");
         @assert(cert && key, "cert and key cannot be null");
         string target_lhash;
@@ -3032,6 +3108,8 @@ public class HttpAsyncSocketIoController {
     */
     reloadListenerCertificate(Socket listener, *union<SSLCertificate, string, binary> cert,
             *union<SSLPrivateKey, string, binary> key) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         @assert(listener, "listener socket cannot be null");
         @assert(cert && key, "cert and key cannot be null");
         string lhash = listener.uniqueHash();
@@ -3077,6 +3155,8 @@ public class HttpAsyncSocketIoController {
     addIdleConnection(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx, HttpAsyncTarget target,
             timeout ttl = DefaultIdleTimeout,
             *HttpKeepAlivePollOperation reuse_op) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         # Guard against race: if the client closed the connection while the handler
         # thread was sending the response, don't re-register a closed socket
         if (!sock.isOpen()) {
@@ -3131,6 +3211,8 @@ public class HttpAsyncSocketIoController {
     registerH1WebSocketConnection(Socket sock, HttpWebSocketPollOperation poll_op,
             HttpAsyncTarget target, *HttpServer::HttpListenerInterface listener, hash<auto> cx,
             *HttpServer::HttpListenerInterface conn_listener) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         string uh = sock.uniqueHash();
         hash<HttpActiveConnectionInfo> cinfo;
         {
@@ -3167,6 +3249,8 @@ public class HttpAsyncSocketIoController {
     /** @param sock the WebSocket socket to deregister
     */
     deregisterH1WebSocketConnection(Socket sock) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         string uh = sock.uniqueHash();
         {
             AutoWriteLock al(m);
@@ -3182,6 +3266,8 @@ public class HttpAsyncSocketIoController {
 
     #! Gets controller statistics
     hash<auto> getStats() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         AutoReadLock al(m);
         return {
             "listeners": listeners.size(),
@@ -3199,6 +3285,8 @@ public class HttpAsyncSocketIoController {
         @since HttpServerAsyncIo 1.0
     */
     list<hash<auto>> getQuicStreamRegistrationInfo() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         list<Http3ServerPollOperation> ops = ();
         {
             AutoReadLock al(m);
@@ -3227,10 +3315,12 @@ public class HttpAsyncSocketIoController {
     private submitAcceptOp(Socket listener, HttpAsyncTarget target, bool ssl,
             *union<SSLCertificate, string, binary> cert, *union<SSLPrivateKey, string, binary> key,
             string http_version, string owner) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
+        Mutex asm_pin = accept_submit_m;
         # serialized with stopAccepting(): no accept operation is submitted for a listener whose stop has started
         # (qore#7690)
-        accept_submit_m.lock();
-        on_exit accept_submit_m.unlock();
+        AutoLock asm_al(accept_submit_m);
         int seq;
         int ssl_verify_flags = SSL_VERIFY_NONE;
         bool ssl_accept_all_certs = True;
@@ -3315,6 +3405,8 @@ public class HttpAsyncSocketIoController {
             HttpAsyncTarget target, bool ssl, *union<SSLCertificate, string, binary> cert,
             *union<SSLPrivateKey, string, binary> key,
             string http_version, string owner) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         # Decrement accept count
         int cnt_before;
         int cnt_after;
@@ -3468,6 +3560,8 @@ public class HttpAsyncSocketIoController {
     }
 
     private hash<auto> getActiveConnectionContext(string uh) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         AutoReadLock al(m);
         *hash<HttpActiveConnectionInfo> cinfo = connections{uh};
         return cinfo ? cinfo.cx : getUnknownConnectionContext();
@@ -3475,6 +3569,8 @@ public class HttpAsyncSocketIoController {
 
     #! Handles accept completion
     private handleAcceptComplete(hash<HttpListenerInfo> linfo, hash<auto> output) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         # the connection's socket is the server's: handler code gets it, and sandboxed code may not use it, also when
         # a trusted handler that gets it passes it on; the server does its own I/O on the connection through its alias
         # (qore#7338), which keeps the connection's socket while it exists.  The socket is marked also when the accept
@@ -3750,6 +3846,8 @@ public class HttpAsyncSocketIoController {
 
     #! Submits a QUIC accept operation on a UDP listener
     private submitQuicAcceptOp(Socket listener, HttpAsyncTarget target, string owner) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         int seq;
         {
             AutoWriteLock al(m);
@@ -3819,6 +3917,8 @@ public class HttpAsyncSocketIoController {
     #! Handles QUIC accept result
     handleQuicAcceptResult(hash<SocketPollResultInfo> result, Socket listener,
             HttpAsyncTarget target, string owner, Http3ServerPollOperation h3op) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         if (result.canceled) {
             return;
         }
@@ -3924,6 +4024,8 @@ public class HttpAsyncSocketIoController {
     #! Handles an HTTP/3 request from a QUIC connection
     private handleHttp3Request(hash<HttpListenerInfo> linfo, Http3ServerPollOperation h3op,
             hash<auto> request, Socket listener, HttpAsyncTarget target, string old_uh) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         int session_id = request.session_id;
         int stream_id = request.stream_id;
 
@@ -4498,6 +4600,8 @@ public class HttpAsyncSocketIoController {
     #! Submits an SSL handshake operation
     private submitSslOp(Socket sock, string uh, AbstractPollOperation ssl_op,
             hash<HttpListenerInfo> linfo, string http_version) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         {
             AutoWriteLock al(m);
             if (stopping) {
@@ -4534,6 +4638,8 @@ public class HttpAsyncSocketIoController {
     #! Handles SSL handshake result
     private handleSslResult(hash<SocketPollResultInfo> result, string uh,
             hash<HttpListenerInfo> linfo, string http_version) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         if (result.canceled) {
             bool shutting_down;
             {
@@ -4693,6 +4799,8 @@ public class HttpAsyncSocketIoController {
     */
     private resumeMultiplexedReading(AbstractPollOperation stream_op, string uh,
             string state) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         try {
             call_object_method(stream_op, "continueReading");
         } catch (hash<ExceptionInfo> ex) {
@@ -4789,6 +4897,8 @@ public class HttpAsyncSocketIoController {
     */
     private bool deferRequestResult(string owner, timeout delay,
             code<nothing()> callback) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         if (delay <= 0ms) {
             return False;
         }
@@ -4809,6 +4919,8 @@ public class HttpAsyncSocketIoController {
             # callback runs already, so that a destruction elsewhere could delete the controller under the callback
             HttpAsyncSocketIoController ctrl @= self;
             int timer_id = controller.addTimerDelay(delay, sub () {
+                # pinned for the callback: see @ref httpasyncio_lock_pin
+                RWLock ctrl_m_pin = ctrl.m;
                 bool dispatch;
                 {
                     AutoWriteLock wl(ctrl.m);
@@ -4830,6 +4942,8 @@ public class HttpAsyncSocketIoController {
 
     #! Cancels delayed responses belonging to the given connection/session owners
     private cancelDelayedResponses(*list<string> owners) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         if (!owners) {
             return;
         }
@@ -4887,6 +5001,8 @@ public class HttpAsyncSocketIoController {
     /** Checks the stopping flag before submitting; handler tasks may call this after stop() begins.
     */
     private submitConnectionOp(string uh, hash<HttpActiveConnectionInfo> cinfo) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         # Check shutdown flag — handler tasks may call this after stop() begins
         bool stopped_conn;
         {
@@ -4924,6 +5040,8 @@ public class HttpAsyncSocketIoController {
         any more, the entries are purged and the check is turned off until the next removal.
     */
     private bool listenerRemoved(HttpServer::HttpListenerInterface listener) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         {
             AutoReadLock al(m);
             bool any;
@@ -4957,6 +5075,8 @@ public class HttpAsyncSocketIoController {
 
     #! Shared implementation for submitConnectionOp / submitConnectionOpUnlocked
     private submitConnectionOpIntern(string uh, hash<HttpActiveConnectionInfo> cinfo) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         AbstractPollOperation op;
         date timeout = io_operation_timeout;
         string owner = uh;
@@ -5180,6 +5300,8 @@ public class HttpAsyncSocketIoController {
     */
     handleConnectionResult(hash<SocketPollResultInfo> result, string uh,
             string orig_state) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         if (!result) {
             log(LoggerLevel::ERROR, "handleConnectionResult: null result for %s state=%y", uh,
                 orig_state);
@@ -5575,6 +5697,8 @@ public class HttpAsyncSocketIoController {
     */
     private lingeringClose(string uh, Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx,
             HttpAsyncTarget target, bool ssl) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         if (getLingeringCloseTimeout() <= 0s || !sock.isOpen()) {
             {
                 AutoWriteLock al(m);
@@ -5622,6 +5746,8 @@ public class HttpAsyncSocketIoController {
     #! Handles connection errors
     private handleConnectionError(string uh, hash<HttpActiveConnectionInfo> cinfo,
             string state, hash<ExceptionInfo> ex) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         # the operation of a draining HTTP/3 listener has ended (qore#5899): its token is released when the error has
         # been handled; for HTTP/3, cinfo.sock is the listener's UDP socket
         on_exit if (state == HttpConnectionState::Http3 || state == HttpConnectionState::Http3Sending) {
@@ -5724,6 +5850,8 @@ public class HttpAsyncSocketIoController {
     */
     private bool sendBadRequest(string uh, hash<HttpActiveConnectionInfo> cinfo, string desc, int code = 400,
             string reason = "Bad Request") {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         AbstractPollOperation op;
         try {
             op = cinfo.sock.startPollSendHttpResponse(code, reason, "1.1", {
@@ -5755,6 +5883,8 @@ public class HttpAsyncSocketIoController {
 
     #! Handles header read completion
     private handleHeaderComplete(string uh, hash<HttpActiveConnectionInfo> cinfo, hash<auto> output) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         # a draining server answers the request and closes the connection: the handler's own response (one that it
         # sends itself, too) says so (RFC 9112 section 9.6); also a draining listener (qore#7692)
         if (draining && drainsConn(cinfo.listener)) {
@@ -6285,6 +6415,8 @@ public class HttpAsyncSocketIoController {
         @param body_data the body data read by the I/O controller (may be NOTHING for empty body)
     */
     private handleBodyComplete(string uh, hash<HttpActiveConnectionInfo> cinfo, *binary body_data) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         # a draining server answers the request and closes the connection (see handleHeaderComplete())
         if (draining && drainsConn(cinfo.listener)) {
             cinfo.pending_header_info.close = True;
@@ -6456,6 +6588,8 @@ public class HttpAsyncSocketIoController {
     #   pass cinfo which is hash<HttpActiveConnectionInfo>
     private handleRequestResult(Socket sock, auto linfo, hash<auto> cx,
             hash<HttpRequestResultInfo> result, HttpAsyncTarget target) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         string uh = sock.uniqueHash();
         # a draining server closes the connection after the response instead of waiting for another request on it, and
         # says so in the response if it sends it (RFC 9112 section 9.6): the response of a request dispatched before
@@ -6870,6 +7004,8 @@ public class HttpAsyncSocketIoController {
 
     #! Handles idle timeout
     private handleIdleTimeout(string uh, hash<HttpActiveConnectionInfo> cinfo) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         log(LoggerLevel::DEBUG, "Idle timeout: %y", uh);
 
         {
@@ -6886,6 +7022,8 @@ public class HttpAsyncSocketIoController {
 
     #! Handles data ready on idle connection
     private handleIdleDataReady(string uh, hash<HttpActiveConnectionInfo> cinfo) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         log(LoggerLevel::DEBUG, "Data ready on idle: %y", uh);
 
         # Opt 4: merge state update + stopping check into a single lock scope
@@ -6907,6 +7045,8 @@ public class HttpAsyncSocketIoController {
 
     #! Handles connection closed
     private handleConnectionClosed(string uh, hash<HttpActiveConnectionInfo> cinfo) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         log(LoggerLevel::INFO, "Connection closed: %y", uh);
 
         signalPersistentQueuesForConnection(uh);
@@ -7128,6 +7268,8 @@ public class HttpAsyncSocketIoController {
     */
     private handleSseDisconnect(string uh, hash<HttpActiveConnectionInfo> cinfo,
             HttpSseStreamPollOperation op) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         log(LoggerLevel::INFO, "SSE disconnect: %y", uh);
 
         {
@@ -7174,6 +7316,8 @@ public class HttpAsyncSocketIoController {
     */
     private handleWebSocketClose(string uh, hash<HttpActiveConnectionInfo> cinfo,
             HttpWebSocketPollOperation op) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         int close_code = op.getCloseCode();
         string close_reason = op.getCloseReason();
         log(LoggerLevel::INFO, "WebSocket close: %y (code: %d)", uh, close_code);
@@ -7222,6 +7366,8 @@ public class HttpAsyncSocketIoController {
     */
     private handleHttp2RequestReady(string uh, hash<HttpActiveConnectionInfo> cinfo,
             Http2PollOperation h2op) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         *hash<auto> request = h2op.getOutput();
         if (!request) {
             # Could be a protocol-level rejection (RST_STREAM for invalid CONNECT, etc.)
@@ -7627,6 +7773,8 @@ public class HttpAsyncSocketIoController {
     private handleHttp2ExtendedConnect(string uh, hash<HttpActiveConnectionInfo> cinfo,
             Http2PollOperation h2op, hash<auto> request, int stream_id,
             bool is_websocket_connect = True) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         log(LoggerLevel::DEBUG, "HTTP/2 extended CONNECT (%s, multiplexed): %y stream=%d %s",
             request.headers.":protocol", uh, stream_id,
             getLogRequestPath(request.path));
@@ -8096,12 +8244,16 @@ public class HttpAsyncSocketIoController {
         \c "h3"), \c reason, \c err and \c desc (the error, if any) and \c closed (when); at most the last 16
     */
     list<hash<auto>> getRecentConnectionCloses() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex rcl_pin = recent_closes_lock;
         AutoLock al(recent_closes_lock);
         return recent_closes;
     }
 
     #! Records why a connection was closed (see getRecentConnectionCloses()); only called when it is closed
     private recordConnectionClose(string uh, string protocol, string reason, *hash<auto> error) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex rcl_pin = recent_closes_lock;
         hash<auto> entry = {
             "connection": uh,
             "protocol": protocol,
@@ -8120,6 +8272,8 @@ public class HttpAsyncSocketIoController {
     #! Handles HTTP/2 connection closed
     private handleHttp2ConnectionClosed(string uh, hash<HttpActiveConnectionInfo> cinfo,
             Http2PollOperation h2op) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         *hash<auto> error = h2op.getError();
         # where and why the operation closed the connection (qore#7443)
         string reason = h2op.getCloseReason() ?? "no reason recorded";
@@ -8161,6 +8315,8 @@ public class HttpAsyncSocketIoController {
     */
     private handleHttp2SendComplete(string uh, hash<HttpActiveConnectionInfo> cinfo,
             Http2PollOperation h2op) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
         if (h2op.shouldKeepAlive()) {
             log(LoggerLevel::DEBUG, "HTTP/2 async send complete, waiting for next request: %y", uh);
             h2op.startReadNextRequest();
