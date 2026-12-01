@@ -151,6 +151,9 @@ our list<string> fe_out;
 our bool counting = ARGV[0] == \"fast-entries\";
 
 int sub hc() {
+    if (!Option::HAVE_LIBRARY_DEBUGGING) {
+        return 0;
+    }
     return counting ? call_function(\"dbg_get_method_fast_entry_count\") : 0;
 }
 
@@ -332,7 +335,8 @@ string expected_calls =
     "fast entries, recursion: 102\n"
     "fast entries, runaway recursion: -\n"
     "fast entries, call after the object was deleted: 0\n";
-{
+# the counter of the fast entries exists in a Debug build only
+if (Option::HAVE_LIBRARY_DEBUGGING) {
     string actual = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=jit %s "
         "fast-entries", libqore_dir, qore_bin, script_path), NOTHING, ExecModeHarness::TraceEnv).out;
     if (actual != expected + expected_calls) {
