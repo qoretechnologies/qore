@@ -37,6 +37,11 @@
       callback; see the follow-up issue for waiting outside a callback flush).
     - A stop in a cancelled thread raised the cancellation at its first lock and did nothing; it now runs with the
       cancellation deferred.
+    - The joins have their own cases: a stop that waited for a stop in progress while the controller was started
+      again stops it again; a stop in the thread of the stop in progress (a log appender, a destructor that the stop
+      runs) returns at once instead of waiting for itself; when no thread can be started for the stop of the handler
+      pool, a task that stops the controller does not wait for the stop, which stops the pool in its own thread, and
+      a task that waits for the stop already keeps the pool from being stopped, which the stop says.
 
     The callbacks and the tasks are held at a point of the test's choice with Queues, and the test synchronizes on
     the controller's log, never on time; each wait has a bound that only a regression reaches, and a regression that
@@ -88,6 +93,11 @@ class StopLog inherits LoggerAppenderWithLayout {
         Mutex lck();
     }
 
+    public {
+        #! called in the thread of a stop when it logs that it stops the controller, if set
+        *code on_stopping;
+    }
+
     constructor() : LoggerAppenderWithLayout("concurrent-stops", new LoggerLayoutPattern("%m")) {
         open();
     }
@@ -101,6 +111,9 @@ class StopLog inherits LoggerAppenderWithLayout {
             messages += params;
         }
         if (params =~ /Async HTTP controller stopping/) {
+            if (on_stopping) {
+                on_stopping();
+            }
             stopping.push(True);
         }
     }
@@ -123,6 +136,15 @@ class HttpControllerConcurrentStopsTest inherits QUnit::Test {
         addTestCase("a stop in a cancelled thread stops the controller", \cancelledStopTest());
         addTestCase("a deletion in a callback waits for a stop in progress in another thread",
             \deleteInCallbackDuringStopTest());
+        addTestCase("a stop that waits for a stop in progress stops the controller started meanwhile",
+            \restartDuringStopTest());
+        addTestCase("a stop in the thread of the stop in progress returns", \stopInOwnStopTest());
+        addTestCase("a task stops the controller while its pool is stopped in the stop's thread (no thread)",
+            \poolStopNoThreadTest());
+        addTestCase("a task waits for a stop that cannot start the thread that stops the pool",
+            \poolStopNoThreadReleasedTest());
+        addTestCase("a stop released by a task that waits for it waits for the other tasks",
+            \releasedPoolWaitTest());
         set_return_value(main());
     }
 
@@ -271,6 +293,10 @@ class HttpControllerConcurrentStopsTest inherits QUnit::Test {
         StopLog log();
         HttpAsyncSocketIoController ctl = createController(io_ctrl, log);
         on_exit delete ctl;
+        # the thread's stop is checked to wait for the stop in progress (a debug build of the library only)
+        Queue joined();
+        setStopPhaseHook(ctl, new Queue(), joined);
+        on_exit setStopPhaseHook();
 
         # the stop in the task waits for the callback, which is held
         Queue cb_entered();
@@ -300,6 +326,11 @@ class HttpControllerConcurrentStopsTest inherits QUnit::Test {
             }
         }();
         getOrExit(thread_started, "the start of the thread");
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            # the thread waits for the stop in progress, which waits for the callback
+            assertEq("join-wait", getOrExit(joined, "the wait of the stop in the thread"));
+            assertEq(0, thread_done.size(), "the stop in the thread waits for the stop in progress");
+        }
         cb_release.push(True);
         assertEq("done", getOrExit(cb_done, "the end of the callback"));
         assertEq("done", getOrExit(task_done, "the end of the stop in the task"));
@@ -386,10 +417,266 @@ class HttpControllerConcurrentStopsTest inherits QUnit::Test {
                         hold.get(HangTimeout);
                     }
                     ended.push(phase);
-                } else {
+                } else if (phase == "join-wait") {
                     joined.push(phase);
                 }
             });
+    }
+
+    #! Sets a test hook of the phases of the stops of the given controller (a debug build of the library only)
+    private static setPhaseHook(HttpAsyncSocketIoController ctl, code<nothing(string)> f) {
+        string ctl_hash = ctl.uniqueHash();
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopPhaseHook",
+            sub (HttpAsyncSocketIoController c, string phase) {
+                if (c.uniqueHash() == ctl_hash) {
+                    f(phase);
+                }
+            });
+    }
+
+    #! Starts a stop of the controller in another thread; returns the Queue that receives its result
+    private Queue stopInThread(HttpAsyncSocketIoController ctl) {
+        Queue done();
+        background sub () {
+            try {
+                ctl.stop();
+                done.push("stop returned");
+            } catch (hash<ExceptionInfo> ex) {
+                done.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        return done;
+    }
+
+    #! The controller is started while a stop waits for the stop in progress, which has stopped the handler pool
+    /** The stop that waits stops the controller again when the stop in progress has ended (qore#8109); it returned,
+        leaving the controller running
+    */
+    restartDuringStopTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for HttpAsyncSocketIoController::dbgSetStopPhaseHook()");
+        }
+        AsyncSocketIoController io_ctrl(False);
+        on_exit io_ctrl.stop();
+        StopLog log();
+        HttpAsyncSocketIoController ctl = createController(io_ctrl, log);
+        on_exit delete ctl;
+
+        # the first stop is held after its last flush, when it has stopped the handler pool
+        Queue reached();
+        Queue hold();
+        on_exit hold.push(True);
+        Queue joined();
+        setStopPhaseHook(ctl, new Queue(), joined, hold, reached);
+        on_exit setStopPhaseHook();
+        Queue first_done = stopInThread(ctl);
+        assertEq("ended", getOrExit(reached, "the end of the first stop's flushes"));
+
+        # the second stop waits for the first one
+        Queue second_done = stopInThread(ctl);
+        assertEq("join-wait", getOrExit(joined, "the wait of the second stop"));
+        # the controller is started again, before the first stop has ended
+        ctl.start();
+        # released for the first stop, and for the second one, which reaches the phase too
+        hold.push(True);
+        hold.push(True);
+        assertEq("stop returned", getOrExit(first_done, "the end of the first stop"));
+        assertEq("stop returned", getOrExit(second_done, "the end of the second stop"));
+        checkStopped(ctl, True);
+        assertEq(2, (select log.getMessages(), $1 =~ /Async HTTP controller stopping/).size(),
+            "the second stop stops the controller that was started again");
+    }
+
+    #! A stop runs a stop of the controller in its own thread (a log appender here; a destructor that the stop runs
+    #! is another case)
+    /** The stop in the stop's thread returns at once, as a stop of a stopped controller: it waited for the stop in
+        progress, its own (qore#8109)
+    */
+    stopInOwnStopTest() {
+        AsyncSocketIoController io_ctrl(False);
+        on_exit io_ctrl.stop();
+        StopLog log();
+        HttpAsyncSocketIoController ctl = createController(io_ctrl, log);
+        on_exit delete ctl;
+
+        Queue nested();
+        log.on_stopping = sub () {
+            log.on_stopping = NOTHING;
+            try {
+                ctl.stop();
+                nested.push("nested stop returned");
+            } catch (hash<ExceptionInfo> ex) {
+                nested.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        };
+        Queue done = stopInThread(ctl);
+        assertEq("nested stop returned", getOrExit(nested, "the end of the stop in the stop's thread"));
+        assertEq("stop returned", getOrExit(done, "the end of the stop"));
+        checkStopped(ctl, True);
+        assertEq(1, (select log.getMessages(), $1 =~ /Async HTTP controller stopping/).size(),
+            "the controller is stopped once");
+    }
+
+    #! Makes the thread that stops the handler pool fail to start in the stops of the controller, between the phases
+    #! "pool-thread" and "pool-thread-tried" (HttpAsyncSocketIoController::dbgSetFailPoolStopThread())
+    /** @param ctl the controller
+        @param at_pool_thread called in the stop's thread before the start of the thread is tried
+        @param direct receives "direct" when the stop stops the pool in its own thread
+        @param joined receives "join-wait" when a stop waits for the stop in progress, if set
+    */
+    private static failPoolThread(HttpAsyncSocketIoController ctl, *code at_pool_thread, Queue direct,
+            *Queue joined) {
+        setPhaseHook(ctl, sub (string phase) {
+            # called by name: the method exists only in a debug build of the library
+            if (phase == "pool-thread") {
+                if (at_pool_thread) {
+                    at_pool_thread();
+                }
+                call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetFailPoolStopThread",
+                    True);
+            } else if (phase == "pool-thread-tried") {
+                call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetFailPoolStopThread",
+                    False);
+            } else if (phase == "pool-stop-direct") {
+                direct.push("direct");
+            } else if (phase == "join-wait" && joined) {
+                joined.push(phase);
+            }
+        });
+    }
+
+    #! No thread can be started for the stop of the pool, which is stopped in the stop's thread; a task then stops
+    #! the controller: it returns at once, as the stop waits for it (qore#8109)
+    /** The task waited for the stop, which waited for the task in the pool's stop
+    */
+    poolStopNoThreadTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for HttpAsyncSocketIoController::dbgSetStopPhaseHook()");
+        }
+        AsyncSocketIoController io_ctrl(False);
+        on_exit io_ctrl.stop();
+        StopLog log();
+        HttpAsyncSocketIoController ctl = createController(io_ctrl, log);
+        on_exit delete ctl;
+
+        Queue task_entered();
+        Queue task_release();
+        Queue task_done();
+        submitHeldTask(ctl, task_entered, task_release, sub () { ctl.stop(); }, task_done);
+        getOrExit(task_entered, "the start of the task");
+
+        Queue direct();
+        failPoolThread(ctl, NOTHING, direct);
+        on_exit setStopPhaseHook();
+        Queue done = stopInThread(ctl);
+        assertEq("direct", getOrExit(direct, "the stop of the pool in the stop's thread"));
+        # the task stops the controller while the stop of the pool waits for it
+        task_release.push(True);
+        assertEq("done", getOrExit(task_done, "the end of the stop in the task"));
+        assertEq("stop returned", getOrExit(done, "the end of the stop"));
+        checkStopped(ctl, True);
+        assertEq(1, (select log.getMessages(), $1 =~ /starting the thread that stops the handler pool failed/).size(),
+            "the start of the thread that stops the pool failed");
+    }
+
+    #! A task waits for the stop, which then cannot start the thread that stops the pool: the pool is not stopped, as
+    #! its stop would wait for the task, and it is not marked as stopped either (qore#8109)
+    poolStopNoThreadReleasedTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for HttpAsyncSocketIoController::dbgSetStopPhaseHook()");
+        }
+        AsyncSocketIoController io_ctrl(False);
+        on_exit io_ctrl.stop();
+        StopLog log();
+        HttpAsyncSocketIoController ctl = createController(io_ctrl, log);
+        on_exit delete ctl;
+
+        Queue task_entered();
+        Queue task_release();
+        Queue task_done();
+        submitHeldTask(ctl, task_entered, task_release, sub () { ctl.stop(); }, task_done);
+        getOrExit(task_entered, "the start of the task");
+
+        # the stop is held before it tries to start the thread, until the task waits for it
+        Queue at_thread();
+        Queue thread_go();
+        on_exit thread_go.push(True);
+        Queue direct();
+        Queue joined();
+        failPoolThread(ctl, sub () {
+            at_thread.push(True);
+            thread_go.get(HangTimeout);
+        }, direct, joined);
+        on_exit setStopPhaseHook();
+        Queue done = stopInThread(ctl);
+        getOrExit(at_thread, "the stop of the pool");
+        # the task waits for the stop, and so releases the stop's wait for the pool, before the stop tries to start
+        # the thread that stops the pool
+        task_release.push(True);
+        assertEq("join-wait", getOrExit(joined, "the wait of the task for the stop"));
+        assertEq(0, task_done.size(), "the task waits for the stop");
+        thread_go.push(True);
+        assertEq("stop returned", getOrExit(done, "the end of the stop"));
+        assertEq("done", getOrExit(task_done, "the end of the stop in the task"));
+        assertEq(0, direct.size(), "the pool is not stopped in the stop's thread");
+        assertFalse(ctl.running(), "the controller is stopped");
+        assertEq(1, (select log.getMessages(), $1 =~ /the handler pool is not stopped/).size(),
+            "the pool is not stopped, and the stop says so");
+        # the pool is kept, so it still takes tasks
+        Queue ran();
+        ctl.submitToHandlerPool(new NoTarget(), sub () { ran.push(True); });
+        assertTrue(getOrExit(ran, "a task of the kept pool"), "the kept pool runs a task");
+    }
+
+    #! A task waits for the stop, which then waits for the other tasks that run, not for the stop of the pool
+    releasedPoolWaitTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for HttpAsyncSocketIoController::dbgSetStopPhaseHook()");
+        }
+        AsyncSocketIoController io_ctrl(False);
+        on_exit io_ctrl.stop();
+        StopLog log();
+        HttpAsyncSocketIoController ctl = createController(io_ctrl, log);
+        on_exit delete ctl;
+
+        # the order of the end of the other task and of the end of the stop
+        Queue order();
+        Queue joined();
+        setPhaseHook(ctl, sub (string phase) {
+            if (phase == "ended") {
+                order.push("stop ended");
+            } else if (phase == "join-wait") {
+                joined.push(phase);
+            }
+        });
+        on_exit setStopPhaseHook();
+
+        # another task runs, held
+        Queue other_entered();
+        Queue other_release();
+        Queue other_done();
+        submitHeldTask(ctl, other_entered, other_release, sub () { order.push("other task ended"); }, other_done);
+        getOrExit(other_entered, "the start of the other task");
+        # a task that stops the controller, held
+        Queue task_entered();
+        Queue task_release();
+        Queue task_done();
+        submitHeldTask(ctl, task_entered, task_release, sub () { ctl.stop(); }, task_done);
+        getOrExit(task_entered, "the start of the task");
+
+        Queue done = stopInThread(ctl);
+        getOrExit(log.stopping, "the start of the stop");
+        task_release.push(True);
+        assertEq("join-wait", getOrExit(joined, "the wait of the task for the stop"));
+        # the stop waits for the other task, which is held
+        assertEq(0, order.size(), "the stop does not end while the other task runs");
+        other_release.push(True);
+        assertEq("other task ended", getOrExit(order, "the end of the other task"));
+        assertEq("stop ended", getOrExit(order, "the end of the stop"));
+        assertEq("stop returned", getOrExit(done, "the end of the stop"));
+        assertEq("done", getOrExit(task_done, "the end of the stop in the task"));
+        assertEq("done", getOrExit(other_done, "the end of the other task"));
+        assertFalse(ctl.running(), "the controller is stopped");
     }
 
     #! A callback deletes the controller while another thread is in its stop (qore#8109)

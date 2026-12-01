@@ -230,11 +230,14 @@ class DeletingHandler inherits AbstractHttpRequestHandler {
         #! the handler goes on when a value is pushed here
         Queue release();
 
-        #! receives the number of values in \c stop_done when the deletion has returned
+        #! receives the number of values in \c listener_stopped when the deletion has returned
         Queue deleted();
 
         #! receives a value when the stop of the server in the other thread has returned
         Queue stop_done();
+
+        #! receives the TID of the thread that stopped the listener, in the stop of the server, before it ends
+        Queue listener_stopped();
     }
 
     private {
@@ -251,7 +254,7 @@ class DeletingHandler inherits AbstractHttpRequestHandler {
         release.get(HangTimeout);
         *HttpServer s = server;
         delete s;
-        deleted.push(stop_done.size());
+        deleted.push(listener_stopped.size());
         return makeResponse(200, "released", {"Content-Type": "text/plain"});
     }
 }
@@ -315,7 +318,14 @@ class HttpServerStopInRequestTest inherits QUnit::Test {
         handler.setServer(server);
         server.setHandler("handler", "", NOTHING, handler);
         server.setDefaultHandler("handler", handler);
-        int port = server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        # the stop callback of the listener runs in the server's stop, before that stop ends and wakes the destructor
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "localhost",
+            "service": 0,
+            "stopc": sub (string name) {
+                handler.listener_stopped.push(gettid());
+            },
+        }).port;
         server.waitForAsyncIo();
         return {"server": server, "port": port};
     }
@@ -345,7 +355,7 @@ class HttpServerStopInRequestTest inherits QUnit::Test {
         # the request deletes the server during the stop
         handler.release.push(True);
         assertEq(1, getOrExit(handler.deleted, "the deletion of the server in the request"),
-            "the deletion returns when the stop in progress has returned");
+            "the deletion returns when the stop in progress has stopped the listener");
         assertEq("stopped", getOrExit(handler.stop_done, "the end of the stop in the other thread"));
         assertEq(0, client_done.waitForZero(HangTimeout), "the client's request ends");
     }

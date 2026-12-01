@@ -9425,8 +9425,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         return draining;
     }
 
+    #! @cond nodoc
     #! Ends the count of the request of this listener that the calling thread runs, if any, for a wait for a stop of
-    #! the server in another thread (see HttpServer::waitForStopInProgress(), qore#8109)
+    #! the server in another thread (see HttpServer::waitForStopInProgress(), qore#8109); internal
     /** The stop waits for the requests of the listener, and the request ends only when that stop has ended; the
         request does not count from here on, as for a stop of the listener in the request's thread (see stop())
     */
@@ -9435,6 +9436,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             own_request.releaseForStop(cThreads);
         }
     }
+    #! @endcond
 
     #! Returns @ref True if the calling thread runs a request of this listener or of its paired QUIC listener
     /** A call that would wait for the stop of the listener does not wait then: the stop waits for that request
