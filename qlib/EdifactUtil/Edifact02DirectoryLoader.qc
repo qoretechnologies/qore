@@ -710,8 +710,13 @@ public namespace EdifactUtil {
                   a name that is not that of a file or directory in \a dir is that of the first file whose name is
                   the name followed by a dot and a suffix (ex: \c EDSD for \c EDSD.99Z); "contents" reads only files
                 - parse: parse elements/composites/segments (default: True)
+
+            @throw PERMISSION-DENIED the calling code is restricted from the file system and gives a local file, also
+                when the object was lent to it (see @ref sandbox_caller_domains,
+                <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
         */
         EdifactSchema loadFromFlatDir(string dir, string release, *hash<auto> opts) {
+            check_caller_file_access(sprintf("the EDIFACT directory %y", dir));
             list<string> files = opts.files ?? ("EDMD", "EDSD", "EDCD", "EDED", "EDCL");
             string raw_storage = opts.raw_storage ?? "paths";
             bool do_parse = opts.parse ?? True;

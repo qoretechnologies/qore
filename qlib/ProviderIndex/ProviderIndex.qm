@@ -37,6 +37,7 @@
 %endtry
 
 %requires(reexport) ProviderIndexUtil >= 1.2
+%requires Util
 %requires DataProvider >= 3.8
 %requires ConnectionProvider
 %requires reflection
@@ -91,7 +92,9 @@ module ProviderIndex {
       batches are indexed in parallel; the index written is identical to one built in a single process; on Linux,
       index workers terminate when the thread that launched them exits, including on a crash or a forced shutdown;
       worker builds require the \c process module 2.2 or later and MessagePack support; without MessagePack, the
-      index is built in the calling process
+      index is built in the calling process; code restricted from running external processes cannot request
+      workers or cancel them (\c PERMISSION-DENIED;
+      <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     - an index build never reads the index that it replaces (see
       @ref ProviderIndexUtil::ProviderIndexUtil::setBuildMode() "ProviderIndexUtil::setBuildMode()")
     - building an index no longer runs the dynamic type and default value callbacks of action options, which ran

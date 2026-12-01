@@ -167,6 +167,11 @@ int sub push_objects(int n) {
     return l.size();
 }
 
+#! maps a list of a known size: the IR (CreateSizedList) and native code make the result with the size of the source
+int sub map_sized(list<int> l) {
+    return (map $1 + 1, l).size();
+}
+
 #! makes a list of new objects with map
 int sub map_objects(int n) {
     list<Counted> l = map new Counted(), xrange(n);
@@ -297,7 +302,8 @@ class Grower {
     }
 }
 
-#! the number of lists that exist in the process
+#! the number of lists that exist in the process, without the empty lists that the thread keeps for reuse as
+#! implicit or call argument lists, whose number changes with the calls that it makes (qore#8056)
 int sub live_lists() {
     return call_function("dbg_live_list_count");
 }
@@ -366,6 +372,8 @@ class AllocFailureChild {
             case "compiled": compiled(); break;
             case "locked": locked(); break;
             case "counts": counts(); break;
+            case "sized-list": sizedList(True); break;
+            case "sized-list-no-count": sizedList(False); break;
             case "member-counts": memberCounts(); break;
             case "arg-lists": argLists(True); break;
             case "arg-lists-no-objects": argLists(False); break;
@@ -488,6 +496,29 @@ class AllocFailureChild {
         disarm();
         printf("method: again: %d\n", g.grow(100000));
         printf("caller local: %s\n", caller_local);
+    }
+
+    #! a map whose result, made with the size of its source, cannot get its storage fails with the exception, and the
+    #! result list is released: as many lists exist as before (qore#7466); the lists are not counted with \a count
+    #! False (the AST interpreter, which holds one list more after a failed allocation, not lost)
+    static sizedList(bool count) {
+        list<int> small = (1, 2, 3, 4);
+        for (int i = 0; i < 50; ++i) {
+            map_sized(small);
+        }
+        list<int> l = range(99999);
+        int lists = live_lists();
+        try {
+            fail_next_allocation();
+            printf("no exception: %d\n", map_sized(l));
+        } catch (hash<ExceptionInfo> ex) {
+            printf("caught %s\n", ex.err);
+        }
+        disarm();
+        if (count) {
+            printf("lists: %d\n", live_lists() - lists);
+        }
+        printf("again: %d\n", map_sized(l));
     }
 
     #! the value that an operation of compiled code was storing when its list could not grow is released: as many

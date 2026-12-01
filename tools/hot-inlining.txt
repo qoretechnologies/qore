@@ -62,3 +62,7 @@ QoreIntPreIncrementOperatorNode::evalImpl LValueHelper::preIncrementBigIntInline
 # itself: an out-of-line call puts its frame on the stack at each level (qore#7336: the growth of the unit made GCC
 # call it out of line, about 105 bytes per level of recursion-frame-budget.qtest's ir method recursion)
 QoreIRInterpreter::execute qore_rt_try_self_call_fast_object
+# the AST-visible body locals of the callee of a JIT fast call (execJITWithDeopt(), inlined into each fast-call
+# function): GCC stopped inlining it into the fast method call when the unit grew (qore#8033, jit fs row +3 Ir)
+qore_rt_call_method_fast_impl qore_rt_ast_visible_body_locals
+qore_rt_call_fast qore_rt_ast_visible_body_locals

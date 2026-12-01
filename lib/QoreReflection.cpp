@@ -512,6 +512,30 @@ unsigned QoreExternalFunction::numVariants() const {
 
 QoreValue QoreExternalFunction::evalFunction(const QoreExternalVariant* variant, const QoreListNode* args,
         QoreProgram* pgm, ExceptionSink* xsink) const {
+    // a variant fixed by the caller is decided as one that the call selects for the arguments (qore#8086): the call
+    // runs in the Program of the function (its defining Program for a user variant, else pgm), and is made from pgm if
+    // it enters pgm first, otherwise from the calling code (see QoreCallProgramEntryHelper)
+    if (variant) {
+        const QoreFunction* f = reinterpret_cast<const QoreFunction*>(this);
+        const AbstractQoreFunctionVariant* v = reinterpret_cast<const AbstractQoreFunctionVariant*>(variant);
+        if (v->getFunctionality()) {
+            QoreSourceProgramHolder exec_pgm_holder(xsink);
+            QoreProgram* exec_pgm = qore_get_function_pgm_context(f, v, exec_pgm_holder, pgm);
+            if (*xsink) {
+                return QoreValue();
+            }
+            QoreProgram* cur_pgm = ::getProgram();
+            QoreProgram* caller_pgm = (pgm && exec_pgm && pgm != exec_pgm && pgm != cur_pgm) ? pgm : cur_pgm;
+            QoreParseOptions caller_po = runtime_get_effective_parse_options_for(caller_pgm);
+            QoreParseOptions ppo = exec_pgm
+                ? qore_get_entered_call_parse_options(exec_pgm, caller_pgm)
+                : runtime_get_parse_options();
+            if (qore_check_fixed_call_variant_domains(f, v, ppo, caller_po, caller_pgm,
+                    exec_pgm ? exec_pgm : caller_pgm, xsink)) {
+                return QoreValue();
+            }
+        }
+    }
     RuntimeConfig& rc = rc_get_current_ref();
     return reinterpret_cast<const QoreFunction*>(this)->evalFunction(
         reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), args, pgm, rc, xsink
@@ -681,14 +705,35 @@ bool QoreExternalMethodFunction::isStatic() const {
     return reinterpret_cast<const MethodFunctionBase*>(this)->isStatic();
 }
 
+//! Enters the Program of a method call through the C++ API, unless the method call enters a Program itself
+/** If the method call enters a Program of its own (the source Program of the class, or the Program of its namespace;
+    see qore_method_call_has_pgm_context()) and the calling code runs in another Program than \a pgm, \a pgm is not
+    entered: the method call is made from the calling code, as a direct call of the method is, and is decided against
+    the options of the Program that it enters and, for a builtin method, those of the calling code.  If \a pgm were
+    entered here, the calling code would be taken to be code of \a pgm, and the method call would make no switch to
+    the options of a Program that owns the class through its namespace if that is \a pgm
+    (qore_get_method_pgm_context() switches only into a Program other than the current one).  A variant fixed by the
+    caller is checked by the call (QoreObject::evalMethodVariant(), QoreObject::evalStaticMethodVariant()).
+
+    @return 0 if the call can be made, -1 if not (exception raised)
+*/
+static int qore_external_method_call_enter(ProgramThreadCountContextHelper& tch, const QoreClass& cls,
+        QoreProgram* pgm, ExceptionSink* xsink) {
+    if (pgm && pgm != ::getProgram() && qore_method_call_has_pgm_context(cls)) {
+        return 0;
+    }
+    tch.set(xsink, pgm, true);
+    return *xsink ? -1 : 0;
+}
+
 QoreValue QoreExternalMethodFunction::evalNormalMethod(QoreObject* obj, const QoreExternalMethodVariant* variant,
         const QoreListNode* args, QoreProgram* pgm, ExceptionSink* xsink) const {
-    ProgramThreadCountContextHelper tch(xsink, pgm, true);
-    if (*xsink) {
+    const QoreMethod* m = getMethod();
+    ProgramThreadCountContextHelper tch;
+    if (qore_external_method_call_enter(tch, *m->getClass(), pgm, xsink)) {
         return QoreValue();
     }
 
-    const QoreMethod* m = getMethod();
     if (variant) {
         return obj->evalMethodVariant(*m, variant, args, xsink);
     } else {
@@ -698,12 +743,12 @@ QoreValue QoreExternalMethodFunction::evalNormalMethod(QoreObject* obj, const Qo
 
 QoreValue QoreExternalMethodFunction::evalStaticMethod(const QoreExternalMethodVariant* variant,
         const QoreListNode* args, QoreProgram* pgm, ExceptionSink* xsink) const {
-    ProgramThreadCountContextHelper tch(xsink, pgm, true);
-    if (*xsink) {
+    const QoreMethod* m = getMethod();
+    ProgramThreadCountContextHelper tch;
+    if (qore_external_method_call_enter(tch, *m->getClass(), pgm, xsink)) {
         return QoreValue();
     }
 
-    const QoreMethod* m = getMethod();
     if (variant) {
         return QoreObject::evalStaticMethodVariant(*m, m->getClass(), variant, args, xsink);
     } else {

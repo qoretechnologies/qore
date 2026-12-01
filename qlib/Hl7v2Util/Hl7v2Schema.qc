@@ -666,7 +666,12 @@ public namespace Hl7v2Util {
         }
 
         #! Generates a schema from all <tt>.xsd</tt> files below the given directory
+        /** @throw PERMISSION-DENIED the calling code is restricted from the file system and gives a local file, also
+            when the object was lent to it (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
+        */
         Hl7v2Schema generateSchemaFromDirectory(string dir, *hash<auto> opts = NOTHING) {
+            check_caller_file_access(sprintf("the HL7 v2 XML schema directory %y", dir));
             string source_dir = normalize_dir(dir);
             if (!is_dir(source_dir)) {
                 throw "HL7V2-SCHEMA-GEN-ERROR", sprintf("HL7 v2 XML schema directory does not exist: %y",
@@ -736,7 +741,12 @@ public namespace Hl7v2Util {
 
 %ifndef NoZip
         #! Generates a schema from a local ZIP file containing HL7 v2 XML schema files
+        /** @throw PERMISSION-DENIED the calling code is restricted from the file system and gives a local file, also
+            when the object was lent to it (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
+        */
         Hl7v2Schema generateSchemaFromZip(string path, *hash<auto> opts = NOTHING) {
+            check_caller_file_access(sprintf("the HL7 v2 XML schema ZIP file %y", path));
             if (!is_file(path)) {
                 throw "HL7V2-SCHEMA-GEN-ERROR", sprintf("HL7 v2 XML schema ZIP file does not exist: %y", path);
             }
@@ -764,7 +774,8 @@ public namespace Hl7v2Util {
         }
 
         private hash<string, string> collectXsdFiles(string dir) {
-            hash<string, string> rv;
+            # an empty hash for a directory with no schema files, so that the caller reports that no file was found
+            hash<string, string> rv = {};
             Dir d();
             d.chdir(dir);
             foreach string file in (sort(d.listFiles())) {

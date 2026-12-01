@@ -46,9 +46,8 @@
     \c STACK-LIMIT-EXCEEDED, runaway recursion, which must raise \c STACK-LIMIT-EXCEEDED, and small code again in the
     same thread.  No run may crash.
 
-    IR lowering keeps its own reserve, which is larger than the stack that a thread of 192KB or less can use above its
-    limit, so in such a thread the code runs on the AST tier also with the IR, JIT and tiered execution modes
-    (qore#8033).
+    IR lowering has its own reserve, which scales with the stack of the thread in the same way (qore#8033; see
+    qore/stack/ir-lowering-stack).
 */
 class SmallStackParseTest inherits QUnit::Test {
     public {

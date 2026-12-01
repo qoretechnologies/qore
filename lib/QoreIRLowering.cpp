@@ -942,22 +942,26 @@ static QoreIRValue tryDescriptorPluginLowering(QoreIRLowering& lowering, QoreIRB
 }
 
 namespace {
-//! the number of walks of the code that stopped at the lowering stack reserve in this thread
-thread_local unsigned ir_walk_stack_reserve_hits = 0;
+//! the number of lowerings and walks of the code that stopped at the lowering stack reserve in this thread
+/** A lowering compares it with its value when the lowering started (QoreIRLowering::stack_reserve_stops): a stop in a
+    walk or in a nested lowering (of a handler, of a background expression, of a callee) leaves a result that the
+    lowering uses incomplete or conservative, so the lowering fails as stopped for lack of stack as well
+*/
+thread_local unsigned ir_stack_reserve_stops = 0;
 }
 
 bool qore_ir_walk_stack_reserve_reached() {
-    if (!q_thread_stack_reserve_exceeded(QORE_IR_LOWERING_STACK_RESERVE)) {
+    if (!q_thread_ir_lowering_stack_reserve_exceeded()) {
         return false;
     }
-    ++ir_walk_stack_reserve_hits;
+    ++ir_stack_reserve_stops;
     return true;
 }
 
 QoreIRLowering::QoreIRLowering(QoreIRBuilder& n_builder, QoreParseContext* n_parse_context,
         const AOTConstantReverseMap* n_constant_reverse_map)
         : builder(n_builder), parse_context(n_parse_context), constant_reverse_map(n_constant_reverse_map),
-        walk_stack_reserve_hits(ir_walk_stack_reserve_hits) {
+        stack_reserve_stops(ir_stack_reserve_stops) {
 }
 
 // Check if a variable is a local (not global) and not captured by a closure.
@@ -1834,17 +1838,27 @@ bool QoreIRLowering::tryEmitFusedBranchIfLtLocalInt(const QoreValue& cond,
 
 bool QoreIRLowering::stackReserveReached(std::string& error) {
     // Lowering recurses with the nesting of the code, and a thread's stack can be smaller than the nesting the parser
-    // accepts requires; lowering stops while enough stack remains for the next steps, and the function runs on the
-    // AST tier, which checks the stack itself as it executes (see QORE_IR_LOWERING_STACK_RESERVE)
-    // a walk of the code that stopped at the reserve since lowering started leaves its result incomplete or
-    // conservative, so lowering fails as well
-    if (!q_thread_stack_reserve_exceeded(QORE_IR_LOWERING_STACK_RESERVE)
-            && ir_walk_stack_reserve_hits == walk_stack_reserve_hits) {
+    // accepts requires; lowering stops while the thread's IR lowering stack reserve remains, and the function runs on
+    // the AST tier, which checks the stack itself as it executes, until a later call with more stack lowers it (see
+    // q_thread_ir_lowering_stack_reserve_exceeded() and UserVariantBase::attemptIRLowering())
+    // a walk of the code or a nested lowering that stopped at the reserve since lowering started leaves its result
+    // incomplete or conservative, so lowering fails as well
+    if (stack_reserve_stops == ir_stack_reserve_stops && !q_thread_ir_lowering_stack_reserve_exceeded()) {
         return false;
     }
-    stack_limit_reached = true;
+    if (!stack_limit_reached) {
+        stack_limit_reached = true;
+        // the lowerings that enclose this one in the thread fail as stopped for lack of stack too
+        ++ir_stack_reserve_stops;
+    }
     error = QORE_IR_LOWERING_STACK_ERROR;
     return true;
+}
+
+bool QoreIRLowering::stackLimitReached() const {
+    // a lowering that fails for another reason after a walk stopped at the reserve (and gave its conservative answer)
+    // is taken as stopped for lack of stack as well: it is made again with more stack, where the walk is complete
+    return stack_limit_reached || stack_reserve_stops != ir_stack_reserve_stops;
 }
 
 //! Returns the local variable whose value the expression is, if the expression is a local variable
@@ -13085,39 +13099,52 @@ QoreIRValue QoreIRLowering::lowerPlus(const QoreValue& expr, std::string& error)
         return false;
     };
 
-    // Lambda to recursively check if expression is a string plus chain (all leaves are strings)
-    std::function<bool(QoreValue)> isStringPlusChain = [&](QoreValue e) -> bool {
-        auto* p = dynamic_cast<const QorePlusOperatorNode*>(e.getInternalNode());
-        if (p) {
-            // It's a plus - check if its return type is string (public method on QorePlusOperatorNode)
-            const QoreTypeInfo* type_info = p->getTypeInfo();
-            if (!type_info || !QoreTypeInfo::isType(type_info, NT_STRING)) {
+    // Lambda to check if expression is a string plus chain (all leaves are strings); a loop with a stack of its own,
+    // as the chain is nested as deeply as it is long and the walk has no stack check (qore#8033)
+    auto isStringPlusChain = [&](QoreValue e) -> bool {
+        std::vector<QoreValue> pending{e};
+        while (!pending.empty()) {
+            QoreValue v = pending.back();
+            pending.pop_back();
+            auto* p = dynamic_cast<const QorePlusOperatorNode*>(v.getInternalNode());
+            if (p) {
+                // It's a plus - check if its return type is string (public method on QorePlusOperatorNode)
+                const QoreTypeInfo* type_info = p->getTypeInfo();
+                if (!type_info || !QoreTypeInfo::isType(type_info, NT_STRING)) {
+                    return false;
+                }
+                // Also check operands
+                pending.push_back(p->getRight());
+                pending.push_back(p->getLeft());
+                continue;
+            }
+            // It's a leaf - check if it's a string type
+            if (!isStringTypedExpr(v)) {
                 return false;
             }
-            // Also recursively check operands
-            return isStringPlusChain(p->getLeft()) && isStringPlusChain(p->getRight());
         }
-        // It's a leaf - check if it's a string type
-        return isStringTypedExpr(e);
+        return true;
     };
 
     // Check for typed string concatenation chain (a + b + c + d)
     // First check if the whole expression is a string plus chain
     if (isStringPlusChain(expr)) {
-        // Collect all operands from the chain
+        // Collect all leaf operands from the chain, from left to right (a loop, as above)
         std::vector<QoreValue> ast_operands;
-
-        // Lambda to recursively collect leaf operands
-        std::function<void(QoreValue)> collectOperands = [&](QoreValue e) {
-            auto* p = dynamic_cast<const QorePlusOperatorNode*>(e.getInternalNode());
-            if (p) {
-                collectOperands(p->getLeft());
-                collectOperands(p->getRight());
-            } else {
-                ast_operands.push_back(e);
+        {
+            std::vector<QoreValue> pending{expr};
+            while (!pending.empty()) {
+                QoreValue v = pending.back();
+                pending.pop_back();
+                auto* p = dynamic_cast<const QorePlusOperatorNode*>(v.getInternalNode());
+                if (p) {
+                    pending.push_back(p->getRight());
+                    pending.push_back(p->getLeft());
+                } else {
+                    ast_operands.push_back(v);
+                }
             }
-        };
-        collectOperands(expr);
+        }
 
         // Use StringConcat for 3+ operands (chains), AddString for 2
         if (ast_operands.size() >= 3) {
@@ -16747,6 +16774,12 @@ bool QoreIRLowering::valueMayBeNothingDespiteType(const QoreValue& elem) const {
     // +, - and * give NOTHING only for two operands without a value (one is taken as 0)
     if (dynamic_cast<const QorePlusOperatorNode*>(node) || dynamic_cast<const QoreMinusOperatorNode*>(node)
             || dynamic_cast<const QoreMultiplicationOperatorNode*>(node)) {
+        // the operands are checked recursively, as deep as the chain of operations is nested: the check stops at the
+        // thread's IR lowering stack reserve with the conservative answer, and the lowering then fails as stopped for
+        // lack of stack (qore#8033)
+        if (qore_ir_walk_stack_reserve_reached()) {
+            return true;
+        }
         const QoreBinaryOperatorNode<>* op = static_cast<const QoreBinaryOperatorNode<>*>(
             static_cast<const QoreOperatorNode*>(node));
         return valueMayBeNothingDespiteType(op->getLeft()) && valueMayBeNothingDespiteType(op->getRight());
@@ -21013,6 +21046,295 @@ static bool qore_ir_map_select_cleanup_predicate(QoreIRValue value, QoreIRValue 
             [&value](const QoreIRValue& v) { return v.id == value.id; });
 }
 
+//! Returns true if the AST interpreter borrows every value that the expression \a expr can give from a variable, or
+//! gives a constant
+/** The expression is a read of a local variable (a VarRefNode of a local, not a declaration), an object cast of such
+    an expression (QoreClassCastOperatorNode::evalImpl() gives a value read from a variable as it was read), a ternary,
+    a null coalescing or a value coalescing operator whose value operands are such expressions (each gives the value of
+    the operand it chose as it was evaluated), or a literal value.  An assignment (<tt>o = x</tt>), a call or any other
+    expression gives a reference of its own, which the AST interpreter's predicate holds until the element has been
+    decided on, also when its code reads a local after writing it (qore#8125)
+*/
+static bool qore_ir_expr_borrows_locals(const QoreValue& expr, int depth = 0) {
+    if (!expr.hasNode()) {
+        return true;
+    }
+    if (depth > 16) {
+        return false;
+    }
+    const AbstractQoreNode* node = expr.getInternalNode();
+    if (auto* var = dynamic_cast<const VarRefNode*>(node)) {
+        return var->getType() == VT_LOCAL && !dynamic_cast<const VarRefDeclNode*>(var);
+    }
+    if (auto* cast = dynamic_cast<const QoreClassCastOperatorNode*>(node)) {
+        return qore_ir_expr_borrows_locals(cast->getExp(), depth + 1);
+    }
+    if (auto* q = dynamic_cast<const QoreQuestionMarkOperatorNode*>(node)) {
+        return qore_ir_expr_borrows_locals(q->get(1), depth + 1) && qore_ir_expr_borrows_locals(q->get(2), depth + 1);
+    }
+    if (auto* nc = dynamic_cast<const QoreNullCoalescingOperatorNode*>(node)) {
+        return qore_ir_expr_borrows_locals(nc->getLeft(), depth + 1)
+            && qore_ir_expr_borrows_locals(nc->getRight(), depth + 1);
+    }
+    if (auto* vc = dynamic_cast<const QoreValueCoalescingOperatorNode*>(node)) {
+        return qore_ir_expr_borrows_locals(vc->getLeft(), depth + 1)
+            && qore_ir_expr_borrows_locals(vc->getRight(), depth + 1);
+    }
+    // a literal value; any other expression is evaluated
+    return !dynamic_cast<const ParseNode*>(node);
+}
+
+//! Returns true if \a value, the value of a map-select's predicate that the code of the operator (\a body_block and
+//! the blocks from \a body_block_count on) just gave, borrows the values of plain locals
+/** Such a value is a plain read of a local (qore_ir_is_plain_local_read(): not through a reference, not of a
+    closure-bound or a top-level local), an object cast of such a value (<tt>cast<*Obj>(o)</tt>, which gives its
+    operand), a Phi whose incoming values are all such values or constants (<tt>o ?? o</tt>,
+    <tt>c ? o : cast<*Obj>(o)</tt>, <tt>c ? NOTHING : o</tt>) or the value that an expression kept of one
+    (DiscardTempsKeep: the temp scope of a ternary's branches); the expression of the predicate (\a expr) must give
+    such values in the AST interpreter (qore_ir_expr_borrows_locals()): the IR of an assignment reads the local after
+    writing it, and its value is the assignment's own reference there.  The AST
+    interpreter's predicate borrows it from the variable, which keeps it (QoreClassCastOperatorNode::evalImpl() gives a
+    value read from a variable as it was read, as ?:, ?? and ?* give the value of their branch), while the compiled
+    code holds references of its own: a plain read in its frame slot until the next element's read or the end of the
+    statement, a cast, a kept value and the IR interpreter's Phi in theirs (qore#8093, qore#8125).  \a derived gets
+    the casts, Phis and kept values, \a value first, and \a reads the plain reads
+*/
+static bool qore_ir_predicate_borrows_locals(const QoreIRFunction& func, const QoreIRBasicBlock* body_block,
+        size_t body_block_count, QoreIRValue value, const QoreValue& expr, std::vector<QoreIRValue>& derived,
+        std::vector<QoreIRValue>& reads) {
+    if (!qore_ir_expr_borrows_locals(expr)) {
+        return false;
+    }
+    // the instruction of the operator's code that gives a value
+    auto find_def = [&](uint32_t id) -> const QoreIRInstruction* {
+        auto find_in = [id](const QoreIRBasicBlock* b) -> const QoreIRInstruction* {
+            for (auto i = b->instructions.rbegin(), e = b->instructions.rend(); i != e; ++i) {
+                if ((*i)->result.isValid() && (*i)->result.id == id) {
+                    return i->get();
+                }
+            }
+            return nullptr;
+        };
+        for (size_t i = func.blocks.size(); i-- > body_block_count;) {
+            if (func.blocks[i].get() != body_block) {
+                if (const QoreIRInstruction* def = find_in(func.blocks[i].get())) {
+                    return def;
+                }
+            }
+        }
+        return find_in(body_block);
+    };
+    // a predicate of a few nested casts and Phis is followed; a bigger one is released as any other value
+    constexpr size_t Budget = 16;
+    std::vector<QoreIRValue> pending{value};
+    std::unordered_set<uint32_t> visited;
+    while (!pending.empty()) {
+        QoreIRValue v = pending.back();
+        pending.pop_back();
+        if (!v.isValid()) {
+            return false;
+        }
+        if (!visited.insert(v.id).second) {
+            continue;
+        }
+        if (visited.size() > Budget) {
+            return false;
+        }
+        const QoreIRInstruction* def = find_def(v.id);
+        if (!def) {
+            return false;
+        }
+        switch (def->opcode) {
+            case QoreIROpcode::LoadLocal:
+                if (!qore_ir_is_plain_local_read(*static_cast<const QoreIRLocalInstruction*>(def))) {
+                    return false;
+                }
+                reads.push_back(v);
+                break;
+            case QoreIROpcode::CastObject:
+            case QoreIROpcode::DiscardTempsKeep:
+                if (def->operands.empty()) {
+                    return false;
+                }
+                derived.push_back(v);
+                pending.push_back(def->operands[0]);
+                break;
+            case QoreIROpcode::Invoke:
+                // the cast in a try block
+                if (static_cast<const QoreIRInvokeInstruction*>(def)->invoke_opcode != QoreIROpcode::CastObject
+                        || def->operands.empty()) {
+                    return false;
+                }
+                derived.push_back(v);
+                pending.push_back(def->operands[0]);
+                break;
+            case QoreIROpcode::Phi:
+                derived.push_back(v);
+                for (const auto& inc : static_cast<const QoreIRPhiInstruction*>(def)->incoming) {
+                    pending.push_back(inc.value);
+                }
+                break;
+            // a constant of a Phi, which holds no object
+            case QoreIROpcode::ConstInt:
+            case QoreIROpcode::ConstFloat:
+            case QoreIROpcode::ConstBool:
+            case QoreIROpcode::ConstNothing:
+            case QoreIROpcode::ConstNull:
+            case QoreIROpcode::ConstString:
+            case QoreIROpcode::ConstDate:
+            case QoreIROpcode::ConstChar:
+            case QoreIROpcode::ConstBoolBoxed:
+                if (v.id == value.id) {
+                    return false;
+                }
+                break;
+            default:
+                return false;
+        }
+    }
+    return !reads.empty();
+}
+
+//! Converts \a predicate_result, the value of a map-select's or a hash map-select's predicate \a expr, to a bool, and
+//! returns the bool; \a predicate_value gets the value if the element releases it
+/** A value that borrows the values of plain locals (qore_ir_predicate_borrows_locals()) is released right after its
+    conversion, with the reads of the locals, which makes its lifetime the AST interpreter's also when the operator's
+    expressions or the rest of the statement write a local (directly or through a reference), and the reads are
+    recorded (QoreIRFunction::elidable_predicate_reads), so that QoreIRFunction::releasePlainLocalReadsBeforeWrites()
+    removes their releases in a function that creates no reference when the statement does not write the local: they
+    can then not be observed and only cost an instruction for each element.  The releases of the casts, Phis and kept
+    values are the releases of their own references, which the element released otherwise (the value) or the end of
+    the statement (the others).  A release finds nothing in a slot that the code has released already (the end of a
+    ternary's temp scope) or that the element's path did not set: the IR interpreter's slot then has no cleanup entry,
+    and native code's is NOTHING.  The operator's exception cleanup does not list
+    the value, which nothing else holds then (qore#8093, qore#8125).  Any other value (\a predicate_value) is released
+    when the element has been decided on (see QoreIRLowering::releasePredicateValue()); \a may_hold_object is false if
+    the type of the predicate holds no object: its releases cannot be observed, and none is made
+*/
+static QoreIRValue qore_ir_lower_predicate_bool(QoreIRBuilder& builder, const QoreIRBasicBlock* body_block,
+        size_t body_block_count, QoreIRValue predicate_result, const QoreValue& expr, bool may_hold_object,
+        QoreIRValue& predicate_value, const QoreProgramLocation* loc) {
+    std::vector<QoreIRValue> derived;
+    std::vector<QoreIRValue> reads;
+    bool borrows = qore_ir_predicate_borrows_locals(*builder.getFunction(), body_block, body_block_count,
+        predicate_result, expr, derived, reads);
+    QoreIRValue rv = builder.createUnaryOp(QoreIROpcode::ToBool, predicate_result, loc)->result;
+    if (!borrows) {
+        predicate_value = predicate_result;
+        return rv;
+    }
+    if (may_hold_object) {
+        QoreIRFunction* func = builder.getFunction();
+        for (const QoreIRValue& v : derived) {
+            builder.createReleaseOwnedTemp(v, loc);
+        }
+        for (const QoreIRValue& read : reads) {
+            builder.createReleaseOwnedTemp(read, loc);
+            func->elidable_predicate_reads.insert(read.id);
+        }
+    }
+    return rv;
+}
+
+//! Returns true if \a value is a Phi of the code of a functional operator (just lowered) that can give \a element, or
+//! the value that an expression kept of such a Phi (DiscardTempsKeep)
+/** The code is \a body_block and the blocks from \a body_block_count on.  Such a Phi (the key <tt>($2 ?? $1)</tt> or
+    <tt>(c ? $1 : new Obj())</tt> of a hash map-select, whose <tt>$1</tt> is the element in the virtual implicit
+    context) holds the element's reference when it gives it: released, it releases the element (see
+    qore_ir_value_phis())
+*/
+static bool qore_ir_phi_can_give(const QoreIRFunction& func, const QoreIRBasicBlock* body_block,
+        size_t body_block_count, QoreIRValue value, QoreIRValue element) {
+    if (!value.isValid() || !element.isValid() || value.id == element.id) {
+        return false;
+    }
+    // the Phis and the kept values of the code, with the values that they can give, and the Phis among them
+    std::unordered_map<uint32_t, std::vector<uint32_t>> sources;
+    std::unordered_set<uint32_t> phis;
+    auto add_block = [&sources, &phis](const QoreIRBasicBlock* b) {
+        for (const auto& inst : b->instructions) {
+            if (!inst->result.isValid()) {
+                continue;
+            }
+            if (inst->opcode == QoreIROpcode::Phi) {
+                std::vector<uint32_t>& ids = sources[inst->result.id];
+                for (const auto& inc : static_cast<const QoreIRPhiInstruction*>(inst.get())->incoming) {
+                    ids.push_back(inc.value.id);
+                }
+                phis.insert(inst->result.id);
+            } else if (inst->opcode == QoreIROpcode::DiscardTempsKeep && !inst->operands.empty()) {
+                sources[inst->result.id].push_back(inst->operands[0].id);
+            }
+        }
+    };
+    add_block(body_block);
+    for (size_t i = body_block_count; i < func.blocks.size(); ++i) {
+        if (func.blocks[i].get() != body_block) {
+            add_block(func.blocks[i].get());
+        }
+    }
+    std::unordered_set<uint32_t> visited;
+    std::vector<uint32_t> pending{value.id};
+    while (!pending.empty()) {
+        uint32_t id = pending.back();
+        pending.pop_back();
+        if (!visited.insert(id).second) {
+            continue;
+        }
+        auto i = sources.find(id);
+        if (i == sources.end()) {
+            continue;
+        }
+        for (uint32_t source : i->second) {
+            // a value kept of the element itself has a reference of its own; a Phi takes the element's
+            if (source == element.id) {
+                if (phis.count(id)) {
+                    return true;
+                }
+                continue;
+            }
+            pending.push_back(source);
+        }
+    }
+    return false;
+}
+
+//! Returns the values that the exception cleanup of a hash map-select releases after the Phis of its predicate that
+//! give the element (\a predicate_phis): the value \a value and the key \a key of the element (if they can hold an
+//! object), the predicate's value \a predicate (see qore_ir_map_select_cleanup_predicate()) and the element
+/** The AST interpreter's hash map-select destroys the holders of an element in reverse
+    (QoreHashMapSelectOperatorNode::mapIterator(), evalCommon()): the value, the key, the predicate's value and then
+    the implicit argument list of the element (qore#8093).  The key is live while the value expression runs.  A key or
+    a value that is the element (\a element) is released as the element, once; a key that can give the element
+    (\a key_gives_element, see qore_ir_phi_can_give()) holds the element's reference and is released after the
+    predicate's value, where the element is; \a cleanup_element is the element as the cleanup releases it, or invalid
+    if its release cannot be observed (an element of a typed list)
+*/
+static std::vector<QoreIRValue> qore_ir_hash_map_select_cleanup_values(QoreIRValue value, QoreIRValue key,
+        QoreIRValue predicate, bool predicate_may_hold_object, bool key_gives_element, QoreIRValue element,
+        QoreIRValue cleanup_element, const std::vector<QoreIRValue>& predicate_phis) {
+    std::vector<QoreIRValue> values;
+    if (value.isValid() && value.id != element.id) {
+        values.push_back(value);
+    }
+    if (key.isValid() && key.id == element.id) {
+        key = QoreIRValue();
+    }
+    if (key.isValid() && !key_gives_element) {
+        values.push_back(key);
+    }
+    if (qore_ir_map_select_cleanup_predicate(predicate, element, predicate_may_hold_object, predicate_phis)) {
+        values.push_back(predicate);
+    }
+    if (key.isValid() && key_gives_element) {
+        values.push_back(key);
+    }
+    if (cleanup_element.isValid()) {
+        values.push_back(cleanup_element);
+    }
+    return values;
+}
+
 //! Returns the Phis of the code of a functional operator (just lowered) that give its values, with their groups
 /** The code is \a body_block and the blocks from \a body_block_count on; \a groups are the operator's values that
     the AST interpreter holds (the element of a map-select's predicate; the accumulator and the element of a fold), at
@@ -24378,9 +24700,10 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
 
         // an exception that leaves the loop for a handler of this function releases the list built so far and then
         // the source, as the AST interpreter does (see FunctionalLoopExceptionCleanup); the loop has no iterator, and
-        // the element is the list's own
+        // the element is the list's own; the cleanup also exists when only the predicate's value can hold an object,
+        // which it releases before the statement's other temporaries (qore#8093)
         FunctionalLoopExceptionCleanup loop_cleanup(*this, qore_ir_type_may_hold_object(elem_type)
-            || qore_ir_type_may_hold_object(map_type));
+            || qore_ir_type_may_hold_object(map_type) || qore_ir_type_may_hold_object(getExprTypeInfo(ms->get(2))));
         if (!loop_cleanup.init("mapselect.direct.exception.cleanup", error)) {
             return QoreIRValue();
         }
@@ -24494,8 +24817,11 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
             if (!predicate_result.isValid()) {
                 return QoreIRValue();
             }
-            predicate_value = predicate_result;
-            return builder.createUnaryOp(QoreIROpcode::ToBool, predicate_result, ms->loc)->result;
+            // a value that borrows the values of plain locals is released once it has been converted to a bool
+            // (see qore_ir_lower_predicate_bool())
+            return qore_ir_lower_predicate_bool(builder, body_block, body_block_count, predicate_result,
+                ms->get(2), qore_ir_type_may_hold_object(getExprTypeInfo(ms->get(2))),
+                predicate_value, ms->loc);
         };
         auto lower_map = [&]() -> QoreIRValue {
             // a value that is not used is a statement of its own for each element (see design/temporary-lifetime.md)
@@ -24545,6 +24871,12 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
             builder.createBranchIf(predicate_bool, append_block, cont_block, ms->loc);
 
             // Append block: evaluate map expression and append to result
+            // the append block, whose map expression opens a temp scope of its own, is laid out after the blocks that
+            // the predicate created (a ternary, the continuation of a call that can raise), as the code runs: the LLVM
+            // code generator pairs the marks of the temp scopes with the temporaries in the order of the blocks, and
+            // the map expression's scope then took the predicate's value, which the predicate's scope gives to the
+            // enclosing one, and released it when the map expression ended (qore#8093)
+            qore_ir_move_loop_exit_blocks(builder.getFunction(), body_block_count, {append_block});
             builder.setBlock(append_block);
             map_result = combined ? lower_map()
                 : (map_context
@@ -24563,6 +24895,11 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
             builder.createBranch(cont_block, ms->loc);
 
             // Continue block: increment index, loop back
+            // the continue block, which releases the predicate's value, is laid out after the blocks that the predicate
+            // and the map expression created (a ternary, the continuation of a call that can raise), which define the
+            // value, as the code runs: the LLVM code generator lowers the blocks in their order and releases only a
+            // value whose cleanup slot it has created (qore#8093)
+            qore_ir_move_loop_exit_blocks(builder.getFunction(), body_block_count, {cont_block});
             builder.setBlock(cont_block);
 
             if (use_typed_scalar_construction) {
@@ -24796,8 +25133,11 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
         if (!predicate_result.isValid()) {
             return QoreIRValue();
         }
-        predicate_value = predicate_result;
-        return builder.createUnaryOp(QoreIROpcode::ToBool, predicate_result, ms->loc)->result;
+        // a value that borrows the values of plain locals is released once it has been converted to a bool
+        // (see qore_ir_lower_predicate_bool())
+        return qore_ir_lower_predicate_bool(builder, body_block, body_block_count, predicate_result,
+            ms->get(2), qore_ir_type_may_hold_object(getExprTypeInfo(ms->get(2))),
+            predicate_value, ms->loc);
     };
     QoreIRValue appended_type_state;
     auto lower_map = [&]() -> QoreIRValue {
@@ -24860,6 +25200,12 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
         builder.createBranchIf(predicate_bool, append_block, cont_block, ms->loc);
 
         // Append block: evaluate map expression and append to result
+        // the append block, whose map expression opens a temp scope of its own, is laid out after the blocks that the
+        // predicate created (a ternary, the continuation of a call that can raise), as the code runs: the LLVM code
+        // generator pairs the marks of the temp scopes with the temporaries in the order of the blocks, and the map
+        // expression's scope then took the predicate's value, which the predicate's scope gives to the enclosing one,
+        // and released it when the map expression ended (qore#8093)
+        qore_ir_move_loop_exit_blocks(builder.getFunction(), body_block_count, {append_block});
         builder.setBlock(append_block);
         map_result = combined ? lower_map()
             : (map_context
@@ -24872,6 +25218,11 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
         builder.createBranch(cont_block, ms->loc);
 
         // Continue block: increment index, loop back
+        // the continue block, which releases the predicate's value, is laid out after the blocks that the predicate and
+        // the map expression created (a ternary, the continuation of a call that can raise), which define the value, as
+        // the code runs: the LLVM code generator lowers the blocks in their order and releases only a value whose
+        // cleanup slot it has created (qore#8093)
+        qore_ir_move_loop_exit_blocks(builder.getFunction(), body_block_count, {cont_block});
         builder.setBlock(cont_block);
         if (type_state_phi) {
             next_type_state = builder.createPhi({{type_state_phi->result, predicate_exit_block},
@@ -25390,6 +25741,18 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
             hms->loc)->result;
         builder.createBranchIf(is_nothing, nothing_block, preheader_block, hms->loc);
 
+        // an exception that leaves the loop for a handler of this function releases the element's values, the hash
+        // built so far and then the source, as the AST interpreter does (see FunctionalLoopExceptionCleanup); the loop
+        // has no iterator, and the element is the list's own; it also exists when only the predicate's value can hold
+        // an object (qore#8093)
+        FunctionalLoopExceptionCleanup loop_cleanup(*this, qore_ir_type_may_hold_object(elem_type)
+            || qore_ir_type_may_hold_object(getExprTypeInfo(hms->get(0)))
+            || qore_ir_type_may_hold_object(getExprTypeInfo(hms->get(1)))
+            || qore_ir_type_may_hold_object(getExprTypeInfo(hms->get(3))));
+        if (!loop_cleanup.init("hashmapselect.direct.exception.cleanup", error)) {
+            return QoreIRValue();
+        }
+
         // Preheader: create empty result hash and proceed to loop
         builder.setBlock(preheader_block);
         QoreIRValue list_size = builder.createListSize(input_list, hms->loc)->result;
@@ -25419,6 +25782,8 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
 
         // Load element at current index
         QoreIRValue element_val = builder.createListGetValue(input_list, index_val, hms->loc)->result;
+        // the body releases nothing on an exception before the loop's cleanup does (see UnmarkedExceptionTempScope)
+        UnmarkedExceptionTempScope body_scope(builder, loop_cleanup.get() != nullptr);
 
         // the select predicate (operand 3) and the key and value expressions (operands 0 and 1) run with the element
         // as the implicit argument list also at run time when they need it, decided before they are lowered: each on
@@ -25441,20 +25806,32 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
             virtual_implicit = saved;
             return rv;
         };
+        // the predicate's value, released when the element has been decided on, as by the AST interpreter (see
+        // releasePredicateValue(), qore#8093)
+        QoreIRValue predicate_value;
         auto lower_predicate = [&]() -> QoreIRValue {
             QoreIRValue predicate_result = lowerElementExpression(hms->get(3), hms->loc, error);
             if (!predicate_result.isValid()) {
                 return QoreIRValue();
             }
-            return builder.createUnaryOp(QoreIROpcode::ToBool, predicate_result, hms->loc)->result;
+            // a value that borrows the values of plain locals is released once it has been converted to a bool
+            // (see qore_ir_lower_predicate_bool())
+            return qore_ir_lower_predicate_bool(builder, body_block, body_block_count, predicate_result,
+                hms->get(3), qore_ir_type_may_hold_object(getExprTypeInfo(hms->get(3))),
+                predicate_value, hms->loc);
         };
         QoreIRValue inserted_type_state;
+        // the key and the value of the last selected element, which an exception that leaves the loop releases (see
+        // FunctionalLoopExceptionCleanup::finish())
+        QoreIRValue key_result, value_result;
+        // true if the key can be the element (see below)
+        bool key_gives_element = false;
         auto lower_insert = [&]() -> QoreIRValue {
-            QoreIRValue key_result = lowerElementExpression(hms->get(0), hms->loc, error);
+            key_result = lowerElementExpression(hms->get(0), hms->loc, error);
             if (!key_result.isValid()) {
                 return QoreIRValue();
             }
-            QoreIRValue value_result = lowerElementExpression(hms->get(1), hms->loc, error);
+            value_result = lowerElementExpression(hms->get(1), hms->loc, error);
             if (!value_result.isValid()) {
                 return QoreIRValue();
             }
@@ -25467,9 +25844,23 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
                 withExceptionTarget(builder.createHashSetKeyValue(result_hash, key_result, value_result, hms->loc));
             }
             releaseStoredOperatorValue(value_result, getExprTypeInfo(hms->get(1)), element_val, hms->loc);
+            // the key's value is released once it has been inserted, before the predicate's value, as the AST
+            // interpreter releases it (see releasePredicateValue(), qore#8093); a key that can be the element (a Phi of
+            // it: ($2 ?? $1)) holds the element's reference, which the AST interpreter's key does not, and is released
+            // after the predicate's value, where the element is (the continue block's release of the predicate's value
+            // then finds nothing)
+            key_gives_element = qore_ir_type_may_hold_object(getExprTypeInfo(hms->get(0)))
+                && qore_ir_phi_can_give(*builder.getFunction(), body_block, body_block_count, key_result, element_val);
+            if (key_gives_element) {
+                releasePredicateValue(predicate_value, hms->get(3), element_val, hms->loc);
+            }
+            releasePredicateValue(key_result, hms->get(0), element_val, hms->loc);
             return key_result;
         };
         QoreIRValue next_type_state;
+        // the Phis of the predicate that give the element, which the exception cleanup releases before it
+        // (qore_ir_predicate_exit_releases(), qore#8006)
+        std::vector<QoreIRValue> predicate_phis;
         // lowers the predicate, the branch, the insertion and the continue block's phi; combined if they run in one
         // implicit context that the caller set
         auto lower_body = [&](bool combined) -> QoreIRValue {
@@ -25481,26 +25872,44 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
                 return QoreIRValue();
             }
             QoreIRBasicBlock* predicate_exit_block = builder.getBlock();
+            // only the operator's exception cleanup releases them (see qore_ir_predicate_exit_releases())
+            if (loop_cleanup.get()) {
+                predicate_phis = qore_ir_predicate_exit_releases(*builder.getFunction(), body_block,
+                    body_block_count, element_val);
+            }
             builder.createBranchIf(predicate_bool, insert_block, cont_block, hms->loc);
 
             // Insert block: evaluate key and value, insert into hash
+            // the insert block, whose key and value expressions open temp scopes of their own, is laid out after the
+            // blocks that the predicate created (a ternary, the continuation of a call that can raise), as the code
+            // runs: the LLVM code generator pairs the marks of the temp scopes with the temporaries in the order of the
+            // blocks, and the key's scope then took the predicate's value, which the predicate's scope gives to the
+            // enclosing one, and released it before the value expression ran (qore#8093)
+            qore_ir_move_loop_exit_blocks(builder.getFunction(), body_block_count, {insert_block});
             builder.setBlock(insert_block);
-            QoreIRValue key_result = combined ? lower_insert()
+            QoreIRValue inserted = combined ? lower_insert()
                 : (insert_context
                     ? lowerWithImplicitContext(element_val, index_val, hms->loc, nullptr, error, lower_insert)
                     : with_virtual(lower_insert));
-            if (!key_result.isValid()) {
+            if (!inserted.isValid()) {
                 return QoreIRValue();
             }
             QoreIRBasicBlock* insert_exit_block = builder.getBlock();
             builder.createBranch(cont_block, hms->loc);
 
             // Continue block; the type state after this element: folded when the element was selected
+            // the continue block, which releases the predicate's value, is laid out after the blocks that the predicate
+            // and the key and value expressions created (a ternary, the continuation of a call that can raise), which
+            // define the value, as the code runs: the LLVM code generator lowers the blocks in their order and releases
+            // only a value whose cleanup slot it has created (qore#8093)
+            qore_ir_move_loop_exit_blocks(builder.getFunction(), body_block_count, {cont_block});
             builder.setBlock(cont_block);
             if (type_state_phi) {
                 next_type_state = builder.createPhi({{type_state_phi->result, predicate_exit_block},
                     {inserted_type_state, insert_exit_block}}, hms->loc, QoreIRPhiValueKind::NativeInt)->result;
             }
+            // the predicate's value is released when the element has been decided on, as by the AST interpreter
+            releasePredicateValue(predicate_value, hms->get(3), element_val, hms->loc);
             return predicate_bool;
         };
         QoreIRValue body_result = predicate_context && insert_context
@@ -25535,6 +25944,18 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
             type_state_phi->operands.push_back(type_state_init);
             type_state_phi->operands.push_back(next_type_state);
         }
+        body_scope.end();
+        // an exception in the predicate, the key or the value expression releases the Phis of the predicate that give
+        // the element (qore#8006), the value, the key, the predicate's value and the element (qore#8093)
+        loop_cleanup.finish(QoreIRValue(), input_list, QoreIRValue(), result_hash, hms->loc,
+            qore_ir_hash_map_select_cleanup_values(
+                qore_ir_observable_release(value_result, getExprTypeInfo(hms->get(1))),
+                qore_ir_observable_release(key_result, getExprTypeInfo(hms->get(0))), predicate_value,
+                qore_ir_type_may_hold_object(getExprTypeInfo(hms->get(3))), key_gives_element, element_val,
+                qore_ir_observable_release(element_val, elem_type), predicate_phis),
+            {}, predicate_phis);
+        // the blocks that the predicate and the key and value expressions created (a ternary, a short-circuit
+        // operator) come before the blocks after the loop, as the code runs (see lowerMapNative())
         qore_ir_move_loop_exit_blocks(builder.getFunction(), body_block_count, {exit_block, final_block});
 
         // Exit block: result_hash is the result (empty for size 0)
@@ -25647,17 +26068,26 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
         virtual_implicit = saved;
         return rv;
     };
+    // the predicate's value, released when the element has been decided on, as by the AST interpreter (see
+    // releasePredicateValue(), qore#8093)
+    QoreIRValue predicate_value;
     auto lower_predicate = [&]() -> QoreIRValue {
         QoreIRValue predicate_result = lowerElementExpression(hms->get(3), hms->loc, error);
         if (!predicate_result.isValid()) {
             return QoreIRValue();
         }
-        return builder.createUnaryOp(QoreIROpcode::ToBool, predicate_result, hms->loc)->result;
+        // a value that borrows the values of plain locals is released once it has been converted to a bool
+        // (see qore_ir_lower_predicate_bool())
+        return qore_ir_lower_predicate_bool(builder, body_block, body_block_count, predicate_result,
+            hms->get(3), qore_ir_type_may_hold_object(getExprTypeInfo(hms->get(3))),
+            predicate_value, hms->loc);
     };
     QoreIRValue inserted_type_state;
     // the key and the value of the last selected element, which an exception that leaves the loop releases (see
     // FunctionalLoopExceptionCleanup::finish())
     QoreIRValue key_result, value_result;
+    // true if the key can be the element (see below)
+    bool key_gives_element = false;
     auto lower_insert = [&]() -> QoreIRValue {
         key_result = lowerElementExpression(hms->get(0), hms->loc, error);
         if (!key_result.isValid()) {
@@ -25676,6 +26106,17 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
             withExceptionTarget(builder.createHashSetKeyValue(result_hash, key_result, value_result, hms->loc));
         }
         releaseStoredOperatorValue(value_result, getExprTypeInfo(hms->get(1)), element_val, hms->loc);
+        // the key's value is released once it has been inserted, before the predicate's value, as the AST interpreter
+        // releases it (see releasePredicateValue(), qore#8093); a key that can be the element (a Phi of it: ($2 ?? $1))
+        // holds the element's reference, which the AST interpreter's key does not, and is released after the
+        // predicate's value, where the element is (the continue block's release of the predicate's value then finds
+        // nothing)
+        key_gives_element = qore_ir_type_may_hold_object(getExprTypeInfo(hms->get(0)))
+            && qore_ir_phi_can_give(*builder.getFunction(), body_block, body_block_count, key_result, element_val);
+        if (key_gives_element) {
+            releasePredicateValue(predicate_value, hms->get(3), element_val, hms->loc);
+        }
+        releasePredicateValue(key_result, hms->get(0), element_val, hms->loc);
         return key_result;
     };
     QoreIRValue next_type_state;
@@ -25701,6 +26142,12 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
         builder.createBranchIf(predicate_bool, insert_block, cont_block, hms->loc);
 
         // Insert block: evaluate key and value, insert into hash
+        // the insert block, whose key and value expressions open temp scopes of their own, is laid out after the blocks
+        // that the predicate created (a ternary, the continuation of a call that can raise), as the code runs: the LLVM
+        // code generator pairs the marks of the temp scopes with the temporaries in the order of the blocks, and the
+        // key's scope then took the predicate's value, which the predicate's scope gives to the enclosing one, and
+        // released it before the value expression ran (qore#8093)
+        qore_ir_move_loop_exit_blocks(builder.getFunction(), body_block_count, {insert_block});
         builder.setBlock(insert_block);
         QoreIRValue inserted = combined ? lower_insert()
             : (insert_context
@@ -25713,11 +26160,18 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
         builder.createBranch(cont_block, hms->loc);
 
         // Continue block; the type state after this element: folded when the element was selected
+        // the continue block, which releases the predicate's value, is laid out after the blocks that the predicate and
+        // the key and value expressions created (a ternary, the continuation of a call that can raise), which define
+        // the value, as the code runs: the LLVM code generator lowers the blocks in their order and releases only a
+        // value whose cleanup slot it has created (qore#8093)
+        qore_ir_move_loop_exit_blocks(builder.getFunction(), body_block_count, {cont_block});
         builder.setBlock(cont_block);
         if (type_state_phi) {
             next_type_state = builder.createPhi({{type_state_phi->result, predicate_exit_block},
                 {inserted_type_state, insert_exit_block}}, hms->loc, QoreIRPhiValueKind::NativeInt)->result;
         }
+        // the predicate's value is released when the element has been decided on, as by the AST interpreter
+        releasePredicateValue(predicate_value, hms->get(3), element_val, hms->loc);
         return predicate_bool;
     };
     QoreIRValue body_result = predicate_context && insert_context
@@ -25746,9 +26200,15 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
     index_phi->operands.push_back(init_index);
     index_phi->operands.push_back(next_index);
     body_scope.end();
-    loop_cleanup.finish(iter_val, input_list, element_val, result_hash, hms->loc,
-        {qore_ir_observable_release(key_result, getExprTypeInfo(hms->get(0))),
-         qore_ir_observable_release(value_result, getExprTypeInfo(hms->get(1)))}, {}, predicate_phis);
+    // an exception in the predicate, the key or the value expression releases the Phis of the predicate that give the
+    // element (qore#8006), the value, the key, the predicate's value and the element (qore#8093)
+    loop_cleanup.finish(iter_val, input_list, QoreIRValue(), result_hash, hms->loc,
+        qore_ir_hash_map_select_cleanup_values(
+            qore_ir_observable_release(value_result, getExprTypeInfo(hms->get(1))),
+            qore_ir_observable_release(key_result, getExprTypeInfo(hms->get(0))), predicate_value,
+            qore_ir_type_may_hold_object(getExprTypeInfo(hms->get(3))), key_gives_element, element_val, element_val,
+            predicate_phis),
+        {}, predicate_phis);
     // the blocks that the body created come before the blocks after the loop, as the code runs; without the type
     // of the values to track, the loop exits from its header, which stays before the body
     qore_ir_move_loop_exit_blocks(builder.getFunction(), body_block_count,
@@ -26092,16 +26552,21 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
             return builder.createConstBool(true, pred_loc)->result;
         }
 
+        // the code of the predicate: the current block and the blocks that it creates
+        const QoreIRBasicBlock* pred_block = builder.getBlock();
+        const size_t pred_block_count = builder.getFunction()->blocks.size();
         QoreIRValue pred_result = lowerLazyPipelineStage(*pred, pred_loc, element_val, index_val, error);
         if (!pred_result.isValid()) {
             return QoreIRValue();
         }
-        QoreIRValue rv = builder.createUnaryOp(QoreIROpcode::ToBool, pred_result, pred_loc)->result;
         if (kept_value) {
-            *kept_value = pred_result;
-        } else {
-            releasePredicateValue(pred_result, *pred, element_val, pred_loc);
+            // a value that borrows the values of plain locals is released once it has been converted to a bool
+            // (see qore_ir_lower_predicate_bool(), qore#8125)
+            return qore_ir_lower_predicate_bool(builder, pred_block, pred_block_count, pred_result, *pred,
+                qore_ir_type_may_hold_object(getExprTypeInfo(*pred)), *kept_value, pred_loc);
         }
+        QoreIRValue rv = builder.createUnaryOp(QoreIROpcode::ToBool, pred_result, pred_loc)->result;
+        releasePredicateValue(pred_result, *pred, element_val, pred_loc);
         return rv;
     };
 
@@ -27694,16 +28159,21 @@ bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* forea
             return builder.createConstBool(true, pred_loc)->result;
         }
 
+        // the code of the predicate: the current block and the blocks that it creates
+        const QoreIRBasicBlock* pred_block = builder.getBlock();
+        const size_t pred_block_count = builder.getFunction()->blocks.size();
         QoreIRValue pred_result = lowerLazyPipelineStage(*pred, pred_loc, element_val, index_val, error);
         if (!pred_result.isValid()) {
             return QoreIRValue();
         }
-        QoreIRValue rv = builder.createUnaryOp(QoreIROpcode::ToBool, pred_result, pred_loc)->result;
         if (kept_value) {
-            *kept_value = pred_result;
-        } else {
-            releasePredicateValue(pred_result, *pred, element_val, pred_loc);
+            // a value that borrows the values of plain locals is released once it has been converted to a bool
+            // (see qore_ir_lower_predicate_bool(), qore#8125)
+            return qore_ir_lower_predicate_bool(builder, pred_block, pred_block_count, pred_result, *pred,
+                qore_ir_type_may_hold_object(getExprTypeInfo(*pred)), *kept_value, pred_loc);
         }
+        QoreIRValue rv = builder.createUnaryOp(QoreIROpcode::ToBool, pred_result, pred_loc)->result;
+        releasePredicateValue(pred_result, *pred, element_val, pred_loc);
         return rv;
     };
 

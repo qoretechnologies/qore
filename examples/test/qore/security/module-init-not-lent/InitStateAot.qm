@@ -24,6 +24,12 @@ public namespace InitStateAot {
         string probe() {
             return SandboxManager::isCallerRestricted(DOM_FILESYSTEM) ? "FILESYSTEM" : "none";
         }
+
+        #! returns the object of the namespace constant: a read in a method of a lent object, which runs the
+        #! constant's initializer if it is still pending
+        AotProbe getNs() {
+            return NsProbe;
+        }
     }
 
     #! created by the initializer of a namespace constant

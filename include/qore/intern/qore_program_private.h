@@ -2218,6 +2218,44 @@ public:
 
     //! the options that a locked Program may disable although they are locked in: free options, positive options and
     //! the options of style and backward compatibility (see checkDisableParseOptions())
+    //! returns true if setting (\a set) or disabling \a po leaves the options in effect, \a current, as they are
+    /** Such a change, a parse directive or a call that restates an option in effect, is accepted on a Program whose
+        options are locked, as it adds and lifts nothing; any other change is checked against the lock (qore#8070).
+        The options in effect have the options that they imply already (withImplications()), so a set changes nothing
+        if they have every option that it sets and %modern resets none of them; the test is made on the masks only,
+        as the options given are not validated yet (a conflict of %modern with a compatibility option is refused
+        after it)
+
+        @param reset the compatibility options that %modern resets with the change (see getModernResetOptions())
+    */
+    DLLLOCAL static bool isNoOptionChange(const QoreParseOptions& current, const QoreParseOptions& po, bool set,
+            const QoreParseOptions& reset = QoreParseOptions()) {
+        return set ? (!(po & ~current) && !(current & reset)) : !(current & po);
+    }
+
+    //! returns true if the lock of the parse options refuses setting (\a set) or disabling \a po, given the options
+    //! in effect, \a current; po_mutex must be held
+    DLLLOCAL bool lockRefuses(const QoreParseOptions& po, bool set, const QoreParseOptions& current,
+            const QoreParseOptions& reset = QoreParseOptions()) {
+        return (set ? checkSetParseOptions(po) : checkDisableParseOptions(po))
+            && lockRefusesChange(po, set, current, reset);
+    }
+
+    //! returns true if the lock of the parse options refuses a change that checkSetParseOptions() or
+    //! checkDisableParseOptions() refused, given the options in effect, \a current; po_mutex must be held
+    /** A change that leaves the options in effect as they are is accepted (qore#8070), except that the module whose
+        Program has the lock of the restrictions of the code that loads it (po_module_caller_lock) may not set a
+        positive option that gives a capability (one not in moduleLockMaySet()), also when its Program has it already
+        from the Program that loads the module (qore#7860)
+    */
+    DLLLOCAL bool lockRefusesChange(const QoreParseOptions& po, bool set, const QoreParseOptions& current,
+            const QoreParseOptions& reset) {
+        if (set && po_module_caller_lock && !!(po & QoreParseOptions::POSITIVE_OPTIONS & ~moduleLockMaySet())) {
+            return true;
+        }
+        return !isNoOptionChange(current, po, set, reset);
+    }
+
     DLLLOCAL static const QoreParseOptions& lockedMayDisable() {
         static const QoreParseOptions may_disable = QoreParseOptions::FREE_OPTIONS
             | QoreParseOptions::POSITIVE_OPTIONS
@@ -5873,7 +5911,7 @@ public:
             std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
             // as setParseOptions() / disableParseOptions(); the parse errors are raised without po_mutex, as raising
             // one takes other locks
-            if (isLocked(po, set)) {
+            if (isLocked(po, set, frame)) {
                 parse_error(*loc, "parse options have been locked on this program object");
                 return -1;
             }
@@ -5950,9 +5988,12 @@ public:
     }
 
     //! returns true if setting (\a set) or disabling \a po is refused by the lock of the parse options
-    DLLLOCAL bool isLocked(const QoreParseOptions& po, bool set) {
+    DLLLOCAL bool isLocked(const QoreParseOptions& po, bool set, const ParseOptionsOverlayFrame* frame = nullptr) {
+        // the write lock before po_mutex (see po_mutex); the callers hold it already
+        std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
+        QoreParseOptions current = frame ? frame->view(pwo.parse_options.loadShared()) : pwo.parse_options.loadShared();
         std::lock_guard<std::mutex> po_guard(po_mutex);
-        return set ? checkSetParseOptions(po) : checkDisableParseOptions(po);
+        return lockRefuses(po, set, current);
     }
 
     //! sets (\a set) or disables \a po unless the lock of the parse options refuses it; returns true if refused
@@ -5970,11 +6011,21 @@ public:
         std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
         std::lock_guard<std::mutex> po_guard(po_mutex);
         if (set ? checkSetParseOptions(po) : checkDisableParseOptions(po)) {
-            return true;
+            // the options in effect: a change that leaves them as they are is accepted, but nothing is recorded for
+            // it, neither in the frame (its overlay would keep the options in the frame if the Program's own options
+            // change while it is in effect) nor as options that the code set itself (qore#8070); a module of
+            // restricted code is refused a capability also then (qore#7860)
+            QoreParseOptions current = frame ? frame->view(pwo.parse_options.loadShared())
+                : pwo.parse_options.loadShared();
+            return lockRefusesChange(po, set, current, reset);
         }
         if (frame) {
+            // the restrictions that the parsing thread's scoped options get are noted before they are applied (see
+            // qore_program_restrictions_seen; qore#8023)
             QoreParseOptions before = frame->view(pwo.parse_options.loadShared());
-            frame->applyChange(before, withImplications(set ? ((before & ~reset) | po) : (before & ~po)), po, set);
+            QoreParseOptions after = withImplications(set ? ((before & ~reset) | po) : (before & ~po));
+            qore_note_program_parse_options(after);
+            frame->applyChange(before, after, po, set);
             if (!set) {
                 frame->directive_compat &= ~po;
             } else if (directive) {
@@ -6565,6 +6616,8 @@ public:
     DLLLOCAL QoreParseOptions linkModuleHeaderFrame(ParseOptionsOverlayFrame& frame, const QoreParseOptions& header_po) {
         assert(frame.kind == ParseOptionsOverlayFrame::MODULE_HEADER);
         QoreParseOptions added = header_po & ~pwo.parse_options.load();
+        // noted before the frame applies them (see qore_program_restrictions_seen; qore#8023)
+        qore_note_program_parse_options(added);
         linkDeltaFrame(frame);
         frame.add |= added;
         frame.remove &= ~added;
@@ -7621,6 +7674,19 @@ public:
      */
     DLLLOCAL static void getEffectiveModulePathLists(const QoreProgram* pgm, std::vector<std::string>& prepended,
             std::vector<std::string>& appended);
+
+    //! Returns the directories that code that is not trusted added to the module search-path lists of \a pgm in this
+    //! thread
+    /** These are the Program's tenant_module_paths, with the directories of the scopes of AOT modules that code that
+        is not trusted chose (see QoreModulePathScope) whose dependencies this thread is resolving for \a pgm
+
+        @param pgm the Program, or nullptr for none
+     */
+    DLLLOCAL static std::set<std::string> getEffectiveTenantModulePaths(const QoreProgram* pgm);
+
+    //! Returns true if \a dir is a directory that code that is not trusted added to the module search-path lists of
+    //! \a pgm in this thread (see getEffectiveTenantModulePaths())
+    DLLLOCAL static bool isEffectiveTenantModulePath(const QoreProgram* pgm, const std::string& dir);
 
     DLLLOCAL static void runTimeDefine(QoreProgram* pgm, const char* str, QoreValue val, ExceptionSink* xsink) {
         pgm->priv->runTimeDefine(str, val, xsink);
@@ -9067,19 +9133,42 @@ DLLLOCAL QoreProgram* q_get_runtime_call_program(RuntimeConfig& runtime_cfg);
     source, would find, this scope adds the directories, which qcc writes in the module's metadata, to the lists of
     the loading Program for this thread (see qore_program_private::getEffectiveModulePathLists()), also for the
     Programs of the source modules loaded in it, which inherit them.  Scopes nest for a dependency's dependencies.
+
+    The directories of an AOT module that code that is not trusted chose are that code's choice, as its Program
+    records them once it exists (inheritAOTModulePathLists()): such a scope reports them as directories that the code
+    added (qore_program_private::getEffectiveTenantModulePaths()) from the start, so that a dependency found there is
+    never library code and cannot take the name of a library module before the module is mapped either (qore#7908)
 */
 class QoreModulePathScope {
 public:
     //! Adds \a prepended and \a appended to the lists of \a pgm for this thread until destroyed
     /** the lists must outlive the scope
     */
+    /** @param pgm the loading Program, or nullptr for none
+        @param prepended the module's own prepended directories
+        @param appended the module's own appended directories
+        @param tenant true if code that is not trusted chose the module: its directories are that code's choice
+    */
     DLLLOCAL QoreModulePathScope(const QoreProgram* pgm, const std::vector<std::string>& prepended,
-            const std::vector<std::string>& appended);
+            const std::vector<std::string>& appended, bool tenant = false);
 
     DLLLOCAL ~QoreModulePathScope();
 
+    //! returns the Program whose lists the scope adds to
+    /** The module search takes the directories of a scope, and whether they are directories that code that is not
+        trusted added, by this Program (the \c ctx_pgm of QoreModuleManager::loadModuleIntern()), both in the same way:
+        a search for another Program gets neither, so the directories of a tenant scope are never searched unmarked.
+        The dependencies of the scope's module are searched with this Program
+    */
+    DLLLOCAL const QoreProgram* program() const {
+        return pgm;
+    }
+
     QoreModulePathScope(const QoreModulePathScope&) = delete;
     QoreModulePathScope& operator=(const QoreModulePathScope&) = delete;
+
+private:
+    const QoreProgram* pgm;
 };
 
 //! sets the execution mode requested for the process (the qore binary's --exec-mode): the mode of the Programs that

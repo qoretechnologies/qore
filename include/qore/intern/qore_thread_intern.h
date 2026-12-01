@@ -76,7 +76,7 @@ class RuntimeConfig;
     parse stops in every thread
 
     @param usable the stack in bytes that the thread can use above its stack limit (see
-    ThreadData::setParseStackReserve())
+    ThreadData::setStackReserves())
 */
 constexpr size_t qore_parse_stack_reserve(size_t usable) {
     size_t floor = QORE_STACK_GUARD < QORE_PARSE_STACK_MIN_MARGIN - QORE_PARSE_STACK_MIN_RESERVE
@@ -92,6 +92,60 @@ constexpr size_t qore_parse_stack_reserve(size_t usable) {
 }
 static_assert(qore_parse_stack_reserve(0) >= QORE_PARSE_STACK_MIN_RESERVE);
 static_assert(qore_parse_stack_reserve(SIZE_MAX) == QORE_PARSE_STACK_RESERVE);
+
+// defined when libqore is built with AddressSanitizer (GCC defines __SANITIZE_ADDRESS__, clang has the feature test)
+#ifndef QORE_ASAN_BUILD
+#if defined(__SANITIZE_ADDRESS__)
+#define QORE_ASAN_BUILD 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define QORE_ASAN_BUILD 1
+#endif
+#endif
+#endif
+
+//! Returns the IR lowering stack reserve of a thread that can use the given stack above its stack limit
+/** A quarter of the stack, at most QORE_IR_LOWERING_STACK_RESERVE and at least QORE_IR_LOWERING_STACK_MIN_RESERVE.
+    As with the parse stack reserve (see qore_parse_stack_reserve()), the stack guard below the stack limit keeps the
+    thread from overflowing its stack; the reserve makes lowering stop before the stack that it uses between two of
+    its checks reaches the limit.  A fixed reserve as large as the largest one left a thread whose stack was not
+    larger than the guard and that reserve together (208KB on x86_64 and aarch64) no stack to lower any code
+    (qore#8033).  With AddressSanitizer, whose frames are much larger, the reserve is always the largest one.
+
+    @param usable the stack in bytes that the thread can use above its stack limit (see
+    ThreadData::setStackReserves())
+*/
+constexpr size_t qore_ir_lowering_stack_reserve(size_t usable) {
+#ifdef QORE_ASAN_BUILD
+    return QORE_IR_LOWERING_STACK_RESERVE;
+#else
+    size_t reserve = usable / 4;
+    if (reserve > QORE_IR_LOWERING_STACK_RESERVE) {
+        return QORE_IR_LOWERING_STACK_RESERVE;
+    }
+    return reserve < QORE_IR_LOWERING_STACK_MIN_RESERVE ? QORE_IR_LOWERING_STACK_MIN_RESERVE : reserve;
+#endif
+}
+static_assert(qore_ir_lowering_stack_reserve(0) >= QORE_IR_LOWERING_STACK_MIN_RESERVE);
+static_assert(qore_ir_lowering_stack_reserve(SIZE_MAX) == QORE_IR_LOWERING_STACK_RESERVE);
+
+//! Returns the stack that a call needs to lower a variant again after a lowering of it stopped for lack of stack
+/** One and a half times the stack that the stopped lowering could use (see q_thread_ir_lowering_stack_budget()), and
+    at least QORE_IR_LOWERING_RETRY_MIN_BUDGET more, so that a variant is lowered again only with substantially more
+    stack: a function that is called at each level of a deep recursion as the recursion returns is lowered again a few
+    times (about log1.5 of the stack over 16KB), not at each level (qore#8033).  A variant whose lowering stopped with
+    more than two thirds of the most stack that any call of it has is not lowered again.  Never 0, which means that no
+    lowering stopped
+
+    @param budget the stack that the stopped lowering could use
+*/
+constexpr size_t qore_ir_lowering_retry_budget(size_t budget) {
+    size_t step = budget / 2 < QORE_IR_LOWERING_RETRY_MIN_BUDGET ? QORE_IR_LOWERING_RETRY_MIN_BUDGET : budget / 2;
+    return budget > SIZE_MAX - step ? SIZE_MAX : budget + step;
+}
+static_assert(qore_ir_lowering_retry_budget(0) == QORE_IR_LOWERING_RETRY_MIN_BUDGET);
+static_assert(qore_ir_lowering_retry_budget(SIZE_MAX) == SIZE_MAX);
+static_assert(qore_ir_lowering_retry_budget(1024 * 1024) == 1536 * 1024);
 
 // the part of the stack guard that a destructor can use when it runs at the stack limit (see destructor_stack_floor)
 #if defined(__x86_64) || defined(__aarch64__)
@@ -1330,13 +1384,22 @@ typedef std::vector<QoreProgramCreationExemption> QoreProgramCreationExemptionLi
     count, as that code could create such a Program itself; such a Program is recorded in \a exempt, and the record
     holds only while each of them still may lift the restrictions of its children (holds()): its sandbox can be
     tightened, or one added, after the record was made.  A record that does not hold, or that was not made (also when
-    the resolution failed), gives the restrictions recorded with it (fails closed).
+    the resolution failed), gives the restrictions recorded with it and \a full (fails closed).
+
+    The restrictions for the creation of Programs that the current thread carries (its own record, and the
+    restrictions of the code that started it or submitted the work that it runs) count for a record made on it
+    whatever code makes it, also code without restrictions of its own, as they do for a Program that that code creates
+    there: they are carried to the threads, work, objects and call references that it makes (qore#8023).
 
     Copies share the list of exemptions, so copying a record does not allocate (and cannot throw).
 */
 struct QoreProgramCreationRecord {
     //! the restrictions, if \a set
     QoreParseOptions restrictions;
+    //! every restriction that the record found, also those of the Programs that \a restrictions leaves out: counted
+    //! when the record does not hold or was not made (then found by a walk that leaves nothing out), with the
+    //! restrictions recorded with it; it includes \a restrictions (qore#8023)
+    QoreParseOptions full;
     //! true if \a restrictions were recorded
     bool set = false;
     //! the restriction epoch (qore_restriction_epoch()) when the exemptions were last known to hold, if \a exempt
@@ -1344,7 +1407,9 @@ struct QoreProgramCreationRecord {
     //! the Programs whose restrictions \a restrictions leaves out, or nullptr if none
     std::shared_ptr<const QoreProgramCreationExemptionList> exempt;
 
-    //! records the restrictions for the code that runs now if \a caller or \a lent_to has any, otherwise nothing
+    //! records the restrictions for the code that runs now if \a caller or \a lent_to has any, or if the current
+    //! thread carries restrictions for the creation of Programs (qore_thread_carries_program_creation()), otherwise
+    //! nothing
     /** Nothing is to be recorded without them: the restrictions of that code count then, and there are none
     */
     DLLLOCAL void record(const QoreParseOptions& caller, const QoreParseOptions& lent_to);
@@ -1354,9 +1419,14 @@ struct QoreProgramCreationRecord {
     DLLLOCAL bool holds() const;
 
     //! returns the restrictions that the creation of a Program counts for the record: \a restrictions if it holds,
-    //! otherwise \a fallback, the restrictions recorded with it
+    //! otherwise \a fallback, the restrictions recorded with it, and \a full
     DLLLOCAL QoreParseOptions get(const QoreParseOptions& fallback) const {
-        return holds() ? restrictions : fallback;
+        return holds() ? restrictions : (fallback | full);
+    }
+
+    //! returns true if the record has restrictions: its own, or those of the Programs that it leaves out
+    DLLLOCAL bool carries() const {
+        return !!(full | restrictions);
     }
 
     //! returns a record of the restrictions of both records, each with the restrictions recorded with it if it was
@@ -1374,7 +1444,7 @@ struct QoreProgramCreationRecord {
             const QoreParseOptions& b_fallback);
 
     DLLLOCAL bool operator==(const QoreProgramCreationRecord& other) const {
-        if (set != other.set) {
+        if (set != other.set || full != other.full) {
             return false;
         }
         if (!set) {
@@ -3525,6 +3595,15 @@ DLLLOCAL int qore_caller_restricted_state(qore_program_id_t* pgm_id = nullptr);
 */
 DLLLOCAL int qore_caller_program_creation_restrictions(QoreParseOptions& restrictions, bool& lock);
 
+//! qore_caller_program_creation_restrictions(), and \a positive set to the positive options that every Program whose
+//! restrictions count has (qore#8119)
+/** A restriction that comes from code that is not one Program (a record, the provenance of an object or call
+    reference, a caller that a parse hid, the restrictions that module code runs with) gives no positive options, as
+    those of its code are not known (fails closed); \a positive is meaningful only if \a restrictions is not empty
+*/
+DLLLOCAL int qore_caller_program_creation_restrictions(QoreParseOptions& restrictions, bool& lock,
+        QoreParseOptions& positive);
+
 //! returns true if the innermost module initialization barrier of the thread is that of a trusted build
 //! (SandboxManager::createTrustedBuildCall()) whose capability library code created: a module that it loads must be
 //! library code (qore#7860)
@@ -3707,12 +3786,22 @@ DLLLOCAL void qore_dbg_fail_next_program_creation_restrictions(int count);
 //! Makes the next \a count resolutions of the restrictions that an object records for the Programs that its builtin
 //! methods create (qore_record_program_creation_restrictions()) fail as if no memory could be allocated (debug builds,
 //! for tests; qore#7039)
-DLLLOCAL void qore_dbg_fail_next_program_creation_records(int count);
+/** @return the number of the failures injected before that were still pending (qore#8023)
+*/
+DLLLOCAL int qore_dbg_fail_next_program_creation_records(int count);
+//! Makes the next \a count merges of records of the restrictions for the creation of Programs
+//! (QoreProgramCreationRecord::merge(), also through mergeOrNone()) fail as if no memory could be allocated (debug
+//! builds, for tests; qore#8023)
+/** @return the number of the failures injected before that were still pending
+*/
+DLLLOCAL int qore_dbg_fail_next_program_creation_merges(int count);
 
 //! Makes the next \a count checks of the records of the restrictions for the creation of Programs that leave out the
 //! restrictions of a Program (QoreProgramCreationRecord::holds()) fail as if the Program could not be looked up (debug
 //! builds, for tests; qore#7039)
-DLLLOCAL void qore_dbg_fail_next_program_creation_checks(int count);
+/** @return the number of the failures injected before that were still pending (qore#8023)
+*/
+DLLLOCAL int qore_dbg_fail_next_program_creation_checks(int count);
 
 //! Makes the next \a count records of calls of call references and closures with sandbox provenance fail as if no
 //! memory could be allocated (debug builds, for tests; qore#7028)
@@ -4820,6 +4909,64 @@ DLLLOCAL const QoreListNode* thread_push_two_implicit_args(QoreValue val0, QoreV
     with its values (qore#5694).
 */
 DLLLOCAL void thread_pop_implicit_args(QoreListNode* old_argv, ExceptionSink* xsink);
+
+//! Returns an empty list for the evaluated arguments of a call that the IR interpreter makes through the call's node
+/** The list is one of the thread's spare implicit argument lists if it has one (see thread_pop_implicit_args()), so
+    that such a call allocates no argument list (qore#8056): the arguments of a call are the implicit arguments of the
+    code that it calls.  The caller releases it with thread_release_call_args() when the call has returned.
+*/
+DLLLOCAL QoreListNode* thread_take_call_args();
+
+//! Releases the argument list of a call taken with thread_take_call_args() when the call has returned
+/** The values are released in their order, as the release of the list releases them.  A list that the thread holds
+    alone (the code that was called kept no reference to <tt>$argv</tt>) is kept empty as a spare list instead of being
+    freed; a list that code kept stays that code's, with its values (qore#8056).
+*/
+DLLLOCAL void thread_release_call_args(QoreListNode* args, ExceptionSink* xsink);
+
+//! Holds an argument list of a call and releases it with thread_release_call_args() when it goes out of scope, also
+//! when a C++ exception unwinds the call (qore#8056)
+class QoreCallArgsHolder {
+public:
+    //! takes over the reference of \a args, which can be nullptr
+    DLLLOCAL QoreCallArgsHolder(QoreListNode* args, ExceptionSink* xsink) : args(args), xsink(xsink) {
+    }
+
+    DLLLOCAL ~QoreCallArgsHolder() {
+        if (args) {
+            thread_release_call_args(args, xsink);
+        }
+    }
+
+    QoreCallArgsHolder(const QoreCallArgsHolder&) = delete;
+    QoreCallArgsHolder& operator=(const QoreCallArgsHolder&) = delete;
+
+    //! returns the list
+    DLLLOCAL QoreListNode* operator*() const {
+        return args;
+    }
+
+    //! returns the list
+    DLLLOCAL QoreListNode* operator->() const {
+        return args;
+    }
+
+    //! returns true if a list is held
+    DLLLOCAL explicit operator bool() const {
+        return args != nullptr;
+    }
+
+    //! gives up the list, whose reference the caller takes over
+    DLLLOCAL QoreListNode* release() {
+        QoreListNode* rv = args;
+        args = nullptr;
+        return rv;
+    }
+
+private:
+    QoreListNode* args;
+    ExceptionSink* xsink;
+};
 
 DLLLOCAL LocalVarValue* thread_find_lvar(const char* id);
 DLLLOCAL LocalVarValue* thread_try_find_lvar(const char* id);
@@ -5966,18 +6113,17 @@ private:
 */
 DLLLOCAL bool qore_reference_program_needs_entry(const QoreProgram* p, int& tid);
 
-//! records in the thread's data that it deletes a Program's data, which qore_reference_program_needs_entry() reads
-/** @return false if the thread has no data (it is not recorded then)
-*/
 //! registers a function that releases an object of the calling thread when the Qore thread's data is deleted
 /** The function runs on the thread that registered it, when the thread ends (or, for the main thread, when
-    qore_cleanup() deletes the thread data), before the thread's thread-local destructors.  Returns false (and
-    registers nothing) if the thread has no thread data, as after qore_cleanup(); the caller then does not release the
-    object.
+    qore_cleanup() deletes the thread data), before the thread's thread-local destructors.
+
+    @return 0 if the function was registered; 1 if the thread has no thread data, as after qore_cleanup(), and nothing
+    was registered (nothing will release the object then); -1 if the registration could not be allocated, and nothing
+    was registered (the caller must not keep the object, as the thread would never release it)
 
     @see QoreThreadLocalObject
 */
-DLLLOCAL bool qore_thread_add_exit_cleanup(void (*fn)(void*), void* data);
+DLLLOCAL int qore_thread_add_exit_cleanup(void (*fn)(void*), void* data);
 
 #ifdef DEBUG
 //! Debug-only: makes QoreThreadLocalObject::getNoThrow() fail to allocate an object in the calling thread
@@ -5987,8 +6133,16 @@ DLLLOCAL void qore_thread_test_set_alloc_fails(bool fails);
 
 //! Debug-only: returns true if QoreThreadLocalObject::getNoThrow() fails to allocate an object in the calling thread
 DLLLOCAL bool qore_thread_test_alloc_fails();
+
+//! Debug-only: makes qore_thread_add_exit_cleanup() fail with -1 (an allocation failure) in the calling thread
+/** For the tests of the handling of a registration that cannot be allocated (QoreThreadLocalObject)
+*/
+DLLLOCAL void qore_thread_test_set_exit_cleanup_fails(bool fails);
 #endif
 
+//! records in the thread's data that it deletes a Program's data, which qore_reference_program_needs_entry() reads
+/** @return false if the thread has no data (it is not recorded then)
+*/
 DLLLOCAL bool qore_thread_program_teardown_enter();
 //! records in the thread's data that it has deleted a Program's data; only after qore_thread_program_teardown_enter()
 //! returned true
@@ -6278,12 +6432,17 @@ DLLLOCAL int check_stack(ExceptionSink* xsink);
 DLLLOCAL extern constinit thread_local std::atomic<size_t> q_thread_stack_limit_tls;
 
 //! The parse stack reserve of the current thread (see qore_parse_stack_reserve())
-/** Set from the stack that the thread can use when its data is bound (ThreadData::setParseStackReserve()), so that
+/** Set from the stack that the thread can use when its data is bound (ThreadData::setStackReserves()), so that
     q_thread_parse_stack_reserve_exceeded() is two TLS reads and a comparison inline; atomic and constant-initialized
     for the reasons of q_thread_stack_limit_tls.  Its initial value is the largest reserve, for a thread whose data
     has not set it, which has no stack limit (q_thread_stack_limit_tls is 0)
 */
 DLLLOCAL extern constinit thread_local std::atomic<size_t> q_thread_parse_stack_reserve_tls;
+
+//! The IR lowering stack reserve of the current thread (see qore_ir_lowering_stack_reserve())
+/** Set with q_thread_parse_stack_reserve_tls, for the same reasons; its initial value is the largest reserve
+*/
+DLLLOCAL extern constinit thread_local std::atomic<size_t> q_thread_ir_lowering_stack_reserve_tls;
 
 //! Returns true if the current thread's stack is smaller than the default thread stack size
 /** The default thread stack size is the size that new Qore threads are created with: STACK_SIZE unless
@@ -6333,6 +6492,44 @@ DLLLOCAL inline bool q_thread_parse_stack_reserve_exceeded() {
     return q_thread_stack_reserve_exceeded(q_thread_parse_stack_reserve_tls.load(std::memory_order_relaxed));
 #else
     return false;
+#endif
+}
+
+//! Returns true if less than the current thread's IR lowering stack reserve remains above its stack limit
+/** For IR lowering and the walks of the code that it and IR optimization make: they stop while the reserve remains,
+    and the code runs on the AST tier (see QoreIRLowering::stackLimitReached()).  The reserve depends on the stack size
+    of the thread (see qore_ir_lowering_stack_reserve()).  Always false for a thread with no stack limit, and where the
+    stack is not managed.
+*/
+DLLLOCAL inline bool q_thread_ir_lowering_stack_reserve_exceeded() {
+#ifdef QORE_MANAGE_STACK
+    return q_thread_stack_reserve_exceeded(q_thread_ir_lowering_stack_reserve_tls.load(std::memory_order_relaxed));
+#else
+    return false;
+#endif
+}
+
+//! Returns the stack that IR lowering can use in the current thread before it reaches the thread's reserve
+/** The stack above the thread's stack limit and its IR lowering stack reserve (see
+    q_thread_ir_lowering_stack_reserve_exceeded()), 0 if the reserve is reached, and SIZE_MAX for a thread with no
+    stack limit and where the stack is not managed.  A lowering that stopped for lack of stack is made again only by a
+    call that has more of it (see UserVariantBase::attemptIRLowering())
+*/
+DLLLOCAL inline size_t q_thread_ir_lowering_stack_budget() {
+#ifdef QORE_MANAGE_STACK
+    size_t limit = q_thread_stack_limit_tls.load(std::memory_order_relaxed);
+    if (!limit) {
+        return SIZE_MAX;
+    }
+    size_t reserve = q_thread_ir_lowering_stack_reserve_tls.load(std::memory_order_relaxed);
+    size_t pos = get_stack_pos();
+#ifdef STACK_DIRECTION_DOWN
+    return pos > limit + reserve ? pos - (limit + reserve) : 0;
+#else
+    return limit > pos + reserve ? limit - (pos + reserve) : 0;
+#endif
+#else
+    return SIZE_MAX;
 #endif
 }
 
@@ -6759,6 +6956,9 @@ template <typename T, typename Tag>
 class QoreThreadLocalObject {
 public:
     //! returns the calling thread's object, creating it if the thread has none
+    /** @throw std::bad_alloc if the object or the registration of its release cannot be allocated; the thread then
+        keeps no object, and a later call tries again
+    */
     DLLLOCAL static T& get() {
         T* p = ptr;
         if (__builtin_expect(!p, 0)) {
@@ -6770,8 +6970,9 @@ public:
     //! returns the calling thread's object, creating it if the thread has none, or nullptr if it cannot be allocated
     /** No exception is thrown for an allocation failure (but the constructor of T can throw).
 
-        A thread without thread data does not keep the object, as nothing would release it: \a owned is then set, and
-        the caller deletes the object when it is done with it.
+        A thread without thread data does not keep the object, as nothing would release it, nor does a thread whose
+        registration of the object's release cannot be allocated: \a owned is then set, and the caller deletes the
+        object when it is done with it.
 
         @param owned set to true if the caller owns the object returned and must delete it, false otherwise
     */
@@ -6790,7 +6991,9 @@ public:
         if (!p) {
             return nullptr;
         }
-        if (!qore_thread_add_exit_cleanup(release, nullptr)) {
+        // registered before the object is kept: an object that the thread keeps is always released
+        if (qore_thread_add_exit_cleanup(release, nullptr)) {
+            // no thread data, or the registration could not be allocated: the thread cannot keep the object
             owned = true;
             return p;
         }
@@ -6799,11 +7002,21 @@ public:
     }
 
 private:
+    //! creates and keeps the calling thread's object
+    /** @throw std::bad_alloc if the object or its exit cleanup cannot be allocated; the thread then keeps nothing
+    */
     DLLLOCAL static T* create() {
-        T* p = new T;
-        ptr = p;
-        qore_thread_add_exit_cleanup(release, nullptr);
-        return p;
+        std::unique_ptr<T> p(new T);
+        // registered before the object is kept, so that the thread never keeps an object that is not released; the
+        // cleanup runs only when the thread's data is deleted, on this thread, so not before the object is kept below
+        // (and it would find no object then, and release nothing)
+        int rc = qore_thread_add_exit_cleanup(release, nullptr);
+        if (rc < 0) {
+            throw std::bad_alloc();
+        }
+        // a thread without thread data (rc == 1) keeps the object, which is never released (see the class doc)
+        ptr = p.release();
+        return ptr;
     }
 
     //! releases the calling thread's object

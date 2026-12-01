@@ -890,7 +890,9 @@ const PO_NO_EMBEDDED_LOGIC = PO_NO_EMBEDDED_LOGIC;
 const PO_NO_EXTERNAL_ACCESS = PO_NO_EXTERNAL_ACCESS;
 
 //! Disallows access to functionality that provides information about the computing environment
-/**
+/** With a sandbox, this option is the boundary for the host's secrets, such as the connections of the host and their
+    credentials: the other restrictions of functional domains do not hide them
+
     @see @ref no-external-info "%no-external-info"
 */
 const PO_NO_EXTERNAL_INFO = PO_NO_EXTERNAL_INFO;
@@ -1709,7 +1711,16 @@ const WARN_NONEXHAUSTIVE_SWITCH = QP_WARN_NONEXHAUSTIVE_SWITCH;
     callbacks and objects run, and the threads and tasks that module code starts for it.  The restrictions of every
     %Program on the call stack count, not only those of the nearest one, except those of a %Program with
     @ref PO_NO_CHILD_PO_RESTRICTIONS whose code is not restricted sandboxed code, which could create such a Program
-    itself; a Program that takes them does not get @ref PO_NO_CHILD_PO_RESTRICTIONS.  The initialization of a library
+    itself; a Program that takes them does not get @ref PO_NO_CHILD_PO_RESTRICTIONS.  The restrictions that count
+    for a Program created now, by these rules, also count for the Programs created in the threads, pool tasks, timers
+    and asynchronous I/O work that the code that runs now starts or submits, at any depth, and for those created by the
+    objects of builtin or module classes, the closures of module code and the call references to builtin or module
+    code that it creates: also when that code is the code of a %Program without restrictions that restricted code
+    calls, or that runs in a thread or task started for restricted code, or in an object or call reference that such
+    code created; such code cannot remove them, and only the exception above leaves any of them out.  The closures and
+    the objects of the classes of a %Program that is not a module's record nothing: their code is that %Program's
+    code, which runs with that %Program on the call stack, where its own options decide.  The initialization of a
+    library
     module is not a call by the code that loads it, the code of a trusted build
     (@ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()") creates Programs
     as the code that created the capability, and the Program of a library module has the restrictions of the %Program
@@ -1734,7 +1745,11 @@ const WARN_NONEXHAUSTIVE_SWITCH = QP_WARN_NONEXHAUSTIVE_SWITCH;
     exception (@ref no-child-restrictions "%no-child-restrictions", @ref allow-injection "%allow-injection",
     @ref allow-debugger "%allow-debugger", @ref enable-debug "%enable-debug", \c %allow-reparse and
     @ref allow-opaque-references "%allow-opaque-references"): of the positive options, only
-    @ref allow-weak-references "%allow-weak-references", which changes only the syntax of code, can be set.  A
+    @ref allow-weak-references "%allow-weak-references", which changes only the syntax of code, can be set, also when
+    the module's Program has the option already.  Nor does the module's Program get such an option from the
+    %Program that it takes its options from (the library code that loads it, or a container) unless every
+    %Program whose restrictions count has it, and a compiled module whose own options give such a capability is not
+    loaded (\c PARSE-EXCEPTION), as its source is refused.  A
     module that code with restrictions has loaded that way
     (also by module or library code that it gives the path or the source) is its own: it cannot take the name of a
     module of the module path.  A module directory that restricted code adds to its own module path (with
@@ -3007,6 +3022,9 @@ list<string> Program::getParseOptionStringList() [flags=CONSTANT] {
 
 //! Sets parse options in the parse option mask for the Program object
 /** An \c OPTIONS-LOCKED exception is thrown if parse options have been locked (for example with Program::lockOptions())
+    and the options would be changed; options that are all in effect already, which the call does not change, may be
+    set also then, as a parse directive may restate them
+    (<a href="https://github.com/qoretechnologies/qore/issues/8070">issue 8070</a>)
 
     @param parse_options A single @ref parse_options "parse option" or binary-or'ed combination of @ref parse_options "parse options" to set in the parse option mask for the object; the given argument will be combined with binary or with the existing parse option mask
 
@@ -3098,6 +3116,8 @@ bool Program::applySourceDefaults(string path) [flags=NAMED_ARGS] {
 
 //! Removes the given parse options to the current parse option mask
 /** An \c OPTIONS-LOCKED exception is thrown if parse options have been locked (for example with Program::lockOptions())
+    and the options would be changed; options that are not in effect, which the call does not change, may be disabled
+    also then (<a href="https://github.com/qoretechnologies/qore/issues/8070">issue 8070</a>)
 
     @param parse_options A single @ref parse_options "parse option" or binary-or'ed combination of @ref parse_options "parse options" to unset in the parse option mask for the object; any bit set in this argument will be unset (ie zeroed out or combined with inverse binary and) in the Program's parse option mask
 

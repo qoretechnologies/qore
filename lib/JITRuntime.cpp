@@ -1404,6 +1404,29 @@ extern "C" DLLEXPORT void qore_rt_decref_nothrow(uint64_t val) {
 }
 #endif // QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 
+//! Releases the references given to a call in the slots up to \a last after the call raised an exception, whose
+//! exception is kept: the exceptions that the releases raise are discarded
+/** Out of line, as its exception sink allocates: a call that raised none releases them without one (qore#8056) */
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD void clearConsumedArgCleanupsAfterException(uint64_t** arg_cleanups,
+        int last) {
+    ExceptionSink cleanup_sink;
+    for (int i = last; i >= 0; --i) {
+        uint64_t* slot = arg_cleanups[i];
+        if (!slot) {
+            continue;
+        }
+        uint64_t val = *slot;
+        if (!val) {
+            continue;
+        }
+        *slot = 0;
+        qore_rt_decref(val, &cleanup_sink);
+        if (cleanup_sink) {
+            cleanup_sink.clear();
+        }
+    }
+}
+
 static int clearConsumedArgCleanups(uint64_t** arg_cleanups, int nargs,
         ExceptionSink* xsink) {
     if (!arg_cleanups) {
@@ -1421,9 +1444,10 @@ static int clearConsumedArgCleanups(uint64_t** arg_cleanups, int nargs,
     // Argument cleanups must run even if the callee already raised an
     // exception.  Preserve the original exception and suppress any cleanup
     // exception in that case; otherwise report cleanup failures normally.
-    bool had_exception = xsink && *xsink;
-    ExceptionSink cleanup_sink;
-    ExceptionSink* cleanup_xsink = had_exception ? &cleanup_sink : xsink;
+    if (xsink && *xsink) {
+        clearConsumedArgCleanupsAfterException(arg_cleanups, last);
+        return 0;
+    }
     for (int i = last; i >= 0; --i) {
         uint64_t* slot = arg_cleanups[i];
         if (!slot) {
@@ -1434,12 +1458,8 @@ static int clearConsumedArgCleanups(uint64_t** arg_cleanups, int nargs,
             continue;
         }
         *slot = 0;
-        qore_rt_decref(val, cleanup_xsink);
-        if (cleanup_xsink && *cleanup_xsink) {
-            if (had_exception) {
-                cleanup_sink.clear();
-                continue;
-            }
+        qore_rt_decref(val, xsink);
+        if (xsink && *xsink) {
             return -1;
         }
     }
@@ -11123,12 +11143,16 @@ extern "C" DLLEXPORT uint64_t qore_rt_create_sized_list(int64_t capacity, Except
 extern "C" DLLEXPORT uint64_t qore_rt_create_sized_list_typed(int64_t capacity,
         const QoreTypeInfo* element_type, ExceptionSink* xsink) {
     element_type = qore_substitute_type_params_if_needed(element_type);
-    if (!element_type) {
-        element_type = autoTypeInfo;
+    QoreListNode* list = new QoreListNode(element_type ? element_type : autoTypeInfo);
+    if (capacity > 0) {
+        // the list is released if its storage cannot be allocated (qore#7466); the handler is out of the normal path
+        try {
+            qore_list_private::get(*list)->reserve(static_cast<size_t>(capacity));
+        } catch (...) {
+            list->deref(nullptr);
+            throw;
+        }
     }
-    QoreListNode* list = capacity > 0
-        ? qore_list_private::newReserved(element_type, static_cast<size_t>(capacity))
-        : new QoreListNode(element_type);
     return toBits(QoreValue(list));
 }
 
@@ -14570,8 +14594,9 @@ static uint64_t qore_rt_call_function_direct_impl(const QoreFunction* func,
     // Build QoreListNode from the NaN-boxed args array
     // Use pushIntern() to bypass checkVal/stripVal which strips complex types
     // (e.g., hash<string, bool> -> hash<auto>) from arguments in untyped lists,
-    // breaking function overload resolution
-    ReferenceHolder<QoreListNode> arg_list(nargs > 0 ? new QoreListNode(autoTypeInfo) : nullptr, xsink);
+    // breaking function overload resolution; the list is one of the thread's spare implicit argument lists, which goes
+    // back to them when the call has returned if the called code kept no reference to it (qore#8056)
+    QoreCallArgsHolder arg_list(nargs > 0 ? thread_take_call_args() : nullptr, xsink);
     if (nargs > 0) {
         qore_list_private* priv = qore_list_private::get(**arg_list);
         priv->reserve(nargs);
@@ -15295,6 +15320,21 @@ enum class QoreRtReturnCheck {
     Method,
 };
 
+//! Returns the AST-visible (filtered) body locals of a variant for the JIT fast call path (excludes the IR-only
+//! locals that AST callbacks never access); the variant has a cached AOT context or IR
+/** Always inlined into execJITWithDeopt(), its only caller: as an out-of-line member of UserVariantBase, GCC stopped
+    inlining it into the JIT's call helpers when their translation unit grew (qore#7936, #8032)
+*/
+static QORE_INTERN_ALWAYS_INLINE const std::vector<LocalVar*>& qore_rt_ast_visible_body_locals(
+        const UserVariantBase* uvb) {
+    if (QoreAOTContext* ctx = uvb->getCachedAOTContext()) {
+        return ctx->runtime_body_locals;
+    }
+    const QoreIRFunction* ir = uvb->getCachedIR();
+    assert(ir);
+    return ir->ast_visible_body_locals;
+}
+
 // The caller owns the frame storage so it can keep the frame through method return validation.
 template <bool IN_FRAME_RELEASE, QoreRtReturnCheck RETURN_CHECK = QoreRtReturnCheck::None, typename ExecFn>
 static void execJITWithDeopt(std::optional<QoreJITStackLocation>& frame,
@@ -15319,14 +15359,14 @@ static void execJITWithDeopt(std::optional<QoreJITStackLocation>& frame,
 #endif
     // AST-only variants (no AOT and no IR cache) own their own LocalVarList via
     // the StatementBlock and instantiate it themselves on entry — pre-instantiating
-    // here both has nothing to read from (getASTVisibleBodyLocals() requires
+    // here both has nothing to read from (qore_rt_ast_visible_body_locals() requires
     // cached_ir to be non-null) and would shadow the statement block's own
     // instantiation.  Skip body_local pre-instantiation in that case.
     bool skip_body_locals = (!has_aot && !has_ir)
         || (!has_aot && uvb->areAllBodyLocalsIROnly());
     static const std::vector<LocalVar*> empty_body_locals;
     const std::vector<LocalVar*>& body_locals = has_aot
-        ? uvb->getBodyLocals() : (has_ir ? uvb->getASTVisibleBodyLocals() : empty_body_locals);
+        ? uvb->getBodyLocals() : (has_ir ? qore_rt_ast_visible_body_locals(uvb) : empty_body_locals);
     // the Program's own options: a call takes them at run time, not the scoped options of a parse (#6207)
     QoreParseOptions po = uvb->getParseOptions(qore_program_private::getParseOptions(*runtime_pgm));
     if (!skip_body_locals) {
@@ -23119,6 +23159,9 @@ static int qore_rt_lv_path_ternary_round(QoreIRLValuePathInstruction* inst, IRLV
         QoreBindRetry& retry, uint64_t& rv, ExceptionSink* xsink) {
     rv = toBits(QoreValue());
     ReferenceHolder<QoreListNode> removed_list(xsink);
+    // the values that an extract removes and does not return: released after the lvalue's helper has released its
+    // lock, as their destruction can run code that reads it (qore#8034)
+    ValueHolder unused_removed(xsink);
     LValueHelper lvh(xsink);
     lvh.setBindRetry(retry);
     // as with AST execution, a hash member or list element that does not exist is created, and then raises
@@ -23285,11 +23328,11 @@ static int qore_rt_lv_path_ternary_round(QoreIRLValuePathInstruction* inst, IRLV
         }
     }
     if (*xsink) {
-        res.discard(xsink);
+        unused_removed = res;
         return -1;
     }
     if (!inst->ref_rv) {
-        res.discard(xsink);
+        unused_removed = res;
         return 0;
     }
     rv = toBits(res);
