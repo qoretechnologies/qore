@@ -16,6 +16,24 @@ public namespace TzAmbient {
         return d;
     }
 
+    # a list that holds such a literal, compared below with the same date in UTC
+    public const Container = (2026-07-01T12:00:00, 0);
+
+    #! comparisons of lists and hashes that hold such literals with the same dates in UTC: equal only where the zone
+    #! of the program is UTC, so qcc must not fold them with the zone of the compiler (qore#8045 follow-up)
+    public list<auto> sub containers() {
+        return (
+            (2026-07-01T12:00:00, 0) === (2026-07-01T12:00:00Z, 0),
+            (2026-07-01T12:00:00, 0) == (2026-07-01T12:00:00Z, 0),
+            {"a": 2026-07-01T12:00:00} === {"a": 2026-07-01T12:00:00Z},
+            {"a": (2026-07-01T12:00:00,)} == {"a": (2026-07-01T12:00:00Z,)},
+            ((2026-07-01T12:00:00,),) == ((2026-07-01T12:00:00Z,),),
+            Container === (2026-07-01T12:00:00Z, 0),
+            (2026-07-01T12:00:00, 0)[0] - 2026-07-01T12:00:00Z,
+            {"a": 2026-07-01T12:00:00}.a - 2026-07-01T12:00:00Z,
+        );
+    }
+
     public list<date> sub dates() {
         # 02:30 falls in a clock gap in the compiler's zone, but exists in the two loading zones.
         return (1900-01-01, 2026-03-29T02:30:00, 2026-07-01T12:15:30.123456, 2026-07-01T12:15:30Z,
