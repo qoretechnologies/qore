@@ -281,12 +281,15 @@ while (true) {
     (see @ref sandbox_call_context), with the same capture and the same rules:
 
     - construct a \c QoreCallContext in the call that submits the work (in the caller's thread) and keep it with the
-      work; it is immutable, copies share the capture, and it can be released on any thread;
+      work; it is immutable, copies share the capture, and copies can be made, applied and released on any thread
+      that %Qore knows (the last copy must be released on such a thread, see below);
     - on the worker thread (a %Qore thread, or a foreign thread registered with \c QoreForeignThreadHelper), apply it
-      with \c QoreCallContextHelper around the work, and check the helper: a refused context raises
-      \c CALL-CONTEXT-ERROR (the context is empty, its application or the %Program it was captured in no longer
-      exists, or a thread with restrictions, a sandbox or an application runs in another %Program) or \c PERMISSION-DENIED (the worker has restrictions, a sandbox or an application of its own that the
-      context does not have) and applies nothing;
+      with \c QoreCallContextHelper around the work, kept in a named variable, and check its bool operator: if it is
+      false, the context was refused and nothing was applied, and the work must not run, as code after it runs with
+      the worker's own privileges.  A refused context raises \c CALL-CONTEXT-ERROR (the context is empty, its
+      application or the %Program it was captured in no longer exists, or a thread with restrictions, a sandbox or an
+      application runs in another %Program) or \c PERMISSION-DENIED (the worker has restrictions, a sandbox or an
+      application of its own that the context does not have);
     - do not enter the caller's \c QoreProgram first: on a worker thread without restrictions, a sandbox or an
       application of its own, the helper enters the %Program that the context was captured in if the thread does not
       run in it, after checking the context against the worker's own state (a restricted thread can only apply a

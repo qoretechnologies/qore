@@ -113,27 +113,37 @@ implementation each) and exported:
 
 Both refuse an empty context with `CALL-CONTEXT-ERROR` before the rules; on a thread that is not known to Qore they
 apply nothing and raise nothing (an exception needs the thread's data): the helper's `operator bool` is false, and
-`run()` returns no value.  The last copy of a capture must be released on a thread that Qore knows (asserted in debug builds) (it can release the last
-references to Programs).
+`run()` returns no value.  The last copy of a capture must be released on a thread that Qore knows, as it can release
+the last references to Programs: the destructor of `QoreCallContext` ends the process with a message if it releases the
+last copy (a reference count of 1) on another thread (two copies released at the same time on such threads can escape
+the check).
 
-`EnterProgram` relaxes rule 1 for a trusted worker only: a binary module has no Program of its own, so its worker
-thread never runs in the Program of the call (a foreign thread runs in none).  If the thread runs in another Program
-(or in none) and the running code has restrictions, a sandbox or an application, the context is refused with
+`QoreCallContextHelper` and its constructor are `[[nodiscard]]`, and so is `QoreCallContext::run()`: a helper that is
+not kept in a named variable would apply the context and restore the previous one at once, so that the work after it
+would run with the worker's own privileges.  A false `operator bool` means that the work must not run; a refusal raises
+an exception in the sink except on an unknown thread, and except when the Program entry fails while the sink already
+holds an exception (`ProgramThreadCountContextHelper::set()` then adds none).
+
+`EnterProgram` relaxes rule 1 for a trusted worker only: a binary module has no Program of its own, so its worker thread
+never runs in the Program of the call (a foreign thread runs in none).  If the thread runs in another Program (or in
+none) and the running code has restrictions, a sandbox or an application, the context is refused with
 `CALL-CONTEXT-ERROR` as in `SameProgram` mode; otherwise, or if the thread runs in the Program of the context but has
 not entered it (`qore_program_thread_entry_pending()`), the Program is looked up in the registry by its pointer and ID
 (`qore_program_private::getReferencedProgram(p, id)`), checked after rule 3 (`CALL-CONTEXT-ERROR` if it is not
 registered or its data destruction has started, or if the context was captured in no Program), and entered after the
 run-time parse options are installed, as `ThreadTask::run()` enters the Program of a task (a failed entry raises its
 exception, and nothing more is installed; the entry is judged by `ProgramThreadCountContextHelper::entered()`, not by
-the sink, which can hold exceptions of the caller).  Rule 2 is checked against the state of the thread before the
-entry.  In
-the Program of the context, the scope does exactly what `with_call_context()` does.
+the sink, which can hold exceptions of the caller).  Rule 2 is checked against the state of the thread before the entry.
+In the Program of the context, the scope does exactly what `with_call_context()` does.
 
-The scope is created and destroyed on the same thread (asserted in debug builds); scopes nest in LIFO order.  The
-`ExceptionSink` given to it releases the Program references.  No code runs on any hot path unless a module uses the
-classes.  `QoreSandboxCapture` / `QoreSandboxCaptureHelper` are unchanged: they carry the sandbox only (and the caller
-restrictions of the capturing code), apply it without checks, and remain the right tool for a policy object; a
-`QoreCallContext` contains a `QoreSandboxCapture` and applies it with `QoreSandboxCaptureHelper`.
+The scope is created and destroyed on the same thread, and scopes are destroyed in the reverse order of their creation:
+the destructor checks both, also in release builds (the thread ID and a thread-local nesting level), and ends the
+process with a message on a violation, which only native code that misuses `QoreCallContextHelper` can cause, as
+restoring then would corrupt the state of a thread.  The `ExceptionSink` given to it releases the Program references.
+No code runs on any hot path unless a module uses the classes.  `QoreSandboxCapture` / `QoreSandboxCaptureHelper` are
+unchanged: they carry the sandbox only (and the caller restrictions of the capturing code), apply it without checks, and
+remain the right tool for a policy object; a `QoreCallContext` contains a `QoreSandboxCapture` and applies it with
+`QoreSandboxCaptureHelper`.
 
 Tests: `examples/test/module-cpp-api/call-context/cpp-call-context.qtest`, with the library module `CppCtxLib.qm` and
 the native drivers in `examples/test/module-cpp-api/ql_cppapiuser_callctx.qpp` (the `cppapiuser` test module): the

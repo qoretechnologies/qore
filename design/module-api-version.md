@@ -64,6 +64,9 @@ Adding new exported functions, or new types that old modules do not use, needs n
 
 `QoreExternalConstant::getDomain()` adds a nonvirtual accessor for reflection under API 2.3 (#7506).
 
+`QoreCallContext` and `QoreCallContextHelper` (new opaque classes in the new header `qore/QoreCallContext.h`, feature
+macro `_QORE_HAS_CALL_CONTEXT`) are added under API 2.3 (#8158).
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that

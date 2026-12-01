@@ -561,7 +561,10 @@ static int my_check_connect(Datasource* ds, ExceptionSink* xsink) {
     They are the C++ counterpart of the language API \c get_call_context() and \c with_call_context(), with the same
     capture and the same fail-closed rules: a refused context (an empty one, one whose application or %Program no
     longer exists, one of another %Program on a restricted worker, or one that would remove a restriction or replace
-    the sandbox or application of a restricted worker) raises \c CALL-CONTEXT-ERROR or \c PERMISSION-DENIED and applies nothing.
+    the sandbox or application of a restricted worker) raises \c CALL-CONTEXT-ERROR or \c PERMISSION-DENIED and
+    applies nothing.  Keep the helper in a named variable and check it: if its bool operator is false, the work must
+    not run, as code after it runs with the worker's own privileges (the class is \c [[nodiscard]], so compilers warn
+    about an unnamed temporary).  Release the last copy of a context on a thread that %Qore knows.
 
     @code{.cpp}
 // in the builtin function that submits the work (the caller's thread)
