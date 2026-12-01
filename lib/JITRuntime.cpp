@@ -1871,6 +1871,35 @@ extern "C" DLLEXPORT void qore_rt_dbg_step(const AbstractStatement* statement, v
     tlpd->dbgStep(static_cast<const StatementBlock*>(statements_block), statement, xsink);
 }
 
+// The step event of a statement of AOT native code compiled with debugging (qcc -g) that runs while a debugger is
+// attached (qore#5567): a function that was already running when the debugger attached keeps running its native code,
+// as only a call made afterwards runs the function's debug IR (UserVariantBase::materializeAOTDebugIR()).  AOT code
+// holds no pointer of the program, so the statement is resolved from its location, as the IR interpreter resolves the
+// statements of AOT debug IR; a statement that the Program does not know has no event.  As with
+// qore_rt_dbg_step(), the flow requests of the debugger are not honored in the native frame, only an exception
+extern "C" DLLEXPORT void qore_rt_dbg_step_aot(const char* file, int64_t abs_line, ExceptionSink* xsink) {
+    ThreadLocalProgramData* tlpd = get_thread_local_program_data();
+    if (!tlpd || !tlpd->runtimeCheck() || !file) {
+        return;
+    }
+    QoreProgram* pgm = getProgram();
+    if (!pgm) {
+        return;
+    }
+    const AbstractStatement* statement = qore_program_private::get(*pgm)->getStatementFromIndex(file,
+        static_cast<int>(abs_line));
+    if (!statement) {
+        return;
+    }
+    if (statement->loc) {
+        *get_runtime_location_cache().loc_ptr = statement->loc;
+    }
+    // the block that contains the statement as the onStep block context, as far as the Program knows it
+    const StatementBlock* block = qore_program_private::get(*pgm)->getBlockFromIndex(file,
+        static_cast<int>(abs_line));
+    tlpd->dbgStep(block, statement, xsink);
+}
+
 // Synthetic block-entry debug event from JIT native code (issue #5352): mirrors the IR
 // interpreter's DebugBlock handler firing dbgSyntheticBlockStep at block entry.  Resolves
 // the entered block from the marker's line; falls back to the function's top-level block.

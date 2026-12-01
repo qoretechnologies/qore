@@ -68,6 +68,11 @@ Adding new exported functions, or new types that old modules do not use, needs n
   Modules compiled with the 2.3 inline `releaseAs()` would lose track of that registration when they
   extract a raw node from the new library. Rebuild them with the matching headers.
 
+`qore_rt_dbg_step_aot()` adds an exported function under API 2.4 (#5567): the step event of a statement of native code
+compiled with qcc -g that runs while a debugger is attached.  The native code declares it weakly, as the native method
+entries above, so that an image reaches the AOT runtime identity check on a runtime without it; the declaration is a
+runtime-identity source, so such images require the matching runtime identity.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that
