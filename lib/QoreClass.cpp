@@ -2009,6 +2009,8 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
     // the bare references option of the declaration (issue #3286)
     parse_abr = old.parse_abr;
     hierarchy_initialized = old.hierarchy_initialized;
+    // a copy of a deprecated class is deprecated (qore#95)
+    deprecated = old.deprecated;
     system_constructor = old.system_constructor ? qore_method_ops(old.system_constructor).copy(cls) : nullptr;
 
     // set pointer to new copy
@@ -2176,6 +2178,8 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
     hierarchy_initialized = old.hierarchy_initialized;
     // a copy of a class that belongs to no binary module is not a binary module's class (qore#7533)
     not_module_decl = old.not_module_decl;
+    // a copy of a deprecated class is deprecated (qore#95)
+    deprecated = old.deprecated;
     if (!old.initialized)
         const_cast<qore_class_private&>(old).initialize();
 
@@ -4745,6 +4749,10 @@ int BCNode::tryResolveClass(QoreClass* cls, bool raise_error) {
         }
         //printd(5, "BCNode::tryResolveClass() cls: %p '%s' inherits %p '%s' final: %d\n", cls, cls->getName(),
         //  sclass, sclass ? sclass->getName() : "n/a", sclass ? sclass->priv->final : 0);
+        // inheriting a deprecated class (qore#95); the class is resolved here once
+        if (sclass) {
+            sclass->priv->parseCheckDeprecated(loc, cls->priv);
+        }
     }
     return sclass ? 0 : -1;
 }
@@ -6761,6 +6769,23 @@ bool QoreClass::isAbstract() const {
 
 bool QoreClass::isFinal() const {
     return priv->final;
+}
+
+bool QoreClass::isDeprecated() const {
+    return priv->deprecated;
+}
+
+void qore_class_private::parseCheckDeprecated(const QoreProgramLocation* loc, const qore_class_private* ctx) const {
+    if (!deprecated || (ctx && (ctx == this || ctx->deprecated))) {
+        return;
+    }
+    qore_program_private::makeParseWarning(getProgram(), *loc, QP_WARN_DEPRECATED, "DEPRECATED", "reference to "
+        "deprecated class '%s'; to disable this warning, use '%%disable-warning deprecated' in your code",
+        name.c_str());
+}
+
+void qore_class_private::parseCheckDeprecated(const QoreProgramLocation* loc) const {
+    parseCheckDeprecated(loc, parse_get_class_priv());
 }
 
 bool QoreClass::isInjected() const {
@@ -11345,6 +11370,10 @@ void QoreClass::setCopy(const void* ptr, q_external_copy_t m) {
 // sets the final flag
 void QoreClass::setFinal() {
     qore_class_private::setFinal(*this);
+}
+
+void QoreClass::setDeprecated() {
+    qore_class_private::setDeprecated(*this);
 }
 
 void QoreClass::setSerializer(q_serializer_t m) {

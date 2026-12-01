@@ -2363,7 +2363,7 @@ static void check_classmod(const QoreProgramLocation* loc, int mod, QoreClass& q
    if (mod & OFM_PUBLIC)
       qore_class_private::setPublic(qc);
    if (mod & OFM_DEPRECATED)
-      parse_error(*loc, "illegal 'deprecated' modifier in class declaration");
+      qore_class_private::setDeprecated(qc);
    if (mod & OFM_FINAL)
       qore_class_private::setFinal(qc);
    if (mod & OFM_ABSTRACT)

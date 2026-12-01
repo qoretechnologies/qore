@@ -7906,6 +7906,7 @@ protected:
         upm = false,               // unset public member flag
         is_pseudo = false,
         is_final = false,
+        is_deprecated = false,
         module_public = true,
         raw_accepts_parameterized = false,
         raw_construction_defaults_to_auto = false;
@@ -8041,6 +8042,10 @@ public:
                     }
                     if (l[i] == "final") {
                         is_final = true;
+                        continue;
+                    }
+                    if (l[i] == "deprecated") {
+                        is_deprecated = true;
                         continue;
                     }
                     error("class '%s' has unknown flag: '%s'\n", name.c_str(), l[i].c_str());
@@ -8616,6 +8621,10 @@ public:
         if (is_final)
             fprintf(fp, "\n    QC_%s->setFinal();\n", UC.c_str());
 
+        if (is_deprecated) {
+            fprintf(fp, "\n    QC_%s->setDeprecated();\n", UC.c_str());
+        }
+
         for (mmap_t::const_iterator i = normal_mmap.begin(), e = normal_mmap.end(); i != e; ++i) {
             if (i->second->serializeNormalCppBinding(fp, lname.c_str(), UC.c_str())) {
                 error("error processing bindings for %s::%s()\n", name.c_str(), i->second->getName());
@@ -8906,6 +8915,7 @@ public:
         }
 
         fprintf(fp, ",\"is_final\":%s", is_final ? "true" : "false");
+        fprintf(fp, ",\"is_deprecated\":%s", is_deprecated ? "true" : "false");
 
         // class-level domains
         if (!dom.empty()) {

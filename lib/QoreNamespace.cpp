@@ -6345,6 +6345,8 @@ QoreValue qore_ns_private::parseResolveReferencedClassConstant(const QoreProgram
     QoreValue rv = qore_class_private::parseFindConstantValue(qc, name, typeInfo, found, parse_get_class_priv(),
         loc);
     if (found) {
+        // a reference that names a deprecated class (qore#95)
+        qore_class_private::get(*qc)->parseCheckDeprecated(loc);
         return rv.refSelf();
     }
     const QoreClass* aqc;
@@ -6353,6 +6355,7 @@ QoreValue qore_ns_private::parseResolveReferencedClassConstant(const QoreProgram
     //printd(5, "qore_ns_private::parseResolveReferencedClassConstant() '%s' %p '%s' static var: %p\n", qc->getName(),
     //  qc, name, vi);
     if (vi) {
+        qore_class_private::get(*qc)->parseCheckDeprecated(loc);
         typeInfo = vi->getTypeInfo();
         found = true;
         return new StaticClassVarRefNode(loc, name, *qc, *vi);
