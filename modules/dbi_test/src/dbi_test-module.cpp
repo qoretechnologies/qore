@@ -373,8 +373,15 @@ static int dbitest_run_copy(Datasource* ds, int64 total_bytes, int64 chunk, Exce
 
 /* ------------------------------------------------------------------------- connection methods */
 
+//! set by Qore::DbiTest::fail_next_open(): the next open fails once, as when the database cannot be reached
+static std::atomic<bool> dbitest_fail_next_open{false};
+
 static int dbitest_open(Datasource* ds, ExceptionSink* xsink) {
     dbitest_open_gate.pass();
+    if (dbitest_fail_next_open.exchange(false)) {
+        xsink->raiseException("DBI-TEST-OPEN-ERROR", "injected failure opening the connection");
+        return -1;
+    }
     assert(!ds->getPrivateData());
     ds->setPrivateData(new DbiTestConn);
     ++dbitest_calls.opens;
@@ -1073,6 +1080,12 @@ static QoreValue f_dbitest_release_open(const QoreListNode* args, RuntimeConfig&
     return QoreValue();
 }
 
+//! Qore::DbiTest::fail_next_open(): the next connection opened by the driver fails with DBI-TEST-OPEN-ERROR
+static QoreValue f_dbitest_fail_next_open(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    dbitest_fail_next_open = true;
+    return QoreValue();
+}
+
 static void dbitest_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
     DbiTestNS.addBuiltinVariant("get_call_stats", f_dbitest_get_call_stats, QCF_NO_FLAGS, QDOM_DATABASE,
         hashTypeInfo);
@@ -1083,6 +1096,8 @@ static void dbitest_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink
     DbiTestNS.addBuiltinVariant("wait_open_blocked", f_dbitest_wait_open_blocked, QCF_NO_FLAGS, QDOM_DATABASE,
         nothingTypeInfo);
     DbiTestNS.addBuiltinVariant("release_open", f_dbitest_release_open, QCF_NO_FLAGS, QDOM_DATABASE,
+        nothingTypeInfo);
+    DbiTestNS.addBuiltinVariant("fail_next_open", f_dbitest_fail_next_open, QCF_NO_FLAGS, QDOM_DATABASE,
         nothingTypeInfo);
 
     qore_dbi_method_list methods;
