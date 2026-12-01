@@ -187,27 +187,37 @@ class SpareCallArgsCountTest inherits QUnit::Test {
     #! counted after the first call of each
     directCallTest() {
         checkDebug();
-        Program dp(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION);
-        dp.parse("string sub c15(int i) {\n"
-            "    return sprintf(\"%d%d%d%d%d%d%d%d%d%d%d%d%d%d\", i, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3);\n"
-            "}\n"
-            "string sub c16(int i) {\n"
-            "    return sprintf(\"%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d\", i, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4);\n"
-            "}\n", "spare-call-args-direct");
-        hash<auto> r = inThread(hash<auto> sub () {
-            string s15 = dp.callFunction("c15", 7);
-            string s16 = dp.callFunction("c16", 7);
-            int before = live_lists();
-            for (int i = 0; i < 3; ++i) {
-                dp.callFunction("c15", i);
-                dp.callFunction("c16", i);
-            }
-            int after = live_lists();
-            return {"s15": s15, "s16": s16, "before": before, "after": after};
-        });
-        assertEq("71234567890123", r.s15, "the call of 15 arguments");
-        assertEq("712345678901234", r.s16, "the call of 16 arguments");
-        assertEq(r.before, r.after, "the calls take spare lists and give them back");
+        # in each execution mode: the JIT's native code (jit, and tiered after enough calls) makes the call of 15
+        # arguments with qore_rt_call_function_direct_small()
+        foreach hash<auto> m in ({"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED}.pairIterator()) {
+            Program dp(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION);
+            dp.setExecMode(m.value);
+            dp.parse("string sub c15(int i) {\n"
+                "    return sprintf(\"%d%d%d%d%d%d%d%d%d%d%d%d%d%d\", i, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3);\n"
+                "}\n"
+                "string sub c16(int i) {\n"
+                "    return sprintf(\"%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d\", i, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4);\n"
+                "}\n", "spare-call-args-direct");
+            hash<auto> r = inThread(hash<auto> sub () {
+                string s15 = dp.callFunction("c15", 7);
+                string s16 = dp.callFunction("c16", 7);
+                # enough calls for the tiered mode to compile the functions
+                for (int i = 0; i < 20; ++i) {
+                    dp.callFunction("c15", i);
+                    dp.callFunction("c16", i);
+                }
+                int before = live_lists();
+                for (int i = 0; i < 3; ++i) {
+                    dp.callFunction("c15", i);
+                    dp.callFunction("c16", i);
+                }
+                int after = live_lists();
+                return {"s15": s15, "s16": s16, "before": before, "after": after};
+            });
+            assertEq("71234567890123", r.s15, m.key + ": the call of 15 arguments");
+            assertEq("712345678901234", r.s16, m.key + ": the call of 16 arguments");
+            assertEq(r.before, r.after, m.key + ": the calls take spare lists and give them back");
+        }
     }
 
     private checkDebug() {
