@@ -613,10 +613,14 @@ Further rules of the generic path:
   members of a merge, all the values of a builtin mutator) are checked in one check that visits each list and hash
   once, is bounded as the value of a registration is (one bound for all of them), and stops at the caller's limits
   and at a cancellation of the thread, which then raise their own error; a merge is checked once, with the object's
-  write lock under which it is made.  The drop rule compares each member's old value with its own new value (a merge
-  writes its members one at a time and keeps those that it wrote when a later one fails, so moving an object from one
-  member to another is refused as a drop), and only strong references count as holding an object: a change that
-  replaces a strong reference with a weak one drops it
+  write lock under which it is made, reading each member's old value from the storage that the merge writes it to
+  (the internal data of a class for its private:internal member).  The drop rule compares each member's old value
+  with its own new value (a merge writes its members one at a time and keeps those that it wrote when a later one
+  fails, so moving an object from one member to another is refused as a drop); a member whose new value is its old
+  value is unchanged; the old values and the new values are each bounded as the value of a registration is (a list
+  that the old values of several changed members share is counted for each of them, which fails closed beyond the
+  bound); only strong references count as holding an object: a change that replaces a strong reference with a weak
+  one drops it
 - a registered object is accepted as a value only if it also passes the registration check's tests of the object
   itself (no sandbox provenance, no code of a sandboxed Program): the graph of a host registration can hold an object
   that governed code created
