@@ -590,6 +590,8 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
         - \c binary or \c string: body data chunk
         - \c hash with \c end_stream key: stream is complete
         - \c hash with \c error key: stream error
+        - any other \c hash: an item of the stream without data, such as the response headers or an empty body
+          chunk; it is not the end of the stream
         - \c NOTHING: timeout (no data within \a timeout_ms)
 
         Blocks deterministically until data arrives from the server via the
@@ -716,11 +718,18 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
                     }
                     return rv - "body";
                 }
-                # Return body data if present, otherwise the end_stream sentinel
+                # Return body data if present
                 if (rv.body) {
                     return rv.body;
                 }
-                return rv.end_stream ? returnStreamEnd({"end_stream": True}) : {"end_stream": True};
+                # only the real end of the stream is returned as the end_stream sentinel; any other item without
+                # data, status or headers is returned as it is, as with HTTP/1.1 and HTTP/2, and the stream goes on
+                # (qore#8179); the client poll operation sends no such item today (its items carry the status and
+                # the headers, and an empty body has no "body" key, see SocketQuicClientPollOperation::getOutput())
+                if (rv.end_stream) {
+                    return returnStreamEnd({"end_stream": True});
+                }
+                return rv;
             }
             return rv;
         }

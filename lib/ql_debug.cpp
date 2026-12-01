@@ -38888,6 +38888,16 @@ bool qore_dbg_h3_client_error_hidden() {
 }
 
 namespace {
+//! set by dbg_http3_client_inject_bodiless_items()
+std::atomic<bool> dbg_h3_client_bodiless_items{false};
+}
+
+bool qore_dbg_h3_client_take_bodiless_items() {
+    return dbg_h3_client_bodiless_items.load(std::memory_order_acquire)
+        && dbg_h3_client_bodiless_items.exchange(false, std::memory_order_acq_rel);
+}
+
+namespace {
 //! the calls of Socket::isHttp2() off the I/O thread that queried the TLS state with a poll operation (qore#7223)
 std::atomic<int64_t> dbg_is_http2_polls{0};
 }
@@ -38919,6 +38929,22 @@ static QoreValue f_dbg_is_http2_poll_count(const QoreListNode* params, RuntimeCo
 */
 static QoreValue f_dbg_http3_client_hide_error(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     return dbg_h3_client_error_hidden.exchange(HARD_QORE_VALUE_BOOL(params, 0));
+}
+
+//! makes an HTTP/3 client poll operation dispatch two items without data before the next body data of a streamed
+//! response (one-shot)
+/** For a test of how the reader of a stream handles an item of the stream that carries no data, status or end of the
+    stream (qore#8179): the first item has an empty \c body, the second none; both have \c end_stream set to
+    \c False.  The next HTTP/3 client poll operation that dispatches body data that does not end a streamed response
+    dispatches the two items first.
+
+    @param on True to arm it, False to disarm it
+
+    @return the previous setting
+*/
+static QoreValue f_dbg_http3_client_inject_bodiless_items(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return dbg_h3_client_bodiless_items.exchange(HARD_QORE_VALUE_BOOL(params, 0));
 }
 
 //! returns True if dbg_http3_client_hide_error() hides the errors of the HTTP/3 client poll operations
@@ -42636,6 +42662,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
     qns.addBuiltinVariant("dbg_http3_client_error_hidden", f_dbg_http3_client_error_hidden, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo);
+    qns.addBuiltinVariant("dbg_http3_client_inject_bodiless_items", f_dbg_http3_client_inject_bodiless_items,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
     qns.addBuiltinVariant("dbg_is_http2_poll_count", f_dbg_is_http2_poll_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "reset");
     qns.addBuiltinVariant("dbg_async_io_registered_qore_ops", f_dbg_async_io_registered_qore_ops, QCF_NO_FLAGS,

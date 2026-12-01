@@ -1712,6 +1712,8 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
           @ref getResponse()
         - \c hash with \c "end_stream": \c True: signals that the stream is complete
         - \c hash with \c "error": stream error information
+        - any other \c hash: an item of the stream that carries no data, such as an empty body chunk (an empty
+          \c "body"); it is not the end of the stream, and a reader that does not use it reads on
         - \c NOTHING: timeout (no data within \c timeout_ms); never returned for a stream that has ended
 
         A read after the end of the stream (\c end_stream or an error) was returned raises
