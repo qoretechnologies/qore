@@ -32,7 +32,7 @@ class IntBitMethodsTest inherits QUnit::Test {
         addTestCase("MININT and MAXINT boundary values", \boundaryValuesTest());
         addTestCase("powers of two and adjacent values", \powersOfTwoTest());
         addTestCase("complement symmetry and bit-width invariants", \invariantsTest());
-        addTestCase("parse-time constant expressions", \constantFoldingTest());
+        addTestCase("results of module-level constant expressions", \constantExpressionResultsTest());
         addTestCase("dynamic dispatch, const receivers, and reflection metadata", \dispatchAndReflectionTest());
         addTestCase("negative tests", \negativeTests());
         set_return_value(main());
@@ -172,7 +172,7 @@ class IntBitMethodsTest inherits QUnit::Test {
         }
     }
 
-    constantFoldingTest() {
+    constantExpressionResultsTest() {
         assertEq(0, CONST_ZERO_LEN);
         assertEq(0, CONST_ZERO_CNT);
         assertEq(3, CONST_POS_LEN);
@@ -217,8 +217,13 @@ class IntBitMethodsTest inherits QUnit::Test {
             assertTrue(v.isConstMethod(), sprintf("<int>::%s() is const", name));
             assertEq("int", v.getReturnType().getName(), sprintf("<int>::%s() returns int", name));
             assertEq(0, v.getParamTypes().size(), sprintf("<int>::%s() takes 0 parameters", name));
-            assertTrue((v.getCodeFlags() & CF_RET_VALUE_ONLY) != 0,
+            int flags = v.getCodeFlags();
+            assertTrue((flags & CF_RET_VALUE_ONLY) != 0,
                 sprintf("<int>::%s() carries RET_VALUE_ONLY (via TOTAL)", name));
+            # Reflection exposes these QoreLib.h flags as bits without named constants.
+            assertTrue((flags & (1 << 9)) != 0, sprintf("<int>::%s() carries DETERMINISTIC", name));
+            assertTrue((flags & (1 << 10)) != 0, sprintf("<int>::%s() carries NO_DOMAIN_THROW", name));
+            assertTrue((flags & (1 << 11)) != 0, sprintf("<int>::%s() carries HOST_PORTABLE", name));
         }
     }
 

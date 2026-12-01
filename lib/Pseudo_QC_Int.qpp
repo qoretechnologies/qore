@@ -467,6 +467,7 @@ int <int>::bitLength() [const;flags=TOTAL,HOST_PORTABLE] {
 /** For non-negative integers, this is the number of \c 1 bits (population count / Hamming weight).
     For negative integers, this is the number of \c 0 bits in two's-complement representation, equivalently
     \c (~i).bitCount() (matching Java's \c BigInteger.bitCount()).
+    For the raw 64-bit population count of a negative value, use <tt>64 - i.bitCount()</tt>.
 
     With this definition, every 64-bit integer satisfies \c 0 <= i.bitCount() <= i.bitLength() <= 63 and
     \c i.bitCount() == (~i).bitCount().
