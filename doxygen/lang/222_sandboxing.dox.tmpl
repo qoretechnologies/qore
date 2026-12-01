@@ -1797,6 +1797,22 @@ authenticate();
     constructor option other than the connection's (if it has one), raises \c DATA-PROVIDER-ERROR, so that code that is given the connection cannot send its OAuth token to a server of its
     own (<a href="https://github.com/qoretechnologies/qore/issues/7886">issue 7886</a>).
 
+    Connection options that name classes or code that a foreign runtime loads (Java classes, a classpath, a JDBC URL
+    with driver properties) are the choice of the code that created the connection: a connection records whether
+    that code may load classes (it is not restricted from the \c UNCONTROLLED_API functional domain, and no sandbox
+    that does not trust it with uncontrolled APIs governs it), and a module that refuses such options to code
+    restricted from uncontrolled APIs accepts them from it only with the values that such a creator gave
+    (@ref ConnectionProvider::AbstractConnection::isCreatorClassOption() "AbstractConnection::isCreatorClassOption()"
+    and @ref ConnectionProvider::AbstractConnection::isCreatorClassUrl() "AbstractConnection::isCreatorClassUrl()").
+    Restricted code can therefore use the classes of a connection that the host created and lent to it, but a value
+    that it changed, a connection that it created, copied and changed or deserialized, and a connection of a class
+    that it declared are judged as its own choice; it cannot take the snapshot of the members of a connection that
+    the host created and lent to it again either (a connection that library code creates in a method of a lent object
+    while it serves the restricted code is that code's own, as its restrictions are recorded for it).  The code that creates or deserializes a connection is its creator, also the host's code that restricted
+    code calls: the host does not deserialize connections from data that restricted code could have produced or
+    changed, nor create them from options that such code chose
+    (<a href="https://github.com/qoretechnologies/qore/issues/5742">issue 5742</a>).
+
     A sandbox's file-system and network policy also applies to the connections that are lent to the code that it
     governs, including the paths and locations that the lending host configured them with (there is no exemption for
     the creator's paths): a host that wants its tenants to use such a connection allows those paths and targets in
