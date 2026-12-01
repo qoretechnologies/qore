@@ -167,12 +167,15 @@ Program p(opts);
     for example, a module that calls back its caller from a thread of its own (a poller calling the methods of a
     subclass, a server handler, a WebSocket event callback, a logger appender) runs a closure or a method of the
     restricted %Program in another thread.  A Program with
-    @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL" can therefore cause concurrent execution of its code.  A user
-    module that the restricted %Program loads first inherits its restrictions and so cannot use
-    @ref background "background" (see @ref module_parse_option_masks), unless it declares the \c THREAD_CONTROL domain
-    in its module header and is library code (see the \c domains key in @ref user_module_declarations); module threads
-    come from modules that the host loaded already, from modules loaded with a parse option mask, which the host gives
-    the %Program as capabilities, and from library modules that declare the domain.
+    @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL" can therefore cause concurrent execution of its code.  A
+    library module (a module of the process-wide module path) is parsed with its own options whichever %Program loads
+    it first, so it can use @ref background "background" also when the restricted %Program loads it first; a user
+    module that is not library code and that the restricted %Program loads first inherits its restrictions and so
+    cannot use it (see @ref module_parse_option_masks); module threads come from library modules, from modules that
+    the host loaded already and from modules loaded with a parse option mask, which the host gives the %Program as
+    capabilities.  As library code runs with its own options for every %Program, also one that restricted code loads
+    it into, the directories of the process-wide module path must be writable only by those who may run unrestricted
+    code; a %Program that may load no library module at all needs @ref Qore::PO_NO_MODULES "PO_NO_MODULES".
 
     What the %Program's restrictions do guarantee when module code is involved:
     - code that the %Program authors is never run in another thread by the builtins that run code in other threads,

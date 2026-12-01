@@ -310,7 +310,7 @@ sub run_t() {
         addTestCase("the host gets the full paths of the exceptions of restricted code", \hostTest());
         addTestCase("AOT modules, shadowing loads and reflection give restricted code no directories",
             \aotShadowReflectionTest());
-        addTestCase("the initialization of a library module loaded by restricted code gets no directories",
+        addTestCase("the initialization of a library module loaded by restricted code is the library's own",
             \libraryInitTest());
         addTestCase("the denials of a sandbox file-system policy give restricted code no directories",
             \sandboxPolicyTest());
@@ -433,9 +433,9 @@ sub run_t() {
     }
 
     #! a library module (in the process-wide module path, so in a child process) that a restricted Program loads:
-    #! its initialization runs under the module initialization barrier, which hides the loader, while the module's
-    #! own Program has the restriction that it inherited; the code of the init closure, the module code that it calls
-    #! and a thread that it starts catch exceptions
+    #! its initialization runs under the module initialization barrier, which hides the loader, and the module's own
+    #! Program has its own options, not the loader's restriction (qore#6874); the code of the init closure, the module
+    #! code that it calls and a thread that it starts catch exceptions
     libraryInitTest() {
         string qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
@@ -465,9 +465,14 @@ sub run_t() {
             }
         }
         assertEq(Modes.size() * 2, results.size(), "every Program reported: " + out);
+        # the initialization of a library module is the library's own code, which has its own options whatever
+        # Program loads it (qore#6874): it is not code restricted from external information, also when restricted
+        # code loads the module first, so the locations of its exceptions name its files with their directories,
+        # as when unrestricted code loads it first
         foreach hash<auto> m in (Modes.pairIterator()) {
             foreach string key in (("init", "func", "thread")) {
-                assertEq("MpInitThrow.qm", results{"R " + m.key}{key}, sprintf("restricted %s: %s", m.key, key));
+                assertEq(lib_dir + DirSep + "MpInitThrow.qm", results{"R " + m.key}{key},
+                    sprintf("restricted %s: %s", m.key, key));
                 assertEq(lib_dir + DirSep + "MpInitThrow.qm", results{"U " + m.key}{key},
                     sprintf("unrestricted %s: %s", m.key, key));
             }

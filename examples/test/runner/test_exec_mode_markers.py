@@ -188,6 +188,8 @@ class ExecModeMarkerTest(unittest.TestCase):
         # - module-domains-process-info and UtilDomains-<n> (#6954): each case loads a library module first in a
         #   restricted Program in a child process of its own, whose Programs set their own execution modes, as a
         #   loaded module is not loaded again for the next Program
+        # - module-own-options (#6874): each case loads library modules in both orders in restricted and unrestricted
+        #   Programs in a child process of its own, whose Programs set their own execution modes
         # - nested-module-parse: the module is loaded in a child process whose module path holds it (#5803, #5938)
         # - RestSchemaModuleLazyTypes-<n>: the modules are loaded and compared in child processes
         # - WebSocketProgramEnd: the server whose Program ends with an open connection is a child process; the
@@ -351,6 +353,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/functions/user-functional-domains/QlibAllModulesLoad-2.qtest",
                                  "examples/test/qore/functions/user-functional-domains/qlib-restricted-callers.qtest",
                                  "examples/test/qore/functions/user-functional-domains/module-domains-process-info.qtest",
+                                 "examples/test/qore/functions/user-functional-domains/module-own-options.qtest",
                                  "examples/test/qore/functions/user-functional-domains/UtilDomains-1.qtest",
                                  "examples/test/qore/functions/user-functional-domains/UtilDomains-2.qtest",
                                  "examples/test/qlib/DataProvider/TabularProfilerEncoding.qtest",
