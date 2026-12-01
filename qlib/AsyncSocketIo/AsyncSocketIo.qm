@@ -87,6 +87,10 @@ module AsyncSocketIo {
     @section asyncsocketiorelnotes Release Notes
 
     @subsection asyncsocketio_3_0 AsyncSocketIo 3.0
+    - \c getGlobalAsyncIoController() transfers the wrapper that it makes for sandboxed code to that code only under
+      tenant isolation: code that only code safety governs gets a wrapper owned by no sandbox, and binding a listener
+      no longer fails with \c SANDBOX-ACCESS-ERROR there
+      (<a href="https://github.com/qoretechnologies/qore/issues/8167">issue 8167</a>)
     - \c AsyncSocketIoController::setLogger() sets the logger of the process-wide controller, so sandboxed code
       cannot call it (\c SANDBOX-REGISTRATION-ERROR; see @ref sandbox_process_wide_registries)
       (<a href="https://github.com/qoretechnologies/qore/issues/6743">issue 6743</a>)

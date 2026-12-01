@@ -494,3 +494,38 @@ void QoreLogger::logIntern(ExceptionSink* xsink, const QoreLoggerLevel* level, c
         p->logIntern(xsink, level, message, args, offset, location, throwable, timestamp);
     }
 }
+
+QoreListNode* QoreLogger::getValuesForCheck() {
+    // the appenders, the parent and the level are the internal members too, which the check also walks; the values
+    // are given here as the private data holds them, and a deleted appender or parent, whose private data the logger
+    // keeps using although the walk cannot read it, refuses the logger (qore#7848)
+    try {
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), nullptr);
+        if (lock.tryrdlock()) {
+            return nullptr;
+        }
+        ON_BLOCK_EXIT_OBJ(lock, &QoreRWLock::unlock);
+        for (const AppenderInfo& ai : appenders) {
+            // an appender object that was deleted is not checked by the walk, but its private data, which the logger
+            // keeps using, still runs its filters and layout: refused (fails closed)
+            if (!ai.app->isValid()) {
+                return nullptr;
+            }
+            rv->push(ai.app->objectRefSelf(), nullptr);
+        }
+        if (parent) {
+            // likewise a parent logger whose object was deleted, which the logger keeps forwarding to
+            if (!parent->self || !parent->self->isValid()) {
+                return nullptr;
+            }
+            rv->push(parent->self->objectRefSelf(), nullptr);
+        }
+        return rv.release();
+    } catch (std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
+QoreListNode* qore_logger_check_values(AbstractPrivateData* pd) {
+    return static_cast<QoreLogger*>(pd)->getValuesForCheck();
+}

@@ -151,8 +151,9 @@ static QoreHashNode* socket_exec_poll_operation(QoreObject* self, QoreSocketObje
     key += std::to_string(++socket_qore_sync_exec_seq);
 
     ReferenceHolder<QoreHashNode> info(new QoreHashNode(hashdeclSocketPollOperationInfo, xsink), xsink);
-    info->setKeyValue("sock", self->objectRefSelf(), xsink);
-    info->setKeyValue("spop", op_obj->objectRefSelf(), xsink);
+    // as it is: a socket that another thread deletes counts as closed for the operation (qore#7779)
+    qore_hash_private::setKeyValueAsStored(**info, "sock", self->objectRefSelf(), xsink);
+    qore_hash_private::setKeyValueAsStored(**info, "spop", op_obj->objectRefSelf(), xsink);
     info->setKeyValue("owner", new QoreStringNode(owner), xsink);
     info->setKeyValue("key", new QoreStringNode(key), xsink);
     info->setKeyValue("to", timeout_ms, xsink);
@@ -509,7 +510,7 @@ static int socket_exec_run_http_trailer_callback(const ResolvedCallReferenceNode
         case NT_NOTHING:
             break;
         case NT_HASH:
-            trailer = rv.release().get<QoreHashNode>();
+            trailer = rv.releaseAs<QoreHashNode>();
             break;
         default:
             xsink->raiseException("HTTP-TRAILER-ERROR", "chunked callback returned type '%s'; expecting 'hash' "
@@ -1700,7 +1701,7 @@ static QoreHashNode* socket_exec_read_http_chunked_body(QoreObject* self, QoreSo
                 "expected hash output from async chunked body read operation, got '%s'", rv->getFullTypeName());
             return nullptr;
         }
-        return rv.release().get<QoreHashNode>();
+        return rv.releaseAs<QoreHashNode>();
     }
 
     my_socket_priv* priv = my_socket_priv::getPriv(*s);
@@ -1843,7 +1844,7 @@ static QoreHashNode* socket_exec_read_server_sent_event(QoreObject* self, QoreSo
             "expected hash output from async SSE read operation, got '%s'", rv->getFullTypeName());
         return nullptr;
     }
-    return rv.release().get<QoreHashNode>();
+    return rv.releaseAs<QoreHashNode>();
 }
 
 static int check_response_code(int status_code, ExceptionSink* xsink) {
@@ -1991,6 +1992,9 @@ hashdecl Qore::SocketPollInfo {
     int events;
 
     //! the pollable object to monitor
+    /** an object deleted while it is polled has no element in the result of
+        @ref Qore::Socket::poll() "Socket::poll()", as a deleted object is no value for this member
+    */
     Qore::AbstractPollableIoObject socket;
 
     //! Optional poll timeout hint in milliseconds for protocol-level timers (e.g., QUIC retransmission)
@@ -8006,10 +8010,13 @@ l = Socket::poll(l, 2s);
     @note If a socket being polled is closed or deleted in a background thread, the poll operation is not interrupted
     on Linux; other platforms behave differently (macOS / Darwin interrupts the polling process in this case); for
     proper operation on all platforms, do not assume that the polling operation will return immediately if a socket
-    being polled is deleted in a background thread.
+    being polled is deleted in a background thread.  A socket deleted while it is polled has no element in the list
+    returned, as a deleted object is no value for the \a socket member of @ref Qore::SocketPollInfo "SocketPollInfo"
+    (see @ref type_deleted_values)
 
     @since %Qore 0.9.11
-    @since %Qore 3.0 an element whose object has no descriptor waits for its \c extra_fds and \c poll_timeout_ms
+    @since %Qore 3.0 an element whose object has no descriptor waits for its \c extra_fds and \c poll_timeout_ms, and
+    a socket deleted while it is polled has no element in the result
 */
 static list<hash<SocketPollInfo>> Socket::poll(
         list<hash<SocketPollInfo>> items, timeout timeout_ms) [flags=NAMED_ARGS] {
@@ -10371,7 +10378,9 @@ bool Socket::checkQuicStreamSendRate(int session_id, int stream_id, bool waiting
     @param session_id the QUIC session ID
     @param stream_id the HTTP/3 stream ID
 
-    @return the acknowledged byte count, or -1 if the stream has no data record or there is no such QUIC session
+    @return the acknowledged byte count, or -1 if the stream has no data record, if the session's connection has closed
+    or is closing (as for @ref waitForQuicStreamDrain(), its streams are gone, also those that had not closed when the
+    connection closed), or if there is no such QUIC session
 
     @throw QUIC-ERROR the session or stream ID is invalid
     @throw SOCKET-SYNC-ON-IO-THREAD-ERROR called on the async I/O controller's I/O thread

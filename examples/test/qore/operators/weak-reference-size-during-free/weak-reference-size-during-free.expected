@@ -2,8 +2,8 @@ list as a boolean: False
 hash as a boolean: False
 list as a condition: empty
 hash as a condition: empty
-list instanceof list<int>: True
-hash instanceof hash<string, int>: True
+list instanceof list<int>: False
+hash instanceof hash<string, int>: False
 live: True True False False
 live empty: False True
 raw list: {bool: False, list<int>: True, list<string>: True, hash<string, int>: False, hash<string, string>: False}

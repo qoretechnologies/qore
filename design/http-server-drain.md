@@ -342,6 +342,23 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
   that a stop of the listener returns only after the close; the request is not handled); the
   exception is then raised as before. Nothing is carried in the work item (a member or a key in it was measured at
   +18.5k and +5.5k Ir per pool request).
+- a stopped controller keeps no connection for another request (qore#8088). The result of an HTTP/1.1 request that
+  is handled after the stop (a request that stopped the controller in its handler, or a task of a pool that outlived
+  the stop) is still answered, as `stop()` clears its `stopping` flag when it returns, but `has_been_stopped` (set
+  until `start()`) makes it close its connection after the response, as during a drain (`closesAfterResult()`,
+  `Connection: close`); `addIdleConnection()` keeps no idle connection, and a delayed response is sent at once. The
+  operations that send that response and lingering-close its connection hold the controller until their
+  completions have run (qore#6967). A stop of the stopped controller, and its destructor (whose `stop()` finds
+  `pool_stopped` set), cancel them and close their connections (`cancelLeftConnections()`, which flushes the
+  callbacks, so their completions have run when the stop returns) and keep `stopping` set until `start()`, so that
+  nothing is registered after them and no operation completes into a deleted controller (`repeated_stops` keeps the
+  flag set also when such a stop runs in another thread while the first stop ends); a result handled after such a
+  stop is not answered: its connection is closed. Before, such a result registered its keep-alive connection and its
+  fused send+read operation in the stopped controller, which no later stop cancelled: the connection stayed open
+  after the stop and the deletion of the controller. Not covered: a WebSocket or SSE result handled after the stop
+  (a queued task of the pool that `stopWait()` runs) is registered and served until a stop of the stopped controller
+  or its deletion cancels it; and, as in the full stop's second pass, a submission that passed the `stopping` check
+  just before the flag was set can submit its operation after the cancellation of a stop of the stopped controller.
 - a task that is still queued when the controller stops is run: the controller stops its pool with `stopWait()`,
   whose manager gives every queued task to a worker and, when no worker can be started (a thread limit), waits and
   retries instead of cancelling (`ThreadPool::worker()` leaves its loop on a failed start only with `stopflag`, which
@@ -362,9 +379,11 @@ An HTTP/1.1 dispatch that is handed to the handler pool always ends its count, w
   in that thread only, so a body that a task runs never takes it for an abort: the body ends the dispatch as for a
   failed `saveDispatchContext()` (the request is not handled and its connection is closed). The callback calls no
   task: another task (an HTTP/2 or HTTP/3 request, or a task that a subclass of the controller submitted) is
-  released with nothing done. The runner of a dispatch whose run raises an exception calls `abortDispatch()` too,
-  before the exception is raised again: when the run took the work item, it ended the dispatch and the abort finds
-  nothing; when it did not, its runner could not call the controller, which was deleted. The abort takes no lock of
+  released with nothing done. The runner of a dispatch whose run raises an exception calls `abortDispatch()` too:
+  when the run took the work item, it ended the dispatch, the abort finds nothing, and the exception is raised again;
+  when it did not, its runner could not call the controller, which was deleted, the abort ends the dispatch, and the
+  `OBJECT-ALREADY-DELETED` of that call is not raised again, as it is no error of the task (it was an unhandled
+  exception of the pool's thread, qore#8088). The abort takes no lock of
   the controller, so a stop of the listener that waits for the count never blocks it. A task costs nothing more for
   this than the cancel data given to `ThreadPool::submit()` and the dispatch runner's `try` (+3.2k Ir per call,
   debug build, ir mode): no destructor (a work item class whose destructor ended the dispatch of a task that never
@@ -424,4 +443,13 @@ wrapped async target) to show the response is delivered whole over HTTP/1.1, HTT
 `examples/test/qlib/HttpServer/HttpServerHandlerPoolOutlivesController.qtest` stops the controller in a task of its own
 pool while no thread can be created (`set_default_thread_stack_size(1 << 50)`), with a request queued in the held pool
 (`qore_test_thread_pool_hold_dispatch()`), and deletes the pool in its own task, in a task of another pool and in
-another thread, restarts the controller, or deletes it (qore#7784).
+another thread, restarts the controller, or deletes it (qore#7784). It deletes the controller only when no other
+thread uses it: the task of the request that stopped the controller handles that request's result after its handler
+returned, with the controller's lock, and a deletion while another thread holds the lock (the deleting destructor's
+own `stop()` releases it to a waiting thread just before the lock is destroyed) raises `LOCK-ERROR` in the deleting
+thread; the test waits for that request's count to end first, and checks that no result is being handled when the
+controller is deleted (qore#8079).
+`examples/test/qlib/HttpServer/HttpServerStoppedControllerRegister.qtest` stops the controller in a request's handler
+and checks that the request is answered with `Connection: close`, that a later stop of the stopped controller, or its
+deletion, leaves no connection and no I/O operation (`getListenerConnectionCount()`,
+`AsyncIoController::getCacheSize()`), and that a restarted controller keeps connections again (qore#8088).

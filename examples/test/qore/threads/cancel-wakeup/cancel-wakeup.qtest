@@ -31,9 +31,15 @@ class CancelWakeupTest inherits QUnit::Test {
     public {
         #! the most cancellation checks that the waiting thread may make during a woken call
         /** A woken wait checks before and after it registers and once after it wakes, and the code around it a fixed
-            number of times more, which depends on the execution mode (a condition wait makes 6 in AST mode, 19 in IR
-            mode under the harness), not on time; a wait that polled would check at every interval for as long as it
-            was blocked.
+            number of times more (a condition wait makes 6 in every execution mode), not on time; a wait that polled
+            would check at every interval for as long as it was blocked.
+
+            The calls of the first trial of a case are not counted (see cancel-wakeup-worker.q): under the harness
+            the first call of the case's code compiles it, and the IR optimizer checks for a request every 100 steps
+            of its work (qore_ir_analysis_cancelled()), so that count grows with the size of the IR of the code, not
+            with the wait: the IR of a debuggable Program lowers a debugger-only continuation after each throw and
+            rethrow (see "Dismissing an exception at a statement" in design/debug-flow-edges.md), which took the
+            condition wait's first call from 28 to 54 checks in IR mode.
         */
         const MaxChecks = 32;
 

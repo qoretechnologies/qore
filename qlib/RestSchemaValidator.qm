@@ -1990,17 +1990,42 @@ public namespace RestSchemaValidator {
 
             Has no effect if neither variant of this schema's type has been built.
 
+            A schema that is shared by every %Program can be changed by code that creates shared objects (trusted
+            code, also where a trusted, governed, sandbox without an isolation domain governs it); under a sandbox
+            with an isolation domain only by the tenant whose sandbox created the schema; restricted code and code
+            that acts for it cannot change it.  Code that a sandbox governs gives it only a type that records no
+            sandbox provenance and runs no code of a sandboxed %Program
+            (Qore::SandboxManager::isProcessWideRegistrationAllowedFor(); qore#7879, qore#7745)
+
             @param t the new data type to use for this schema
+
+            @throw SANDBOX-REGISTRATION-ERROR the schema is shared, and the caller is restricted or acts for
+            restricted code, or a sandbox with an isolation domain governs it and did not create the schema, or a
+            sandbox governs it and \a t records the provenance of a sandbox or runs the code of a sandboxed %Program
 
             @since RestSchemaValidator 2.5
         */
         replaceType(AbstractDataProviderType t) {
-            # a schema that may be shared by every Program cannot be changed by sandboxed code (qore#6843)
-            # the classification that makes the schema shared (qore#7737): code that creates shared objects changes
-            # them; restricted code and code acting for it do not (fails closed) (qore#7879)
-            if (shared_object && !SandboxManager::createsSharedObjects()) {
-                throw "SANDBOX-REGISTRATION-ERROR", "code that is restricted or acts for restricted code cannot "
-                    "replace a data type of a REST schema that is shared by every Program of the process";
+            # a schema that may be shared by every Program (qore#6843): restricted code and code acting for it
+            # cannot change it (qore#7737, qore#7879); under a sandbox with an isolation domain (also a mixed or
+            # unresolvable one), the tenant boundary for process-wide state, only the tenant whose sandbox created
+            # the schema can; and code that a sandbox governs cannot give it a type that records the provenance of a
+            # sandbox or runs the code of a sandboxed Program (qore#7745); all fail closed
+            if (shared_object) {
+                if (!SandboxManager::createsSharedObjects()) {
+                    throw "SANDBOX-REGISTRATION-ERROR", "code that is restricted or acts for restricted code cannot "
+                        "replace a data type of a REST schema that is shared by every Program of the process";
+                }
+                if (!SandboxManager::isProcessWideRegistrationAllowedFor(NOTHING)
+                        && !SandboxManager::isObjectOwnedByCaller(self)) {
+                    throw "SANDBOX-REGISTRATION-ERROR", "code that a sandbox with an isolation domain governs cannot "
+                        "replace a data type of a REST schema that is shared by every Program of the process and "
+                        "that its sandbox did not create";
+                }
+                if (SandboxManager::isSandboxed() && !SandboxManager::isProcessWideRegistrationAllowedFor(t)) {
+                    SandboxManager::checkProcessWideRegistrationOf("replace a data type of a REST schema that is "
+                        "shared by every Program of the process", t);
+                }
             }
             *AbstractRestSchemaValidator schema = getTypeBuildSchema();
             if (schema && !schema.isTypeBuildActive()) {

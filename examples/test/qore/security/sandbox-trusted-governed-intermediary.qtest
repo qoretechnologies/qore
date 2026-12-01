@@ -728,7 +728,7 @@ TenantBox sub tenant_box() {
     }
 
     #! a module that the governed code loads by path under the name of a module of the module path would replace it
-    #! for every later user, with the governed code's sandbox: refused, as for a restricted loader
+    #! for every later user: refused, as for a restricted loader (qore#7745; see sandbox-detached-module-load.qtest)
     shadowingTest() {
         TmpDir tmp();
         string path = tmp.path + DirSep + "TelnetClient.qm";
@@ -738,6 +738,7 @@ TenantBox sub tenant_box() {
             "    author = \"test\";\n    url = \"https://qore.org\";\n    license = \"MIT\";\n}\n");
         f.close();
         assertEq("LOAD-MODULE-ERROR", governed.callFunction("g_load", path));
+        assertFalse(exists get_module_hash().TelnetClient && get_module_hash().TelnetClient.version == "99.0");
     }
 
     #! the governed code parses code for restricted code into a Program that a trusted sandbox governs: a parse that

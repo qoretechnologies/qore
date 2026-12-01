@@ -59,7 +59,7 @@ Regex parts_re("(\\w+)@(\\w+)\\.(\\w+)");
 
     @since %Qore 3.0
  */
-qclass Regex [arg=QoreRegexClass* r; dom=DEFAULT];
+qclass Regex [arg=QoreRegexClass* r; dom=DEFAULT; flags=noQoreValues];
 
 //! Creates a compiled regular expression from the given pattern
 /** @param pattern the regular expression pattern to compile

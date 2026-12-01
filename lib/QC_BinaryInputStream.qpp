@@ -57,7 +57,7 @@
 
     @since %Qore 0.8.13
  */
-qclass BinaryInputStream [arg=BinaryInputStream* is; ns=Qore; vparent=InputStream; flags=final];
+qclass BinaryInputStream [arg=BinaryInputStream* is; ns=Qore; vparent=InputStream; flags=final,noQoreValues];
 
 //! Creates the BinaryInputStream based on the \ref binary given
 /**

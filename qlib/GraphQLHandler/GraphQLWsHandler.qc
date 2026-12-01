@@ -72,8 +72,9 @@ public class GraphQLWsHandler inherits WebSocketHandler::WebSocketHandler {
 
     private:internal {
         #! the executor found to run no restricted code and the restriction epoch at which it was (qore#7303); one
-        #! hash, so that they are always read together
-        *hash<auto> executor_trust;
+        #! hash, so that they are always read together; a hashdecl, so that compiled code reads its epoch as an int
+        #! (qore#7856)
+        *hash<GraphQLExecutorTrustInfo> executor_trust;
     }
 
     #! creates the handler for the given execution engine
@@ -115,7 +116,8 @@ public class GraphQLWsHandler inherits WebSocketHandler::WebSocketHandler {
         # the executor of the connection, or the handler's
         GraphQLExecutor exec = ex ?? executor;
         # the decision kept while the restriction epoch does not change, for the same executor (qore#7303)
-        *hash<auto> trust = executor_trust;
+        # the epoch of the hashdecl is an int, never 0, which restricted callers get
+        *hash<GraphQLExecutorTrustInfo> trust = executor_trust;
         if (trust && trust.executor === exec && trust.epoch == SandboxManager::getRestrictionEpoch()) {
             return cx;
         }
@@ -139,7 +141,7 @@ public class GraphQLWsHandler inherits WebSocketHandler::WebSocketHandler {
             restricted = True;
         }
         executor_trust = (!restricted && object_epoch && object_epoch == code_epoch)
-            ? {"executor": ex, "epoch": object_epoch}
+            ? <GraphQLExecutorTrustInfo>{"executor": ex, "epoch": object_epoch}
             : NOTHING;
         return restricted;
     }
