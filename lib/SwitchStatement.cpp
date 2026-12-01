@@ -41,6 +41,7 @@
 #include "qore/intern/QoreLogicalGreaterThanOperatorNode.h"
 #include "qore/intern/CaseNodeRegex.h"
 #include "qore/intern/qore_aot_deps.h"
+#include "qore/intern/QoreAmbientDateLiteral.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreDeferredRelease.h"
 #include "qore/intern/qore_string_private.h"
@@ -351,14 +352,18 @@ int SwitchStatement::parseInitImpl(QoreParseContext& parse_context) {
     CaseNode* w = head;
     ExceptionSink xsink;
     while (w) {
+        // if the parse initialization of the case expression met a date literal without a zone
+        bool has_ambient_date = false;
         {
             QoreParseContextFlagHelper fh0(parse_context);
             fh0.setFlags(PF_CONST_EXPRESSION);
 
             parse_context.typeInfo = nullptr;
+            QoreParseAmbientDateScope ambient_dates;
             if (parse_init_value(w->val, parse_context) && !err) {
                 err = -1;
             }
+            has_ambient_date = ambient_dates.met();
         }
         if (parse_context.lvids) {
             parse_error(*w->loc, "illegal local variable declaration in assignment expression for case block");
@@ -374,10 +379,11 @@ int SwitchStatement::parseInitImpl(QoreParseContext& parse_context) {
         }
 
         // evaluate case expression if necessary and no parse expressions have been raised; in qcc, a case expression
-        // with no effect that is still no value has a date literal without a zone, which qcc keeps for the zone of
-        // the process that runs the code (QoreAmbientDateLiteral): it is evaluated when the case is matched, as an
-        // evaluation here would use the zone of the compiler (qore#8045)
-        if (!w->val.isValue() && !(qore_aot_is_compiler_process() && !w->val.hasEffect())) {
+        // with no effect that has a date literal without a zone, which qcc keeps for the zone of the process that runs
+        // the code (QoreAmbientDateLiteral), is evaluated when the case is matched, as an evaluation here would use the
+        // zone of the compiler; any other case expression is evaluated here, also in qcc, where its errors are parse
+        // errors (ex: a class constant whose construction is illegal there, qore#7424) (qore#8045)
+        if (!w->val.isValue() && !(has_ambient_date && qore_aot_is_compiler_process() && !w->val.hasEffect())) {
             if (err || qore_program_ops(parse_context.pgm).parseExceptionRaised()) {
                 w = w->next;
                 continue;

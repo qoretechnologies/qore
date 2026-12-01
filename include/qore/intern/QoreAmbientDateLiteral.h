@@ -34,6 +34,38 @@
 // DateTimeNode.h and the public headers it includes need the declarations that Qore.h includes before them
 #include <qore/Qore.h>
 
+//! the count of the date literals without a zone that the parse initialization of the thread has met (see
+//! QoreAmbientDateLiteral::parseInit()): code that parse-initializes an expression compares it before and after, to
+//! find whether the expression has such a literal (qore#8045)
+DLLLOCAL extern thread_local unsigned qore_parse_ambient_date_literals;
+
+//! counts the date literals without a zone that the parse initialization of one expression meets
+/** Saves the count of the thread and starts it at zero; restores it when it goes out of scope, also when the parse
+    initialization ends with an exception, so that the literals of one expression (ex: a case expression) are not
+    counted for another one that encloses it or that the thread parses next (qore#8045)
+*/
+class QoreParseAmbientDateScope {
+public:
+    DLLLOCAL QoreParseAmbientDateScope() : saved(qore_parse_ambient_date_literals) {
+        qore_parse_ambient_date_literals = 0;
+    }
+
+    DLLLOCAL ~QoreParseAmbientDateScope() {
+        qore_parse_ambient_date_literals = saved;
+    }
+
+    QoreParseAmbientDateScope(const QoreParseAmbientDateScope&) = delete;
+    QoreParseAmbientDateScope& operator=(const QoreParseAmbientDateScope&) = delete;
+
+    //! returns true if the parse initialization in the scope met such a literal
+    DLLLOCAL bool met() const {
+        return qore_parse_ambient_date_literals != 0;
+    }
+
+private:
+    unsigned saved;
+};
+
 // qcc keeps the civil fields as spelled, even when the compiler's zone has a DST gap at that time.
 struct QoreAmbientDateLiteral final : DateTimeNode {
     QoreAmbientDateLiteral(const AbstractQoreZoneInfo* zone, int year, int month, int day, int hour, int minute,
@@ -43,6 +75,12 @@ struct QoreAmbientDateLiteral final : DateTimeNode {
         // for evaluation after the loader supplies the program's zone.
         value = false;
         setDate(zone, year, month, day, hour, minute, second, us);
+    }
+
+    //! counts the literal (qore_parse_ambient_date_literals), and gives it the type of a date as any date literal
+    DLLLOCAL virtual int parseInit(QoreValue& val, QoreParseContext& parse_context) override {
+        ++qore_parse_ambient_date_literals;
+        return DateTimeNode::parseInit(val, parse_context);
     }
 
     const int year, month, day, hour, minute, second, us;
