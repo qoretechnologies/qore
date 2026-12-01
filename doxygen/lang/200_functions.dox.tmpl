@@ -550,9 +550,7 @@ public class Registry {
 
     A call reference or a @ref closure "closure" runs with the permissions of the context that created it: a call
     reference to code with a functional domain that code allowed to use the domain created can be called by code
-    that is not allowed to use it, and a call reference to a builtin of an explicitly-allowed domain (such as
-    \c DEBUGGER) that code with the option created can be called by code without it, such as library module code
-    that runs its caller's code (see @ref module_parse_option_masks).  A closure created in code that declares a functional domain does not inherit the
+    that is not allowed to use it.  A closure created in code that declares a functional domain does not inherit the
     domain.
 
     @par Overrides

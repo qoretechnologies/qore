@@ -79,9 +79,9 @@ if (order =~ /^dispatch-/) {
         p.loadModule(mod);
         string code = label == "debugger"
             ? "string sub t() { Program q(PO_NEW_STYLE); int id = q.getProgramId(); "
-                "return Q6874Dispatch::call(\\ProgramControl::resolveProgramId(), id).getProgramId() == id "
+                "return " + wait_ns + "::call(\\ProgramControl::resolveProgramId(), id).getProgramId() == id "
                 "? \"resolved\" : \"other\"; }"
-            : "string sub t() { return Q6874Dispatch::call(string sub () { return \"called\"; }); }";
+            : "string sub t() { return " + wait_ns + "::call(string sub () { return \"called\"; }); }";
         try {
             p.parse(code, label);
             printf("%s: %s\n", label, p.callFunction("t"));

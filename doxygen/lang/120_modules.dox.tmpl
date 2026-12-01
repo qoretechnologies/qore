@@ -1910,7 +1910,9 @@ public class Lookup {
     @ref function_domains), and for a sandboxed caller the module's code also runs with the caller's restrictions (see
     @ref user_module_runtime_context).  A library module whose public functions or methods give their caller a
     capability of a restricted domain declares that domain on them, or checks its caller (see the \c domains key
-    under @ref user_module_declarations).  Since %Qore 3.0; before, a library module inherited the restrictions of the
+    under @ref user_module_declarations); one whose own code needs an explicitly-allowed option sets it itself (for
+    example @ref allow-debugger "%allow-debugger" in a module that calls the call references of its callers to
+    builtins of the \c DEBUGGER domain, as QUnit does).  Since %Qore 3.0; before, a library module inherited the restrictions of the
     %Program that loaded it first, so whether a restricted %Program could load it depended on which %Program had
     loaded it first.
 

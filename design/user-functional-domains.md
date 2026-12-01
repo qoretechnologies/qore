@@ -70,13 +70,7 @@ rest (class domain, builtins) is checked as before.
   argument list is the marked one; otherwise the call is checked against its caller, the stricter check.  A
   cross-Program call that evaluates the arguments first (`QoreCallProgramEntryHelper`) hides the marker while they
   are evaluated and re-targets it to the evaluated list (`QoreCallReferenceArgEvalHelper`).  In-place references
-  (parse-tree `Local*`/`Deferred*` nodes) record nothing.  The builtin variant that such a call resolves at run time
-  may use the explicitly-allowed domains (`PO_ALLOW_*`, e.g. `DEBUGGER`) that the creator has
-  (`qore_get_runtime_variant_denied_domains()`), whatever code calls the reference, as for the domains declared on
-  user code: library module code that calls its caller's references (QUnit's `assertThrows()`) never has them since
-  qore#6874, as it no longer inherits its loader's options.  Code without the option cannot create such a reference,
-  so it reaches a caller only as a capability that the creator hands on; the restrictive domains of a builtin are
-  still checked against the code running the call.
+  (parse-tree `Local*`/`Deferred*` nodes) record nothing.
 - Variants bound at parse time are not checked again (as builtins), except a module's own variants that declare a
   domain, which check the calling code when they are entered (qore#6337, below).
 - **Module code may use the domains its module declares** (C2, David 2026-11-12: a header declaration means the

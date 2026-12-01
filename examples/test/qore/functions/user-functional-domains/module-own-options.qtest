@@ -22,8 +22,8 @@
     domain gets the same module whether it loads it first or after an unrestricted Program: the module's own code,
     also the code that runs when it is loaded and the code of the modules that it requires or re-exports, uses the
     domain for its own work.  The restricted Program's own calls of a member that declares the domain are refused in
-    either order, when they are parsed and when they are resolved at run time, and the call references that it creates
-    run with its permissions when the module calls them.  A module loaded by its path is not
+    either order, when they are parsed and when they are resolved at run time, and a call reference that it gives a
+    library module is called with the module's own options, in either order.  A module loaded by its path is not
     library code and keeps the restrictions of the Program that loads it.  Each case runs in a child process of its
     own, in the AST, IR, JIT and tiered execution modes, from source and from AOT images.
 */
@@ -66,7 +66,7 @@ class ModuleOwnOptionsTest inherits QUnit::Test {
         addTestCase("the AOT images of library modules", \testAot());
         addTestCase("a module loaded by its path keeps the restrictions of its loader", \testByPath());
         addTestCase("a library module in a restricted Program container", \testContainer());
-        addTestCase("a library module runs a call reference with the permissions of its creator", \testDispatch());
+        addTestCase("a library module calls the call references of its callers with its own options", \testDispatch());
         set_return_value(main());
     }
 
@@ -198,13 +198,21 @@ class ModuleOwnOptionsTest inherits QUnit::Test {
     }
 
     testDispatch() {
-        # a call reference to a builtin that only a Program allowed to use the debugger may use, which a library module
-        # calls for the Program that created it: allowed whichever Program loaded the module first (the module's own
-        # Program never has the explicitly-allowed options of the Program loading it)
+        # a library module that calls a call reference that its caller created to a builtin that only a Program allowed
+        # to use the debugger may use: the module's own code makes the call, with the module's own options, whichever
+        # Program loaded the module first (it never has the explicitly-allowed options of the Program loading it)
         string exp_plain = "plain: called\n";
-        string exp_debugger = "debugger: resolved\n";
-        check("Q6874Dispatch", "-", "-", lib_dir, exp_plain + exp_debugger, "dispatch", ("dispatch-plain-first",));
-        check("Q6874Dispatch", "-", "-", lib_dir, exp_debugger + exp_plain, "dispatch", ("dispatch-debugger-first",));
+        string exp_debugger = "debugger: INVALID-FUNCTION-ACCESS\n";
+        check("Q6874Dispatch", "Q6874Dispatch", "-", lib_dir, exp_plain + exp_debugger, "dispatch",
+            ("dispatch-plain-first",));
+        check("Q6874Dispatch", "Q6874Dispatch", "-", lib_dir, exp_debugger + exp_plain, "dispatch",
+            ("dispatch-debugger-first",));
+        # a module that allows the debugger itself (as QUnit does) makes the call in either order
+        exp_debugger = "debugger: resolved\n";
+        check("Q6874DispatchDbg", "Q6874DispatchDbg", "-", lib_dir, exp_plain + exp_debugger, "dispatch with debugger",
+            ("dispatch-plain-first",));
+        check("Q6874DispatchDbg", "Q6874DispatchDbg", "-", lib_dir, exp_debugger + exp_plain, "dispatch with debugger",
+            ("dispatch-debugger-first",));
     }
 
     testContainer() {

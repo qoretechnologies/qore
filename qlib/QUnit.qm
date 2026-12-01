@@ -33,6 +33,10 @@
 
 %no-child-restrictions
 %allow-injection
+# the test methods call the code that tests give them (assertThrows() and the like), which can be a call reference to
+# a builtin that only code allowed to use the debugger may use: a library module has its own options, not those of
+# the Program that loads it (qore#6874), so the module allows it itself
+%allow-debugger
 
 %requires Util
 
