@@ -83,6 +83,24 @@ class K {
         return v + x;
     }
 
+    # closures made inside an instance method: one reads a member, one returns self, one captures a local
+    int clo(int x) {
+        code c = int sub (int y) { return v + y; };
+        return c(x);
+    }
+
+    int cloself(int x) {
+        code c = K sub () { return self; };
+        K s = c();
+        return s.v + x;
+    }
+
+    int cap(int x) {
+        int z = 3;
+        code c = int sub () { return z + v; };
+        return c() + x;
+    }
+
     # the copy constructor: k.copy() makes a copy with v + 1
     copy() {
         ++v;
@@ -343,6 +361,19 @@ sub c_copy() {
     note(\"copy()\", c.v, fe() - b);
 }
 
+sub c_closures() {
+    K k();
+    int b = fe();
+    int r = k.clo(1);
+    note(\"closure reading a member\", r, fe() - b);
+    b = fe();
+    r = k.cloself(1);
+    note(\"closure returning self\", r, fe() - b);
+    b = fe();
+    r = k.cap(1);
+    note(\"closure capturing a local\", r, fe() - b);
+}
+
 sub c_generic() {
     G<int> g(11);
     int b = fe();
@@ -429,6 +460,7 @@ sub run_all() {
     c_selfdel();
     c_afterdel();
     c_copy();
+    c_closures();
     c_generic();
     c_recursion();
     c_runaway();
@@ -497,6 +529,9 @@ string expected_entries =
     "fast entries, deletes itself, no member access: 0\n"
     "fast entries, deletes itself, then reads a member: 0\n"
     "fast entries, copy(): 0\n"
+    "fast entries, closure reading a member: 1\n"
+    "fast entries, closure returning self: 1\n"
+    "fast entries, closure capturing a local: 0\n"
     "fast entries, generic class: 0\n"
     "fast entries, recursion: 0\n"
     "fast entries, runaway recursion: -\n"
