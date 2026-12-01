@@ -5779,9 +5779,9 @@ private:
 };
 
 // the helper is in the frame of every call that enters a Program, and of each level of the IR interpreter's recursion
-// (tryExecuteInterpreterInlineIRFunction(), try_dispatch_method_fast()): a member that makes it larger than 128 bytes
-// on a 64-bit target grows those frames by 16 bytes, which recursion-frame-budget.qtest fails (qore#7302 had made it
-// 136 bytes); put a new member in a hole, or make room for it
+// (tryExecuteInterpreterInlineIRFunction(), try_dispatch_method_fast_borrow()): a member that makes it larger than
+// 128 bytes on a 64-bit target grows those frames by 16 bytes, which recursion-frame-budget.qtest fails (qore#7302 had
+// made it 136 bytes); put a new member in a hole, or make room for it
 static_assert(sizeof(void*) != 8 || sizeof(ProgramThreadCountContextHelper) <= 128,
     "ProgramThreadCountContextHelper is larger than 128 bytes");
 

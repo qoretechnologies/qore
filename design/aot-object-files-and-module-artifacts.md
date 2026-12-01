@@ -383,9 +383,14 @@ automatically:
   (`qore_aot_value_layout_init`, in `llvm.global_ctors`) sets to the table or to
   the unknown one when the image is loaded, before `qore_init()` fills the
   table and before any of its code runs: its loads, and those of the fields,
-  are invariant and of a dereferenceable table, so LLVM hoists them out of
-  loops, which it cannot do for loads through the weak symbol, which may be
-  null. A change of
+  are invariant, and each function makes them once, in its entry block, which
+  dominates every use (`QoreIRToLLVM::valueLayoutTable()`,
+  `valueLayoutField()`), so that no loop reads the layout. They are not left
+  to LICM, which takes a load that a loop does not execute on each iteration
+  out of it only if it can speculate it: LLVM 23 does not take the
+  `!dereferenceable` metadata of the loaded pointer as proof for a load in a
+  loop with a call that may free memory, and the loads through the weak
+  symbol, which may be null, are never speculatable. A change of
   that private data therefore needs no new identity (qore#7946). JIT code takes
   the offsets of the running libqore as constants. A debug build of the library
   leaves the layout unknown with `QORE_DEBUG_VALUE_LAYOUT_UNKNOWN`, for the
