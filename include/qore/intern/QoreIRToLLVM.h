@@ -1872,6 +1872,33 @@ private:
     llvm::Value* emitFallbackResultToFastReturnKind(llvm::Module& module, const BatchCalleeInfo& callee_info,
             llvm::Value* fallback_result);
 
+    //! Emits the call of a static method of the Program through its fast entry (qore#5697) while no debugger is
+    //! attached to any Program, and through the runtime, which reports the call to a debugger, while one is
+    /** The fast entry has no debugger hooks, so a call made through it in code that was already running when a
+        debugger attached would give the debugger no events for the call or its callee's statements.
+
+        @param module the module that the call is emitted into
+        @param llvm_func the function that the call is emitted into
+        @param callee_info the fast entry of the static method (jitStaticMethodFastEntry())
+        @param method the static method
+        @param variant the variant of the static method
+        @param raw_args the arguments as the call's code has them
+        @param raw_arg_ids the IR value IDs of \a raw_args
+        @param boxed_args the boxed arguments, where the call's code has boxed them (a null element is boxed from
+        the raw argument when the call goes through the runtime)
+        @param arg_cleanups the cleanups of the temporary arguments that the call gives, if \a has_arg_cleanups
+        @param has_arg_cleanups true if the call gives temporary arguments to the callee
+        @param nargs the number of arguments
+        @param error set to the error message if the call cannot be emitted
+
+        @return the result in the return ABI of the fast entry, or nullptr if there is an error
+    */
+    llvm::Value* emitJitDebuggerGuardedStaticCall(llvm::Module& module, llvm::Function* llvm_func,
+            const BatchCalleeInfo& callee_info, const QoreMethod* method,
+            const AbstractQoreFunctionVariant* variant, const std::vector<llvm::Value*>& raw_args,
+            const std::vector<uint32_t>& raw_arg_ids, const std::vector<llvm::Value*>& boxed_args,
+            llvm::Value* arg_cleanups, bool has_arg_cleanups, int nargs, std::string& error);
+
     // Emit an imported pure scalar leaf body. Returns nullptr when the summary
     // is absent, disabled, or not valid for the supplied native arguments.
     llvm::Value* emitAOTScalarLeaf(const BatchCalleeInfo& info,
