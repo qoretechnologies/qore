@@ -1,0 +1,58 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/AOTModuleClassWrapperIdentity"
+%requires QUnit
+%requires B7858
+
+%exec-class AOTModuleClassWrapperIdentityTest
+
+#! The class that a module-qualified class reference of an AOT module names (qore#7858)
+/** A class that several modules contribute (a Java class of the jni module, which it creates once) has the tag of the
+    module that created it, and each Program can have its own wrapper of it, sharing its private data.  A reference
+    that names another module's class (@qore-module:B7858 A7858::C) is resolved in that module's Program; its class
+    was refused when the consumer's wrapper was another object, also when it was the same class, and the AOT module
+    could not be loaded (MODULE-LOAD-ERROR: cannot resolve DOT_EVAL_TARGET declaration).  The class is now the same when
+    its private data is; a class with other private data stays a different class.
+
+    The test makes the consumer's wrapper with a debug-only builtin, as the jni module's addClassToProgram() makes one
+    for a Program
+*/
+class AOTModuleClassWrapperIdentityTest inherits QUnit::Test {
+    constructor() : QUnit::Test("AOTModuleClassWrapperIdentity", "1.0") {
+        addTestCase("another wrapper of the module's class is the same class", \wrapperTest());
+        addTestCase("another class is not the module's class", \otherClassTest());
+        addTestCase("the module's own class is selected", \ownClassTest());
+        set_return_value(main());
+    }
+
+    wrapperTest() {
+        # B7858's Program sees A7858::C with A7858's tag; the consumer has another wrapper of it
+        assertEq("module", select("B7858", "A7858::C"));
+    }
+
+    otherClassTest() {
+        # a class with other private data, which B7858's Program also sees with A7858's tag, is refused: the identity
+        # is that of the class, not of its tag, name or path
+        assertEq("none", select("B7858", "A7858::C", "A7858::D"));
+    }
+
+    ownClassTest() {
+        # the module's class with the module's own tag is the module's class, whatever the consumer has (qore#6971)
+        assertEq("module", select("A7858", "A7858::C", "A7858::D"));
+    }
+
+    #! calls the debug-only builtin; skips the test in a build without it
+    private *string select(string module, string path, *string other_path) {
+%ifdef QoreDebug
+        return call_function("dbg_aot_select_module_class", module, path, other_path);
+%else
+        testSkip("dbg_aot_select_module_class() is only available in debug builds");
+%endif
+    }
+}

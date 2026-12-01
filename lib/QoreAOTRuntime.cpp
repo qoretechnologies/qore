@@ -2352,6 +2352,18 @@ static const QoreClass* resolveAOTClassRefInProgram(QoreProgram* pgm,
     return qc;
 }
 
+const QoreClass* qore_aot_select_module_class(const QoreClass* qc, const QoreClass* module_qc, const char* module) {
+    // the class of the module's Program is refused only when it is another class than the consumer's and is not the
+    // module's own: the class is the same when the private data is (not the wrapper: a binary module such as jni gives
+    // each Program its own wrapper of a class that it creates once, sharing its private data, qore#7858); a class with
+    // other private data (also one of the same name and path, or of another class loader) stays a different class
+    if (module_qc && (!qc || qore_class_private::get(*module_qc) != qore_class_private::get(*qc))
+            && (!module_qc->getModuleName() || strcmp(module, module_qc->getModuleName()))) {
+        return nullptr;
+    }
+    return module_qc;
+}
+
 const QoreClass* qore_aot_resolve_class_ref(QoreProgram* pgm,
         const char* class_ref, bool pseudo) {
     AOTSlotResolutionCache* cache = current_aot_slot_resolution_cache;
@@ -2380,13 +2392,8 @@ const QoreClass* qore_aot_resolve_class_ref(QoreProgram* pgm,
             // that the module's Program has is the module's class whatever its
             // tag (issue #6971)
             if (QoreAbstractModule* module = QMM.findModule(ref.module)) {
-                const QoreClass* module_qc = resolveAOTClassRefInProgram(module->getModuleProgram(), ref,
-                    pseudo);
-                if (module_qc && module_qc != qc
-                        && (!module_qc->getModuleName() || ref.module_storage != module_qc->getModuleName())) {
-                    module_qc = nullptr;
-                }
-                qc = module_qc;
+                qc = qore_aot_select_module_class(qc, resolveAOTClassRefInProgram(module->getModuleProgram(), ref,
+                    pseudo), ref.module);
             } else if (owner) {
                 // the module is not loaded yet: the class is the module's own if the module is the one being loaded
                 // into the Program (a compiled module referring to its own class, #6971)
