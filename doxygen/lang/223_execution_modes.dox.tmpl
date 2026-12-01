@@ -596,6 +596,21 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     loader's diagnostic, in every module mode (a module file, a separated module, its per-file objects with \c -c and
     \c --context, a module built from them with \c --from-objects, and an archive with \c -a).
 
+    @subsection qcc_optional_module_variants Optional-Module Variants
+    A module compiled with a module that it requests with @ref try-module "%try-module" references that module's
+    symbols and cannot be loaded without it: the module loader loads its source instead.  <tt>qcc --without-module=</tt>
+    <em>name</em> (repeatable) compiles the module as if the named modules were not installed: its \c %%try-module
+    requests for them fail, and it takes the branch without them.  Compiled to
+    <em>module</em><tt>.without-</tt><em>name</em><tt>[-</tt><em>name</em><tt>...].qmod</tt> beside the module's
+    \c .qmod (the names sorted), it is the module's optional-module variant: when the module cannot be loaded because
+    exactly those modules are missing, the loader loads the variant instead of parsing the module's source.  A variant
+    that was not compiled without exactly the missing modules is not used, and a variant is never used when the
+    optional modules are available.  The build of %Qore compiles and installs the variants of the modules of its user
+    module library that request \c xml or \c msgpack (the CMake options \c QORE_QMOD_OPTIONAL_VARIANTS, on by
+    default, and \c QORE_QMOD_OPTIONAL_VARIANT_MODULES).
+
+    @since %Qore 3.0
+
     @subsection qcc_parallel_codegen Parallel Backend Codegen and the GNU make Jobserver
 
     \c qcc can parallelize LLVM backend codegen for a single compilation using a

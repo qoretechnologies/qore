@@ -3582,6 +3582,88 @@ endif()"
         QORE_INSTALL_QMOD_ATOMIC("${_qmod_out}" "${_qmod_install_dir}"
             "${_name}.qmod" "${QORE_QMOD_INSTALL_COMPONENT}")
     endif()
+
+    # The optional-module variants of the module (qore#7005, design/aot-optional-module-variants.md): a module whose
+    # sources request one of QORE_QMOD_OPTIONAL_VARIANT_MODULES with %try-module is compiled once more for each set of
+    # them that it requests, without them (qcc --without-module), to <name>.without-<module>[-<module>].qmod beside
+    # its .qmod; when the module cannot be loaded because those modules are missing, the module loader loads the
+    # variant instead of parsing the module's source.  On by default; QORE_QMOD_OPTIONAL_VARIANTS=OFF turns it off.
+    if (NOT DEFINED QORE_QMOD_OPTIONAL_VARIANTS OR QORE_QMOD_OPTIONAL_VARIANTS)
+        if (NOT DEFINED QORE_QMOD_OPTIONAL_VARIANT_MODULES)
+            set(QORE_QMOD_OPTIONAL_VARIANT_MODULES xml msgpack)
+        endif()
+        set(_qmod_variant_mods "")
+        foreach (_qmod_variant_mod IN LISTS QORE_QMOD_OPTIONAL_VARIANT_MODULES)
+            foreach (_qmod_try_source IN LISTS _qmod_try_sources)
+                if (EXISTS "${_qmod_try_source}" AND NOT IS_DIRECTORY "${_qmod_try_source}")
+                    file(STRINGS "${_qmod_try_source}" _qmod_variant_lines LIMIT_COUNT 1
+                        REGEX "^[ \t]*%try-(reexport-)?module[ \t]+${_qmod_variant_mod}([ \t<>=!].*)?$")
+                    if (_qmod_variant_lines)
+                        list(APPEND _qmod_variant_mods ${_qmod_variant_mod})
+                        break()
+                    endif()
+                endif()
+            endforeach()
+        endforeach()
+        list(SORT _qmod_variant_mods)
+        list(LENGTH _qmod_variant_mods _qmod_variant_count)
+        set(_qmod_variant_outs "")
+        if (_qmod_variant_count GREATER 0)
+            # each non-empty set of the modules, as a bit mask over the sorted list
+            math(EXPR _qmod_variant_sets "(1 << ${_qmod_variant_count}) - 1")
+            foreach (_qmod_variant_set RANGE 1 ${_qmod_variant_sets})
+                set(_qmod_variant_suffix "")
+                set(_qmod_variant_flags "")
+                math(EXPR _qmod_variant_last "${_qmod_variant_count} - 1")
+                foreach (_qmod_variant_i RANGE 0 ${_qmod_variant_last})
+                    math(EXPR _qmod_variant_bit "(${_qmod_variant_set} >> ${_qmod_variant_i}) & 1")
+                    if (_qmod_variant_bit)
+                        list(GET _qmod_variant_mods ${_qmod_variant_i} _qmod_variant_mod)
+                        string(APPEND _qmod_variant_suffix "-${_qmod_variant_mod}")
+                        list(APPEND _qmod_variant_flags --without-module=${_qmod_variant_mod})
+                    endif()
+                endforeach()
+                set(_qmod_variant_file ${_name}.without${_qmod_variant_suffix}.qmod)
+                set(_qmod_variant_out ${_qmod_out_dir}/${_qmod_variant_file})
+                # after the module's .qmod, which stages the files that the module needs beside it
+                add_custom_command(
+                    OUTPUT ${_qmod_variant_out}
+                    COMMAND ${CMAKE_COMMAND} -E make_directory ${_qmod_out_dir}
+                    COMMAND ${CMAKE_COMMAND} -E env ${QORE_QM_METADATA_ENV}
+                        ${_qore_qcc_command} ${_qmod_opt_flags} -m ${_source_root} ${_qmod_variant_flags}
+                        --depfile=${_qmod_variant_out}.d --depfile-module-deps=source -o ${_qmod_variant_out}
+                    DEPENDS ${ARGN} ${QCC_FORMAT_STAMP} ${_qmod_probe_dep} ${_qmod_out}
+                    DEPFILE ${_qmod_variant_out}.d
+                    WORKING_DIRECTORY ${_qmod_out_dir}
+                    COMMENT "AOT compile ${_qmod_variant_file}"
+                    COMMAND_EXPAND_LISTS
+                    VERBATIM
+                )
+                list(APPEND _qmod_variant_outs ${_qmod_variant_out})
+                if (QORE_AOT_LINK_SOURCE_MODULES)
+                    get_filename_component(_qmod_variant_link_dir ${_qmod_source_link} DIRECTORY)
+                    set(_qmod_variant_link ${_qmod_variant_link_dir}/${_qmod_variant_file})
+                    add_custom_command(
+                        OUTPUT ${_qmod_variant_link}
+                        COMMAND ${CMAKE_COMMAND} -E create_symlink ${_qmod_variant_out} ${_qmod_variant_link}
+                        DEPENDS ${_qmod_variant_out}
+                        COMMENT "Link ${_qmod_variant_file} into source qlib"
+                        VERBATIM
+                    )
+                    list(APPEND _qmod_variant_outs ${_qmod_variant_link})
+                endif()
+                if (${_is_dir})
+                    QORE_INSTALL_QMOD_ATOMIC("${_qmod_variant_out}" "${_qmod_install_dir}/${_name}"
+                        "${_qmod_variant_file}" "${QORE_QMOD_INSTALL_COMPONENT}")
+                else()
+                    QORE_INSTALL_QMOD_ATOMIC("${_qmod_variant_out}" "${_qmod_install_dir}"
+                        "${_qmod_variant_file}" "${QORE_QMOD_INSTALL_COMPONENT}")
+                endif()
+            endforeach()
+            add_custom_target(${_name}-qmod-variants ALL DEPENDS ${_qmod_variant_outs})
+            add_dependencies(${_name}-qmod-variants ${_name}-qmod)
+        endif()
+    endif()
 ENDMACRO (QORE_USER_MODULE_AOT_RULES)
 
 # Install qore native/user module (.qm file) into the proper location.

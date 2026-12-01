@@ -778,6 +778,18 @@ void qore_aot_set_optional_module_candidate_sink(std::vector<std::string>* sink)
     aot_optional_candidate_sink = sink;
 }
 
+// the modules made unavailable in this process (qcc --without-module, qore#7005): set before any module is loaded and
+// only read afterwards, so they are read without a lock
+static std::set<std::string> aot_unavailable_modules;
+
+void qore_aot_set_unavailable_modules(const std::vector<std::string>& names) {
+    aot_unavailable_modules = std::set<std::string>(names.begin(), names.end());
+}
+
+bool qore_aot_module_unavailable(const char* name) {
+    return !aot_unavailable_modules.empty() && name && aot_unavailable_modules.count(name);
+}
+
 //! Appends the real path of a module's file to \a files (none for a builtin module), and the files its %include
 //! directives opened if it was loaded from its source
 static void qore_aot_add_module_files(QoreAbstractModule* m, std::vector<std::string>& files) {
@@ -923,7 +935,9 @@ static bool qore_aot_record_module_deps(QoreProgram* pgm,
         for (const std::string& spec : unavailable) {
             size_t end = spec.find_first_of(" \t<>=!");
             std::string name = spec.substr(0, end);
-            if (!name.empty()) {
+            // a module made unavailable for the compile (qcc --without-module) is left out whether it is installed
+            // or not: the artifact does not depend on its files (qore#7005)
+            if (!name.empty() && !qore_aot_module_unavailable(name.c_str())) {
                 QMM.getModuleCandidateFiles(name.c_str(), pgm, *aot_module_dep_sink);
                 // and the paths where it could be installed, so that the build rebuilds the artifact then
                 // (qore#6145)
