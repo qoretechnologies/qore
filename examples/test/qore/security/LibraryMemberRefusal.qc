@@ -1,0 +1,136 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# the cases of LibraryMemberRefusal-<part>.qtest: each part test runs the cases of one part (see addPartCase()), so
+# that each test takes a short time, and together they run every case
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+#! Library members that declare functional domains refuse restricted callers by every route (qore#8205)
+/** A library module (one that the module search finds in the process-wide module path) is parsed with its own
+    options, whatever Program loads it (qore#6874), so a Program restricted from a functional domain can load the
+    debugger, language server, REPL and downloader modules; only their members that declare the domain keep it from
+    using the domain through them.  Each such member is called by Programs that are restricted from one of its
+    domains, by each route that code has to call it:
+    - a direct call, through a typed and through an untyped object
+    - a call reference, a closure, call_function() and call_function_args() with a call reference
+    - call_object_method(), call_object_method_args(), call_static_method(), call_static_method_args(),
+      call_function() and call_function_args() with a name, create_object() and create_object_args()
+    - the Reflection module's calls of methods (on the restricted code's own objects), functions, constructors and
+      their variants; Reflection refuses calls of methods of the host's objects to code with fewer privileges than
+      the host
+    - an object of a subclass of the restricted code, an override that calls the library method (declaring the
+      method's domains, as an override must), an abstract method of the restricted code that the library method
+      implements, and the implicit and explicit calls of a library constructor by a subclass's constructor
+    - the library's own commands that call the member for the caller, on the restricted code's own object
+
+    Most calls are made on objects that the host creates and gives to the restricted code.  Each call is refused, when
+    the restricted code is parsed if the call is bound then, otherwise when it is made, with an error that names the
+    member and the refused domain.  The same calls by a Program restricted from another domain only, and by an
+    unrestricted one, are allowed and reach the member: they succeed, or fail with the member's own error for the
+    arguments of the test.  The calls are made in a child process for each execution mode of the Programs (AST, IR,
+    JIT and tiered), in which a Program restricted from all the domains loads the modules first; the child's standard
+    input is empty, so the members that read it return at its end.
+*/
+class LibraryMemberRefusalBase inherits QUnit::Test {
+    private {
+        #! the part of the cases that this test runs (see addPartCase())
+        int part;
+
+        string qore_bin;
+        string libqore_dir;
+        string qlib_dir;
+        string child;
+        #! links to the binary modules that the modules of the cases load
+        string binary_dir;
+
+        TmpDir tmp("qore-library-member-refusal-");
+
+        const Modes = ("ast", "ir", "jit", "tiered");
+    }
+
+    constructor(string name, int part) : QUnit::Test(name, "1.0", \ARGV) {
+        self.part = part;
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        child = get_script_dir() + "/library-member-refusal/refusal-child.q";
+        binary_dir = tmp.path + "/binary-modules";
+        mkdir(binary_dir);
+        linkBinaryModules();
+
+        foreach string mode in (Modes) {
+            addPartCase(1, "the capture of the process's output: " + mode, \check(), (mode,));
+            addPartCase(2, "the debugger's command lines and the debug adapter: " + mode, \check(), (mode,));
+            addPartCase(3, "the control of debugged programs and the debug sessions: " + mode, \check(), (mode,));
+            addPartCase(4, "the language server, the REPL and the downloader: " + mode, \check(), (mode,));
+        }
+
+        set_return_value(main());
+    }
+
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
+    }
+
+    #! links the binary modules that the modules of the part load into the module directory of the child
+    private linkBinaryModules() {
+        load_module("reflection");
+        foreach string mod in (LibraryMemberRefusalCases::modules(part)) {
+            load_module(mod);
+        }
+        foreach hash<auto> m in (get_module_hash().iterator()) {
+            if (!m.user && m.filename) {
+                symlink(m.filename, binary_dir + "/" + basename(m.filename));
+            }
+        }
+    }
+
+    private static string shellQuote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+
+    #! runs the child for the part in the execution mode and checks the outcome of each call
+    check(string mode) {
+        string dir = tmp.path + "/" + mode;
+        mkdir(dir);
+        string result = dir + "/result.txt";
+        string err_path = dir + "/child.err";
+        int rc;
+        backquote(sprintf("env -u QORE_PROVIDER_INDEX_DIR -u QORE_DATA_PROVIDERS QORE_MODULE_DIR_ONLY=1 HOME=%s "
+            "LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s -b --enable-debug %s %s %d "
+            "%s %s </dev/null >%s 2>%s", shellQuote(dir), shellQuote(libqore_dir), shellQuote(libqore_dir),
+            shellQuote(libqore_dir), shellQuote(qlib_dir + ":" + binary_dir), shellQuote(qore_bin), shellQuote(child),
+            mode, part, shellQuote(result), shellQuote(dir), shellQuote(dir + "/child.out"), shellQuote(err_path)),
+            \rc);
+        string err = ReadOnlyFile::readTextFile(err_path) ?? "";
+        assertEq(0, rc, "the child process ends normally; stderr: " + err.substr(0, 4000));
+
+        hash<string, string> observed;
+        foreach string line in (ReadOnlyFile::readTextFile(result).split("\n")) {
+            if (!line.val()) {
+                continue;
+            }
+            list<string> l = line.split("|");
+            if (l[0] == "load") {
+                assertEq("ok", l[2], sprintf("%s: a restricted Program loads %s", mode, l[1]));
+                continue;
+            }
+            observed{l[0] + "|" + l[1] + "|" + l[2]} = l[3];
+        }
+
+        int count = 0;
+        foreach hash<MemberTarget> t in (LibraryMemberRefusalCases::targets(part)) {
+            foreach string restriction in (keys LibraryMemberRefusalCases::restrictions(t)) {
+                foreach string route in (LibraryMemberRefusalCases::routes(t)) {
+                    string key = t.id + "|" + restriction + "|" + route;
+                    assertEq(LibraryMemberRefusalCases::expected(t, restriction, route), remove observed{key},
+                        sprintf("%s: %s %s %s", mode, t.id, restriction, route));
+                    ++count;
+                }
+            }
+        }
+        assertEq({}, observed, mode + ": the child made no other calls");
+        assertGt(0, count);
+    }
+}

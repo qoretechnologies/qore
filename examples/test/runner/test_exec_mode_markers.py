@@ -293,6 +293,9 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   in child processes that set their own execution modes, as a module is loaded once in a process
         # - qcc-require-cycles (#7808): its checks compile modules with qcc and load them from source and AOT in child
         #   processes that set their own execution modes
+        # - LibraryMemberRefusal-<part> (#8205): its checks run in child processes of its own binary started without an
+        #   execution mode, whose restricted Programs set their own execution modes, as a module is loaded once in a
+        #   process
         self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
                                  "examples/test/qore/classes/ThreadPool/task-cancel-callback-process.qtest",
                                  "examples/test/qore/classes/ThreadPool/worker-start-failure.qtest",
@@ -303,6 +306,10 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/classes/type-retirement-aot-parent.qtest",
                                  "examples/test/ir/AOTModuleBuiltinApiIdentity.qtest",
                                  "examples/test/qore/security/aot-cross-module-caller-mask.qtest",
+                                 "examples/test/qore/security/LibraryMemberRefusal-1.qtest",
+                                 "examples/test/qore/security/LibraryMemberRefusal-2.qtest",
+                                 "examples/test/qore/security/LibraryMemberRefusal-3.qtest",
+                                 "examples/test/qore/security/LibraryMemberRefusal-4.qtest",
                                  "examples/test/qore/misc/alloc-failure/alloc-failure.qtest",
                                  "examples/test/qore/misc/aot-dependency-domains/aot-dependency-domains.qtest",
                                  "examples/test/ir/AOTFusedFoldVerify.qtest",

@@ -1,0 +1,541 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# the cases of LibraryMemberRefusal.qc: the library members that declare functional domains, the routes by which
+# restricted code can call them, and the outcome that each restriction gives
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module LibraryMemberRefusalCases {
+    version = "1.0";
+    desc = "the cases of the test of the refusal of library members to restricted callers";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+#! the cases of LibraryMemberRefusal.qc
+public namespace LibraryMemberRefusalCases {
+#! a library member that declares functional domains
+public hashdecl MemberTarget {
+    #! the label of the member
+    string id;
+    #! the part of the test that checks it
+    int part;
+    #! the library module that declares it
+    string module;
+    #! \c "method", \c "static", \c "function" or \c "constructor"
+    string kind;
+    #! the class, or the namespace of a function
+    string cls;
+    #! the method or function; empty for a constructor
+    string member = "";
+    #! the arguments of the call, as expressions of the restricted code, which can use the host's hash \c h
+    list<string> args = ();
+    #! the return type of the method, for its declaration in a subclass or an abstract class; empty for none
+    string rt = "";
+    #! the parameters of the method, for its declaration in a subclass or an abstract class
+    string params = "";
+    #! the names of the parameters, which an overriding method passes to the library method
+    string pargs = "";
+    #! the arguments of the library class's constructor in a subclass, as expressions that can use \c h
+    string ctor_args = "";
+    #! the members that a subclass of the library class implements (abstract methods of the library class)
+    string body = "";
+    #! the expression of the host that creates the object whose method is called, which can use \c h
+    string make = "";
+    #! a statement, with \c $O for the object, that runs with the call; it ends what a call that succeeds started
+    string clean = "";
+    #! the functional domains that the member declares
+    list<string> domains;
+    #! True if the callers have PO_ALLOW_DEBUGGER, unless they are restricted from DEBUGGER: the classes of debugged
+    #! programs and of the debug sessions are used by Programs that may use the debugger
+    bool debugger = False;
+    #! the outcome of a call that the restrictions allow
+    string pos = "ok";
+    #! routes of the library's own code that call the member for the caller: route -> code that returns the error
+    #! that the library reports for the command, or nothing; the code calls a library method of \c x, an object of
+    #! the restricted code's subclass \c X of the library class
+    hash<string, string> dispatch = {};
+}
+
+#! the PO_* option that restricts each functional domain (DEBUGGER is allowed by PO_ALLOW_DEBUGGER)
+public const DomainOptions = {
+    "TERMINAL_IO": PO_NO_TERMINAL_IO,
+    "FILESYSTEM": PO_NO_FILESYSTEM,
+    "PROCESS_CONTROL": PO_NO_PROCESS_CONTROL,
+    "THREAD_CONTROL": PO_NO_THREAD_CONTROL,
+    "NETWORK": PO_NO_NETWORK,
+    "EMBEDDED_LOGIC": PO_NO_EMBEDDED_LOGIC,
+};
+
+#! a restriction that covers none of the domains of the members
+public const OtherRestriction = PO_NO_DATABASE;
+
+#! the routes of the call of each kind of member; the routes of the library's own code are added for each member
+public const Routes = {
+    "method": ("direct", "direct-auto", "callref", "callref-auto", "closure", "closure-auto", "call_object_method",
+        "call_object_method_args", "call_function-ref", "call_function_args-ref", "reflection-method",
+        "reflection-variant", "reflection-host", "subclass", "subclass-auto", "subclass-super", "interface"),
+    "static": ("direct", "callref", "closure", "call_static_method", "call_static_method_args", "call_function-ref",
+        "call_function_args-ref", "reflection-static", "reflection-variant", "subclass-static"),
+    "function": ("direct", "callref", "closure", "call_function", "call_function_args", "call_function-ref",
+        "call_function_args-ref", "reflection-function", "reflection-variant"),
+    "constructor": ("direct", "closure", "create_object", "create_object_args", "reflection-newobject",
+        "reflection-constructor", "subclass-implicit", "subclass-explicit"),
+};
+
+#! the routes of each kind of member whose call is bound when the restricted code is parsed, so that it is refused
+#! then; the others are refused when the call is made
+/** A call reference to a function is checked when it is called; one to a static method when it is parsed, also as
+    the argument of call_function(); the implicit call of a library constructor by the constructor of a subclass that
+    declares none is made when the object is created
+*/
+public const ParseRoutes = {
+    "method": {"direct": True, "callref": True, "closure": True, "subclass": True, "subclass-super": True},
+    "static": {"direct": True, "callref": True, "closure": True, "call_function-ref": True,
+        "call_function_args-ref": True, "subclass-static": True},
+    "function": {"direct": True, "closure": True},
+    "constructor": {"direct": True, "closure": True, "subclass-explicit": True},
+};
+
+#! the classes that the host defines for library classes with abstract methods
+public const HostClasses = {
+    1: "",
+    2: "class HostCmdLine inherits DebugCmdLine::DebugCommandLine {
+    constructor() : DebugCommandLine(NOTHING, False) {}
+    printfImpl(string fmt, ...) {}
+    *hash<auto> doCommandImpl(hash<auto> data) { return {}; }
+}
+class HostLinenoise inherits DebugLinenoiseCmdLine::DebugLinenoiseCommandLine {
+    *hash<auto> doCommandImpl(hash<auto> data) { return {}; }
+}
+class HostVsc inherits VscDebugAdapter::VscDebugAdapter {
+    *hash<auto> doCommandImpl(hash<auto> data) { return {}; }
+}",
+    3: "class HostDpc inherits DebugProgramControl::DebugProgramControl {
+    constructor() : DebugProgramControl(\"refusal-test\") {}
+    sendDataImpl(hash<auto> cx, auto data) {}
+    broadcastDataImpl(auto data) {}
+}",
+    4: "",
+};
+
+#! the members that a subclass of a command line implements
+const CmdLineBody = "printfImpl(string fmt, ...) {} *hash<auto> doCommandImpl(hash<auto> data) { return {}; }";
+
+#! the member that a subclass of a command line that prints implements
+const DoCommandBody = "*hash<auto> doCommandImpl(hash<auto> data) { return {}; }";
+
+#! the members that a subclass of DebugProgramControl implements
+const DpcBody = "sendDataImpl(hash<auto> cx, auto data) {} broadcastDataImpl(auto data) {}";
+
+#! the library members that declare functional domains
+public const Targets = (
+    # the capture of the output of the process
+    <MemberTarget>{"id": "DebugOutputCapture::start", "part": 1, "module": "DebugUtil", "kind": "method",
+        "cls": "DebugUtil::DebugOutputCapture", "member": "start", "rt": "bool",
+        "ctor_args": "sub (string c, string o) {}",
+        "make": "new DebugUtil::DebugOutputCapture(sub (string c, string o) {})", "clean": "on_success $O.stop();",
+        "domains": ("PROCESS_CONTROL", "TERMINAL_IO")},
+    <MemberTarget>{"id": "DebugOutputCapture::getStdout", "part": 1, "module": "DebugUtil", "kind": "method",
+        "cls": "DebugUtil::DebugOutputCapture", "member": "getStdout", "rt": "File",
+        "ctor_args": "sub (string c, string o) {}",
+        "make": "new DebugUtil::DebugOutputCapture(sub (string c, string o) {})", "domains": ("TERMINAL_IO",)},
+    <MemberTarget>{"id": "DebugOutputCapture::getStderr", "part": 1, "module": "DebugUtil", "kind": "method",
+        "cls": "DebugUtil::DebugOutputCapture", "member": "getStderr", "rt": "File",
+        "ctor_args": "sub (string c, string o) {}",
+        "make": "new DebugUtil::DebugOutputCapture(sub (string c, string o) {})", "domains": ("TERMINAL_IO",)},
+    <MemberTarget>{"id": "DebugOutputCapture::stop", "part": 1, "module": "DebugUtil", "kind": "method",
+        "cls": "DebugUtil::DebugOutputCapture", "member": "stop", "ctor_args": "sub (string c, string o) {}",
+        "make": "new DebugUtil::DebugOutputCapture(sub (string c, string o) {})",
+        "domains": ("PROCESS_CONTROL", "TERMINAL_IO")},
+    <MemberTarget>{"id": "DebugOutputCapture::flush", "part": 1, "module": "DebugUtil", "kind": "method",
+        "cls": "DebugUtil::DebugOutputCapture", "member": "flush", "rt": "bool",
+        "ctor_args": "sub (string c, string o) {}",
+        "make": "new DebugUtil::DebugOutputCapture(sub (string c, string o) {})", "domains": ("TERMINAL_IO",)},
+    <MemberTarget>{"id": "DebugOutputCapture::flushAndWait", "part": 1, "module": "DebugUtil", "kind": "method",
+        "cls": "DebugUtil::DebugOutputCapture", "member": "flushAndWait", "ctor_args": "sub (string c, string o) {}",
+        "make": "new DebugUtil::DebugOutputCapture(sub (string c, string o) {})", "domains": ("TERMINAL_IO",)},
+
+    # the debugger's command lines and the debug adapter
+    <MemberTarget>{"id": "DebugCommandLine::runCommandFile", "part": 2, "module": "DebugCmdLine", "kind": "method",
+        "cls": "DebugCmdLine::DebugCommandLine", "member": "runCommandFile", "args": ("h.cmdfile",), "rt": "bool",
+        "params": "string fn", "pargs": "fn", "ctor_args": "NOTHING, False", "body": CmdLineBody,
+        "make": "new HostCmdLine()", "domains": ("FILESYSTEM",),
+        "dispatch": {"dispatch-script": "auto x = new X(h); x.processCmdLine(\"script \" + h.cmdfile); "
+            "return x.getCommandError();"}},
+    <MemberTarget>{"id": "DebugCommandLine::saveSession", "part": 2, "module": "DebugCmdLine", "kind": "method",
+        "cls": "DebugCmdLine::DebugCommandLine", "member": "saveSession", "args": ("h.sessfile",),
+        "params": "string fn", "pargs": "fn", "ctor_args": "NOTHING, False", "body": CmdLineBody,
+        "make": "new HostCmdLine()", "domains": ("FILESYSTEM",),
+        "dispatch": {"dispatch-session-save": "auto x = new X(h); x.processCmdLine(\"session save \" + h.sessfile); "
+            "return x.getCommandError();"}},
+    <MemberTarget>{"id": "DebugLinenoiseCommandLine::runCmdLine", "part": 2, "module": "DebugLinenoiseCmdLine",
+        "kind": "method", "cls": "DebugLinenoiseCmdLine::DebugLinenoiseCommandLine", "member": "runCmdLine",
+        "body": DoCommandBody, "make": "new HostLinenoise()",
+        "domains": ("TERMINAL_IO",)},
+    <MemberTarget>{"id": "VscDebugAdapter::run", "part": 2, "module": "VscDebugAdapter", "kind": "method",
+        "cls": "VscDebugAdapter::VscDebugAdapter", "member": "run", "body": DoCommandBody, "make": "new HostVsc()",
+        "domains": ("TERMINAL_IO",)},
+    <MemberTarget>{"id": "VscDebugAdapter::captureProgramOutput", "part": 2, "module": "VscDebugAdapter",
+        "kind": "method", "cls": "VscDebugAdapter::VscDebugAdapter", "member": "captureProgramOutput", "rt": "bool",
+        "body": DoCommandBody, "make": "new HostVsc()", "clean": "on_success $O.stopProgramOutputCapture();",
+        "domains": ("PROCESS_CONTROL", "TERMINAL_IO")},
+    <MemberTarget>{"id": "VscDebugAdapter::stopProgramOutputCapture", "part": 2, "module": "VscDebugAdapter",
+        "kind": "method", "cls": "VscDebugAdapter::VscDebugAdapter", "member": "stopProgramOutputCapture",
+        "body": DoCommandBody, "make": "new HostVsc()", "domains": ("PROCESS_CONTROL", "TERMINAL_IO")},
+
+    # the debugger's control of programs and the sessions of the MCP debug server
+    <MemberTarget>{"id": "DebugProgramControl::captureOutput", "part": 3, "module": "DebugProgramControl",
+        "kind": "method", "cls": "DebugProgramControl::DebugProgramControl", "member": "captureOutput",
+        "args": ("False",), "rt": "bool", "params": "bool tee", "pargs": "tee", "ctor_args": "\"refusal-test\"",
+        "body": DpcBody, "make": "new HostDpc()", "clean": "on_success $O.stopOutputCapture();",
+        "domains": ("PROCESS_CONTROL", "TERMINAL_IO"), "debugger": True},
+    <MemberTarget>{"id": "DebugProgramControl::stopOutputCapture", "part": 3, "module": "DebugProgramControl",
+        "kind": "method", "cls": "DebugProgramControl::DebugProgramControl", "member": "stopOutputCapture",
+        "ctor_args": "\"refusal-test\"", "body": DpcBody, "make": "new HostDpc()",
+        "domains": ("PROCESS_CONTROL", "TERMINAL_IO"), "debugger": True},
+    <MemberTarget>{"id": "DebugProgramControl::createProgram", "part": 3, "module": "DebugProgramControl",
+        "kind": "method", "cls": "DebugProgramControl::DebugProgramControl", "member": "createProgram",
+        "args": ("h.pgmname", "NOTHING", "()", "h.script"), "rt": "Program",
+        "params": "string fileName, *hash<auto> opts, list<auto> args, *string script",
+        "pargs": "fileName, opts, args, script", "ctor_args": "\"refusal-test\"", "body": DpcBody,
+        "make": "new HostDpc()", "domains": ("EMBEDDED_LOGIC",), "debugger": True},
+    <MemberTarget>{"id": "DebugProgramControl::terminateProgram", "part": 3, "module": "DebugProgramControl",
+        "kind": "method", "cls": "DebugProgramControl::DebugProgramControl", "member": "terminateProgram",
+        "args": ("h.pgm",), "params": "ProgramControl pgm", "pargs": "pgm", "ctor_args": "\"refusal-test\"",
+        "body": DpcBody, "make": "new HostDpc()", "domains": ("THREAD_CONTROL",), "debugger": True,
+        "dispatch": {"dispatch-terminate": "auto x = new X(h); auto r = x.processCommand({\"id\": 0}, "
+            "{\"cmd\": sprintf(\"program/%d/terminate\", h.pgm.getProgramId())}); "
+            "return r.result == \"ok\" ? NOTHING : sprintf(\"%y\", r);"}},
+    <MemberTarget>{"id": "DebugMcpLocalSession::launch", "part": 3, "module": "DebugMcpServer", "kind": "method",
+        "cls": "DebugMcpServer::DebugMcpLocalSession", "member": "launch", "args": ("h.noscript",),
+        "rt": "hash<auto>", "params": "string script, *softlist<string> args, *hash<auto> opts",
+        "pargs": "script, args, opts", "make": "new DebugMcpServer::DebugMcpLocalSession()",
+        "clean": "on_exit $O.close();", "domains": ("DEBUGGER", "EMBEDDED_LOGIC"), "debugger": True,
+        "pos": "run:FILE-OPEN2-ERROR"},
+    <MemberTarget>{"id": "DebugMcpLocalSession::terminate", "part": 3, "module": "DebugMcpServer", "kind": "method",
+        "cls": "DebugMcpServer::DebugMcpLocalSession", "member": "terminate", "rt": "hash<auto>",
+        "make": "new DebugMcpServer::DebugMcpLocalSession()", "clean": "on_exit $O.close();",
+        "domains": ("DEBUGGER", "THREAD_CONTROL"), "debugger": True, "pos": "run:DEBUG-MCP-ERROR"},
+    <MemberTarget>{"id": "DebugMcpRemoteSession::connect", "part": 3, "module": "DebugMcpServer", "kind": "method",
+        "cls": "DebugMcpServer::DebugMcpRemoteSession", "member": "connect", "rt": "hash<auto>",
+        "ctor_args": "h.url", "make": "new DebugMcpServer::DebugMcpRemoteSession(h.url)",
+        "clean": "on_exit $O.close();", "domains": ("NETWORK",), "debugger": True,
+        "pos": "run:HTTPCLIENT-CONNECT-ERROR"},
+
+    # the language server's transport and file searches, the REPL and the downloader
+    <MemberTarget>{"id": "QLS::Files::is_valid_qore_file", "part": 4, "module": "QLS", "kind": "function",
+        "cls": "QLS::Files", "member": "is_valid_qore_file", "args": ("h.qfile",), "domains": ("FILESYSTEM",)},
+    <MemberTarget>{"id": "QLS::Files::find_qore_files", "part": 4, "module": "QLS", "kind": "function",
+        "cls": "QLS::Files", "member": "find_qore_files", "args": ("h.dir",), "domains": ("FILESYSTEM",)},
+    <MemberTarget>{"id": "QLS::Files::find_std_modules", "part": 4, "module": "QLS", "kind": "function",
+        "cls": "QLS::Files", "member": "find_std_modules", "domains": ("FILESYSTEM",)},
+    <MemberTarget>{"id": "QLS::LspConnection::constructor", "part": 4, "module": "QLS", "kind": "constructor",
+        "cls": "QLS::LspConnection", "domains": ("TERMINAL_IO",)},
+    <MemberTarget>{"id": "QLS::Messenger::receive", "part": 4, "module": "QLS", "kind": "static",
+        "cls": "QLS::Messenger", "member": "receive", "domains": ("TERMINAL_IO",)},
+    <MemberTarget>{"id": "QLS::Messenger::send", "part": 4, "module": "QLS", "kind": "static",
+        "cls": "QLS::Messenger", "member": "send", "args": ("h.json",), "domains": ("TERMINAL_IO",)},
+    <MemberTarget>{"id": "QoreRepl::cancelThreads", "part": 4, "module": "QoreRepl", "kind": "method",
+        "cls": "QoreRepl::QoreRepl", "member": "cancelThreads", "args": ("\"refusal-test\"",), "rt": "int",
+        "params": "string reason", "pargs": "reason", "ctor_args": "h.replopts",
+        "make": "new QoreRepl::QoreRepl(h.replopts)", "domains": ("THREAD_CONTROL", "EMBEDDED_LOGIC"),
+        "dispatch": {"dispatch-cancel": "auto x = new X(h); auto r = x.eval(\"/cancel all\"); "
+            "return r.error ? sprintf(\"%s (%s)\", r.error.desc, r.error.err) : NOTHING;"}},
+    <MemberTarget>{"id": "QoreRepl::run", "part": 4, "module": "QoreRepl", "kind": "method",
+        "cls": "QoreRepl::QoreRepl", "member": "run", "args": ("h.runopts",), "params": "*hash<auto> options",
+        "pargs": "options", "ctor_args": "h.replopts", "make": "new QoreRepl::QoreRepl(h.replopts)",
+        "domains": ("TERMINAL_IO",)},
+    <MemberTarget>{"id": "UrlDownloader::cancel", "part": 4, "module": "UrlDownloader", "kind": "method",
+        "cls": "UrlDownloader::UrlDownloader", "member": "cancel", "make": "new UrlDownloader::UrlDownloader()",
+        "domains": ("THREAD_CONTROL",)},
+);
+
+#! returns the targets of a part
+public list<hash<MemberTarget>> sub targets(int part) {
+    return (map $1, Targets, $1.part == part);
+}
+
+#! returns the modules of a part
+public list<string> sub modules(int part) {
+    hash<string, bool> h;
+    map h{$1.module} = True, Targets, $1.part == part;
+    return keys h;
+}
+
+#! returns the restrictions under which a target is called: name -> parse options
+/** \c "no-<DOMAIN>" restricts the caller from one declared domain only; \c "other" restricts it from a domain that the
+    member does not declare and \c "none" from nothing
+*/
+public hash<string, int> sub restrictions(hash<MemberTarget> t) {
+    int base = PO_NEW_STYLE | (t.debugger ? PO_ALLOW_DEBUGGER : 0);
+    hash<string, int> rv;
+    foreach string dom in (t.domains) {
+        rv{"no-" + dom} = dom == "DEBUGGER" ? PO_NEW_STYLE : base | DomainOptions{dom};
+    }
+    rv.other = base | OtherRestriction;
+    rv.none = base;
+    return rv;
+}
+
+#! returns the routes of a target
+public list<string> sub routes(hash<MemberTarget> t) {
+    return Routes{t.kind} + keys t.dispatch;
+}
+
+#! returns the expected outcome of a call of a target by a route under a restriction
+public string sub expected(hash<MemberTarget> t, string restriction, string route) {
+    if (route == "reflection-host" && restriction != "none") {
+        # Reflection refuses code that has fewer privileges than the Program of the object the calls of its methods
+        return "run:REFLECTION-ACCESS-ERROR";
+    }
+    if (restriction !~ /^no-/) {
+        return t.pos;
+    }
+    string dom = restriction.substr(3);
+    return ParseRoutes{t.kind}{route}
+        ? sprintf("parse:PARSE-EXCEPTION:%s", dom)
+        : sprintf("run:INVALID-FUNCTION-ACCESS:%s", dom);
+}
+
+#! returns the text of the call that the restricted code makes in a route, for the object in \a var
+string sub call_expr(hash<MemberTarget> t, string var) {
+    return sprintf("%s.%s(%s)", var, t.member, t.args.join(", "));
+}
+
+#! returns the cleanup statement for the object in \a var
+string sub clean(hash<MemberTarget> t, string var) {
+    return t.clean ? replace(t.clean, "$O", var) + " " : "";
+}
+
+#! returns the arguments as a list expression
+string sub arg_list(hash<MemberTarget> t) {
+    if (!t.args) {
+        return "()";
+    }
+    return "(" + t.args.join(", ") + (t.args.size() == 1 ? ",)" : ")");
+}
+
+#! returns the arguments after a leading comma
+string sub comma_args(hash<MemberTarget> t) {
+    return t.args ? ", " + t.args.join(", ") : "";
+}
+
+#! returns the declaration of a restricted subclass of the target's class, with \a extra members
+string sub subclass_decl(hash<MemberTarget> t, string name = "X", string parents = "", string extra = "") {
+    return sprintf("class %s inherits %s%s { constructor(auto h) : %s(%s) {} %s %s }\n", name, parents, t.cls, t.cls,
+        t.ctor_args, t.body, extra);
+}
+
+#! returns the source of the restricted code of a route: a function t(auto o, hash<auto> h) that makes the call
+public string sub route_code(hash<MemberTarget> t, string route) {
+    string decls = "";
+    string body;
+    string c = t.cls;
+    string m = t.member;
+    string a = t.args.join(", ");
+    if (route =~ /^reflection-/) {
+        decls = "%requires reflection\n";
+    }
+    if (t.dispatch{route}) {
+        # the restricted code's own object: a method of an object that the host lends to restricted code lends it
+        # the file system, network and external information domains (qore#7052)
+        decls += subclass_decl(t);
+        body = t.dispatch{route};
+    } else if (t.kind == "method") {
+        switch (route) {
+            case "direct":
+                body = sprintf("%s x = o; %sreturn %s;", c, clean(t, "x"), call_expr(t, "x")); break;
+            case "direct-auto":
+                body = sprintf("auto x = o; %sreturn %s;", clean(t, "x"), call_expr(t, "x")); break;
+            case "callref":
+                body = sprintf("%s x = o; %scode f = \\x.%s(); return f(%s);", c, clean(t, "x"), m, a); break;
+            case "callref-auto":
+                body = sprintf("auto x = o; %scode f = \\x.%s(); return f(%s);", clean(t, "x"), m, a); break;
+            case "closure":
+                body = sprintf("%s x = o; %scode f = auto sub () { return %s; }; return f();", c, clean(t, "x"),
+                    call_expr(t, "x"));
+                break;
+            case "closure-auto":
+                body = sprintf("auto x = o; %scode f = auto sub () { return %s; }; return f();", clean(t, "x"),
+                    call_expr(t, "x"));
+                break;
+            case "call_object_method":
+                body = sprintf("auto x = o; %sreturn call_object_method(x, \"%s\"%s);", clean(t, "x"), m,
+                    comma_args(t));
+                break;
+            case "call_object_method_args":
+                body = sprintf("auto x = o; %sreturn call_object_method_args(x, \"%s\", %s);", clean(t, "x"), m,
+                    arg_list(t));
+                break;
+            case "call_function-ref":
+                body = sprintf("auto x = o; %sreturn call_function(\\x.%s()%s);", clean(t, "x"), m, comma_args(t));
+                break;
+            case "call_function_args-ref":
+                body = sprintf("auto x = o; %sreturn call_function_args(\\x.%s(), %s);", clean(t, "x"), m,
+                    arg_list(t));
+                break;
+            case "reflection-method":
+                # the restricted code's own object: Reflection refuses the calls of methods of the host's objects
+                # (see reflection-host)
+                decls += subclass_decl(t);
+                body = sprintf("auto x = new X(h); %sreturn new Reflection::NormalMethod("
+                    "Reflection::Class::forName(\"%s\"), \"%s\").call(x%s);", clean(t, "x"), c, m, comma_args(t));
+                break;
+            case "reflection-variant":
+                decls += subclass_decl(t);
+                body = sprintf("auto x = new X(h); %sreturn Reflection::Class::forName(\"%s\").getMethod(\"%s\")"
+                    ".getVariants()[0].call(x%s);", clean(t, "x"), c, m, comma_args(t));
+                break;
+            case "reflection-host":
+                body = sprintf("auto x = o; %sreturn new Reflection::NormalMethod(Reflection::Class::forName(\"%s\"), "
+                    "\"%s\").call(x%s);", clean(t, "x"), c, m, comma_args(t));
+                break;
+            case "subclass":
+                decls += subclass_decl(t);
+                body = sprintf("X x(h); %sreturn %s;", clean(t, "x"), call_expr(t, "x"));
+                break;
+            case "subclass-auto":
+                decls += subclass_decl(t);
+                body = sprintf("auto x = new X(h); %sreturn %s;", clean(t, "x"), call_expr(t, "x"));
+                break;
+            case "subclass-super":
+                # an override of the restricted code that calls the library method
+                # an override must declare the domains of the method that it overrides
+                decls += subclass_decl(t, "X", "", sprintf("%s %s(%s) [dom=%s] { %s%s::%s(%s); }", t.rt, m, t.params,
+                    t.domains.join(","), t.rt ? "return " : "", c, m, t.pargs));
+                body = sprintf("X x(h); %sreturn %s;", clean(t, "x"), call_expr(t, "x"));
+                break;
+            case "interface":
+                # an abstract method of the restricted code that the library method implements
+                decls += sprintf("class I { abstract %s %s(%s); }\n", t.rt, m, t.params);
+                decls += subclass_decl(t, "X", "I, ");
+                body = sprintf("I i = new X(h); auto x = i; %sreturn %s;", clean(t, "x"), call_expr(t, "i"));
+                break;
+        }
+    } else if (t.kind == "static") {
+        switch (route) {
+            case "direct": body = sprintf("return %s::%s(%s);", c, m, a); break;
+            case "callref": body = sprintf("code f = \\%s::%s(); return f(%s);", c, m, a); break;
+            case "closure":
+                body = sprintf("code f = auto sub () { return %s::%s(%s); }; return f();", c, m, a); break;
+            case "call_static_method":
+                body = sprintf("return call_static_method(\"%s\", \"%s\"%s);", c, m, comma_args(t)); break;
+            case "call_static_method_args":
+                body = sprintf("return call_static_method_args(\"%s\", \"%s\", %s);", c, m, arg_list(t)); break;
+            case "call_function-ref":
+                body = sprintf("return call_function(\\%s::%s()%s);", c, m, comma_args(t)); break;
+            case "call_function_args-ref":
+                body = sprintf("return call_function_args(\\%s::%s(), %s);", c, m, arg_list(t)); break;
+            case "reflection-static":
+                body = sprintf("return Reflection::Class::forName(\"%s\").getStaticMethod(\"%s\").call(%s);", c, m,
+                    a);
+                break;
+            case "reflection-variant":
+                body = sprintf("return Reflection::Class::forName(\"%s\").getStaticMethod(\"%s\").getVariants()[0]"
+                    ".call(%s);", c, m, a);
+                break;
+            case "subclass-static":
+                decls += sprintf("class X inherits %s {}\n", c);
+                body = sprintf("return X::%s(%s);", m, a);
+                break;
+        }
+    } else if (t.kind == "function") {
+        string f = c + "::" + m;
+        switch (route) {
+            case "direct": body = sprintf("return %s(%s);", f, a); break;
+            case "callref": body = sprintf("code r = \\%s(); return r(%s);", f, a); break;
+            case "closure": body = sprintf("code r = auto sub () { return %s(%s); }; return r();", f, a); break;
+            case "call_function": body = sprintf("return call_function(\"%s\"%s);", f, comma_args(t)); break;
+            case "call_function_args":
+                body = sprintf("return call_function_args(\"%s\", %s);", f, arg_list(t)); break;
+            case "call_function-ref": body = sprintf("return call_function(\\%s()%s);", f, comma_args(t)); break;
+            case "call_function_args-ref":
+                body = sprintf("return call_function_args(\\%s(), %s);", f, arg_list(t)); break;
+            case "reflection-function":
+                body = sprintf("return Reflection::Function::forName(\"%s\").call(%s);", f, a); break;
+            case "reflection-variant":
+                body = sprintf("return Reflection::Function::forName(\"%s\").getVariants()[0].call(%s);", f, a);
+                break;
+        }
+    } else {
+        # constructor
+        switch (route) {
+            case "direct": body = sprintf("return new %s(%s);", c, a); break;
+            case "closure": body = sprintf("code f = auto sub () { return new %s(%s); }; return f();", c, a); break;
+            case "create_object": body = sprintf("return create_object(\"%s\"%s);", c, comma_args(t)); break;
+            case "create_object_args":
+                body = sprintf("return create_object_args(\"%s\", %s);", c, arg_list(t)); break;
+            case "reflection-newobject":
+                body = sprintf("return Reflection::Class::forName(\"%s\").newObject(%s);", c, a); break;
+            case "reflection-constructor":
+                body = sprintf("return Reflection::Class::forName(\"%s\").getConstructorMethod().call(%s);", c, a);
+                break;
+            case "subclass-implicit":
+                decls += sprintf("class X inherits %s {}\n", c);
+                body = "return new X();";
+                break;
+            case "subclass-explicit":
+                decls += sprintf("class X inherits %s { constructor() : %s(%s) {} }\n", c, c, a);
+                body = "return new X();";
+                break;
+        }
+    }
+    if (!body) {
+        throw "REFUSAL-TEST-ERROR", sprintf("%s: unknown route %y", t.id, route);
+    }
+    return sprintf("%sauto sub t(auto o, hash<auto> h) { %s }\n", decls, body);
+}
+
+#! returns the text that a refused call names: the member, in its class or namespace
+/** A method is named with its class, a function without its namespace
+*/
+public string sub needle(hash<MemberTarget> t) {
+    switch (t.kind) {
+        case "constructor": return "::constructor(";
+        case "function": return "'" + t.member + "(";
+    }
+    return "::" + t.member + "(";
+}
+
+#! returns the outcome of an exception: <phase>:<err>, and for a refusal that names the member the domains refused
+/** A refusal whose message does not name the member gets \c ":other" after its domains
+*/
+public string sub normalize(hash<MemberTarget> t, string phase, hash<ExceptionInfo> ex) {
+    string n = needle(t);
+    *hash<ExceptionInfo> e = ex;
+    *string first;
+    while (e) {
+        if (e.err == "PARSE-EXCEPTION" || e.err == "INVALID-FUNCTION-ACCESS") {
+            string doms = domains(e.desc);
+            if (e.desc.find(n) >= 0) {
+                return sprintf("%s:%s:%s", phase, e.err, doms);
+            }
+            if (!first) {
+                first = sprintf("%s:%s:%s:other", phase, e.err, doms);
+            }
+        }
+        e = e.next;
+    }
+    return first ?? sprintf("%s:%s", phase, ex.err);
+}
+
+#! returns the outcome of the error text of a command that the library's own code ran for the caller
+public string sub normalize_text(hash<MemberTarget> t, *string text) {
+    if (!text.val()) {
+        return "ok";
+    }
+    if (text =~ /INVALID-FUNCTION-ACCESS/) {
+        return sprintf("run:INVALID-FUNCTION-ACCESS:%s%s", domains(text), text.find(needle(t)) >= 0 ? "" : ":other");
+    }
+    return "run:" + text;
+}
+
+#! returns the functional domains that a refusal names, joined with \c "+"
+string sub domains(string desc) {
+    *list<*string> l = (desc =~ x/([A-Z_]+) \((?:restricted by|requires) PO_[A-Z_]+\)/g);
+    return l ? l.join("+") : "?";
+}
+}
