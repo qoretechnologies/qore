@@ -39,6 +39,23 @@ union<float, int> sub ret_fi(int i) {
     return i;
 }
 
+int sub ret_i(int i) {
+    return i;
+}
+
+string sub ret_s(string s) {
+    return s;
+}
+
+#! shows the value that the code returns, or the exception that it raises
+sub show_call(string name, code c) {
+    try {
+        show(name, c());
+    } catch (hash<ExceptionInfo> ex) {
+        printf("%s=%s\n", name, ex.err);
+    }
+}
+
 auto sub param_fi(union<float, int> v) {
     return v;
 }
@@ -50,6 +67,14 @@ auto sub param_nf(union<number, float> v) {
 auto sub param_plus(union<float, int> v) {
     v += 0.5;
     return v;
+}
+
+union<softlist, object> sub param_softlist_object(union<softlist, object> v) {
+    return v;
+}
+
+union<softlist, object> sub ret_softlist_object(B o) {
+    return o;
 }
 
 sub run(EI e, int i, float f, string s, B o) {
@@ -222,6 +247,48 @@ sub run(EI e, int i, float f, string s, B o) {
         show("var-base-sub", a);
         union<D, B> b = o;
         show("var-sub-base", b);
+    }
+
+    # an object, a closure, a call reference and a value of a member with several value types are accepted as they are
+    # by a member that comes after one that converts them (softlist; qore#7782)
+    {
+        union<softlist, object> a = o;
+        show("var-softlist-object", a);
+        union<softlist, B> b = o;
+        show("var-softlist-base", b);
+        union<softlist, *object> c = o;
+        show("var-softlist-or-nothing-object", c);
+        code cl = sub () {};
+        union<softlist, code> d = cl;
+        show("var-softlist-code-closure", d);
+        union<softlist, code> cr = \ret_fi();
+        show("var-softlist-code-call-reference", cr);
+        union<softlist, *code> g = cl;
+        show("var-softlist-or-nothing-code", g);
+        union<softlist, data> h = s;
+        show("var-softlist-data-string", h);
+        # a typed callable member keeps a closure or a call reference of a compatible signature as it is, and refuses
+        # one of another signature, as when it is assigned alone (qore#6660)
+        code<int(int)> typed = int sub (int n) { return n; };
+        union<softlist, code<int(int)>> tc = typed;
+        show("var-softlist-typed-code-closure", tc);
+        union<softlist, code<int(int)>> tcr = \ret_i();
+        show("var-softlist-typed-code-call-reference", tcr);
+        code wrong = string sub (string v) { return v; };
+        show_call("var-int-typed-code-wrong-closure", auto sub () { union<int, code<int(int)>> w = wrong; return w; });
+        code wrong_ref = \ret_s();
+        show_call("var-int-typed-code-wrong-call-reference",
+            auto sub () { union<int, code<int(int)>> w = wrong_ref; return w; });
+        # a member before it that accepts the closure converts it, as a value that no member keeps
+        show_call("var-softlist-typed-code-wrong-closure",
+            auto sub () { union<softlist, code<int(int)>> w = wrong; return w; });
+        show("param-softlist-object", param_softlist_object(o));
+        show("return-softlist-object", ret_softlist_object(o));
+        list<union<softlist, object>> l = (o,);
+        show("list-softlist-object", l[0]);
+        # a value that no member keeps is converted by the first member that accepts it, as documented
+        union<softlist, float> k = i;
+        show("var-softlist-float-int", k);
     }
 }
 

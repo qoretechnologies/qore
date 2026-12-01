@@ -91,7 +91,12 @@ module WebUtil {
     template only grow (see
     @ref WebUtil::StaticTextTemplateBase::getTemplateRestrictions() "getTemplateRestrictions()").  The restrictions
     that a template name was first compiled with therefore stay with that name for good, also when code with fewer
-    restrictions compiles it later (it fails closed).  A @ref WebUtil::TemplateFileManager "TemplateFileManager" keeps
+    restrictions compiles it later (it fails closed).  A template that code restricted by its parse options renders
+    or adds first is compiled while that code is on the stack, so its @ref Qore::Program "Program" takes that
+    code's restrictions, as every Program created then does (see @ref program_creator_restrictions), and
+    the template name keeps them for every later caller, trusted code too.  An application whose trusted code needs
+    templates with more freedom than restricted code that renders templates may have therefore gives that code a
+    template manager (or @ref WebUtil::FileHandler "FileHandler") of its own.  A @ref WebUtil::TemplateFileManager "TemplateFileManager" keeps
     the restrictions of a template that it removes (see @ref WebUtil::TemplateFileManager::purge() "purge()") only if
     the template was compiled: a name whose template never compiled leaves no record, so that names that fail do not
     make the record grow.
@@ -220,6 +225,10 @@ FileHandler fh("/var/www/site", "/", {"template_sandbox": sm});
     @section webutil_relnotes Release Notes
 
     @subsection webutil_v1_9 WebUtil v1.9
+    - @ref WebUtil::FileHandler "FileHandler" and @ref WebUtil::FileTemplate "FileTemplate" (also when
+      @ref WebUtil::TemplateFileManager::render() "TemplateFileManager::render()" creates it, also for a lent
+      manager) are refused to code restricted from the file system
+      (<a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     - added restricted templates for template authors who are not fully trusted: the \c template_sandbox option of
       @ref WebUtil::FileHandler "FileHandler" and the \a template_sandbox argument of
       @ref WebUtil::TemplateFileManager "TemplateFileManager" and
@@ -585,15 +594,20 @@ public class StaticTextTemplateBase {
 
     #! returns the restrictions of a template Program: its parse options without the options that give more freedom
     #! and the options of style
-    /** @param p the template Program
+    /** @param p the template Program; a Program that was deleted is no value (it cannot be read)
 
         @return the restricting parse options of \a p
 
-        @throw TEMPLATE-ERROR the options of \a p cannot be read
+        @throw TEMPLATE-ERROR the options of \a p cannot be read, also if \a p is no value or was deleted
 
         @since WebUtil 1.9
     */
-    static int getTemplateRestrictions(Program p) {
+    static int getTemplateRestrictions(*Program p) {
+        # a deleted object is no value for a class type (qore#7760): its restrictions cannot be read
+        if (!p) {
+            throw "TEMPLATE-ERROR", "the restrictions of the template Program to replace cannot be read: the "
+                "Program was deleted";
+        }
         int po;
         try {
             po = p.getParseOptions();
@@ -1075,6 +1089,8 @@ public class FileTemplate inherits AbstractTemplate, TextTemplateBase {
         @throw TEMPLATE-SANDBOX-ERROR \a template_sandbox has no wall time or memory limit, or \a pgm_setup replaced
         or changed the sandbox manager or removed restricted parse options
         @throw TEMPLATE-ERROR \a pgm_setup removed restrictions of \a carried_restrictions
+        @throw PERMISSION-DENIED \a source_reader is not given and the calling code is restricted from the
+        @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain (see @ref Util::check_creator_file_access())
 
         @since
         - WebUtil 1.8.1: the \a context_filter argument
@@ -1085,6 +1101,10 @@ public class FileTemplate inherits AbstractTemplate, TextTemplateBase {
             *code context_filter, *SandboxManager template_sandbox, *code source_reader, *hash<auto> sandbox_baseline,
             int carried_restrictions = 0)
             : TextTemplateBase(parse_opts, template_sandbox, sandbox_baseline, carried_restrictions) {
+        # the template file is the creator's path, unless the creator reads the source itself (qore#6980)
+        if (!source_reader) {
+            check_creator_file_access(sprintf("the template file %y", resource_path));
+        }
         po = parse_opts;
         psetup = pgm_setup;
         ctx_filter = context_filter;
@@ -1322,6 +1342,9 @@ hash<auto> h = tm.render(resource_path, path, mtime, ctx);
         @throw TEMPLATE-SANDBOX-ERROR the templates are restricted, and the setup code replaced the sandbox manager
         or removed restricted parse options, or \a ctx is not plain data
         @throw TEMPLATE-ERROR the template cannot be compiled
+        @throw PERMISSION-DENIED the template is not created yet, no source reader is set, and the calling code (or
+        the code that a lent manager was lent to) is restricted from the @ref Qore::DOM_FILESYSTEM "FILESYSTEM"
+        functional domain (see @ref Util::check_caller_file_access())
     */
     hash<HttpResponseInfo> render(string tname, string path, date mtime, hash<auto> ctx, int code = 200, *hash<auto> hdr) {
         try {
@@ -1352,6 +1375,11 @@ hash<auto> h = tm.render(resource_path, path, mtime, ctx);
             if (unreadable_restrictions{tname}) {
                 throw "TEMPLATE-ERROR", sprintf("template %y cannot be created again: the restrictions of the "
                     "template that it replaces could not be read", tname);
+            }
+            # the path is the caller's input, also for a manager that the host lent (qore#6980); the path of a
+            # template that is created already is its creator's
+            if (!source_reader) {
+                check_caller_file_access(sprintf("the template file %y", path));
             }
             th{tname} = new FileTemplate(path, po, psetup, psetup
                 ? hash<auto> sub (hash<auto> c) { return getContextForRestrictedTemplate(c); }
@@ -2015,10 +2043,15 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
         @throw FILE-HANDLER-OPTION-ERROR \c template_sandbox is not a @ref Qore::SandboxManager "SandboxManager" or
         has no wall time or memory limit, \c template_headers is not a list of strings, or the file root cannot be
         resolved in restricted mode
+        @throw PERMISSION-DENIED the calling code is restricted from the @ref Qore::DOM_FILESYSTEM "FILESYSTEM"
+        functional domain: the handler serves, lists and compiles the files under its root, which is the creator's
+        path (see @ref Util::check_creator_file_access())
     */
     constructor(string new_file_root, string url_root = "/", *hash<auto> opt)
             : HttpServer::AbstractUrlHandler(url_root, opt.auth), TemplateFileManager(opt.po, opt.psetup,
                 FileHandler::getTemplateSandboxOption(opt)) {
+        # the handler serves, lists and compiles the files under the root, which is the creator's path (qore#6980)
+        check_creator_file_access(sprintf("the file root %y of the file handler", new_file_root));
         file_root = normalize_dir(new_file_root);
         # make sure file_root ends in a directory separator character
         if (file_root[file_root.size() - 1] != DirSep) {

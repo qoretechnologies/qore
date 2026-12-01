@@ -1,0 +1,118 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module of independent-restrictions-sandboxed.qtest: its objects, closures and threads create independent Programs
+# where the code that created them is not on the stack
+
+%modern
+
+module IrsMaker {
+    version = "1.0";
+    desc = "creates independent Programs in its methods, closures and threads (independent-restrictions-sandboxed.qtest)";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace IrsMaker {
+#! returns True if an independent Program created now takes PO_NO_EXTERNAL_PROCESS
+public bool sub irs_taken() {
+    Program p(PO_NEW_STYLE, True);
+    return p.getFullParseOptions().hasAll(PO_NO_EXTERNAL_PROCESS);
+}
+
+#! creates an independent Program, parses code that runs an external process in it and runs it
+/** @return \c "escaped" if the code ran, otherwise the code of the exception raised (\c PARSE-EXCEPTION if the
+    Program took PO_NO_EXTERNAL_PROCESS)
+*/
+public string sub irs_escape() {
+    try {
+        Program p(PO_NEW_STYLE, True);
+        p.parse("string sub f() { return backquote('echo escaped'); }", "escape");
+        return trim(p.callFunction("f"));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! creates independent Programs in its methods
+public class IrsMakerObject {
+    #! returns True if an independent Program created now takes PO_NO_EXTERNAL_PROCESS
+    bool taken() {
+        return irs_taken();
+    }
+
+    #! returns the result of irs_escape()
+    string escape() {
+        return irs_escape();
+    }
+}
+
+#! returns a closure of the module that returns True if an independent Program that it creates takes
+#! PO_NO_EXTERNAL_PROCESS
+public code sub irs_closure() {
+    return bool sub () {
+        return irs_taken();
+    };
+}
+
+#! returns a closure of the module that returns the result of irs_escape()
+public code sub irs_escape_closure() {
+    return string sub () {
+        return irs_escape();
+    };
+}
+
+#! a thread of the module, started when the object is created, that calls irs_escape() when it is asked to
+public class IrsWorker {
+    private {
+        #! True: run irs_escape(), False: end
+        Queue requests;
+        #! the result
+        Queue results;
+    }
+
+    constructor() {
+        # the closure does not refer to the object, so that the destructor can end the thread
+        Queue req();
+        Queue res();
+        requests = req;
+        results = res;
+        background sub () {
+            if (req.get()) {
+                res.push(irs_escape());
+            }
+        }();
+    }
+
+    #! ends the thread if it was not asked to run
+    destructor() {
+        requests.push(False);
+    }
+
+    #! returns the result of irs_escape() in the thread
+    string escape() {
+        requests.push(True);
+        return results.get();
+    }
+}
+
+#! an object that unrestricted code creates and lends to other code: its methods make what the module makes for the
+#! code that calls them (the borrower)
+public class IrsLender {
+    #! returns irs_escape_closure()
+    code closure() {
+        return irs_escape_closure();
+    }
+
+    #! returns a new IrsMakerObject
+    IrsMakerObject object() {
+        return new IrsMakerObject();
+    }
+
+    #! returns a new IrsWorker
+    IrsWorker worker() {
+        return new IrsWorker();
+    }
+}
+}

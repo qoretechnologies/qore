@@ -1230,7 +1230,7 @@ int stack_size = set_default_thread_stack_size(2 * 1024 * 1024);
     @throw SET-DEFAULT-THREAD-STACK-SIZE-ERROR an error occurred setting the default thread stack size, or the size
     is not larger than the stack that is reserved at the end of each thread's stack for the stack guard (80KB on
     x86_64 and aarch64), which would leave no stack for the thread to run code
-    @throw SANDBOX-REGISTRATION-ERROR code that is sandboxed or acts for sandboxed code cannot change the default
+    @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the default
     thread stack size, which is process-wide and applies to the new threads of every caller (see
     @ref sandbox_process_wide_registries)
 
@@ -1243,7 +1243,7 @@ int stack_size = set_default_thread_stack_size(2 * 1024 * 1024);
 int set_default_thread_stack_size(int stack_size) [flags=NAMED_ARGS;dom=THREAD_CONTROL] {
     // the setting is process-wide and applies to the new threads of every caller: refused to sandboxed code (issue
     // #6746)
-    if (qore_check_process_wide_registration("change the default thread stack size", xsink)) {
+    if (qore_check_process_wide_registration_of("change the default thread stack size", nullptr, 0, xsink)) {
         return QoreValue();
     }
 #ifdef QORE_MANAGE_STACK
@@ -1272,10 +1272,19 @@ int size = get_stack_size();
 
     @return the current thread's stack size in bytes
 
-    @note on Linux, this always returns 8MB for TID 1 (the initial thread) even if the actual stack
-    size is smaller, as Linux automatically extends the initial thread's stack when there is a stack
-    overflow; once a runtime that enforces the initial thread's stack size, such as a JVM, has been started, this
-    returns the stack size that the runtime lets the thread use
+    @note for TID 1 (the initial thread) on Linux and macOS, this returns the stack size limit of the process
+    (\c RLIMIT_STACK, <tt>ulimit -s</tt>), or 8MB if the stack has no size limit, even if less of the stack is mapped
+    so far, as the initial thread's stack is extended automatically up to that limit; it is less if the stack cannot
+    grow that far (a mapping lies below it, or the system reports a smaller stack); once a runtime that enforces
+    the initial thread's stack size, such as a JVM, has been started, this returns the stack size that the runtime
+    lets the thread use
+
+    @note the arguments, the environment and the auxiliary vector of the process are at the top of the initial
+    thread's stack and count against its size limit, so the initial thread's stack limit, at which
+    \c STACK-LIMIT-EXCEEDED is raised, lies the stack size (less the stack guard) below the top of the stack: a large
+    environment leaves less stack to the thread's code (on Linux and macOS; elsewhere, where the top of the stack
+    cannot be determined, the stack limit leaves room for the largest arguments and environment that the system
+    accepts, \c ARG_MAX)
 
     @since %Qore 0.9.0
  */
@@ -2737,6 +2746,47 @@ bool qore_test_thread_pool_hold_dispatch(ThreadPool[ThreadPool] pool, bool hold)
 #else
     // only a debug build holds the dispatch
     static_cast<void>(hold);
+    return false;
+#endif
+}
+
+//! Test support (not documented as API): makes the worker starts of a thread pool fail
+/** In a debug build, the next \a count worker starts of the pool fail (\c THREAD-CREATION-FAILURE), as a thread or
+    stack limit does, so that the handling of a failed start can be tested (qore#8063); 0 ends the failures
+
+    Making the starts of a pool's workers fail controls its threads: code that may not control threads
+    (\c THREAD_CONTROL) cannot reference it
+
+    @return True in a debug build, False otherwise (where it does nothing)
+*/
+bool qore_test_thread_pool_fail_worker_starts(ThreadPool[ThreadPool] pool, int count) [dom=THREAD_CONTROL] {
+#ifdef DEBUG
+    pool->dbgFailWorkerStarts((int)count);
+    return true;
+#else
+    // only a debug build makes the starts fail
+    static_cast<void>(count);
+    return false;
+#endif
+}
+
+//! Test support (not documented as API): waits for worker starts of a thread pool to fail
+/** In a debug build, the call waits until \a count worker starts of the pool have failed since
+    qore_test_thread_pool_fail_worker_starts() was called, or until \a ms has passed; the failures have then been
+    reported (qore#8063)
+
+    Waiting for the worker starts of a pool controls its threads: code that may not control threads
+    (\c THREAD_CONTROL) cannot reference it
+
+    @return True in a debug build if they failed, False at the timeout or otherwise (where it does nothing)
+*/
+bool qore_test_thread_pool_wait_worker_start_failures(ThreadPool[ThreadPool] pool, int count, timeout ms) [dom=THREAD_CONTROL] {
+#ifdef DEBUG
+    return pool->dbgWaitWorkerStartFailures((int)count, ms);
+#else
+    // only a debug build waits
+    static_cast<void>(count);
+    static_cast<void>(ms);
     return false;
 #endif
 }

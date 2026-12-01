@@ -142,8 +142,9 @@ static QoreHashNode* qore_socket_object_exec_poll_operation(QoreSocketObject* s,
     key += std::to_string(++qore_socket_object_sync_exec_seq);
 
     ReferenceHolder<QoreHashNode> info(new QoreHashNode(hashdeclSocketPollOperationInfo, xsink), xsink);
-    info->setKeyValue("sock", sock_obj->objectRefSelf(), xsink);
-    info->setKeyValue("spop", op_obj->objectRefSelf(), xsink);
+    // as it is: a socket that another thread deletes counts as closed for the operation (qore#7779)
+    qore_hash_private::setKeyValueAsStored(**info, "sock", sock_obj->objectRefSelf(), xsink);
+    qore_hash_private::setKeyValueAsStored(**info, "spop", op_obj->objectRefSelf(), xsink);
     info->setKeyValue("owner", new QoreStringNode(owner), xsink);
     info->setKeyValue("key", new QoreStringNode(key), xsink);
     info->setKeyValue("to", timeout_ms, xsink);
@@ -4203,7 +4204,7 @@ static QoreHashNode* qore_socket_object_exec_read_http_chunked_body(QoreSocketOb
                 "expected hash output from async chunked body read operation, got '%s'", rv->getFullTypeName());
             return nullptr;
         }
-        return rv.release().get<QoreHashNode>();
+        return rv.releaseAs<QoreHashNode>();
     }
 
     my_socket_priv* priv = my_socket_priv::getPriv(*s);
@@ -4349,7 +4350,7 @@ static QoreHashNode* qore_socket_object_exec_read_server_sent_event(QoreSocketOb
             "expected hash output from async SSE read operation, got '%s'", rv->getFullTypeName());
         return nullptr;
     }
-    return rv.release().get<QoreHashNode>();
+    return rv.releaseAs<QoreHashNode>();
 }
 
 static int qore_socket_object_exec_send_http_message(QoreSocketObject* s, QoreHashNode* info,
@@ -4467,7 +4468,7 @@ static int qore_socket_object_exec_run_http_trailer_callback(
         case NT_NOTHING:
             break;
         case NT_HASH:
-            trailer = rv.release().get<QoreHashNode>();
+            trailer = rv.releaseAs<QoreHashNode>();
             break;
         default:
             xsink->raiseException("HTTP-TRAILER-ERROR", "chunked callback returned type '%s'; expecting 'hash' "
@@ -6664,6 +6665,10 @@ void qore_socket_object_private::dbgForceStagedWriteFailure() {
     qore_socket_private::get(*priv->socket)->dbg_force_staged_write_failure.store(true, std::memory_order_release);
 }
 
+void qore_socket_object_private::dbgTlsWriteWaitsRead() {
+    qore_socket_private::get(*priv->socket)->dbg_tls_write_waits_read.store(true, std::memory_order_release);
+}
+
 QoreHashNode* qore_socket_object_private::dbgGetStreamRecordCounts(int64_t session_id, ExceptionSink* xsink) {
     if (session_id) {
         std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(so, session_id);
@@ -7662,7 +7667,7 @@ QoreHashNode* QoreSocketObject::getQuicSessionGoawayState(int64_t session_id, Ex
     if (*xsink) {
         return nullptr;
     }
-    return h->getType() == NT_HASH ? h.release().get<QoreHashNode>() : nullptr;
+    return h->getType() == NT_HASH ? h.releaseAs<QoreHashNode>() : nullptr;
 }
 
 bool QoreSocketObject::isQuicGoawayReceived(int64_t session_id, ExceptionSink* xsink) {
@@ -7684,7 +7689,7 @@ QoreObject* QoreSocketObject::getQuicPeerCertificate(int64_t session_id, Excepti
     if (*xsink || cert->isNothing()) {
         return nullptr;
     }
-    return cert->getType() == NT_OBJECT ? cert.release().get<QoreObject>() : nullptr;
+    return cert->getType() == NT_OBJECT ? cert.releaseAs<QoreObject>() : nullptr;
 }
 
 QoreStringNode* QoreSocketObject::getQuicSSLCipherName(int64_t session_id, ExceptionSink* xsink) {
@@ -7875,7 +7880,7 @@ QoreHashNode* qore_socket_object_private::getQuicStreamTrailers(int64_t session_
     if (*xsink || rv->getType() != NT_HASH) {
         return nullptr;
     }
-    return rv.release().get<QoreHashNode>();
+    return rv.releaseAs<QoreHashNode>();
 }
 
 void QoreSocketObject::cleanupQuicStream(int64_t session_id, int64_t stream_id,

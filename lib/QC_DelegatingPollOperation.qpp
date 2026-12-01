@@ -359,7 +359,7 @@ public:
             return nullptr;
         }
         if (rv->getType() == NT_HASH) {
-            return rv.release().get<QoreHashNode>();
+            return rv.releaseAs<QoreHashNode>();
         }
         return nullptr;
     }

@@ -49,7 +49,7 @@
 
     @since %Qore 3.0
 */
-qclass LazySharedMap [arg=QoreLazySharedMap* m; ns=Qore::Thread];
+qclass LazySharedMap [arg=QoreLazySharedMap* m; ns=Qore::Thread; values_visitor=qore_lazy_shared_check_values];
 
 //! Creates the object with the builder of its values
 /** @param builder the code that builds the value of a key; it takes the key as a string argument and raises an

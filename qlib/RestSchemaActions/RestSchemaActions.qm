@@ -33,6 +33,7 @@
 %requires(reexport) OpenApi3
 %requires(reexport) RestClient
 %requires FileLocationHandler
+%requires Util
 
 %requires json
 %requires yaml

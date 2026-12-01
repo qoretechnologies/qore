@@ -1,0 +1,38 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# library code of program-creator-restrictions-governed.qtest (PcrNestedInitChild.q): its initialization loads a
+# module by its path (../program-creator-restrictions-tenant/PcrNestMod.qm, outside the module path)
+
+%modern
+
+module PcrNestInit {
+    version = "1.0";
+    desc = "loads a module by its path when it is initialized";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () {
+        PcrNestInit::result = PcrNestInit::load();
+    };
+}
+
+public namespace PcrNestInit {
+#! the result of the load made when the module was initialized
+our *string result;
+
+#! loads the module next to this module's directory; returns \c "loaded" or the error of the load
+string sub load() {
+    try {
+        load_module(get_script_dir() + "../program-creator-restrictions-tenant/PcrNestMod.qm");
+        return "loaded";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! returns the result of the load made when the module was initialized
+public *string sub get_result() {
+    return result;
+}
+}

@@ -1,0 +1,314 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/program-creator-restrictions"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+# loaded here first, so that its Program has the options of this unrestricted Program
+%requires PcrLoader
+
+%exec-class ProgramCreatorRestrictionsModulesTest
+
+#! Tests that a module that restricted code chooses has the restrictions of that code (qore#7860)
+/** A module that is not library code (one loaded by its path or from source text) that restricted code loads, also
+    in a Program that trusted code created, or through library code that loads the module that its caller chose, has
+    the functional-domain restrictions of the restricted code, locked: its code is refused the domains when it is
+    parsed.  The same module loaded by trusted code is not restricted.  A Program that restricted code parses code in
+    keeps the restrictions that the parse was checked against: they cannot be removed afterwards.  The provider loaders
+    load only module names that the process configured when they were initialized, and the initialization of library
+    module code is not a call by the code that loads it, while a callback of that code that the initialization calls
+    is (child processes, which have the module directory in their module path).
+*/
+class ProgramCreatorRestrictionsModulesTest inherits QUnit::Test {
+    public {
+        #! the functional domains tested: the restriction, a function body that uses it, and the error of its parse
+        const Domains = {
+            "EXTERNAL_PROCESS": {
+                "mask": PO_NO_EXTERNAL_PROCESS,
+                "use": "if (False) { return backquote('true'); }",
+                "err": "PARSE-EXCEPTION",
+            },
+            "EXTERNAL_INFO": {
+                "mask": PO_NO_EXTERNAL_INFO,
+                "use": "if (False) { return gethostname(); }",
+                "err": "PARSE-EXCEPTION",
+            },
+            "FILESYSTEM": {
+                "mask": PO_NO_FILESYSTEM,
+                "use": "if (False) { return is_file('/') ? 'file' : 'none'; }",
+                "err": "PARSE-EXCEPTION",
+            },
+            "NETWORK": {
+                "mask": PO_NO_NETWORK,
+                "use": "if (False) { return sprintf('%y', new Socket()); }",
+                "err": "ILLEGAL-CLASS-INSTANTIATION",
+            },
+            "PROCESS_CONTROL": {
+                "mask": PO_NO_PROCESS_CONTROL,
+                "use": "if (False) { exit(); }",
+                "err": "PARSE-EXCEPTION",
+            },
+            "THREAD_CONTROL": {
+                "mask": PO_NO_THREAD_CONTROL,
+                "use": "if (False) { return sprintf('%d', background sleep(0)); }",
+                "err": "PARSE-EXCEPTION",
+            },
+        };
+
+        #! the code of the restricted Programs
+        const TenantSource = "%modern
+%requires PcrLoader
+string sub load_in(Program p, string path) {
+    try {
+        p.loadModule(path);
+        return 'loaded';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub load_path(string path) {
+    return PcrLoader::load_path(path);
+}
+string sub load_source(string name, string src) {
+    return PcrLoader::load_source(name, src);
+}
+hash<auto> sub relax(Program p) {
+    hash<auto> rv = {};
+    p.setParseOptions(PO_NO_EXTERNAL_PROCESS);
+    p.parse(\"auto sub g() { try { call_function('backquote', 'true'); return 'ran'; } catch (hash<ExceptionInfo> \"
+        \"ex) { return ex.err; } }\", 'relax');
+    try {
+        p.disableParseOptions(PO_NO_EXTERNAL_PROCESS);
+        rv.disable = 'allowed';
+    } catch (hash<ExceptionInfo> ex) {
+        rv.disable = ex.err;
+    }
+    try {
+        p.replaceParseOptions(PO_NEW_STYLE);
+        rv.replace = 'allowed';
+    } catch (hash<ExceptionInfo> ex) {
+        rv.replace = ex.err;
+    }
+    rv.run = p.callFunction('g');
+    return rv;
+}
+";
+    }
+
+    private {
+        TmpDir tmp("pcr-modules-");
+        #! a counter for unique module names
+        int n = 0;
+    }
+
+    constructor() : QUnit::Test("ProgramCreatorRestrictionsModulesTest", "1.0", \ARGV) {
+        addTestCase("a module that restricted code loads by its path in a Program of trusted code is restricted",
+            \kept());
+        addTestCase("a module that library code loads by the path that restricted code gives is restricted",
+            \libraryPath());
+        addTestCase("a module that library code loads from the source that restricted code gives is restricted",
+            \source());
+        addTestCase("the restrictions that a parse was checked against cannot be removed", \relax());
+        addTestCase("the provider loaders load only the module names that the process configured", \providerEnv());
+        addTestCase("code restricted by its parse options cannot load its module under a library module's name",
+            \shadow());
+        addTestCase("the initialization of library code does not run for its loader, its loader's callbacks do",
+            \initCallbacks());
+        set_return_value(main());
+    }
+
+    #! writes a module that uses the given domain; returns its name and path
+    private list<string> module(string use) {
+        string name = sprintf("PcrTenantMod%d", ++n);
+        string path = tmp.path + DirSep + name + ".qm";
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(sprintf("%%modern
+module %s {
+    version = '1.0';
+    desc = 'test module';
+    author = 'Qore Technologies, s.r.o.';
+    url = 'https://qore.org';
+    license = 'MIT';
+}
+public namespace %s {
+public string sub use() { %s return 'ran'; }
+}
+", name, name, use));
+        f.close();
+        return (name, path);
+    }
+
+    #! the source text of a module that uses the given domain; returns its name and source
+    private list<string> moduleSource(string use) {
+        string name = sprintf("PcrTenantSrc%d", ++n);
+        return (name, sprintf("%%modern
+module %s {
+    version = '1.0';
+    desc = 'test module';
+    author = 'Qore Technologies, s.r.o.';
+    url = 'https://qore.org';
+    license = 'MIT';
+}
+public namespace %s {
+public string sub use() { %s return 'ran'; }
+}
+", name, name, use));
+    }
+
+    #! returns a restricted Program with the code of the tenants
+    private Program tenant(int mask) {
+        Program p(PO_NEW_STYLE | mask);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! restricted code loads a module of its own by its path in a Program that trusted code created and gave it
+    kept() {
+        hash<string, string> expected = {};
+        hash<string, string> actual = {};
+        foreach hash<auto> d in (Domains.pairIterator()) {
+            Program restricted = tenant(d.value.mask);
+            Program host(PO_NEW_STYLE);
+            list<string> m = module(d.value.use);
+            # code restricted from external information is refused first because it would load a module into a
+            # Program that is not (qore#7693), before the module's restrictions are checked
+            expected{d.key} = d.key == "EXTERNAL_INFO" ? "SANDBOX-ACCESS-ERROR" : d.value.err;
+            actual{d.key} = restricted.callFunction("load_in", host, m[1]);
+            # the same module source loaded by trusted code
+            m = module(d.value.use);
+            Program host2(PO_NEW_STYLE);
+            expected{d.key + " (trusted)"} = "ran";
+            host2.loadModule(m[1]);
+            host2.parse(sprintf("string sub u() { return %s::use(); }", m[0]), "use");
+            actual{d.key + " (trusted)"} = host2.callFunction("u");
+        }
+        assertEq(expected, actual);
+    }
+
+    #! restricted code gives library code the path of a module of its own, which the library code loads
+    libraryPath() {
+        hash<string, string> expected = {};
+        hash<string, string> actual = {};
+        foreach hash<auto> d in (Domains.pairIterator()) {
+            Program restricted = tenant(d.value.mask);
+            list<string> m = module(d.value.use);
+            expected{d.key} = d.value.err;
+            actual{d.key} = restricted.callFunction("load_path", m[1]);
+            m = module(d.value.use);
+            expected{d.key + " (trusted)"} = "loaded";
+            actual{d.key + " (trusted)"} = PcrLoader::load_path(m[1]);
+        }
+        assertEq(expected, actual);
+    }
+
+    #! restricted code gives library code the source of a module, which the library code loads (debug builds)
+    source() {
+%ifdef QoreDebug
+        hash<string, string> expected = {};
+        hash<string, string> actual = {};
+        foreach hash<auto> d in (Domains.pairIterator()) {
+            Program restricted = tenant(d.value.mask);
+            list<string> m = moduleSource(d.value.use);
+            expected{d.key} = d.value.err;
+            actual{d.key} = restricted.callFunction("load_source", m[0], m[1]);
+            m = moduleSource(d.value.use);
+            expected{d.key + " (trusted)"} = "loaded";
+            actual{d.key + " (trusted)"} = PcrLoader::load_source(m[0], m[1]);
+        }
+        assertEq(expected, actual);
+%else
+        testSkip("needs a debug build of the library");
+%endif
+    }
+
+    #! restricted code adds its restriction to a Program that trusted code created and gave it, parses code in it, and
+    #! tries to remove the restriction: it is locked, and the code keeps it at run time
+    relax() {
+        Program restricted = tenant(PO_NO_EXTERNAL_PROCESS);
+        Program host(PO_NEW_STYLE | PO_ALLOW_REPARSE);
+        assertEq({
+            "disable": "OPTIONS-LOCKED",
+            "replace": "OPTION-ERROR",
+            "run": "INVALID-FUNCTION-ACCESS",
+        }, restricted.callFunction("relax", host));
+        # trusted code calls the code that the restricted code parsed
+        assertEq("INVALID-FUNCTION-ACCESS", host.callFunction("g"));
+        # and cannot remove the restriction either
+        assertThrows("OPTIONS-LOCKED", \host.disableParseOptions(), PO_NO_EXTERNAL_PROCESS);
+    }
+
+    #! restricted code sets the variables of the provider loaders to the paths of modules of its own: they are not
+    #! loaded; a module name that the process configured is loaded
+    providerEnv() {
+        string dir = get_script_dir() + "program-creator-restrictions";
+        assertEq("data provider path: False\ndata provider name: True\nconnection provider path: False\n"
+            "datasource provider path: False\n",
+            runChild("PcrEnvChild.q", (dir,), {"QORE_DATA_PROVIDERS": "PcrDpReg"}, True));
+        # a module name that resolves outside the directories of library code is not loaded as the host's, whoever
+        # loads the provider module first
+        foreach string order in (("tenant-first", "host-first")) {
+            assertEq(order + ": False\n", runChild("PcrEnvRuntimeChild.q", (order,), NOTHING, True), order);
+        }
+        # the variables are set to library modules that the process did not start with before the provider modules
+        # are first loaded (by the child's setup code: code restricted from external information cannot change the
+        # environment, qore#8013): the loaders take the names from the environment that the process started with for
+        # restricted code, and only the host's own data provider lookup reads the variable as it is now (qore#7693,
+        # qore#7860)
+        assertEq("data provider: False\nconnection provider: False\ndatasource provider: False\n"
+            "configured: True\nhost: True\n",
+            runChild("PcrEnvSetenvChild.q", ("setenv",), {"QORE_DATA_PROVIDERS": "PcrDpReg"}, True));
+        # a module that the process started with, by its name, that is not library code is not loaded for
+        # restricted code
+        assertEq("non-library: False\n", runChild("PcrEnvSetenvChild.q", ("nonlib",),
+            {"QORE_DATA_PROVIDERS": "PcrCpRuntime", "QORE_CONNECTION_PROVIDERS": "PcrCpRuntime",
+            "QORE_DATASOURCE_PROVIDERS": "PcrCpRuntime"}, True));
+    }
+
+    #! code restricted only by its parse options loads a module of its own by its path in a Program of trusted code,
+    #! named after a library module that is not loaded yet: the load is treated as the restricted code's own, and the
+    #! trusted code that loads the module by its name gets the library module
+    shadow() {
+        # in a Program of trusted code, and through library code that loads the path that the restricted code gives
+        foreach string how in (("program", "library-code")) {
+            string out = runChild("PcrShadowChild.q", (get_script_dir() + "program-creator-restrictions", how));
+            # the load is refused, or the module stays the restricted code's own: the library module's name is not
+            # taken process-wide
+            assertRegex("^restricted load: [A-Za-z-]+\nhost: library\n$", out, how);
+        }
+    }
+
+    #! the initialization of library code that restricted code loads creates a Program as library code, and a
+    #! callback of the restricted code that the initialization calls creates one as the restricted code
+    initCallbacks() {
+        assertEq("own: parsed\ncallback: PARSE-EXCEPTION\n", runChild("PcrBarrierChild.q"));
+    }
+
+    #! runs a child script of the fixture directory with the interpreter under test, with the fixture directory
+    #! and the qlib directory in its module path (so that the fixture modules there are library code), and returns
+    #! its output
+    private string runChild(string script, *list<string> args, *hash<auto> env, *bool no_stderr) {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string dir = get_script_dir() + "program-creator-restrictions";
+        string vars = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s",
+            PcrQuote(libdir), PcrQuote(libdir), PcrQuote(libdir), PcrQuote((dir, get_script_dir()
+            + "../../../../qlib", ENV.QORE_MODULE_DIR ?? "").join(PathSep)));
+        foreach hash<auto> i in (env.pairIterator()) {
+            vars += sprintf(" %s=%s", i.key, PcrQuote(i.value));
+        }
+        return backquote(sprintf("%s %s -b %s %s %s", vars, PcrQuote(qore_bin), PcrQuote(dir + "/" + script),
+            args ? (map PcrQuote($1), args).join(" ") : "", no_stderr ? "2>/dev/null" : "2>&1"));
+    }
+
+    #! quotes a value for the shell
+    private static string PcrQuote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+}

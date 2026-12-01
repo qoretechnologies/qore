@@ -316,3 +316,24 @@ QoreValue QoreLoggerPattern::callResolveField(const QoreLoggerLayoutPattern* llp
     assert(!*xsink);
     return self->evalMethod("resolveField", *args, xsink);
 }
+
+QoreListNode* QoreLoggerPattern::getValuesForCheck() {
+    // the parsed pattern is held only here (qore#7848)
+    try {
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), nullptr);
+        if (m.trylock()) {
+            return nullptr;
+        }
+        ON_BLOCK_EXIT_OBJ(m, &QoreThreadLock::unlock);
+        if (parsedPattern) {
+            rv->push(parsedPattern->refSelf(), nullptr);
+        }
+        return rv.release();
+    } catch (std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
+QoreListNode* qore_logger_pattern_check_values(AbstractPrivateData* pd) {
+    return static_cast<QoreLoggerPattern*>(pd)->getValuesForCheck();
+}

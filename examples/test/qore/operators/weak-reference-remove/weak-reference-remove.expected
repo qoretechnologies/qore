@@ -46,6 +46,7 @@ freed remove wl[-5]: LIST-ERROR
 freed delete wl[0]: LIST-ERROR
 freed remove wl[0, 1]: LIST-ERROR
 freed remove wl[0..1]: LIST-ERROR
+freed typed copy: RUNTIME-TYPE-ERROR
 freed copy remove c[0]: LIST-ERROR
 freed copy delete c[5]: LIST-ERROR
 freed copy remove c[0, 1]: LIST-ERROR
@@ -56,6 +57,7 @@ freed copy remove c[ni]: LIST-ERROR
 freed remove wh.a: HASH-ERROR
 freed delete wh.a: HASH-ERROR
 freed remove wh{}: HASH-ERROR
+freed typed hash copy: RUNTIME-TYPE-ERROR
 freed copy remove hc.a: HASH-ERROR
 freed copy remove hc{}: HASH-ERROR
 destroy l0

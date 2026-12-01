@@ -168,8 +168,13 @@ ImapClient imap("imaps://imap.example.com", {
         password in the URL cannot be sent as it is (see @ref checkCredentials())
         @throw IMAP-CONFIG-ERROR conflicting or incomplete authentication options were given, or the \c username,
         \c password or \c token option cannot be sent as it is (see @ref checkCredentials())
+
+        @note The constructor is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from
+            the network cannot create the client; a client that the host created and lent connects for the code that
+            it is lent to (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
-    constructor(string url, *hash<auto> opts) {
+    constructor(string url, *hash<auto> opts) [dom=NETWORK] {
         logger = remove opts.logger;
 
         hash<UrlInfo> hurl = parse_url(url, True);
