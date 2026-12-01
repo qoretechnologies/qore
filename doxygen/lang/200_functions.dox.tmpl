@@ -472,7 +472,8 @@ foo();
     \c deprecated followed by a string literal in parentheses is read as the modifier only when a modifier, \c sub,
     a type or a method name follows it, as only those can follow a modifier: <tt>deprecated("text");</tt> is still a
     call to a function named \c deprecated, as are <tt>deprecated(x)</tt> and <tt>deprecated("text")</tt> followed by
-    an operator other than \c *, by \c instanceof or by \c in.  A call to such a function followed by \c *
+    an operator other than \c *, by \c instanceof, by \c in or by the \c where of the
+    @ref find "find" operator.  A call to such a function followed by \c *
     (multiplication) must be written with parentheses around the call: <tt>(deprecated("text")) * 2</tt>.
 
     @subsection function_domains Functional Domains of Functions and Methods

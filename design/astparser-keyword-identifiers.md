@@ -15,7 +15,7 @@ that follow them:
 - `default`, `deprecated`, `public`, `returns` and `static` are also names when
   `{WS}*` (spaces, tabs or carriage returns) separates them from `(`.
 - `deprecated` followed by `{WS}*`, `(`, one or more string literals, `)` and
-  `*` or a word other than `in` and `instanceof` is `TOK_DEPRECATED_MSG`, the
+  `*` or a word other than `in`, `instanceof` and `where` is `TOK_DEPRECATED_MSG`, the
   deprecated modifier with a message (`deprecated("use bar()") sub foo()`;
   qore#96): only a modifier, `sub`, a type or a method name can follow a modifier.
   White space and comments may appear between those tokens. With anything else

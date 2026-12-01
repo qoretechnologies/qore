@@ -221,7 +221,7 @@ static bool skip_deprecated_space(TSLexer* lexer) {
         if (whitespace(lexer->lookahead)) {
             lexer->advance(lexer, false);
         } else if (lexer->lookahead == '#') {
-            while (!lexer->eof(lexer) && lexer->lookahead != '\n') {
+            while (!lexer->eof(lexer) && lexer->lookahead != '\n' && lexer->lookahead != '\r') {
                 lexer->advance(lexer, false);
             }
             if (lexer->eof(lexer)) {
@@ -279,7 +279,7 @@ static bool deprecated_string(TSLexer* lexer) {
 
 /* Returns true if the characters after "deprecated" and '(' are those of a deprecated modifier with a message, as the
  * rule of lib/scanner.lpp that returns TOK_DEPRECATED_MSG matches them: string literals, ')' and '*' or a word that
- * is not "instanceof" or "in" (qore#96); otherwise "deprecated(" is a call
+ * is not "instanceof", "in" or "where" (qore#96); otherwise "deprecated(" is a call
  */
 static bool deprecated_message_follows(TSLexer* lexer) {
     if (!skip_deprecated_space(lexer) || !deprecated_string(lexer)) {
@@ -319,7 +319,7 @@ static bool deprecated_message_follows(TSLexer* lexer) {
         return true;
     }
     word[len] = '\0';
-    return strcmp(word, "in") && strcmp(word, "instanceof");
+    return strcmp(word, "in") && strcmp(word, "instanceof") && strcmp(word, "where");
 }
 
 /* Matches a complete keyword word, as flex's longest match does, when lib/scanner.lpp reads it as the
@@ -355,6 +355,27 @@ static bool keyword_token(TSLexer* lexer, const bool* valid_symbols) {
         return false;
     }
     lexer->mark_end(lexer);
+    // "deprecated" with a message, or a call to a function named "deprecated" (qore#96)
+    if (!strcmp(word, "deprecated")
+        && (valid_symbols[DEPRECATED_MESSAGE] || valid_symbols[KEYWORD_IDENTIFIER])) {
+        skip_keyword_space(lexer);
+        if (lexer->lookahead != '(') {
+            return false;
+        }
+        lexer->advance(lexer, false);
+        if (deprecated_message_follows(lexer)) {
+            if (!valid_symbols[DEPRECATED_MESSAGE]) {
+                return false;
+            }
+            lexer->result_symbol = DEPRECATED_MESSAGE;
+            return true;
+        }
+        if (!valid_symbols[KEYWORD_IDENTIFIER]) {
+            return false;
+        }
+        lexer->result_symbol = KEYWORD_IDENTIFIER;
+        return true;
+    }
     switch (keyword->kind) {
         case KEYWORD_STREAMING:
             if (lexer->lookahead == '(') {
@@ -369,30 +390,8 @@ static bool keyword_token(TSLexer* lexer, const bool* valid_symbols) {
             }
             lexer->result_symbol = SOFT_IDENTIFIER;
             return true;
-        case KEYWORD_SPACED_CALL:
-            // "deprecated" with a message, or a call to a function named "deprecated" (qore#96)
-            if (!strcmp(word, "deprecated")
-                && (valid_symbols[DEPRECATED_MESSAGE] || valid_symbols[KEYWORD_IDENTIFIER])) {
-                skip_keyword_space(lexer);
-                if (lexer->lookahead != '(') {
-                    return false;
-                }
-                lexer->advance(lexer, false);
-                if (deprecated_message_follows(lexer)) {
-                    if (!valid_symbols[DEPRECATED_MESSAGE]) {
-                        return false;
-                    }
-                    lexer->result_symbol = DEPRECATED_MESSAGE;
-                    return true;
-                }
-                if (!valid_symbols[KEYWORD_IDENTIFIER]) {
-                    return false;
-                }
-                lexer->result_symbol = KEYWORD_IDENTIFIER;
-                return true;
-            }
-            // fall through
         case KEYWORD_CALL:
+        case KEYWORD_SPACED_CALL:
             if (!valid_symbols[KEYWORD_IDENTIFIER]) {
                 return false;
             }

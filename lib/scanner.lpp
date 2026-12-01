@@ -1724,8 +1724,8 @@ static bool scanner_match_ends_with(const char* text, size_t len, const char* kw
 //! returns the length of the "deprecated" token at the start of a match of "deprecated" with a message (qore#96)
 /** The match is "deprecated", '(', string literals, ')' and the start of the token after it: an identifier, keyword or
     '*'.  A deprecated modifier with a message must be followed by another modifier, "sub", a type or the name of a
-    method, so the match is the modifier (TOK_DEPRECATED_MSG) unless the word after ')' is "instanceof" or "in", which
-    can only follow an expression: then it is a call to a function named "deprecated" (KW_IDENTIFIER_OPENPAREN), as is
+    method, so the match is the modifier (TOK_DEPRECATED_MSG) unless the word after ')' is "instanceof", "in" or
+    "where" (of the find operator), which can only follow an expression: then it is a call to a function named "deprecated" (KW_IDENTIFIER_OPENPAREN), as is
     a match that ends in a token that cannot follow a modifier, which this rule does not match.
     @param text the matched text
     @param len the length of the matched text
@@ -1739,7 +1739,8 @@ static size_t scan_deprecated_message(const char* text, size_t len, bool& modifi
         --ws;
     }
     size_t wl = len - ws;
-    modifier = !((wl == 10 && !memcmp(text + ws, "instanceof", 10)) || (wl == 2 && !memcmp(text + ws, "in", 2)));
+    modifier = !((wl == 10 && !memcmp(text + ws, "instanceof", 10)) || (wl == 2 && !memcmp(text + ws, "in", 2))
+        || (wl == 5 && !memcmp(text + ws, "where", 5)));
     if (modifier) {
         return 10;
     }
@@ -1792,7 +1793,7 @@ WORD            [a-zA-Z_][a-zA-Z0-9_]*
 WS              [ \t\r]
  /* a string literal and the white space and comments between the tokens of "deprecated" with a message (qore#96) */
 DEPR_STR        (\"([^\"\\]|\\(.|\n))*\"|\'[^\']*\')
-DEPR_SKIP       ([ \t\r\n]|#[^\n]*\n|\/\*([^*]|\*+[^*\/])*\*+\/)
+DEPR_SKIP       ([ \t\r\n]|#[^\n\r]*[\n\r]|\/\*([^*]|\*+[^*\/])*\*+\/)
  /* the white space between a dot and a keyword that is the name of a member or method after it (issue #525) */
 DOTWS           [ \t\r\n]
 WSNL            [ \t\r\n]
