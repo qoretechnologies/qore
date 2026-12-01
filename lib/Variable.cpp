@@ -3774,7 +3774,7 @@ void LValueHelper::finishRegisteredWrite() {
 int LValueHelper::markRegisteredWrite(RegisteredMemberWrite& rw) {
     std::string what = "change member '" + rw.member + "' of";
     if (!rw.walk) {
-        rw.walk = qore_registered_mark_walk_new(false);
+        rw.walk = qore_registered_mark_walk_new(false, false, what.c_str(), rw.obj->theclass->getName());
         rw.walk->addValue(rw.temp);
     }
     for (;;) {
