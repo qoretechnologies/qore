@@ -13548,6 +13548,33 @@ void qore_aot_write_closure_locations(QoreAOTBinaryWriter& writer, const UserClo
         ? const_cast<UserVariantBase*>(uvb)->getUserSignature()->getParseLocation() : nullptr);
 }
 
+void qore_aot_write_closure_flags(QoreAOTBinaryWriter& writer, const UserClosureVariant* variant,
+        const UserSignature* sig) {
+    uint16_t closure_flags = 0;
+    if (variant->hasVarargs()) {
+        closure_flags |= QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS;
+    }
+    if (sig->hasVarargs()) {
+        closure_flags |= QORE_AOT_CLOSURE_FLAG_SIG_VARARGS;
+    }
+    if (variant->isSynchronized()) {
+        closure_flags |= QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED;
+    }
+    int64 code_flags = variant->getFlags();
+    const QoreStringNode* dep_msg = nullptr;
+    if (code_flags & QCF_DEPRECATED) {
+        closure_flags |= QORE_AOT_CLOSURE_FLAG_DEPRECATED;
+        dep_msg = variant->getDeprecationMessage();
+        if (dep_msg) {
+            closure_flags |= QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG;
+        }
+    }
+    writer.writeU16(closure_flags);
+    if (closure_flags & QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG) {
+        writer.writeStringRef(dep_msg->c_str());
+    }
+}
+
 //! Classify and write a QoreValue expression in AOTExprKind format, without the source location of a call
 /** See classifyAndWriteExpr()
 */
@@ -14943,14 +14970,7 @@ static bool classifyAndWriteExprIntern(QoreAOTBinaryWriter& writer, const QoreVa
                         }
                     }
                 }
-                uint16_t closure_flags = 0;
-                if (variant->hasVarargs()) {
-                    closure_flags |= 0x0001;
-                }
-                if (sig->hasVarargs()) {
-                    closure_flags |= 0x0004;
-                }
-                writer.writeU16(closure_flags);
+                qore_aot_write_closure_flags(writer, variant, sig);
 
                 // Lower closure before writing captures so embedded expression
                 // payloads (for example \local reference expressions) can add

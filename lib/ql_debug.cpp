@@ -32669,6 +32669,200 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
             "AOT value reader: the expression after a closure record that failed is read");
         v2.discard(nullptr);
     }
+    // v57 CLOSURE_CREATE flags round-trip (synchronized, deprecated, deprecation message), negative case,
+    // truncation, and malformed-record rejection (qore#8236)
+    {
+        AotCraft a_cf;
+        a_cf.w.feature_flags |= QORE_AOT_FEAT_CLOSURE_VARARGS_FLAGS;
+        uint32_t empty_ref = a_cf.ref("");
+        uint32_t flags_ref = a_cf.ref("0,0,0");
+        uint32_t dep_msg_ref = a_cf.ref("use replacement");
+        UT_ASSERT(c, a_cf.finish(), "AOT closure flags: v57 craft image opens");
+
+        // Verify v56 header is refused by the v57 format floor
+        {
+            QoreAOTBinaryWriter w56;
+            uint32_t sec56 = w56.beginSection(QoreAOTSectionType::TYPEDEFS);
+            w56.endSection(sec56);
+            QoreAOTBinaryHeader hdr56{};
+            hdr56.magic = QORE_AOT_BINARY_MAGIC;
+            hdr56.version = QORE_AOT_BATCH_AOT5_VERSION;
+            hdr56.max_opcode_id = QORE_IR_MAX_OPCODE;
+            hdr56.qore_version_major = QORE_VERSION_MAJOR;
+            hdr56.qore_version_minor = QORE_VERSION_MINOR;
+            hdr56.qore_version_patch = QORE_VERSION_PATCH;
+            hdr56.feature_flags = a_cf.w.feature_flags;
+            std::vector<uint8_t> img56;
+            QoreAOTBinaryReader r56;
+            std::string err56;
+            UT_ASSERT(c, w56.finalize(hdr56, img56)
+                && !r56.open(img56.data(), static_cast<uint32_t>(img56.size()), err56)
+                && err56.find("unsupported binary format version 56") != std::string::npos,
+                "AOT closure flags: v56 image is refused by v57 floor");
+        }
+
+        // Minimal valid closure IR payload
+        QoreIRFunction ir("<anonymous closure>", "cl_flags_ut");
+        auto blk = std::make_unique<QoreIRBasicBlock>("entry");
+        blk->instructions.push_back(std::make_unique<QoreIRReturnInstruction>());
+        ir.blocks.push_back(std::move(blk));
+        QoreAOTBinaryWriter ir_w;
+        ir_w.feature_flags = a_cf.w.feature_flags;
+        bool ir_ok = serializeIRFunction(ir_w, ir, [](QoreAOTBinaryWriter& w, const QoreValue&) {
+            w.writeU8(static_cast<uint8_t>(AOTExprKind::CONST_NOTHING));
+            return true;
+        });
+        UT_ASSERT(c, ir_ok, "AOT closure flags: minimal closure IR serializes");
+        const std::vector<uint8_t>& ir_bytes = ir_w.getBuffer();
+
+        auto make_v57_closure = [&](uint16_t cflags, uint32_t msg_ref) {
+            Bytes e;
+            e.u8(static_cast<uint8_t>(AOTExprKind::CLOSURE_CREATE)).u32(flags_ref).u32(empty_ref);
+            // block location + signature location (lines 0)
+            e.u32(0).u32(0).i64(0).u32(empty_ref).u32(empty_ref);
+            e.u32(0).u32(0).i64(0).u32(empty_ref).u32(empty_ref);
+            // return type (empty) + 0 params
+            e.u32(empty_ref).u16(0);
+            // v57 closure flags + optional u32 deprecation message
+            e.u16(cflags);
+            if (cflags & QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG) {
+                e.u32(msg_ref);
+            }
+            // 0 captures, has_ir=1, ir_size, ir_bytes
+            e.u16(0).u8(1).u32(static_cast<uint32_t>(ir_bytes.size()));
+            e.b.insert(e.b.end(), ir_bytes.begin(), ir_bytes.end());
+            return e;
+        };
+
+        // Positive case: synced + uses_extra_args + deprecated + deprecation message
+        {
+            uint16_t cflags = QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS
+                | QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED
+                | QORE_AOT_CLOSURE_FLAG_DEPRECATED
+                | QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG;
+            int64 expected_qcf = QCF_USES_EXTRA_ARGS | QCF_DEPRECATED;
+            Bytes pos = make_v57_closure(cflags, dep_msg_ref);
+
+            // Truncation at every byte prefix fails cleanly within bounds
+            bool trunc_ok = true;
+            for (size_t n = 1; n < pos.b.size(); ++n) {
+                std::unique_ptr<uint8_t[]> buf(new uint8_t[n]);
+                memcpy(buf.get(), pos.b.data(), n);
+                const uint8_t* p = buf.get();
+                std::string perr;
+                QoreValue pv = readOneExpr(a_cf.r, p, buf.get() + n, perr, getProgram(), nullptr, 0, nullptr, 0);
+                pv.discard(nullptr);
+                if (perr.empty() || p > buf.get() + n) {
+                    trunc_ok = false;
+                }
+            }
+            UT_ASSERT(c, trunc_ok, "AOT closure flags: every truncation of v57 closure record fails within bounds");
+
+            const uint8_t* p = pos.b.data();
+            const uint8_t* end = p + pos.b.size();
+            std::string err;
+            QoreValue v = readOneExpr(a_cf.r, p, end, err, getProgram(), nullptr, 0, nullptr, 0);
+            const QoreClosureParseNode* cpn = (v.hasNode() && v.getType() == NT_CLOSURE)
+                ? static_cast<const QoreClosureParseNode*>(v.getInternalNode()) : nullptr;
+            const UserClosureVariant* cv = (cpn && cpn->getFunction())
+                ? static_cast<const UserClosureVariant*>(cpn->getFunction()->first()) : nullptr;
+            UT_ASSERT(c, err.empty() && p == end && cv != nullptr,
+                ("AOT closure flags: v57 positive closure record decodes cleanly: " + err).c_str());
+            if (cv) {
+                UT_ASSERT(c, cv->isSynchronized(), "AOT closure flags: synchronized flag preserved");
+                UT_ASSERT_EQ(c, expected_qcf, cv->getFlags(), "AOT closure flags: QCF_* code flags preserved");
+                const QoreStringNode* msg = cv->getDeprecationMessage();
+                UT_ASSERT(c, msg && !strcmp(msg->c_str(), "use replacement"),
+                    "AOT closure flags: deprecation message preserved");
+            }
+            v.discard(nullptr);
+        }
+
+        // Negative case: plain closure (closure_flags == 0) stays unsynchronized and non-deprecated
+        {
+            Bytes neg = make_v57_closure(0, 0);
+            const uint8_t* p = neg.b.data();
+            const uint8_t* end = p + neg.b.size();
+            std::string err;
+            QoreValue v = readOneExpr(a_cf.r, p, end, err, getProgram(), nullptr, 0, nullptr, 0);
+            const QoreClosureParseNode* cpn = (v.hasNode() && v.getType() == NT_CLOSURE)
+                ? static_cast<const QoreClosureParseNode*>(v.getInternalNode()) : nullptr;
+            const UserClosureVariant* cv = (cpn && cpn->getFunction())
+                ? static_cast<const UserClosureVariant*>(cpn->getFunction()->first()) : nullptr;
+            UT_ASSERT(c, err.empty() && p == end && cv != nullptr,
+                ("AOT closure flags: v57 negative closure record decodes cleanly: " + err).c_str());
+            if (cv) {
+                UT_ASSERT(c, !cv->isSynchronized(), "AOT closure flags: plain closure stays non-synchronized");
+                UT_ASSERT_EQ(c, static_cast<int64>(QCF_NO_FLAGS), cv->getFlags(),
+                    "AOT closure flags: plain closure has QCF_NO_FLAGS");
+                UT_ASSERT(c, !cv->getDeprecationMessage(),
+                    "AOT closure flags: plain closure has no deprecation message");
+            }
+            v.discard(nullptr);
+        }
+
+        // Malformed case 1: unknown closure_flags bits (0x0020 and 0x8000) must fail
+        for (uint16_t bad_bit : {static_cast<uint16_t>(0x0020), static_cast<uint16_t>(0x8000)}) {
+            Bytes bad = make_v57_closure(bad_bit, 0);
+            const uint8_t* p = bad.b.data();
+            const uint8_t* end = p + bad.b.size();
+            std::string err;
+            QoreValue v = readOneExpr(a_cf.r, p, end, err, getProgram(), nullptr, 0, nullptr, 0);
+            v.discard(nullptr);
+            UT_ASSERT(c, !err.empty() && p <= end,
+                "AOT closure flags: unknown closure_flags bit rejected");
+        }
+
+        // Malformed case 2: HAS_DEPRECATION_MSG without DEPRECATED must fail
+        {
+            Bytes bad = make_v57_closure(QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG, dep_msg_ref);
+            const uint8_t* p = bad.b.data();
+            const uint8_t* end = p + bad.b.size();
+            std::string err;
+            QoreValue v = readOneExpr(a_cf.r, p, end, err, getProgram(), nullptr, 0, nullptr, 0);
+            v.discard(nullptr);
+            UT_ASSERT(c, !err.empty() && p <= end,
+                "AOT closure flags: deprecation message on non-deprecated closure rejected");
+        }
+
+        // Malformed case 3: out-of-range deprecation message string-table reference must fail
+        {
+            uint16_t cflags = QORE_AOT_CLOSURE_FLAG_DEPRECATED | QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG;
+            Bytes bad = make_v57_closure(cflags, 0xFFFFFFFFu);
+            const uint8_t* p = bad.b.data();
+            const uint8_t* end = p + bad.b.size();
+            std::string err;
+            QoreValue v = readOneExpr(a_cf.r, p, end, err, getProgram(), nullptr, 0, nullptr, 0);
+            v.discard(nullptr);
+            UT_ASSERT(c, !err.empty() && p <= end,
+                "AOT closure flags: out-of-range deprecation message string ref rejected");
+        }
+    }
+}
+
+//! Debug-only: returns a runtime closure's synchronized flag, QCF_* code flags, and deprecation message (qore#8236)
+static QoreValue f_dbg_get_closure_flags(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreValue v = get_param_value(params, 0);
+    if (!v.hasNode() || v.getType() != NT_RUNTIME_CLOSURE) {
+        xsink->raiseException("DEBUG-ERROR", "dbg_get_closure_flags() requires a runtime closure (got %s)",
+            v.getFullTypeName());
+        return QoreValue();
+    }
+    const QoreClosureBase* cb = static_cast<const QoreClosureBase*>(v.getInternalNode());
+    const UserClosureFunction* ucf = static_cast<const UserClosureFunction*>(cb->getFunction());
+    const UserClosureVariant* cv = (ucf && ucf->first())
+        ? static_cast<const UserClosureVariant*>(ucf->first()) : nullptr;
+    if (!cv) {
+        xsink->raiseException("DEBUG-ERROR", "dbg_get_closure_flags(): closure has no variant");
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("synced", cv->isSynchronized(), xsink);
+    h->setKeyValue("flags", cv->getFlags(), xsink);
+    h->setKeyValue("deprecated", static_cast<bool>(cv->getFlags() & QCF_DEPRECATED), xsink);
+    const QoreStringNode* msg = cv->getDeprecationMessage();
+    h->setKeyValue("deprecation_message", msg ? msg->stringRefSelf() : QoreValue(), xsink);
+    return h.release();
 }
 
 //! Debug-only: runs the unit tests of the AOT value reader with crafted payloads (qore#5848)
@@ -43570,6 +43764,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "name");
     qns.addBuiltinVariant("dbg_get_closure_var_collections", f_dbg_get_closure_var_collections,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 0);
+    qns.addBuiltinVariant("dbg_get_closure_flags", f_dbg_get_closure_flags,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, autoHashTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "closure");
     qns.addBuiltinVariant("dbg_defer_http1_connection_close", f_dbg_defer_http1_connection_close,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2, QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "deferred",
         softBoolOrNothingTypeInfo, QORE_PARAM_NO_ARG, "clean");

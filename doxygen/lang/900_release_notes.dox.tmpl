@@ -102,6 +102,11 @@
     call in parentheses, as in <tt>(deprecated("text")) * n</tt>, to distinguish it from the
     @ref deprecated-functions "declaration modifier" (issue #96).
 
+    @par Deprecated Closures Are No Longer Implicitly Synchronized
+    Closures declared with @ref deprecated-functions "deprecated" alone (without @ref synchronized "synchronized")
+    are no longer implicitly serialized on a per-closure lock; add \c synchronized explicitly if mutual exclusion
+    is required (see @ref closure).
+
     @par Restricted Code Cannot Give a Module It Chose a Library Module's Name
     A module that restricted or sandboxed code chooses, by its name in a module directory that it added itself or by its
     path in its own parse directives, cannot take a library module's name and is private to that code, also when trusted

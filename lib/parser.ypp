@@ -6624,7 +6624,7 @@ exp_c:
             flags |= QCF_DEPRECATED;
         $7->native_parse_info = @$.native_parse_info;
         qore_program_private::get(*getProgram())->recordNativeParseInfo(@$.native_parse_info);
-        UserClosureFunction* ucf = new UserClosureFunction($7, @4.first_line, @4.last_line, $4, $6, $1.mod | OFM_SYNCED, flags);
+        UserClosureFunction* ucf = new UserClosureFunction($7, @4.first_line, @4.last_line, $4, $6, ($1.mod & OFM_SYNCED) != 0, flags);
         set_deprecation_message(ucf->first(), dmsg);
         $$ = (new QoreClosureParseNode(loc, ucf));
         ParseNode::bindSemanticPolicy($$, @$.semantic_policy);
@@ -6643,7 +6643,7 @@ exp_c:
             flags |= QCF_DEPRECATED;
         $7->native_parse_info = @$.native_parse_info;
         qore_program_private::get(*getProgram())->recordNativeParseInfo(@$.native_parse_info);
-        UserClosureFunction* ucf = new UserClosureFunction($7, @5.first_line, @5.last_line, $5, rt, $1.mod | OFM_SYNCED, flags);
+        UserClosureFunction* ucf = new UserClosureFunction($7, @5.first_line, @5.last_line, $5, rt, ($1.mod & OFM_SYNCED) != 0, flags);
         set_deprecation_message(ucf->first(), dmsg);
         $$ = (new QoreClosureParseNode(loc, ucf));
         ParseNode::bindSemanticPolicy($$, @$.semantic_policy);

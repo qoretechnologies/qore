@@ -6279,15 +6279,77 @@ static QoreAOTContext* buildContextFromSlotMap(
                     }
                 }
                 bool closure_sig_has_varargs = false;
-                bool closure_needs_extra_args = false;
+                bool closure_synced = false;
+                int64 closure_code_flags = QCF_NO_FLAGS;
+                const char* closure_deprecation_msg = nullptr;
+                const uint8_t* slot_boundary = entry_end ? entry_end : end;
+                auto slotHave = [&](size_t n) -> bool {
+                    return ptr <= slot_boundary && n <= static_cast<size_t>(slot_boundary - ptr);
+                };
                 if ((reader.getHeader().feature_flags & QORE_AOT_FEAT_CLOSURE_VARARGS_FLAGS) != 0) {
+                    if (!slotHave(2)) {
+                        for (QoreValue& v : defaults) {
+                            v.discard(nullptr);
+                        }
+                        setBuildError("closure expression slot " + std::to_string(i) + " truncated closure flags");
+                        delete ctx;
+                        return nullptr;
+                    }
                     uint16_t closure_flags = QoreAOTBinaryReader::readU16(ptr);
-                    closure_needs_extra_args = (closure_flags & 0x0001) != 0;
-                    closure_sig_has_varargs = (closure_flags & 0x0004) != 0;
+                    if (closure_flags & ~QORE_AOT_CLOSURE_FLAG_VALID_MASK) {
+                        for (QoreValue& v : defaults) {
+                            v.discard(nullptr);
+                        }
+                        setBuildError("closure expression slot " + std::to_string(i)
+                            + " unknown closure flags");
+                        delete ctx;
+                        return nullptr;
+                    }
+                    if ((closure_flags & QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG)
+                            && !(closure_flags & QORE_AOT_CLOSURE_FLAG_DEPRECATED)) {
+                        for (QoreValue& v : defaults) {
+                            v.discard(nullptr);
+                        }
+                        setBuildError("closure expression slot " + std::to_string(i)
+                            + " deprecation message on non-deprecated closure");
+                        delete ctx;
+                        return nullptr;
+                    }
+                    if (closure_flags & QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS) {
+                        closure_code_flags |= QCF_USES_EXTRA_ARGS;
+                    }
+                    closure_sig_has_varargs = (closure_flags & QORE_AOT_CLOSURE_FLAG_SIG_VARARGS) != 0;
+                    closure_synced = (closure_flags & QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED) != 0;
+                    if (closure_flags & QORE_AOT_CLOSURE_FLAG_DEPRECATED) {
+                        closure_code_flags |= QCF_DEPRECATED;
+                    }
+                    if (closure_flags & QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG) {
+                        if (!slotHave(4)) {
+                            for (QoreValue& v : defaults) {
+                                v.discard(nullptr);
+                            }
+                            setBuildError("closure expression slot " + std::to_string(i)
+                                + " truncated closure deprecation message");
+                            delete ctx;
+                            return nullptr;
+                        }
+                        closure_deprecation_msg = reader.readStringRef(ptr);
+                        if (!closure_deprecation_msg) {
+                            for (QoreValue& v : defaults) {
+                                v.discard(nullptr);
+                            }
+                            setBuildError("closure expression slot " + std::to_string(i)
+                                + " invalid closure deprecation message string ref");
+                            delete ctx;
+                            return nullptr;
+                        }
+                    }
                 } else {
                     bool old_varargs = QoreAOTBinaryReader::readU8(ptr) != 0;
                     closure_sig_has_varargs = old_varargs;
-                    closure_needs_extra_args = old_varargs;
+                    if (old_varargs) {
+                        closure_code_flags |= QCF_USES_EXTRA_ARGS;
+                    }
                 }
 
                 // Read captured variable names and parent slot indices
@@ -6358,9 +6420,13 @@ static QoreAOTContext* buildContextFromSlotMap(
 
                 // Construct UserClosureFunction + UserClosureVariant FIRST
                 // so signature locals are available for IR deserialization.
-                auto* ucf = new UserClosureFunction(nullptr, 0, 0, QoreValue(), nullptr);
+                auto* ucf = new UserClosureFunction(nullptr, 0, 0, QoreValue(), nullptr,
+                    closure_synced, closure_code_flags);
                 auto* closure_variant = static_cast<UserClosureVariant*>(
                     const_cast<AbstractQoreFunctionVariant*>(ucf->first()));
+                if (closure_deprecation_msg && (closure_code_flags & QCF_DEPRECATED)) {
+                    closure_variant->setDeprecationMessage(new QoreStringNode(closure_deprecation_msg));
+                }
                 UserSignature* closure_sig = closure_variant->getUserSignature();
                 // the closure names the type parameters of the function that creates it (qore#5733)
                 closure_sig->enclosing_signature = closure_type_param_owner;
@@ -6373,9 +6439,6 @@ static QoreAOTContext* buildContextFromSlotMap(
                     closure_sig_loc ? closure_sig_loc->end_line : (closure_loc ? closure_loc->end_line : 0),
                     std::vector<uint8_t>(), local_owner_pgm);
                 closure_variant->setAOTBlockLocation(closure_loc);
-                if (closure_needs_extra_args) {
-                    closure_variant->setFlag(QCF_USES_EXTRA_ARGS);
-                }
 
                 // Build enclosing locals map so IR deserialization reuses the same
                 // LocalVar* objects that the parent function and closure signature use.
