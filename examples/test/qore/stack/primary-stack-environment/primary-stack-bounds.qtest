@@ -1,0 +1,362 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class PrimaryStackBoundsTest
+
+#! the bounds of a stack
+hashdecl StackBounds {
+    #! the top of the stack (its highest address + 1)
+    int top;
+    #! the size of the stack that the thread can use below the top; 0 for an exhausted stack
+    int size;
+}
+
+#! Tests the bounds of the initial thread's stack that the library derives from the mappings of the process, the
+#! thread's stack attributes and the stack guard gap of the kernel (qore#8031)
+/** With mappings in the format of \c /proc/self/maps (\c dbg_primary_stack_bounds()) and kernel command lines
+    (\c dbg_stack_guard_gap()) given by the test, so that each case is deterministic (debug builds only):
+    - the stack of the process grows down to the mapping below it, less the stack guard gap of the kernel's command
+      line (\c stack_guard_gap=, 256 pages by default): a larger gap leaves less room; a position as far below the
+      top as the size limit leaves an exhausted stack
+    - a stack that does not grow is bounded by the thread's stack attributes and its mapping: an unmapped gap below a
+      thread's stack storage is not stack; without the attributes, by the mapping and the size limit below the
+      position
+*/
+class PrimaryStackBoundsTest inherits QUnit::Test {
+    public {
+        const KB = 1024;
+        const MB = 1024 * 1024;
+        const Page = 4096;
+        const Gap = 256 * Page;
+
+        #! a mapping far below the stacks of the cases
+        const LowMapping = "7f0000000000-7f0000100000 r-xp 00000000 08:01 1234 /usr/lib/libc.so.6";
+        #! a line longer than the parser's line buffer, whose rest must be skipped
+        const LongLine = "7f0000200000-7f0000300000 r--p 00000000 08:01 1235 /" + strmul("x", 600);
+
+        #! the top of the main thread's stack in the cases
+        const StackTop = 0x7ffd00021000;
+        #! the start of the mapped part of the main thread's stack
+        const StackFrom = 0x7ffd00000000;
+    }
+
+    constructor() : QUnit::Test("primary stack bounds", "1.0", \ARGV) {
+        addTestCase("the stack guard gap from the kernel command line", \guardGapTest());
+        addTestCase("the main thread's stack, which grows", \mainStackTest());
+        addTestCase("a stack that does not grow", \fixedStackTest());
+        addTestCase("no bounds", \noBoundsTest());
+        addTestCase("a stack guard gap that is not known", \unknownGapTest());
+        addTestCase("the pathname of the process's stack", \stackPathnameTest());
+        addTestCase("the stack size limit from RLIMIT_STACK", \sizeLimitTest());
+        addTestCase("a mapping below the stack without the mappings of the process", \noMapsTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        if (PlatformOS != "Linux") {
+            testSkip("the stack bounds are taken from /proc on Linux only");
+        }
+        if (!Option::HAVE_STACK_GUARD) {
+            testSkip("runtime built without native stack protection");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_primary_stack_bounds() and dbg_stack_guard_gap() are only built with DEBUG");
+        }
+    }
+
+    guardGapTest() {
+        assertEq(256 * Page, gap("", Page), "empty");
+        assertEq(256 * Page, gap("BOOT_IMAGE=/vmlinuz ro quiet splash\n", Page), "not given");
+        assertEq(1024 * Page, gap("ro stack_guard_gap=1024 quiet\n", Page), "given");
+        assertEq(1024 * 65536, gap("stack_guard_gap=1024", 65536), "64 KB pages");
+        assertEq(20 * Page, gap("stack_guard_gap=10 ro stack_guard_gap=20", Page), "the last one");
+        assertEq(10 * Page, gap("stack_guard_gap=10 -- stack_guard_gap=20", Page),
+            "the arguments of init are not those of the kernel");
+        assertEq(10 * Page, gap("stack_guard_gap=10 stack_guard_gap=12x", Page),
+            "a value that is not a number is ignored");
+        assertEq(0, gap("stack_guard_gap=", Page), "an empty value is 0");
+        assertEq(30 * Page, gap("a=\"x y\" \"stack_guard_gap=30\"", Page), "quoted");
+        assertEq(256 * Page, gap("xstack_guard_gap=30 stack_guard_gapx=30", Page),
+            "another parameter");
+        assertEq(MAXINT, gap("stack_guard_gap=" + strmul("9", 40), Page), "saturated");
+    }
+
+    mainStackTest() {
+        string stack = sprintf("%x-%x rw-p 00000000 00:00 0                          [stack]", StackFrom, StackTop);
+        int pos = StackTop - 64 * KB;
+
+        # nothing near below the stack: the size limit, from the top of the stack
+        string maps = (LowMapping, LongLine, stack).join("\n") + "\n";
+        assertEq(<StackBounds>{"top": StackTop, "size": 8 * MB}, bounds(maps, pos, 8 * MB, True, Gap),
+            "the size limit");
+
+        # a mapping 4 MB below the top, with the default gap and with a larger one
+        string near = sprintf("%x-%x rw-p 00000000 00:00 0", StackTop - 5 * MB, StackTop - 4 * MB);
+        maps = (LowMapping, near, stack).join("\n") + "\n";
+        assertEq(<StackBounds>{"top": StackTop, "size": 4 * MB - Gap}, bounds(maps, pos, 8 * MB, True, Gap),
+            "a mapping below, default gap");
+        assertEq(<StackBounds>{"top": StackTop, "size": 2 * MB},
+            bounds(maps, pos, 8 * MB, True, gap("stack_guard_gap=512", Page)),
+            "a mapping below, stack_guard_gap=512");
+        # no mapping below at all: the size limit
+        assertEq(<StackBounds>{"top": StackTop, "size": 8 * MB}, bounds(stack + "\n", pos, 8 * MB, True, Gap),
+            "no mapping below");
+        maps = (LowMapping, stack).join("\n") + "\n";
+
+        # the stack limit is smaller than the depth of the position: exhausted
+        assertEq(<StackBounds>{"top": pos, "size": 0}, bounds(maps, pos, 64 * KB, True, Gap),
+            "exhausted: at the size limit");
+        assertEq(<StackBounds>{"top": pos, "size": 0}, bounds(maps, pos, 32 * KB, True, Gap),
+            "exhausted: past the size limit");
+        # a mapping within the gap below the stack (placed with MAP_FIXED): the stack cannot grow, but its mapped part
+        # is usable
+        near = sprintf("%x-%x rw-p 00000000 00:00 0", StackFrom - 2 * MB, StackFrom - Gap + 100 * KB);
+        maps = (near, stack).join("\n") + "\n";
+        assertEq(<StackBounds>{"top": StackTop, "size": StackTop - StackFrom}, bounds(maps, pos, 8 * MB, True, Gap),
+            "a mapping within the gap");
+
+        # the main thread on a stack of its own, which does not grow: the mapping bounds the size below the position
+        string own = "7f2000000000-7f2000100000 rw-p 00000000 00:00 0";
+        maps = (LowMapping, own).join("\n") + "\n";
+        int own_pos = 0x7f20000c0000;
+        assertEq(<StackBounds>{"top": own_pos, "size": own_pos - 0x7f2000000000},
+            bounds(maps, own_pos, 8 * MB, True, Gap), "a stack that the main thread switched to");
+        assertEq(<StackBounds>{"top": own_pos, "size": 256 * KB}, bounds(maps, own_pos, 256 * KB, True, Gap),
+            "a stack that the main thread switched to, the size limit");
+    }
+
+    fixedStackTest() {
+        # stack storage of the program, with an unmapped gap of 8 MB below it
+        int from = 0x7f1000800000;
+        int to = 0x7f1000a00000;
+        string storage = sprintf("%x-%x rw-p 00000000 00:00 0", from, to);
+        string maps = (LowMapping, storage).join("\n") + "\n";
+        int pos = to - 32 * KB;
+        assertEq(<StackBounds>{"top": to, "size": 2 * MB}, bounds(maps, pos, 8 * MB, False, Gap, from, to),
+            "storage with a gap below it");
+        # the same without /proc
+        assertEq(<StackBounds>{"top": to, "size": 2 * MB}, bounds("", pos, 8 * MB, False, Gap, from, to),
+            "storage, no mappings");
+        # the attributes are part of a larger mapping
+        string larger = sprintf("%x-%x rw-p 00000000 00:00 0", from - 4 * MB, to + 4 * MB);
+        maps = (LowMapping, larger).join("\n") + "\n";
+        assertEq(<StackBounds>{"top": to, "size": 2 * MB}, bounds(maps, pos, 8 * MB, False, Gap, from, to),
+            "storage in a larger mapping");
+        # the mapping is smaller than the attributes
+        string smaller = sprintf("%x-%x rw-p 00000000 00:00 0", from + MB, to);
+        maps = (LowMapping, smaller).join("\n") + "\n";
+        assertEq(<StackBounds>{"top": to, "size": MB}, bounds(maps, pos, 8 * MB, False, Gap, from, to),
+            "a mapping smaller than the attributes");
+        # a thread stack of the C library: a guard mapping right below it
+        string guard = sprintf("%x-%x ---p 00000000 00:00 0", from - Page, from);
+        maps = (LowMapping, guard, storage).join("\n") + "\n";
+        assertEq(<StackBounds>{"top": to, "size": 2 * MB}, bounds(maps, pos, 8 * MB, False, Gap, from, to),
+            "a thread stack with a guard page");
+        # no attributes: the mapping bounds the size below the position
+        maps = (LowMapping, storage).join("\n") + "\n";
+        assertEq(<StackBounds>{"top": pos, "size": pos - from}, bounds(maps, pos, 8 * MB, False, Gap),
+            "no attributes");
+        assertEq(<StackBounds>{"top": pos, "size": MB}, bounds(maps, pos, MB, False, Gap),
+            "no attributes, the size limit");
+        # attributes that do not hold the position are not used
+        assertEq(<StackBounds>{"top": pos, "size": pos - from},
+            bounds(maps, pos, 8 * MB, False, Gap, to + MB, to + 2 * MB), "attributes of another stack");
+    }
+
+    noBoundsTest() {
+        string stack = sprintf("%x-%x rw-p 00000000 00:00 0 [stack]", StackFrom, StackTop);
+        # the main thread without mappings (no /proc) needs the top of the stack from elsewhere
+        assertNothing(rawBounds("", StackTop - 64 * KB, 8 * MB, True, Gap, 0, 0),
+            "the main thread without mappings");
+        # a position in no mapping
+        assertNothing(rawBounds((LowMapping, stack).join("\n") + "\n", StackFrom - MB, 8 * MB, True,
+            Gap, 0, 0), "a position in no mapping");
+        # another thread without mappings or attributes
+        assertNothing(rawBounds("", StackTop - 64 * KB, 8 * MB, False, Gap, 0, 0),
+            "another thread without bounds");
+    }
+
+    #! without the kernel's command line (one that cannot be read or is empty), the stack guard gap is not known:
+    #! the stack's growth down to a mapping below it is a bounded estimate, less the default gap or an eighth of the
+    #! distance to the mapping, whichever is larger; the mapped part of the stack is always usable
+    unknownGapTest() {
+        string stack = sprintf("%x-%x rw-p 00000000 00:00 0                          [stack]", StackFrom, StackTop);
+        int pos = StackTop - 64 * KB;
+        # a mapping far below: the size limit
+        string maps = (LowMapping, stack).join("\n") + "\n";
+        assertEq(<StackBounds>{"top": StackTop, "size": 8 * MB}, bounds(maps, pos, 8 * MB, True),
+            "a mapping far below");
+        # a mapping 4 MB below the top: the default gap is the larger one
+        string near = sprintf("%x-%x rw-p 00000000 00:00 0", StackTop - 5 * MB, StackTop - 4 * MB);
+        maps = (LowMapping, near, stack).join("\n") + "\n";
+        assertEq(<StackBounds>{"top": StackTop, "size": 4 * MB - Gap}, bounds(maps, pos, 8 * MB, True),
+            "a mapping 4 MB below");
+        # a mapping 32 MB below the top: an eighth of the distance is the larger one
+        int near_end = StackTop - 32 * MB;
+        near = sprintf("%x-%x rw-p 00000000 00:00 0", near_end - MB, near_end);
+        maps = (LowMapping, near, stack).join("\n") + "\n";
+        int eighth = (StackFrom - near_end) / 8;
+        assertGt(Gap, eighth);
+        assertEq(<StackBounds>{"top": StackTop, "size": StackTop - (near_end + eighth)},
+            bounds(maps, pos, 64 * MB, True), "a mapping 32 MB below");
+        # the size limit is still the limit
+        assertEq(<StackBounds>{"top": StackTop, "size": 8 * MB}, bounds(maps, pos, 8 * MB, True),
+            "a mapping 32 MB below, the size limit");
+        assertEq(<StackBounds>{"top": StackTop, "size": 100 * KB}, bounds(maps, pos, 100 * KB, True),
+            "the size limit within the mapped part");
+        # a mapping within the estimated gap: the mapped part
+        near = sprintf("%x-%x rw-p 00000000 00:00 0", StackFrom - 2 * MB, StackFrom - 100 * KB);
+        maps = (near, stack).join("\n") + "\n";
+        assertEq(<StackBounds>{"top": StackTop, "size": StackTop - StackFrom}, bounds(maps, pos, 8 * MB, True),
+            "a mapping within the estimated gap");
+        # no mapping below: no gap applies
+        assertEq(<StackBounds>{"top": StackTop, "size": 8 * MB}, bounds(stack + "\n", pos, 8 * MB, True),
+            "no mapping below");
+        # larger pages: the default gap is 256 native pages (4 MB with 16 KB pages, 16 MB with 64 KB pages)
+        near = sprintf("%x-%x rw-p 00000000 00:00 0", StackTop - 5 * MB, StackTop - 4 * MB);
+        maps = (LowMapping, near, stack).join("\n") + "\n";
+        foreach int page in (16384, 65536) {
+            # the default gap reaches the stack's mapped part from a mapping 4 MB below the top
+            assertEq(<StackBounds>{"top": StackTop, "size": StackTop - StackFrom},
+                bounds(maps, pos, 8 * MB, True, NOTHING, 0, 0, page), sprintf("4 MB below, %d byte pages", page));
+        }
+        near = sprintf("%x-%x rw-p 00000000 00:00 0", near_end - MB, near_end);
+        maps = (LowMapping, near, stack).join("\n") + "\n";
+        # 32 MB below: an eighth of the distance is about 4 MB, just less than 256 16 KB pages
+        assertEq(<StackBounds>{"top": StackTop, "size": 32 * MB - 4 * MB},
+            bounds(maps, pos, 64 * MB, True, NOTHING, 0, 0, 16384), "32 MB below, 16 KB pages");
+        assertEq(<StackBounds>{"top": StackTop, "size": 32 * MB - 16 * MB},
+            bounds(maps, pos, 64 * MB, True, NOTHING, 0, 0, 65536), "32 MB below, 64 KB pages");
+        # a stack that does not grow needs no gap
+        int from = 0x7f1000800000;
+        int to = 0x7f1000a00000;
+        maps = (LowMapping, sprintf("%x-%x rw-p 00000000 00:00 0", from, to)).join("\n") + "\n";
+        assertEq(<StackBounds>{"top": to, "size": 2 * MB}, bounds(maps, to - 32 * KB, 8 * MB, False, NOTHING, from,
+            to), "a thread stack");
+    }
+
+    #! only a mapping whose pathname is exactly "[stack]" is the process's stack, which grows
+    stackPathnameTest() {
+        int pos = StackTop - 64 * KB;
+        foreach string path in ("/usr/lib/x[stack]", "/usr/lib/[stack]", "[stack]x", "[stack:1234]",
+                "[stack] (deleted)") {
+            string line = sprintf("%x-%x rw-p 00000000 08:01 99                         %s", StackFrom, StackTop,
+                path);
+            string maps = (LowMapping, line).join("\n") + "\n";
+            # a stack that does not grow, which the main thread switched to: the size limit below the position,
+            # within the mapping
+            assertEq(<StackBounds>{"top": pos, "size": pos - StackFrom}, bounds(maps, pos, 8 * MB, True, Gap),
+                sprintf("pathname %y", path));
+        }
+        # the process's stack, also with no space before the pathname's padding and with no newline at the end
+        foreach string line in (sprintf("%x-%x rw-p 00000000 00:00 0 [stack]", StackFrom, StackTop),
+                sprintf("%x-%x rw-p 00000000 00:00 0                          [stack]", StackFrom, StackTop)) {
+            assertEq(<StackBounds>{"top": StackTop, "size": 8 * MB}, bounds((LowMapping, line).join("\n"), pos,
+                8 * MB, True, Gap), sprintf("line %y", line));
+        }
+    }
+
+    #! RLIMIT_STACK gives the size limit of the main thread's stack, also when it is 0; without a limit, or if it
+    #! cannot be read, the size is 8 MB
+    sizeLimitTest() {
+        assertEq(0, call_function("dbg_primary_stack_size_limit", True, 0, False), "a limit of 0");
+        assertEq(MB, call_function("dbg_primary_stack_size_limit", True, MB, False), "1 MB");
+        assertEq(8 * MB, call_function("dbg_primary_stack_size_limit", True, 0, True), "unlimited");
+        assertEq(8 * MB, call_function("dbg_primary_stack_size_limit", False, 0, False), "not read");
+        # with a limit of 0, the process's stack is exhausted
+        string stack = sprintf("%x-%x rw-p 00000000 00:00 0 [stack]", StackFrom, StackTop);
+        int pos = StackTop - 64 * KB;
+        assertEq(<StackBounds>{"top": pos, "size": 0}, bounds(stack + "\n", pos,
+            call_function("dbg_primary_stack_size_limit", True, 0, False), True, Gap), "exhausted with a limit of 0");
+    }
+
+    #! without the mappings of the process (no /proc/self/maps), a mapping found below the stack limits the estimated
+    #! size: by the known gap where the kernel's command line is readable, else by the bounded estimate of the gap;
+    #! the mapped part of the stack is always usable
+    noMapsTest() {
+        int below = StackTop - 4 * MB;
+        # a known gap larger than the distance of the mapping: the mapped part of the stack, not the estimate
+        int large_gap = gap("ro stack_guard_gap=4096", Page);
+        assertEq(4096 * Page, large_gap);
+        assertEq(StackTop - StackFrom, noMaps(8 * MB, below, large_gap), "a known gap of 16 MB");
+        # a known gap of 2 MB, larger than the estimate (the default gap here)
+        assertEq(2 * MB, noMaps(8 * MB, below, gap("stack_guard_gap=512", Page)), "a known gap of 2 MB");
+        # the known default gap
+        assertEq(4 * MB - Gap, noMaps(8 * MB, below, Gap), "the known default gap");
+        # a gap that is not known: the bounded estimate (the default gap, and an eighth of the distance)
+        assertEq(4 * MB - Gap, noMaps(8 * MB, below), "an unknown gap, 4 MB below");
+        int far = StackTop - 32 * MB;
+        assertEq(StackTop - (far + (StackFrom - far) / 8), noMaps(64 * MB, far), "an unknown gap, 32 MB below");
+        # a known gap smaller than the estimate is the gap
+        assertEq(32 * MB - Gap, noMaps(64 * MB, far, Gap), "the known default gap, 32 MB below");
+        # no mapping found: the size limit
+        assertEq(8 * MB, noMaps(8 * MB, 0, large_gap), "no mapping found");
+        # the size limit is the limit
+        assertEq(100 * KB, noMaps(100 * KB, below, Gap), "the size limit");
+        # larger pages, with a gap that is not known: the default gap of 256 native pages
+        assertEq(StackTop - StackFrom, noMaps(8 * MB, below, NOTHING, 16384),
+            "an unknown gap, 4 MB below, 16 KB pages");
+        assertEq(StackTop - StackFrom, noMaps(8 * MB, below, NOTHING, 65536),
+            "an unknown gap, 4 MB below, 64 KB pages");
+        assertEq(32 * MB - 4 * MB, noMaps(64 * MB, far, NOTHING, 16384), "an unknown gap, 32 MB below, 16 KB pages");
+        assertEq(32 * MB - 16 * MB, noMaps(64 * MB, far, NOTHING, 65536), "an unknown gap, 32 MB below, 64 KB pages");
+        # a known gap does not depend on the page size
+        assertEq(4 * MB - Gap, noMaps(8 * MB, below, Gap, 65536), "the known gap of 1 MB, 64 KB pages");
+    }
+
+    #! returns the room without the mappings (dbg_primary_stack_no_maps()); no gap: not known
+    private int noMaps(int size, int below_end, *int gap, int page = Page) {
+        *int rv = call_function("dbg_primary_stack_no_maps", StackTop, size, StackFrom, below_end, gap, page);
+        assertEq(Type::Int, rv.type(), "room determined");
+        return rv ?? -1;
+    }
+
+    #! returns the stack guard gap that the kernel command line sets (dbg_stack_guard_gap())
+    private static *int gap(string cmdline, int page_size) {
+        return call_function("dbg_stack_guard_gap", cmdline, page_size);
+    }
+
+    #! returns the bounds from the given mappings, or nothing (dbg_primary_stack_bounds()); no gap: not known
+    private static *hash<auto> rawBounds(string maps, int pos, int size, bool main_thread, *int gap, int attr_base,
+            int attr_top, int page = Page) {
+        return call_function("dbg_primary_stack_bounds", maps, pos, size, main_thread, gap, attr_base, attr_top,
+            page);
+    }
+
+    #! returns the bounds from the given mappings, thread kind, gap and attributes
+    private hash<StackBounds> bounds(string maps, int pos, int size, bool main_thread, *int gap, int attr_base = 0,
+            int attr_top = 0, int page = Page) {
+        *hash<auto> h = rawBounds(maps, pos, size, main_thread, gap, attr_base, attr_top, page);
+        assertEq(Type::Hash, h.type(), "bounds determined");
+        return <StackBounds>{
+            "top": h.top ?? -1,
+            "size": h.size ?? -1,
+        };
+    }
+}

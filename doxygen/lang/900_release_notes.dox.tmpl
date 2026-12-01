@@ -3305,9 +3305,9 @@
       consecutive errors, so a persistent error such as \c EMFILE no longer causes a busy loop (see
       @ref HttpServerAsyncIo::HttpAcceptErrorBackoff "HttpAcceptErrorBackoff" and
       <a href="https://github.com/qoretechnologies/qore/issues/8029">issue 8029</a>)
-    - a stack overflow in the primary thread of a process with a large environment raises \c STACK-LIMIT-EXCEEDED on
-      Linux and macOS; it crashed the process, as the stack limit did not account for the arguments and environment at
-      the top of the stack (see get_stack_size();
+    - a stack overflow in the initial thread raises \c STACK-LIMIT-EXCEEDED with a large environment, and where a
+      program initialized the library in a thread with its own stack storage; it crashed the process, as the stack
+      limit was not derived from the bounds of the stack (see get_stack_size();
       <a href="https://github.com/qoretechnologies/qore/issues/8031">issue 8031</a>)
     - an @ref ftppollerintro "FtpPoller" poller skips a subdirectory of a polled directory by its type in the
       server's listing; on a server that gives the modification time of a directory, it polled it as a file, which
