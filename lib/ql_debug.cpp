@@ -30532,6 +30532,19 @@ static QoreValue f_dbg_get_missing_return_coercion_error_count(const QoreListNod
     return qore_rt_dbg_missing_return_coercion_error_count();
 }
 
+// defined in QoreClass.cpp
+DLLLOCAL int64 qore_dbg_missing_method_eval_count();
+
+//! Debug-only: returns the number of calls in the current thread of a name that is not a method of the object's class
+//! (qore#8144)
+/** A test uses it to check that a call site that calls a pseudo-method of an object resolves the call without
+    looking the method up again once it has found that the class has no method of the name
+*/
+static QoreValue f_dbg_get_missing_method_eval_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_missing_method_eval_count();
+}
+
 // defined in JITRuntime.cpp
 DLLLOCAL int64 qore_rt_dbg_method_runtime_call_count();
 
@@ -34507,6 +34520,101 @@ static QoreValue f_dbg_continue_source_program_call(const QoreListNode* params, 
     h.released = true;
     h.cond.notify_all();
     return h.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [&h]() { return !h.held; });
+}
+
+namespace {
+//! holds the thread that deletes a Program when the Program releases the first of its classes (qore#8162)
+/** See qore_class_private::dbg_class_release: the Program is being deleted, and its classes are not released yet
+*/
+struct ClassReleaseHold {
+    std::mutex m;
+    std::condition_variable cond;
+    //! the Program to hold the deletion of; null if not armed; only compared, never dereferenced
+    const QoreProgram* pgm = nullptr;
+    //! a thread is waiting in the hook
+    bool held = false;
+    //! the thread may continue
+    bool released = false;
+};
+
+ClassReleaseHold& class_release_hold() {
+    // not destroyed, as Programs can be deleted while static objects are destroyed
+    static ClassReleaseHold* h = new ClassReleaseHold;
+    return *h;
+}
+
+void dbg_hold_class_release(const qore_class_private* cls, const QoreProgram* pgm) {
+    ClassReleaseHold& h = class_release_hold();
+    std::unique_lock<std::mutex> l(h.m);
+    if (!h.pgm || pgm != h.pgm || h.held) {
+        return;
+    }
+    h.held = true;
+    h.cond.notify_all();
+    h.cond.wait(l, [&h]() { return h.released; });
+    h.pgm = nullptr;
+    h.held = false;
+    h.released = false;
+    h.cond.notify_all();
+}
+}
+
+//! arms a hold of the thread that deletes the given Program when the Program releases the first of its classes
+/** @throw DBG-ARGUMENT-ERROR a hold is already armed
+*/
+static QoreValue f_dbg_hold_class_release(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreProgram> pgm(static_cast<QoreProgram*>(obj->getReferencedPrivateData(CID_PROGRAM,
+        xsink)), xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    ClassReleaseHold& h = class_release_hold();
+    std::lock_guard<std::mutex> l(h.m);
+    if (h.pgm) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "a class release hold is already armed");
+        return QoreValue();
+    }
+    h.pgm = *pgm;
+    qore_class_private::dbg_class_release.store(dbg_hold_class_release);
+    return QoreValue();
+}
+
+//! waits for the thread that deletes the Program to reach the armed hold; returns False if it did not within the
+//! timeout
+static QoreValue f_dbg_wait_class_release_held(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 timeout_ms = get_param_value(params, 0).getAsBigInt();
+    ClassReleaseHold& h = class_release_hold();
+    std::unique_lock<std::mutex> l(h.m);
+    return h.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [&h]() { return h.held; });
+}
+
+//! lets the held thread continue and waits until it has left the hook; returns False on timeout
+/** @throw DBG-ARGUMENT-ERROR no thread is held
+*/
+static QoreValue f_dbg_continue_class_release(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 timeout_ms = get_param_value(params, 0).getAsBigInt();
+    ClassReleaseHold& h = class_release_hold();
+    std::unique_lock<std::mutex> l(h.m);
+    if (!h.held) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "no thread is held for a class release");
+        return QoreValue();
+    }
+    h.released = true;
+    h.cond.notify_all();
+    return h.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [&h]() { return !h.held; });
+}
+
+// defined in QoreClass.cpp
+DLLLOCAL int64 qore_dbg_method_eval_lookup_count();
+
+//! Debug-only: returns the number of method lookups of a call by name in the current thread
+//! (qore_class_private::getMethodForEval(), qore#8162)
+static QoreValue f_dbg_get_method_eval_lookup_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_method_eval_lookup_count();
 }
 
 //! makes the background JIT compiler refuse work that refers to the given Program, as when it is deleted
@@ -41696,6 +41804,8 @@ void init_debug_functions(QoreNamespace& qns) {
         f_dbg_get_static_method_runtime_call_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_get_missing_return_coercion_error_count",
         f_dbg_get_missing_return_coercion_error_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_get_missing_method_eval_count", f_dbg_get_missing_method_eval_count, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_aot_dispatch_reclaim_stress", f_dbg_aot_dispatch_reclaim_stress, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo, 3, objectTypeInfo, QORE_PARAM_NO_ARG, "target", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "threads", bigIntTypeInfo, QORE_PARAM_NO_ARG, "iterations");
@@ -42176,6 +42286,14 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, hashTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_continue_source_program_call", f_dbg_continue_source_program_call, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_hold_class_release", f_dbg_hold_class_release, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm");
+    qns.addBuiltinVariant("dbg_wait_class_release_held", f_dbg_wait_class_release_held, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_continue_class_release", f_dbg_continue_class_release, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_get_method_eval_lookup_count", f_dbg_get_method_eval_lookup_count, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_hold_socket_cancel_conversion", f_dbg_hold_socket_cancel_conversion, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntOrNothingTypeInfo, QORE_PARAM_NO_ARG, "tid");
     qns.addBuiltinVariant("dbg_reset_socket_cancel_conversion", f_dbg_reset_socket_cancel_conversion,
