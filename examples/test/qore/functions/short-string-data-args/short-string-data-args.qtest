@@ -1,0 +1,70 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class ShortStringDataArgsTest
+
+#! the builtins that take string or binary data use the bytes of each short string argument (qore#8219)
+/** A string of up to 6 bytes can be held inline in a value, without a string object; the native code that reads the
+    bytes of a \c data argument converts such a string into storage: the 3-argument q_get_data() keeps it in one
+    thread-local buffer, which may hold only one value at a time.  Each builtin here is called with inline short
+    string arguments (made with dbg_make_short_string() in a debug build) and must return what it returns for the same
+    bytes in string objects: the HMAC functions with a short message and key, the binary search and split methods and
+    functions with a short pattern, and Digest::update() with short chunks.
+*/
+class ShortStringDataArgsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ShortStringDataArgsTest", "1.0", \ARGV) {
+        addTestCase("HMAC with short message and key", \hmacTest());
+        addTestCase("binary search and split with a short pattern", \binaryTest());
+        addTestCase("Digest::update() with short chunks", \digestTest());
+        set_return_value(main());
+    }
+
+    #! returns the string held inline, or skips the test case in a build without the debug hook
+    private string ss(string s) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("inline short strings are made with a debug hook of a debug build");
+        }
+        return call_function("dbg_make_short_string", s);
+    }
+
+    #! returns a string object with the bytes of the argument
+    private static string heap(string s) {
+        # a string longer than the inline limit, cut to the bytes: the result is a string object
+        return (s + "-------")[0..s.size() - 1];
+    }
+
+    hmacTest() {
+        string data = ss("data1");
+        string key = ss("key22");
+        assertEq(MD5_hmac(heap("data1"), heap("key22")), MD5_hmac(data, key), "MD5_hmac");
+        assertEq(SHA1_hmac(heap("data1"), heap("key22")), SHA1_hmac(data, key), "SHA1_hmac");
+        assertEq(SHA256_hmac(heap("data1"), heap("key22")), SHA256_hmac(data, key), "SHA256_hmac");
+        assertEq(SHA512_hmac(heap("data1"), heap("key22")), SHA512_hmac(data, key), "SHA512_hmac");
+        assertEq(hmac("sha256", heap("data1"), heap("key22")), hmac("sha256", data, key), "hmac()");
+        # the message and the key are not taken for each other
+        assertNeq(SHA256_hmac(heap("key22"), heap("data1")), SHA256_hmac(data, key), "message and key differ");
+    }
+
+    binaryTest() {
+        binary b = binary("xxabyyabzz");
+        assertEq(2, b.find(ss("ab")), "<binary>::find()");
+        assertEq(6, b.rfind(ss("ab")), "<binary>::rfind()");
+        binary csv = binary("a,b,,c");
+        list<binary> expected = (binary("a"), binary("b"), binary(""), binary("c"));
+        assertEq(expected, csv.split(ss(",")), "<binary>::split()");
+        assertEq(expected, split(ss(","), csv), "split(data, binary)");
+    }
+
+    digestTest() {
+        Digest d("sha256");
+        d.update(ss("ab"));
+        d.update(ss("cd"));
+        assertEq(SHA256_bin("abcd"), d.getDigest(), "Digest::update()");
+    }
+}
