@@ -3460,9 +3460,8 @@ void qore_program_private::discardPendingParse(ExceptionSink* xsink, bool idle_o
 /** @param pgm the committing Program
     @param raise_on_failure true to raise a parse exception if the variant cannot be lowered (the code of a script or
     of a Program that the embedder created), false to leave it on the AST tier and report the failure only as an IR
-    fallback (QORE_IR_TRACE_FALLBACK), which is what a user module's code does: a module that loads in the AST
-    interpreter loads in every execution mode, as it did when module code was lowered only once it was called often
-    enough (qore#5719)
+    fallback (QORE_IR_TRACE_FALLBACK), which is what the code parsed in a module's context does, as the module's own
+    code, which is lowered on its first call (qore#5719)
 */
 static void eagerlyCompileVariant(const QoreProgram* pgm, const AbstractQoreFunctionVariant* variant, const char* name,
         qore_exec_mode_t exec_mode, bool raise_on_failure) {
@@ -3487,16 +3486,15 @@ static void eagerlyCompileVariant(const QoreProgram* pgm, const AbstractQoreFunc
 /** Native (LLVM) compilation is never done here; see the call site for why.
 
     The code is the code that the Program defined, which is decided by the Program of each variant and the source
-    Program of each class, not by the module that the code came from: a function or class of a user module is lowered
-    by the module's own Program, when the module is committed, and never again by a Program that imports it (whose
-    commit would otherwise lower every module tree that it imports, ex: the DataProvider/Util/ConnectionProvider
-    stacks).  Before qore#5719 the walk skipped every function and class with a module name, which also skipped the
-    module's own code in its own Program, so that module code ran on the AST tier until it was called often enough,
-    and the IR interpreter's call sites in it did not inline their callees.
+    Program of each class, not by the module that the code came from: a Program that imports a module never lowers
+    the module's code (its commit would otherwise lower every module tree that it imports, ex: the
+    DataProvider/Util/ConnectionProvider stacks).  A user module's Program does not lower its code here either: its
+    code is lowered on its first call (see the AST tier of UserVariantBase::evalTiered(); qore#5719), so that loading a
+    module costs no lowering of the code that never runs.
 
     The code parsed in a module's context that a Program other than the module's defined (a Program that the
     module's initialization or constant initializers create and parse) is the module's code too: its lowering failures
-    are not raised either, as before qore#5719, when it was lowered only once it was called often enough.
+    are not raised, as before qore#5719, when it was lowered only once it was called often enough.
 
     @param pgm the committing Program
     @param raise_on_failure see eagerlyCompileVariant()
@@ -3712,14 +3710,13 @@ int qore_program_private::internParseCommit(bool standard_parse) {
                 // via the execution-count promotion path.  Compiling everything up
                 // front floods the background compile queue and stalls program
                 // teardown, so it is intentionally avoided (see eagerlyCompileForExecMode).
-                // The code of a user module that cannot be lowered runs on the AST tier, as it did before module
-                // code was lowered here (qore#5719), and is reported only as an IR fallback.  The compiler (qcc)
-                // lowers the code of the modules that it compiles or loads itself, and does not lower a module's code
-                // at commit, as before qore#5719, so that the code it generates does not change
-                const bool module_pgm = qore_program_is_module_inline(pgm);
-                if (!module_pgm || !qore_aot_is_compiler_process()) {
+                // The code of a user module is not lowered here but on its first call (see the AST tier of
+                // UserVariantBase::evalTiered(); qore#5719), so that loading a module does not lower the code that
+                // never runs; so the compiler (qcc) does not lower it at commit either, and the code it generates does
+                // not change
+                if (!qore_program_is_module_inline(pgm)) {
                     qore_root_ns_private* root_ns_priv = qore_root_ns_private::get(*RootNS);
-                    eagerlyCompileAllFunctions(pgm, root_ns_priv, exec_mode, !module_pgm);
+                    eagerlyCompileAllFunctions(pgm, root_ns_priv, exec_mode, true);
                 }
             }
 

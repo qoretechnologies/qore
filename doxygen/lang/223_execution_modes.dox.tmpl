@@ -54,10 +54,10 @@ qore --exec-mode=ir script.qr
     @subsection exec_mode_module_code User Module Code
 
     In the IR, JIT and tiered modes (tiered being the default mode of @ref modern "%modern" code, which a
-    <tt>.qm</tt> file is by default), the code of a user module loaded from its source (a <tt>.qm</tt> file) is
-    lowered to IR by the module's own Program when the module is committed, as a script's own code is when its
-    Program is committed, so that the module's functions and methods run on the IR tier from their first call; a
-    Program that imports the module never lowers the module's code again.  The code of an
+    <tt>.qm</tt> file is by default), the functions and methods of a user module loaded from its source (a
+    <tt>.qm</tt> file) are lowered to IR on their first call, so that they run on the IR tier from their first call,
+    as a script's own code does, which is lowered when its Program is committed; loading a module lowers none of its
+    code, so that the code that never runs costs nothing.  The code of an
     @ref exec_mode_aot "AOT-compiled" module (a <tt>.qmod</tt> file) runs its native code.  A function or method of
     a module that cannot be lowered (one with a part parsed without @ref modern "%modern", for example) runs on the
     AST tier: unlike a script's, it is not reported as an error, so that a module that loads in the AST interpreter
@@ -81,9 +81,9 @@ qore --exec-mode=jit script.qr
     functions are lowered to @ref exec_mode_ir "IR" only, and each one is queued
     for native compilation when it is first called, so it executes as IR until
     its compiled form is ready and runs native from the next call on. The functions of a user module loaded from
-    its source are lowered when the module's Program is committed and are compiled the same way (see
-    @ref exec_mode_module_code); the Program that imports a module does not lower the module's code, so its startup
-    is not dominated by lowering the entire imported module stack.
+    its source are lowered on their first call and are compiled the same way (see @ref exec_mode_module_code);
+    neither the module's Program nor the Program that imports it lowers the module's code when it is committed, so
+    startup is not dominated by lowering the entire imported module stack.
 
     When a program is destroyed, its queued native compilations are cancelled and
     only a compilation already in progress is awaited; compilations belonging to
