@@ -5404,7 +5404,7 @@ static QoreParseOptions get_masked_module_parse_options(QoreProgram* p, const Qo
     found outside the trusted module directories) is the loader's code: its Program takes the functional-domain
     restrictions of the code on the call stack, which no module parse option mask strips, also when it is a container
     Program that other code created; a library module is initialized under a module initialization barrier, where
-    the code that loads it is not looked at, and has the restrictions of its loader with the masks applied
+    the code that loads it is not looked at, and has its own options with the masks applied (qore#6874)
 
     @param trusted true for library code, which takes none
     @param restrictions set to the restrictions
