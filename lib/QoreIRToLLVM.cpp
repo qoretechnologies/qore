@@ -31320,6 +31320,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && !it->second.object_getter_member.empty()
                         && direct_inst->aot_string_consumer
                             == QoreIRCallDirectInstruction::AOTStringConsumerKind::None
+                        && aot_debugger_checks != AOTDebuggerChecks::All
                         && !QORE_ENV_IS_SET(
                             "QORE_DISABLE_AOT_SELF_GETTER_IMPORT")) {
                     aot_self_getter = &it->second;
@@ -31591,6 +31592,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && it->second.implicit_self_method
                         && nargs == 0
                         && !it->second.object_getter_member.empty()
+                        && aot_debugger_checks != AOTDebuggerChecks::All
                         && !QORE_ENV_IS_SET(
                             "QORE_DISABLE_AOT_SELF_GETTER_IMPORT")) {
                     aot_self_getter = &it->second;
@@ -32358,6 +32360,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && it != batch_callees->end()
                         && it->second.implicit_self_method
                         && nargs == 0 && !it->second.object_getter_member.empty()
+                        && aot_debugger_checks != AOTDebuggerChecks::All
                         && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_OBJECT_GETTER_IMPORT")) {
                     aot_object_getter = &it->second;
                     const QoreTypeInfo* return_type =
@@ -32374,6 +32377,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && QoreTypeInfo::getUniqueReturnClass(
                             base_facts->type_info) == direct_inst->qc
                         && it != batch_callees->end()
+                        && aot_debugger_checks != AOTDebuggerChecks::All
                         && !it->second.object_set_get_member.empty()
                         && it->second.object_set_get_param >= 0
                         && it->second.object_set_get_param < nargs
@@ -32408,6 +32412,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && !it->second.object_compound_get_member.empty()
                         && it->second.object_compound_get_param >= 0
                         && it->second.object_compound_get_param < nargs
+                        && aot_debugger_checks != AOTDebuggerChecks::All
                         && !QORE_ENV_IS_SET(
                             "QORE_DISABLE_AOT_OBJECT_COMPOUND_GET_IMPORT")
                         && isFastMethodCallEligible(
@@ -32451,6 +32456,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                             direct_inst->variant, direct_inst->expr,
                             current_ir_func, inst->operands, 1, nargs)
                         && !fastEntryOperandsNeedLiveGuard(it->second, inst->operands, 1, nargs)
+                        && aot_debugger_checks != AOTDebuggerChecks::All
                         && !QORE_ENV_IS_SET(
                             "QORE_DISABLE_AOT_OBJECT_METHOD_SUMMARY_IMPORT")) {
                     // the summary computes the result from the arguments, unchecked: one that can be no value for
@@ -33355,6 +33361,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && it != batch_callees->end()
                         && it->second.implicit_self_method
                         && nargs == 0 && !it->second.object_getter_member.empty()
+                        && aot_debugger_checks != AOTDebuggerChecks::All
                         && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_OBJECT_GETTER_IMPORT")) {
                     aot_object_getter = &it->second;
                     const QoreTypeInfo* return_type =
@@ -33371,6 +33378,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && QoreTypeInfo::getUniqueReturnClass(
                             base_facts->type_info) == invoke_inst->qc
                         && it != batch_callees->end()
+                        && aot_debugger_checks != AOTDebuggerChecks::All
                         && !it->second.object_set_get_member.empty()
                         && it->second.object_set_get_param >= 0
                         && it->second.object_set_get_param < nargs
@@ -33405,6 +33413,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && !it->second.object_compound_get_member.empty()
                         && it->second.object_compound_get_param >= 0
                         && it->second.object_compound_get_param < nargs
+                        && aot_debugger_checks != AOTDebuggerChecks::All
                         && !QORE_ENV_IS_SET(
                             "QORE_DISABLE_AOT_OBJECT_COMPOUND_GET_IMPORT")
                         && isFastMethodCallEligible(
