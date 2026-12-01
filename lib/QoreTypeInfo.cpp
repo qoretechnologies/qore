@@ -360,10 +360,10 @@ namespace {
 template <typename PutBack>
 class ConversionElementOwner {
 public:
-    DLLLOCAL ConversionElementOwner(QoreValue& v, PutBack put_back) : v(v), put_back(put_back) {
+    ConversionElementOwner(QoreValue& v, PutBack put_back) : v(v), put_back(put_back) {
     }
 
-    DLLLOCAL ~ConversionElementOwner() {
+    ~ConversionElementOwner() {
         if (owned) {
             put_back(v);
         }
@@ -373,7 +373,7 @@ public:
     ConversionElementOwner& operator=(const ConversionElementOwner&) = delete;
 
     //! puts the element back in its container now
-    DLLLOCAL void putBack() {
+    void putBack() {
         owned = false;
         put_back(v);
     }
