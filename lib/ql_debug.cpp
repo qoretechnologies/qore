@@ -5408,6 +5408,51 @@ static void ut_program_system_option_changes(UnitTestCounters& c) {
     xsink.clear();
 }
 
+// the trust that the domains declared by a library module give the Program that it is applied to never lifts a
+// restriction locked in that Program for restricted code (its creator's restrictions, or those of code parsed in it
+// for restricted callers): the code of the restricted code would run with it (qore#7916)
+static void ut_module_trust_keeps_locked_restrictions(UnitTestCounters& c) {
+    ExceptionSink xsink;
+    const int64 locked_dom = QDOM_FILESYSTEM | QDOM_NETWORK;
+    QoreProgram* host = new QoreProgram(QoreParseOptions(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS));
+    QoreProgram* locked = nullptr;
+    QoreProgram* unlocked = nullptr;
+    {
+        ProgramThreadCountContextHelper tch(&xsink, host, true);
+        UT_ASSERT(c, !xsink, "module trust: the host Program is entered");
+        xsink.clear();
+
+        // a container that keeps the restrictions of the code that it was created for, locked as for a creator
+        locked = new QoreProgram(QoreParseOptions(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | locked_dom));
+        qore_program_private_base::lockCreatorRestrictions(*locked, QoreParseOptions(locked_dom));
+        // a library module that declares the locked domains and one that is not restricted
+        int64 removed = qore_program_private::setModuleOwnDomains(*locked, locked_dom | QDOM_EXTERNAL_PROCESS, true);
+        UT_ASSERT_EQ(c, (int64)0, removed, "module trust: no locked restriction is removed");
+        QoreParseOptions po = qore_program_private::readParseOptions(*locked);
+        UT_ASSERT(c, po.hasAll(QoreParseOptions(locked_dom)), "module trust: the Program keeps the locked restrictions");
+        int64 trusted = qore_program_private::getModuleTrustedDomains(*locked);
+        UT_ASSERT_EQ(c, (int64)0, trusted & locked_dom, "module trust: the trust excludes the locked domains");
+        UT_ASSERT_EQ(c, (int64)QDOM_EXTERNAL_PROCESS, trusted & QDOM_EXTERNAL_PROCESS,
+            "module trust: the trust keeps a declared domain that is not locked");
+
+        // the control: the same restrictions, not locked, are lifted by the module's trust
+        unlocked = new QoreProgram(QoreParseOptions(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | locked_dom));
+        removed = qore_program_private::setModuleOwnDomains(*unlocked, locked_dom, true);
+        UT_ASSERT_EQ(c, locked_dom, removed, "module trust: unlocked restrictions of the declared domains are removed");
+        po = qore_program_private::readParseOptions(*unlocked);
+        UT_ASSERT(c, !po.hasAny(QoreParseOptions(locked_dom)), "module trust: the unlocked Program loses them");
+        UT_ASSERT_EQ(c, locked_dom, qore_program_private::getModuleTrustedDomains(*unlocked) & locked_dom,
+            "module trust: the unlocked Program trusts the declared domains");
+    }
+    for (QoreProgram* p : {locked, unlocked, host}) {
+        if (p) {
+            p->deref(&xsink);
+            UT_ASSERT(c, !xsink, "module trust: a Program's teardown raises no exception");
+            xsink.clear();
+        }
+    }
+}
+
 static void ut_tld_save_existing_key(UnitTestCounters& c) {
     ut_tld_save_destroyed[0] = ut_tld_save_destroyed[1] = 0;
     int key = q_get_unique_thread_local_data_key();
@@ -33541,6 +33586,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_external_delete_during_deletion(c);
     ut_tld_save_existing_key(c);
     ut_program_system_option_changes(c);
+    ut_module_trust_keeps_locked_restrictions(c);
     ut_library_names_encoding(c);
     ut_stateful_string_api(c);
     ut_qorefile_timed_read_contract(c);

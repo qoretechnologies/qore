@@ -1507,8 +1507,10 @@ public:
     int64 module_own_dom = QDOM_DEFAULT;
     //! the domains of \c module_own_dom that apply, as the module is library code (see setModuleOwnDomains()): the
     //! module's own code may use the functionality of these domains for any caller, also when a call is resolved at
-    //! run time (see qore_relieve_module_declared_domains())
-    int64 module_trusted_dom = QDOM_DEFAULT;
+    //! run time (see qore_relieve_module_declared_domains()); never a domain of a restriction locked for restricted
+    //! code (locked_restrictions, see setModuleOwnDomainsIntern(), qore#7916); written under the write lock of the
+    //! parse options and po_mutex, read without a lock (atomic)
+    std::atomic<int64> module_trusted_dom{QDOM_DEFAULT};
     //! the restrictions that a user module header adds to the module's Program while its header is parsed
     //! (MOD_HEADER_PO), which do not apply to the functional domains declared on user code (see
     //! qore_program_private::parseDeniedDomains())
@@ -6039,7 +6041,8 @@ public:
             // the header: an AOT image records the directive for such a load (qore#6352); the zone is checked as in
             // that load
             if (module_header_closed && (module_own_dom & QDOM_LOCALE_CONTROL)
-                    && !(module_trusted_dom & QDOM_LOCALE_CONTROL) && !locale_control_restricted_after_header) {
+                    && !(module_trusted_dom.load(std::memory_order_acquire) & QDOM_LOCALE_CONTROL)
+                    && !locale_control_restricted_after_header) {
                 findTimeZoneDirectiveZone(zone, &xsink);
                 if (xsink) {
                     mergeParseException(xsink);
@@ -6648,7 +6651,8 @@ public:
         // the first module's relief; the API does not reuse a container so, and without restrictions added back the
         // first declaration has removed these restrictions from the container's options for good
         if (neg && mod_header_closure_init) {
-            neg &= ~QoreParseOptions(module_trusted_dom | (module_own_dom & mod_header_dom));
+            neg &= ~QoreParseOptions(module_trusted_dom.load(std::memory_order_acquire)
+                | (module_own_dom & mod_header_dom));
         }
         if (neg && (neg & pwo.parse_options)) {
             rv |= (neg & pwo.parse_options);
@@ -7765,7 +7769,7 @@ public:
     //! Returns the functional domains that a user module declares in its module header and that apply to it, as it is
     //! library code
     DLLLOCAL static int64 getModuleTrustedDomains(const QoreProgram& pgm) {
-        return pgm.priv->module_trusted_dom;
+        return pgm.priv->module_trusted_dom.load(std::memory_order_acquire);
     }
 
     //! Returns the lock that serializes the changes to the parse options of the Program (issue #6078)
