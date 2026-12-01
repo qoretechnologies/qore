@@ -1058,6 +1058,8 @@ public namespace %s {
         HostInt h = get_app_registry(k);
         HostBox b();
         h.setInternal(b);
+        # the public member of the same name holds a value too
+        h.x = 2;
         # a merge in a method of the base class writes its private:internal member x, not the public x of the class:
         # the old value checked is the internal member's, so dropping its object is refused
         assertRegex("^error: SANDBOX-REGISTRATION-ERROR: .*drops an object or code that the member held",
