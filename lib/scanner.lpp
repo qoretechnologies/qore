@@ -190,9 +190,12 @@ static ssize_t qore_scanner_read(QoreParseState* state, FILE* in, char* buf, siz
 
 #define YY_USER_ACTION { yylloc->update(yylineno, yyleng, yytext); \
     set_native_token_info(yylloc, yyextra); \
-    if (yyextra->deprecated_message_ends >= 0 && (YY_START == INITIAL || YY_START == generic_rescan) && yyleng == 1 \
-            && (yytext[0] == ';' || yytext[0] == '{' || yytext[0] == '}') && ++yyextra->deprecated_message_ends > 1) { \
-        yyextra->deprecated_message_ends = -1; \
+    if (yyextra->deprecated_message_ends >= 0 && (YY_START == INITIAL || YY_START == generic_rescan)) { \
+        if (yyextra->deprecated_message_ends) { \
+            yyextra->deprecated_message_ends = -1; \
+        } else if (yyleng == 1 && (yytext[0] == ';' || yytext[0] == '{' || yytext[0] == '}')) { \
+            yyextra->deprecated_message_ends = 1; \
+        } \
     } \
     if (yyextra->line_start_directive_active && (YY_START == INITIAL || YY_START == generic_rescan) && yyleng == 1 \
             && (yytext[0] == ';' || yytext[0] == '{' || yytext[0] == '}')) { \

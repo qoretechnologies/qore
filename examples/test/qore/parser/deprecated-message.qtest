@@ -285,6 +285,11 @@ int sub m4() { return deprecated(\"ab\") *
         assertEq(6, pm.callFunction("m2"));
         assertEq(6, pm.callFunction("m3"));
         assertEq(4, pm.callFunction("m4"));
+        # '*' and a variable with the '$' prefix (without %allow-bare-refs) is a multiplication too
+        Program pv();
+        pv.parse("int sub deprecated(string $s) { return $s.size(); } int sub m5() { my int $n = 2; "
+            "return deprecated(\"abc\") * $n; }", "mult-var");
+        assertEq(6, pv.callFunction("m5"));
 
         # '*' and a name after the call (an or-nothing type), or a name other than "instanceof", "in" and "where",
         # makes it the modifier, as only that can follow a modifier; the error explains it
@@ -298,10 +303,23 @@ int sub m4() { return deprecated(\"ab\") *
             assertRegex("'deprecated\\(\\.\\.\\.\\)' at line 1 is read as a deprecated modifier with a message.*"
                 "put the call in parentheses: '\\(deprecated\\(\\.\\.\\.\\)\\)'", ex.desc, bad);
         }
-        # the explanation is only given for an error in the statement of the modifier
-        hash<ExceptionInfo> ex = parseError("deprecated(\"a\") sub f() {} sub g() { int x = ; }");
-        assertEq("PARSE-EXCEPTION", ex.err);
-        assertFalse(ex.desc =~ /deprecated modifier with a message/, ex.desc);
+        # an error at the first end of the statement still gets the explanation
+        hash<ExceptionInfo> ex = parseError("int sub deprecated(string s) { return s.size(); } "
+            "int x = deprecated(\"a\") * n;");
+        assertRegex("is read as a deprecated modifier with a message", ex.desc);
+        # the explanation is only given for an error in the statement of the modifier, not for one after it or in the
+        # body of the declaration
+        foreach string bad in (
+            "deprecated(\"a\") sub f() {} sub g() { int x = ; }",
+            "deprecated(\"a\") sub f() { foo bar baz; }",
+            "deprecated(\"a\") sub f() {\n    foo bar baz;\n}",
+            "class C { deprecated(\"a\") m() { foo bar baz; } }",
+            "class C { public deprecated(\"a\") static int s() { return 1 2; } }",
+            ) {
+            ex = parseError(bad);
+            assertEq("PARSE-EXCEPTION", ex.err, bad);
+            assertFalse(ex.desc =~ /deprecated modifier with a message/, bad + ": " + ex.desc);
+        }
 
         # a parse directive line between the message and the declaration makes it a call
         ex = parseError("deprecated(\"d\")\n%ifdef Qore\nsub f() {}\n%endif\n");

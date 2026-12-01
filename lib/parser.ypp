@@ -2945,9 +2945,10 @@ DLLLOCAL void yyerror(YYLTYPE* loc, yyscan_t scanner, const char* str) {
         parse_error(*qloc, "%s (%s)", qore_parse_directive_error(state->line_start_directive).c_str(), str);
         return;
     }
-    // a syntax error in the statement that a deprecated modifier with a message begins: the scanner reads
-    // "deprecated" with a string literal in parentheses as the modifier when a token that can follow a modifier
-    // follows it, which is a syntax error if it is a call (qore#96)
+    // a syntax error in the statement that a deprecated modifier with a message begins, up to and including its first
+    // ;, { or }: the scanner reads "deprecated" with a string literal in parentheses as the modifier when a token that
+    // can follow a modifier follows it, which is a syntax error if it is a call; a '{' or '}' in a default argument
+    // before the body ends the window early, which can only leave the explanation out (qore#96)
     if (state->deprecated_message_ends >= 0 && state->deprecated_message_loc
             && !strcmp(state->deprecated_message_loc->getFileValue(), qloc->getFileValue())) {
         parse_error(*qloc, "%s; 'deprecated(...)' at line %d is read as a deprecated modifier with a message, as a "
