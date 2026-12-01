@@ -112,16 +112,19 @@ public:
             uninstantiate(xsink);
     }
 
+    //! returns the next entry of the stack
+    /** @throw std::bad_alloc if a new block cannot be allocated; the stack is then unchanged
+    */
     DLLLOCAL LocalVarValue* instantiate() {
-        if (curr->pos == QORE_THREAD_STACK_BLOCK) {
-            if (curr->next) {
-                curr = curr->next;
-            } else {
-                curr->next = new Block(curr);
-                curr = curr->next;
-            }
+        Block* b = curr;
+        if (__builtin_expect(b->pos == QORE_THREAD_STACK_BLOCK, 0)) {
+            // a spare block or a new one; out of line (qore#8106)
+            b = nextBlock();
         }
-        return &curr->var[curr->pos++];
+        // an unsigned index: GCC computes the entry's address once then, not again for each use of it
+        unsigned p = b->pos;
+        b->pos = p + 1;
+        return b->var + p;
     }
 
     DLLLOCAL void uninstantiate(ExceptionSink* xsink) {
@@ -135,14 +138,9 @@ public:
     }
 
     DLLLOCAL void uninstantiateIntern() {
-        if (!curr->pos) {
-            if (curr->next) {
-                //printf("this %p: del curr: %p, curr->next: %p\n", this, curr, curr->next);
-                delete curr->next;
-                curr->next = 0;
-            }
-            assert(curr->prev);
-            curr = curr->prev;
+        if (__builtin_expect(!curr->pos, 0)) {
+            // keeps the block left as a spare block; out of line (qore#8106)
+            prevBlock();
         }
         --curr->pos;
     }

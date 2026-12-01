@@ -2600,16 +2600,40 @@ public:
     }
 };
 
+//! A stack of a thread in blocks of \a S1 entries: the local variable stack and the closure variable stack
+/** The entries are in a doubly-linked list of blocks; \c curr is the block of the top of the stack.  The blocks after
+    the current one that the stack has used are kept for reuse, up to MaxSpareBlocks of them (qore#8106): a call
+    whose frame fills more than one block then allocates nothing once the thread has made one of its size, as the
+    arguments of a call do (qore#5728, qore#8056).  A stack that kept only one block after the current one freed all
+    the others when the call returned and allocated them again in the next call.
+
+    The bound is in bytes, as the one of the IR interpreter's scratch storage (IRCallScratch, qore#5728), which keeps
+    up to 1 MB when its stack is empty and everything while it is not; a stack here is trimmed as it unwinds, as the
+    stack of a thread's outermost frame never empties while the thread runs, and keeps at most MaxSpareBytes, a
+    quarter of that, as a thread has a stack of each kind for each Program that it runs code of.  The bound holds at
+    all times, so trimming the stack again when it empties would free nothing more; all blocks are freed when the
+    stack is destroyed, at the end of the thread or of the Program.
+
+    The fast paths of instantiation and uninstantiation (the test of the position in the current block) are inline in
+    the subclasses; the moves between blocks are out of line (nextBlock(), prevBlock()), so the code of the fast paths
+    is as small as it was.
+*/
 template <typename T, int S1 = QORE_THREAD_STACK_BLOCK>
 class ThreadLocalData {
 public:
     typedef ThreadBlock<T, S1> Block;
     typedef ThreadLocalDataIterator<T, S1> iterator;
 
+    //! the bytes of the spare blocks after the current one that the stack keeps at most (qore#8106)
+    static constexpr size_t MaxSpareBytes = 256 * 1024;
+    //! the number of spare blocks after the current one that the stack keeps at most: at least 2
+    static constexpr int MaxSpareBlocks = MaxSpareBytes / sizeof(Block) > 2
+        ? static_cast<int>(MaxSpareBytes / sizeof(Block)) : 2;
+
+    //! the block of the top of the stack
     Block* curr;
 
-    DLLLOCAL ThreadLocalData() {
-        curr = new Block;
+    DLLLOCAL ThreadLocalData() : curr(new Block), tail(curr) {
         //printf("this=%p: first curr=%p\n", this, curr);
     }
 
@@ -2620,10 +2644,15 @@ public:
 #endif
         assert(!curr->prev);
         assert(!curr->pos);
-        if (curr->next)
-            delete curr->next;
-        delete curr;
+        // frees the first block and the spare blocks after it
+        Block* b = curr;
+        while (b) {
+            Block* n = b->next;
+            delete b;
+            b = n;
+        }
     }
+
 #ifdef DEBUG
     DLLLOCAL bool empty() const {
         return (!curr->pos && !curr->prev);
@@ -2637,7 +2666,53 @@ public:
 protected:
     int frame_count = -1;
 
+    //! makes the next block the current one when the current block is full: a spare block, or a new one
+    /** @return the new current block
+
+        @throw std::bad_alloc if a new block cannot be allocated; the stack is then unchanged
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE Block* nextBlock() {
+        assert(curr->pos == S1);
+        if (curr->next) {
+            assert(spare_blocks > 0);
+            assert(!curr->next->pos);
+            --spare_blocks;
+        } else {
+            assert(!spare_blocks);
+            assert(curr == tail);
+            // allocated before the stack is changed, so that a failure leaves it unchanged
+            curr->next = new Block(curr);
+            tail = curr->next;
+        }
+        curr = curr->next;
+        return curr;
+    }
+
+    //! makes the previous block the current one when the current block is empty
+    /** The block left is kept as a spare block; the farthest spare block is freed if there are more than
+        MaxSpareBlocks then
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE void prevBlock() {
+        assert(!curr->pos);
+        assert(curr->prev);
+        curr = curr->prev;
+        if (++spare_blocks > MaxSpareBlocks) {
+            Block* b = tail;
+            assert(b != curr);
+            assert(!b->pos);
+            tail = b->prev;
+            tail->next = nullptr;
+            delete b;
+            --spare_blocks;
+        }
+    }
+
 private:
+    //! the last block: the current one or the farthest spare block
+    Block* tail;
+    //! the number of spare blocks after the current one; at most MaxSpareBlocks
+    int spare_blocks = 0;
+
     DLLLOCAL ThreadLocalData(const ThreadLocalData&);
 };
 
