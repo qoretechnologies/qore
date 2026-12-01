@@ -196,8 +196,9 @@ void Http3ClientPollOperationPriv::cleanup(ExceptionSink* xsink) {
         }
     }
     // the action of a request cancelled during the dispatch of its buffered responses is kept for the dispatch, which
-    // delivers the cancel's error (qore#8214); the dispatching thread holds a reference to the operation, so no
-    // dispatch is in progress here: an action left by one that did not end gets the cancel's error now
+    // delivers the cancel's error (qore#8214); cleanup() runs only from the destructor (the unit tests call it
+    // directly), and the dispatching thread holds a reference to the operation, so no dispatch is in progress here:
+    // an action left by one that did not end gets the cancel's error now
     for (auto& [sid, action] : old_buffered_dispatch) {
         if (action) {
             action->executeError("HTTP3-CANCELLED", "request cancelled", xsink);
