@@ -1,21 +1,10 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - thread stack sizes, the stack guard and the frames of JIT and AOT code
-# test-exec-mode: children - every check runs a fixture that sets its own execution mode
 # Copyright (c) 2026 Qore Technologies, s.r.o.
 # SPDX-License-Identifier: MIT
 
-%modern
-%no-child-restrictions
-
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
-%requires QUnit
 %requires ../../TestInterpreter.qm
 %requires ../../QoreBuildTree.qm
 %requires ../../ExecModeHarness.qm
-%requires FsUtil
-
-%exec-class FrameCheckStackTest
 
 #! A compiled function whose frame is larger than the stack guard checks the stack for its frame (qore#6124, #6414)
 /** Every compiled function checks the stack in its entry block, after its prologue has allocated its frame; a frame
@@ -27,7 +16,7 @@
     the JIT and in an AOT module, and loads DataProvider in threads with stacks around the size that its constant
     initializers need: each thread gets the result or \c STACK-LIMIT-EXCEEDED, and none crashes.
 */
-public class FrameCheckStackTest inherits QUnit::Test {
+public class FrameCheckStackBase inherits QUnit::Test {
     public {
         #! the number of entries of the hash literal of the function with a large frame, where the smallest stack
         #! tried is BaseStackKb (more where the platform's minimum thread stack is larger; see setup())
@@ -53,6 +42,7 @@ public class FrameCheckStackTest inherits QUnit::Test {
     }
 
     private {
+        int part;
         string root;
         string libdir;
         string exe;
@@ -65,11 +55,21 @@ public class FrameCheckStackTest inherits QUnit::Test {
         int entries;
     }
 
-    constructor() : Test("FrameCheckStackTest", "1.0") {
-        addTestCase("JIT function with a large frame", \jitTest());
-        addTestCase("AOT function with a large frame", \aotTest());
-        addTestCase("DataProvider load in a small stack", \dataProviderTest());
+    constructor(string name, int part) : Test(name, "1.0") {
+        self.part = part;
+        addPartCase(1, "JIT function with a large frame", \jitTest());
+        addPartCase(2, "AOT function with a large frame", \aotTest());
+        # Each DataProvider probe needs a fresh process for a first module load on its thread.
+        # Divide the same stack-size sweep between two runner jobs (qore#8209).
+        addPartCase(3, "DataProvider load in a small stack (170-200 KB)", \dataProviderTest(), (170, 202));
+        addPartCase(4, "DataProvider load in a small stack (202-232 KB)", \dataProviderTest(), (202, 234));
         set_return_value(main());
+    }
+
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
     }
 
     private static string quote(string value) {
@@ -259,7 +259,7 @@ public class FrameCheckStackTest inherits QUnit::Test {
         checkCalls("AOT", compile_out + r.out, r.rc, stacks);
     }
 
-    private dataProviderTest() {
+    private dataProviderTest(int first_kb, int end_kb) {
         setup();
         string file = dir.path + "/dp.q";
         File f();
@@ -268,7 +268,7 @@ public class FrameCheckStackTest inherits QUnit::Test {
         f.close();
         string module_dir = root + "/qlib" + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "");
         # around the stack sizes whose stack the constant initializers of DataProvider need
-        foreach int kb in (xrange(170, 234, 2)) {
+        foreach int kb in (xrange(first_kb, end_kb, 2)) {
             hash<ExecModeHarness::ModeRunResult> r = runFixture("QORE_MODULE_DIR=" + quote(module_dir),
                 (file, "ast", "parse", string(kb)));
             assertEq(0, r.rc, sprintf("%d KB: %s", kb, r.out));
