@@ -36,6 +36,7 @@
 */
 
 #include "qore/Qore.h"
+#include "qore/intern/QoreAmbientDateLiteral.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/BreakStatement.h"
 #include "qore/intern/ContinueStatement.h"
@@ -2299,8 +2300,11 @@ static int check_strong_encapsulation(const QoreProgramLocation* loc, const char
 }
 
 static int check_case(const QoreProgramLocation* loc, const char* op, QoreValue exp) {
-    // ignore if NULL (= NOTHING)
-    if (exp.hasEffect()) {
+    // ignore if NULL (= NOTHING); a date literal without a zone that qcc keeps for the zone of the run (a
+    // QoreAmbientDateLiteral, which is not a value so that it is not folded with the compiler's zone) is a constant
+    // case value: compiled code gets it with the zone of the process that runs it (qore#8045)
+    if (exp.hasEffect() && !(exp.getType() == NT_DATE
+            && dynamic_cast<const QoreAmbientDateLiteral*>(exp.get<const DateTimeNode>()))) {
         if (op)
             parse_error(*loc, "case expression with '%s' needs run-time evaluation", op);
         else
