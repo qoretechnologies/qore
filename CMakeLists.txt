@@ -3876,11 +3876,8 @@ if (DOXYGEN_FOUND)
     add_custom_target(QORE_DOX_FILES DEPENDS ${QORE_DOX_SRC})
     add_dependencies(QORE_DOX_FILES qpp)
 
-    # get space-separated string from list of generated files
-    string(REPLACE ";" " " QORE_DOX_SRC_STRING "${QORE_DOX_SRC}")
-
-    # get space-separated string from list of generated files
-    string(REPLACE ";" " " QPP_DOX_SRC_STRING "${QPP_DOX_SRC}")
+    _qore_doxygen_paths(QORE_DOX_SRC_STRING ${QORE_DOX_SRC})
+    _qore_doxygen_paths(QPP_DOX_SRC_STRING ${QPP_DOX_SRC})
 
     add_dependencies(libqore QORE_DOX_FILES)
 

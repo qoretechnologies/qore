@@ -2312,6 +2312,16 @@ function(QORE_INSTALL_MODULE_DOXYGEN_TAG _module _tagfile)
         OPTIONAL COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP})
 endfunction()
 
+# Doxyfile lists are whitespace-delimited. Quote each path before joining the CMake list.
+function(_qore_doxygen_paths output)
+    set(_paths)
+    foreach(_path IN LISTS ARGN)
+        list(APPEND _paths "\"${_path}\"")
+    endforeach()
+    list(JOIN _paths " " _value)
+    set(${output} "${_value}" PARENT_SCOPE)
+endfunction()
+
 # Configure external-module documentation with the installed language index and
 # only existing image directories. Keep TAGFILES supplied by the module intact.
 function(QORE_CONFIGURE_MODULE_DOXYGEN _template _output)
@@ -2348,6 +2358,16 @@ function(QORE_CONFIGURE_MODULE_DOXYGEN _template _output)
                 " \"${_tag}=${QORE_DOXYGEN_MODULE_URL}/${_module}/html\"")
         endif()
     endforeach()
+    # Some external templates supply the outer quotes around the INPUT placeholder themselves.
+    # Preserve the individual path boundaries without doubling those quotes.
+    if(_dox_input MATCHES "^\"(.*)\"$")
+        set(_input_without_outer_quotes "${CMAKE_MATCH_1}")
+        file(STRINGS "${_template_absolute}" _quoted_input
+            REGEX "^[ \t]*INPUT[ \t]*=[ \t]*\"@_dox_input@\"")
+        if(_quoted_input)
+            set(_dox_input "${_input_without_outer_quotes}")
+        endif()
+    endif()
     configure_file("${_template}" "${_output}" @ONLY)
     foreach(_image IN LISTS QORE_DOXYGEN_IMAGES)
         file(APPEND "${_output}" "\nHTML_EXTRA_FILES += \"${_image}\"\n")
@@ -2394,10 +2414,9 @@ MACRO (QORE_BINARY_MODULE_INTERN2 _module_name _version _install_suffix _mod_suf
     endif()
 
     if (DEFINED MODULE_DOX_INPUT)
-        string(REPLACE ";" " " MODULE_DOX_INPUT_STR "${MODULE_DOX_INPUT}")
-        set(_dox_input ${MODULE_DOX_INPUT_STR})
+        _qore_doxygen_paths(_dox_input ${MODULE_DOX_INPUT})
     else ()
-        set(_dox_input ${CMAKE_BINARY_DIR})
+        _qore_doxygen_paths(_dox_input "${CMAKE_BINARY_DIR}")
     endif ()
 
     # standard repeating stuff for modules
@@ -4387,7 +4406,6 @@ MACRO (QORE_EXTERNAL_USER_MODULE _module_file _mod_deps)
         string (REPLACE ";" " " TAGFILES "${TAGFILES}")
 
         set(_dox_output ${CMAKE_BINARY_DIR}/docs/${f})
-        #set(_dox_input ${CMAKE_BINARY_DIR}/doxygen/qlib/${f}/${f}.qm.dox.h)
         set(_dox_input "")
         foreach(fn0 ${_mod_targets})
             get_filename_component(fn1 ${fn0} NAME)
@@ -4395,10 +4413,10 @@ MACRO (QORE_EXTERNAL_USER_MODULE _module_file _mod_deps)
             # Resources are installed with the module, but qdx only generates
             # documentation headers for Qore source files.
             if("${fn_ext}" STREQUAL ".qm" OR "${fn_ext}" STREQUAL ".qc")
-                set(_dox_input ${_dox_input} ${CMAKE_BINARY_DIR}/doxygen/qlib/${f}/${fn1}.dox.h)
+                list(APPEND _dox_input "${CMAKE_BINARY_DIR}/doxygen/qlib/${f}/${fn1}.dox.h")
             endif()
         endforeach(fn0)
-        string(REPLACE ";" " " _dox_input "${_dox_input}")
+        _qore_doxygen_paths(_dox_input ${_dox_input})
 
         # prepare QDX arguments - process .qm file
         qore_configure_module_doxygen("${QORE_USERMODULE_DOXYGEN_TEMPLATE}" "${CMAKE_BINARY_DIR}/doxygen/Doxyfile.${f}")
