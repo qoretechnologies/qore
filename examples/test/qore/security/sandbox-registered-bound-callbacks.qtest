@@ -315,6 +315,7 @@ string sub delete_object(object h) { return run(sub () { delete h; }); }
         addTestCase("callbacks of the tenant registered by the host", \tenantCallbackTest());
         addTestCase("a host callback to an object of the tenant", \tenantBoundObjectTest());
         addTestCase("a callback created in a detached call", \detachedCallbackTest());
+        addTestCase("the detached creation alone decides", \detachedConditionTest());
         addTestCase("a wrapper chain", \wrapperChainTest());
         addTestCase("removals of plain data", \plainDataRemovalTest());
         addTestCase("removals that drop an object, code or a reference", \droppingRemovalTest());
@@ -474,6 +475,23 @@ string sub delete_object(object h) { return run(sub () { delete h; }); }
         assertTrue(SandboxManager::isRegisteredObject(k.reg_detached), "object marked (governed)");
         assertRegex("^SANDBOX-REGISTRATION-ERROR: ", p.callFunction("change_detached"), "change refused");
         assertEq((1, 2), kept(p).reg_detached.registry.v, "unchanged");
+    }
+
+    #! the object of a callback created in a detached call passes every other condition: the mark of its detached
+    #! creation alone keeps the host's walk following it (a test hook of DEBUG builds ignores the mark)
+    detachedConditionTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test hook needs a library with debugging");
+        }
+        Program p = tenant();
+        code c = p.callFunction("detached_host_mref");
+%ifdef QoreDebug
+        call_function("dbg_registration_ignore_created_detached", True);
+        on_exit call_function("dbg_registration_ignore_created_detached", False);
+%endif
+        set_app_registry(key("detached-condition"), c);
+        # without the mark, the walk takes the object as the host's own and does not follow it
+        assertFalse(SandboxManager::isRegisteredObject(kept(p).detached), "object not marked without the mark");
     }
 
     #! each call reference of a chain is judged on its own

@@ -257,6 +257,9 @@ DLLLOCAL bool qore_dbg_registration_walk_busy_once();
 DLLLOCAL void qore_dbg_set_registered_write_wait_hook(ResolvedCallReferenceNode* hook);
 //! Runs the code set with qore_dbg_set_registered_write_wait_hook(), if any, once (DEBUG builds; qore#7882)
 DLLLOCAL void qore_dbg_run_registered_write_wait_hook(ExceptionSink* xsink);
+//! Makes the host marking walks of the thread ignore qore_object_private::created_detached, so that a test shows that
+//! the condition decides on its own (DEBUG builds; qore#7882)
+DLLLOCAL void qore_dbg_set_ignore_created_detached(bool ignore);
 #endif
 
 //! the private:internal members of an object, per class, keyed by the class ID of the class that declares them

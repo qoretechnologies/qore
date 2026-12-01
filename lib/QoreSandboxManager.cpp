@@ -3727,6 +3727,18 @@ static FILE* qore_registered_mark_trace_open() {
 //! tested only on the marking path
 static FILE* const qore_registered_mark_trace = qore_registered_mark_trace_open();
 
+#ifdef DEBUG
+//! true if the host marking walks of the thread ignore qore_object_private::created_detached (tests, qore#7882)
+thread_local bool qore_dbg_ignore_created_detached = false;
+}
+
+void qore_dbg_set_ignore_created_detached(bool ignore) {
+    qore_dbg_ignore_created_detached = ignore;
+}
+
+namespace {
+#endif
+
 //! The walk that marks the whole graph of a value before host code stores it in a registered object, or registers it
 //! (qore#7882)
 /** The invariant that it keeps: an object counts as registered and done (ShareRegistered without
@@ -4391,7 +4403,13 @@ private:
             return false;
         }
         const qore_object_private* opriv = qore_object_private::get(*obj);
-        if (opriv->getSandboxOwner() || opriv->createdDetached()) {
+        bool created_detached = opriv->createdDetached();
+#ifdef DEBUG
+        if (qore_dbg_ignore_created_detached) {
+            created_detached = false;
+        }
+#endif
+        if (opriv->getSandboxOwner() || created_detached) {
             return false;
         }
         QoreDetachedValueCheck check(nullptr, false);
