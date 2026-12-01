@@ -99,6 +99,7 @@
       of a class to their Programs (QoreNamespace::addSystemClass()) while the copies are resolved and a method of
       the class is called; the flags of a system class are not written again (qore#7993)
     - <tt>AncestryProbe::classNamespaceRace(int point)</tt>, <tt>AncestryProbe::classNamespaceEntered()</tt>,
+      <tt>AncestryProbe::classNamespaceMethodCall()</tt>,
       <tt>AncestryProbe::classNamespaceConcurrent(int threads, int rounds, int reads)</tt>: the namespace of copies
       of a class (sharing its private data) is read while the Program whose namespace declared the class is destroyed;
       a reader must not use the namespace destroyed (qore#8155)
@@ -3758,11 +3759,34 @@ private:
     ExceptionSink* xsink;
 };
 
+//! the private data of an object of \c NsRaceClass
+class NsRaceData : public AbstractPrivateData {
+};
+
+//! the constructor of \c NsRaceClass: sets the private data that its method takes
+void ns_race_constructor(const QoreMethod& method, const void*, QoreObject* self, const QoreListNode*, RuntimeConfig&,
+        ExceptionSink*) {
+    self->setPrivate(method.getClass()->getID(), new NsRaceData);
+}
+
+//! the destructor of \c NsRaceClass
+void ns_race_destructor(QoreObject*, AbstractPrivateData* data, RuntimeConfig&, ExceptionSink* xsink) {
+    data->deref(xsink);
+}
+
+//! the method \c NsRaceClass::m(): returns 1
+QoreValue ns_race_m(QoreObject*, AbstractPrivateData*, const QoreListNode*, RuntimeConfig&, ExceptionSink*) {
+    return QoreValue(static_cast<int64>(1));
+}
+
 //! creates the class \c NsRace::NsRaceClass in a namespace of \a pgm, at run time: the namespace of the Program
 //! declares it, and it is destroyed with the Program (qore#8155); returns the class, owned by the namespace
 QoreClass* create_ns_race_class(QoreProgram* pgm) {
     QoreNamespace* ns = pgm->getRootNS()->findCreateNamespacePathAll("NsRace");
     QoreClass* qc = new QoreBuiltinClass("NsRaceClass", "NsRace::NsRaceClass");
+    qc->addConstructor(nullptr, ns_race_constructor);
+    qc->setDestructor(ns_race_destructor);
+    qc->addMethod("m", ns_race_m, Public, QCF_CONSTANT, QDOM_DEFAULT, bigIntTypeInfo);
     ns->addSystemClass(qc);
     return qc;
 }
@@ -4058,6 +4082,111 @@ QoreValue f_class_namespace_entered(const QoreListNode* args, RuntimeConfig&, Ex
     return rv.release();
 }
 
+//! AncestryProbe::classNamespaceMethodCall(): a Program declares a class in one of its namespaces, which another
+//! Program has a copy of; a thread of the other Program calls a method of an object of the copy by name and waits in
+//! the test hook of the readers (\c qore_dbg_set_class_ns_hook(), point 5) after the call has tested that the Program
+//! that owns the class is not deleted, while the declaring Program is destroyed: the call must be refused with
+//! \c PROGRAM-ERROR, as it is once the Program is destroyed (qore#8155); nothing in a release build
+QoreValue f_class_namespace_method_call(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    class_ns_hook_setter_t setter = reinterpret_cast<class_ns_hook_setter_t>(dlsym(RTLD_DEFAULT,
+        "qore_dbg_set_class_ns_hook"));
+    if (!setter) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    // the Program with the copy outlives the declaring Program
+    OwnedProgram other(xsink);
+    OwnedProgram declaring(xsink);
+    QoreClass* qc = create_ns_race_class(declaring.get());
+    QoreClass* copy = qc->copy();
+    other.get()->getRootNS()->addSystemClass(copy);
+    ReferenceHolder<QoreObject> obj(xsink);
+    {
+        QoreExternalProgramContextHelper pch(xsink, other.get());
+        if (*xsink) {
+            return QoreValue();
+        }
+        obj = copy->execConstructor(nullptr, xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        ValueHolder before(obj->evalMethod("m", nullptr, xsink), xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        rv->setKeyValue("result_before", before.release(), xsink);
+    }
+
+    // the state of the reader: 0: waiting, 1: in the hook, 2: can go on, -1: aborted
+    NsRaceState r;
+    r.target = qc;
+    r.point = 5;
+    bool paused = false;
+    int64 result_after = -1;
+    std::string err_after;
+    {
+        struct Guard {
+            Guard(class_ns_hook_setter_t setter, NsRaceState& r) : setter(setter), r(r) {
+                ns_race.store(&r, std::memory_order_release);
+                setter(ns_race_hook);
+            }
+            ~Guard() {
+                r.set(-1);
+                if (reader.joinable()) {
+                    reader.join();
+                }
+                setter(nullptr);
+                ns_race.store(nullptr, std::memory_order_release);
+            }
+            Guard(const Guard&) = delete;
+            Guard& operator=(const Guard&) = delete;
+
+            class_ns_hook_setter_t setter;
+            NsRaceState& r;
+            std::thread reader;
+        } g(setter, r);
+
+        QoreObject* o = *obj;
+        QoreProgram* opgm = other.get();
+        g.reader = std::thread([&r, o, opgm, &result_after, &err_after]() {
+            QoreForeignThreadHelper foreign;
+            ExceptionSink rxsink;
+            {
+                QoreExternalProgramContextHelper pch(&rxsink, opgm);
+                if (!rxsink) {
+                    ValueHolder v(o->evalMethod("m", nullptr, &rxsink), &rxsink);
+                    if (!rxsink) {
+                        result_after = v->getAsBigInt();
+                    }
+                }
+            }
+            if (rxsink) {
+                QoreValue err = rxsink.getExceptionErr();
+                if (err.getType() == NT_STRING) {
+                    err_after = err.get<const QoreStringNode>()->c_str();
+                }
+                rxsink.clear();
+            }
+        });
+        paused = r.wait(1);
+        if (paused) {
+            declaring.release();
+            r.set(2);
+        }
+    }
+    rv->setKeyValue("paused", paused, xsink);
+    rv->setKeyValue("result_after", result_after, xsink);
+    rv->setKeyValue("err_after", new QoreStringNode(err_after), xsink);
+    {
+        QoreExternalProgramContextHelper pch(xsink, other.get());
+        if (*xsink) {
+            return QoreValue();
+        }
+        obj = nullptr;
+    }
+    return rv.release();
+}
+
 //! AncestryProbe::classNamespaceConcurrent(int threads, int rounds, int reads): in each round, a Program declares a
 //! class in one of its namespaces; \a threads threads add copies of the class to Programs of their own
 //! (QoreNamespace::addSystemClass(), sharing its private data) and read the namespace of their copies \a reads times
@@ -4075,6 +4204,9 @@ QoreValue f_class_namespace_concurrent(const QoreListNode* args, RuntimeConfig&,
     std::atomic<int64> found{0};
     std::atomic<int64> failures{0};
     bool all_null_after = true;
+    //! the reads of a thread unknown to Qore (getNamespace() and getNamespacePath() read under the class's lock)
+    std::atomic<int64> unregistered_found{0};
+    bool unregistered_null_after = true;
     for (int round = 0; round < rounds; ++round) {
         // the Programs with the copies outlive the declaring Program
         std::vector<std::unique_ptr<OwnedProgram>> others;
@@ -4088,6 +4220,8 @@ QoreValue f_class_namespace_concurrent(const QoreListNode* args, RuntimeConfig&,
         std::condition_variable cond;
         int ready = 0;
         bool go = false;
+        bool deleted = false;
+        bool unregistered_after_ok = false;
         {
             // the threads are released and joined also if starting one of them fails
             struct Joiner {
@@ -4095,12 +4229,18 @@ QoreValue f_class_namespace_concurrent(const QoreListNode* args, RuntimeConfig&,
                 std::mutex& m;
                 std::condition_variable& cond;
                 bool& go;
+                //! set when the threads are released, so that the reader that waits for the deletion is not left
+                //! waiting if the round fails
+                bool* deleted = nullptr;
                 Joiner(std::mutex& m, std::condition_variable& cond, bool& go) : m(m), cond(cond), go(go) {
                 }
                 ~Joiner() {
                     {
                         std::lock_guard<std::mutex> l(m);
                         go = true;
+                        if (deleted) {
+                            *deleted = true;
+                        }
                         cond.notify_all();
                     }
                     for (std::thread& t : v) {
@@ -4110,7 +4250,8 @@ QoreValue f_class_namespace_concurrent(const QoreListNode* args, RuntimeConfig&,
                 Joiner(const Joiner&) = delete;
                 Joiner& operator=(const Joiner&) = delete;
             } j(m, cond, go);
-            j.v.reserve(threads);
+            j.deleted = &deleted;
+            j.v.reserve(threads + 1);
             for (int i = 0; i < threads; ++i) {
                 QoreProgram* pgm = others[i]->get();
                 j.v.emplace_back([&, i, pgm]() {
@@ -4154,10 +4295,48 @@ QoreValue f_class_namespace_concurrent(const QoreListNode* args, RuntimeConfig&,
             {
                 std::unique_lock<std::mutex> l(m);
                 cond.wait(l, [&]() { return ready == threads; });
+            }
+            // a thread that Qore does not know reads a copy as well, then once more after the Program is destroyed
+            if (QoreClass* copy = copies[0]) {
+                j.v.emplace_back([&, copy]() {
+                    {
+                        std::unique_lock<std::mutex> l(m);
+                        cond.wait(l, [&]() { return go; });
+                    }
+                    for (int n = 0; n < reads; ++n) {
+                        if (copy->getProgram()) {
+                            ++unregistered_found;
+                        }
+                        if (copy->getNamespace()) {
+                            ++unregistered_found;
+                        }
+                        if (!copy->getNamespacePath().empty()) {
+                            ++unregistered_found;
+                        }
+                    }
+                    {
+                        std::unique_lock<std::mutex> l(m);
+                        cond.wait(l, [&]() { return deleted; });
+                    }
+                    bool ok = !copy->getProgram() && !copy->getNamespace() && copy->getNamespacePath().empty();
+                    std::lock_guard<std::mutex> l(m);
+                    unregistered_after_ok = ok;
+                });
+            }
+            {
+                std::lock_guard<std::mutex> l(m);
                 go = true;
                 cond.notify_all();
             }
             declaring.release();
+            {
+                std::lock_guard<std::mutex> l(m);
+                deleted = true;
+                cond.notify_all();
+            }
+        }
+        if (copies[0] && !unregistered_after_ok) {
+            unregistered_null_after = false;
         }
         for (QoreClass* copy : copies) {
             if (!copy || copy->getProgram() || copy->getNamespace() || !copy->getNamespacePath().empty()) {
@@ -4172,6 +4351,8 @@ QoreValue f_class_namespace_concurrent(const QoreListNode* args, RuntimeConfig&,
     rv->setKeyValue("found", found.load(), xsink);
     rv->setKeyValue("failures", failures.load(), xsink);
     rv->setKeyValue("all_null_after", all_null_after, xsink);
+    rv->setKeyValue("unregistered_found", unregistered_found.load(), xsink);
+    rv->setKeyValue("unregistered_null_after", unregistered_null_after, xsink);
     return rv.release();
 }
 }
@@ -4279,6 +4460,8 @@ static void ancestryprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink&
     module_ns->addBuiltinVariant("classNamespaceRace", f_class_namespace_race, QCF_NO_FLAGS, QDOM_DEFAULT,
         autoHashOrNothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "point");
     module_ns->addBuiltinVariant("classNamespaceEntered", f_class_namespace_entered, QCF_NO_FLAGS, QDOM_DEFAULT,
+        autoHashOrNothingTypeInfo);
+    module_ns->addBuiltinVariant("classNamespaceMethodCall", f_class_namespace_method_call, QCF_NO_FLAGS, QDOM_DEFAULT,
         autoHashOrNothingTypeInfo);
     module_ns->addBuiltinVariant("classNamespaceConcurrent", f_class_namespace_concurrent, QCF_NO_FLAGS,
         QDOM_DEFAULT, autoHashTypeInfo, 3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "threads", bigIntTypeInfo,

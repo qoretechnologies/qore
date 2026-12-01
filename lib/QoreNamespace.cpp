@@ -1292,17 +1292,6 @@ bool qore_ns_private::ownedByProgram() const {
 }
 
 void qore_ns_private::markProgramLocal(qore_ns_private& tree) const {
-    // the classes declared in the tree look up the Program that owns their namespace again, whoever owns it now
-    // (qore#8155)
-    visit_namespace_tree(tree, [](qore_ns_private& ns) {
-        ClassListIterator cli(ns.classList);
-        while (cli.next()) {
-            qore_class_private* cp = qore_class_private::get(*cli.get());
-            if (cp->getDeclaringNamespace() == &ns) {
-                cp->namespaceOwnerChanged();
-            }
-        }
-    });
     if (tree.module_owned || !ownedByProgram()) {
         return;
     }
@@ -1362,6 +1351,18 @@ void qore_ns_private::addCommitNamespaceIntern(qore_ns_private* nns) {
     nns = nsl.runtimeAdd(nns->ns, this);
 
     assert(nns->parent == this);
+
+    // the classes declared in the tree look up the Program that owns their namespace again, now that it is attached:
+    // one that looked it up before can have found that no Program owns it (qore#8155)
+    visit_namespace_tree(*nns, [](qore_ns_private& ns) {
+        ClassListIterator cli(ns.classList);
+        while (cli.next()) {
+            qore_class_private* cp = qore_class_private::get(*cli.get());
+            if (cp->getDeclaringNamespace() == &ns) {
+                cp->namespaceOwnerChanged();
+            }
+        }
+    });
 
     // see if namespace is attached to the root
     qore_root_ns_private* rns = getRoot();
@@ -1911,12 +1912,17 @@ QoreClass* qore_ns_private::runtimeImportClass(ExceptionSink* xsink, const QoreC
         } else if (rns->pgm) {
             other_root = opriv->getNamespaceProgram() != rns->pgm;
         } else {
-            // the root namespace of no Program: a namespace that a Program owns is not in its tree, and one that no
-            // Program owns is not destroyed by the teardown of a Program
+            // the root namespace of no Program: a namespace that a Program owns is not in its tree; one that no Program
+            // owns is used as enterNamespace() returns it, without entering a Program
             QoreProgram* op;
             qore_program_id_t oid;
-            const qore_ns_private* ons = opriv->getDeclaringNamespace();
-            other_root = !ons || opriv->getNamespaceOwner(op, oid) || ons->getRoot() != rns;
+            if (opriv->getNamespaceOwner(op, oid)) {
+                other_root = true;
+            } else {
+                QoreDeclaringProgramHelper ns_pgm_helper;
+                const qore_ns_private* ons = opriv->enterNamespace(ns_pgm_helper);
+                other_root = !ons || ons->getRoot() != rns;
+            }
         }
         npriv->refMortalImportSource(*opriv, other_root);
     }

@@ -36,6 +36,7 @@ class ClassNamespaceRaceTest inherits QUnit::Test {
         addTestCase("getNamespacePath() of a copy while the declaring Program is destroyed",
             sub () { pausedTest(3); });
         addTestCase("the teardown of the declaring Program waits for a reader of a copy", \enteredTest());
+        addTestCase("a method call of a copy refused once the declaring Program is destroyed", \methodCallTest());
         addTestCase("copies added and read while the declaring Program is destroyed", \concurrentTest());
         set_return_value(main());
     }
@@ -73,13 +74,26 @@ class ClassNamespaceRaceTest inherits QUnit::Test {
         assertEq("", h.path_after);
     }
 
+    methodCallTest() {
+        *hash<auto> h = AncestryProbe::classNamespaceMethodCall();
+        if (!h) {
+            testSkip("the libqore test hook is only available in debug builds");
+        }
+        assertEq(1, h.result_before);
+        # the call had found the Program that owns the class alive when it was destroyed
+        assertTrue(h.paused);
+        # the call is refused, as a call made after the Program was destroyed is
+        assertEq("PROGRAM-ERROR", h.err_after);
+        assertEq(-1, h.result_after);
+    }
+
     concurrentTest() {
         hash<auto> h = AncestryProbe::classNamespaceConcurrent(Threads, Rounds, Reads);
         assertEq(0, h.failures);
         # every copy finds no namespace once the declaring Program has been destroyed
         assertTrue(h.all_null_after);
-        # no read finds more than the namespace and its Program (getProgram(), getNamespace() and getNamespacePath()
-        # each time)
-        assertLe(Threads * Rounds * Reads * 3, h.found);
+        # a thread that Qore does not know reads the namespace under the class's lock, and finds none once the
+        # declaring Program has been destroyed
+        assertTrue(h.unregistered_null_after);
     }
 }

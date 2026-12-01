@@ -121,7 +121,7 @@ access, and illegal explicit constructor/destructor checks remain in place.
 
 The declaring namespace is shared by all copies of a class and is destroyed with
 the Program that owns it while copies in other Programs are in use (qore#8155).
-`qore_class_private::ns` is atomic and written under `dataLock()`; the owning
+`qore_class_private::decl_ns` is private and atomic and written under `dataLock()`; the owning
 Program is looked up once under that lock, which `namespaceDeleted()` also takes
 before the namespace is destroyed, and cached with its ID.  Readers that need only
 the Program (`QoreClass::getProgram()`, the method-call context) use the cache and
