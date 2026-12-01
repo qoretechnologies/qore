@@ -17,9 +17,9 @@
     - the Reflection module's calls of methods (on the restricted code's own objects), functions, constructors and
       their variants; Reflection refuses calls of methods of the host's objects to code with fewer privileges than
       the host
-    - an object of a subclass of the restricted code, an override that calls the library method (declaring the
-      method's domains, as an override must), an abstract method of the restricted code that the library method
-      implements, and the implicit and explicit calls of a library constructor by a subclass's constructor
+    - an object of a subclass of the restricted code, a method of the subclass that calls the library method of its
+      parent class, an abstract method of the restricted code that the library method implements, and the implicit
+      and explicit calls of a library constructor by a subclass's constructor
     - the library's own commands that call the member for the caller, on the restricted code's own object
 
     Most calls are made on objects that the host creates and gives to the restricted code.  Each call is refused, when
@@ -107,17 +107,22 @@ class LibraryMemberRefusalBase inherits QUnit::Test {
         assertEq(0, rc, "the child process ends normally; stderr: " + err.substr(0, 4000));
 
         hash<string, string> observed;
+        list<string> loaded = ();
         foreach string line in (ReadOnlyFile::readTextFile(result).split("\n")) {
             if (!line.val()) {
                 continue;
             }
             list<string> l = line.split("|");
             if (l[0] == "load") {
-                assertEq("ok", l[2], sprintf("%s: a restricted Program loads %s", mode, l[1]));
+                assertEq("ok", l[2..].join("|"), sprintf("%s: a restricted Program loads %s", mode, l[1]));
+                push loaded, l[1];
                 continue;
             }
-            observed{l[0] + "|" + l[1] + "|" + l[2]} = l[3];
+            # the outcome can be the text of a library error, which can contain the separator
+            observed{l[0] + "|" + l[1] + "|" + l[2]} = l[3..].join("|");
         }
+        assertEq(sort(LibraryMemberRefusalCases::modules(part)), sort(loaded),
+            mode + ": a restricted Program loads each module of the part first");
 
         int count = 0;
         foreach hash<MemberTarget> t in (LibraryMemberRefusalCases::targets(part)) {

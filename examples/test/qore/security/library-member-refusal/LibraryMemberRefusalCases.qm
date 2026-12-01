@@ -82,7 +82,7 @@ public const Routes = {
     "function": ("direct", "callref", "closure", "call_function", "call_function_args", "call_function-ref",
         "call_function_args-ref", "reflection-function", "reflection-variant"),
     "constructor": ("direct", "closure", "create_object", "create_object_args", "reflection-newobject",
-        "reflection-constructor", "subclass-implicit", "subclass-explicit"),
+        "reflection-constructor", "reflection-variant", "subclass-implicit", "subclass-explicit"),
 };
 
 #! the routes of each kind of member whose call is bound when the restricted code is parsed, so that it is refused
@@ -338,6 +338,11 @@ public string sub route_code(hash<MemberTarget> t, string route) {
     string a = t.args.join(", ");
     if (route =~ /^reflection-/) {
         decls = "%requires reflection\n";
+        # the only variant of a member (the members are not overloaded)
+        if (route == "reflection-variant" && t.kind != "constructor") {
+            decls += "auto sub one(list<auto> l) { if (l.size() != 1) { throw \"REFUSAL-TEST-ERROR\", "
+                "sprintf(\"%d variants\", l.size()); } return l[0]; }\n";
+        }
     }
     if (t.dispatch{route}) {
         # the restricted code's own object: a method of an object that the host lends to restricted code lends it
@@ -386,8 +391,8 @@ public string sub route_code(hash<MemberTarget> t, string route) {
                 break;
             case "reflection-variant":
                 decls += subclass_decl(t);
-                body = sprintf("auto x = new X(h); %sreturn Reflection::Class::forName(\"%s\").getMethod(\"%s\")"
-                    ".getVariants()[0].call(x%s);", clean(t, "x"), c, m, comma_args(t));
+                body = sprintf("auto x = new X(h); %sreturn one(Reflection::Class::forName(\"%s\").getMethod(\"%s\")"
+                    ".getVariants()).call(x%s);", clean(t, "x"), c, m, comma_args(t));
                 break;
             case "reflection-host":
                 body = sprintf("auto x = o; %sreturn new Reflection::NormalMethod(Reflection::Class::forName(\"%s\"), "
@@ -402,11 +407,11 @@ public string sub route_code(hash<MemberTarget> t, string route) {
                 body = sprintf("auto x = new X(h); %sreturn %s;", clean(t, "x"), call_expr(t, "x"));
                 break;
             case "subclass-super":
-                # an override of the restricted code that calls the library method
-                # an override must declare the domains of the method that it overrides
-                decls += subclass_decl(t, "X", "", sprintf("%s %s(%s) [dom=%s] { %s%s::%s(%s); }", t.rt, m, t.params,
-                    t.domains.join(","), t.rt ? "return " : "", c, m, t.pargs));
-                body = sprintf("X x(h); %sreturn %s;", clean(t, "x"), call_expr(t, "x"));
+                # a method of the restricted code's subclass, which declares no domain, that calls the library method
+                # of its parent class explicitly
+                decls += subclass_decl(t, "X", "", sprintf("auto callBase(%s) { return %s::%s(%s); }", t.params, c, m,
+                    t.pargs));
+                body = sprintf("X x(h); %sreturn x.callBase(%s);", clean(t, "x"), a);
                 break;
             case "interface":
                 # an abstract method of the restricted code that the library method implements
@@ -434,7 +439,7 @@ public string sub route_code(hash<MemberTarget> t, string route) {
                     a);
                 break;
             case "reflection-variant":
-                body = sprintf("return Reflection::Class::forName(\"%s\").getStaticMethod(\"%s\").getVariants()[0]"
+                body = sprintf("return one(Reflection::Class::forName(\"%s\").getStaticMethod(\"%s\").getVariants())"
                     ".call(%s);", c, m, a);
                 break;
             case "subclass-static":
@@ -457,7 +462,7 @@ public string sub route_code(hash<MemberTarget> t, string route) {
             case "reflection-function":
                 body = sprintf("return Reflection::Function::forName(\"%s\").call(%s);", f, a); break;
             case "reflection-variant":
-                body = sprintf("return Reflection::Function::forName(\"%s\").getVariants()[0].call(%s);", f, a);
+                body = sprintf("return one(Reflection::Function::forName(\"%s\").getVariants()).call(%s);", f, a);
                 break;
         }
     } else {
@@ -472,6 +477,13 @@ public string sub route_code(hash<MemberTarget> t, string route) {
                 body = sprintf("return Reflection::Class::forName(\"%s\").newObject(%s);", c, a); break;
             case "reflection-constructor":
                 body = sprintf("return Reflection::Class::forName(\"%s\").getConstructorMethod().call(%s);", c, a);
+                break;
+            case "reflection-variant":
+                # the variant with as many parameters as the call has arguments
+                body = sprintf("foreach Reflection::AbstractMethodVariant v in (Reflection::Class::forName(\"%s\")"
+                    ".getConstructorMethod().getVariants()) { if (v.getParamNames().size() == %d) { "
+                    "return cast<Reflection::ConstructorMethodVariant>(v).call(%s); } } "
+                    "throw \"REFUSAL-TEST-ERROR\", \"no variant\";", c, t.args.size(), a);
                 break;
             case "subclass-implicit":
                 decls += sprintf("class X inherits %s {}\n", c);
@@ -489,22 +501,28 @@ public string sub route_code(hash<MemberTarget> t, string route) {
     return sprintf("%sauto sub t(auto o, hash<auto> h) { %s }\n", decls, body);
 }
 
-#! returns the text that a refused call names: the member, in its class or namespace
-/** A method is named with its class, a function without its namespace
+#! returns the text that a refused call of a route names: the member with its library class, or a function
+/** A method is named with its class (with or without the namespace of the class), a function without its namespace;
+    a refusal of a method that the restricted code's own class declares does not name the library class.  A call
+    through an abstract method of the restricted code names the library method as the method of the restricted code's
+    class \c X that implements it, which X does not declare: its domain is the library method's
 */
-public string sub needle(hash<MemberTarget> t) {
-    switch (t.kind) {
-        case "constructor": return "::constructor(";
-        case "function": return "'" + t.member + "(";
+public string sub needle(hash<MemberTarget> t, string route) {
+    if (t.kind == "function") {
+        return "'" + t.member + "(";
     }
-    return "::" + t.member + "(";
+    if (route == "interface") {
+        return "::X::" + t.member + "(";
+    }
+    string cls = t.cls.split("::").last();
+    return sprintf("%s::%s(", cls, t.kind == "constructor" ? "constructor" : t.member);
 }
 
 #! returns the outcome of an exception: <phase>:<err>, and for a refusal that names the member the domains refused
 /** A refusal whose message does not name the member gets \c ":other" after its domains
 */
-public string sub normalize(hash<MemberTarget> t, string phase, hash<ExceptionInfo> ex) {
-    string n = needle(t);
+public string sub normalize(hash<MemberTarget> t, string route, string phase, hash<ExceptionInfo> ex) {
+    string n = needle(t, route);
     *hash<ExceptionInfo> e = ex;
     *string first;
     while (e) {
@@ -523,12 +541,13 @@ public string sub normalize(hash<MemberTarget> t, string phase, hash<ExceptionIn
 }
 
 #! returns the outcome of the error text of a command that the library's own code ran for the caller
-public string sub normalize_text(hash<MemberTarget> t, *string text) {
+public string sub normalize_text(hash<MemberTarget> t, string route, *string text) {
     if (!text.val()) {
         return "ok";
     }
     if (text =~ /INVALID-FUNCTION-ACCESS/) {
-        return sprintf("run:INVALID-FUNCTION-ACCESS:%s%s", domains(text), text.find(needle(t)) >= 0 ? "" : ":other");
+        return sprintf("run:INVALID-FUNCTION-ACCESS:%s%s", domains(text),
+            text.find(needle(t, route)) >= 0 ? "" : ":other");
     }
     return "run:" + text;
 }

@@ -116,18 +116,18 @@ string sub check(int i, hash<MemberTarget> t, string restriction, int po, string
     try {
         p.parse(LibraryMemberRefusalCases::route_code(t, route), route);
     } catch (hash<ExceptionInfo> ex) {
-        return normalize(t, "parse", ex);
+        return normalize(t, route, "parse", ex);
     }
     hash<auto> h = make_h(t, restriction, route);
     auto o = host.callFunction("make_" + i, h);
     try {
         auto rv = p.callFunction("t", o, h);
         if (t.dispatch{route}) {
-            return normalize_text(t, rv);
+            return normalize_text(t, route, rv);
         }
         return "ok";
     } catch (hash<ExceptionInfo> ex) {
-        return normalize(t, "run", ex);
+        return normalize(t, route, "run", ex);
     }
 }
 
