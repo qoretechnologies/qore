@@ -2447,6 +2447,13 @@ private:
     //! constructor of the code sets when the image is loaded, which gives a dereferenceable table, so that the loads
     //! of its fields are taken out of loops
     llvm::Value* valueLayoutTable(llvm::Module& module);
+    //! sets the insertion point of \a eb in the entry block of the function of the builder, where the loads of the
+    //! layout are made once (see valueLayoutTable()): before the insertion point of the builder if it emits the entry
+    //! block, else after the allocas
+    void setEntryInsertPoint(llvm::IRBuilder<>& eb) const;
+    //! moves the instruction \a inst of the entry block before the insertion point of the builder if the builder emits
+    //! the entry block before it, so that it dominates the code that the builder emits (see valueLayoutTable())
+    void placeInEntry(llvm::Instruction* inst) const;
     //! returns the 11-bit type of the node \a node as an i32, read inline with the layout \a l (see valueLayoutField())
     llvm::Value* emitNodeTypeInline(llvm::Module& module, llvm::Value* node, const QoreValueLayout& l);
     //! stores \a value in the local cache of \a key, which a store to the runtime stack gave the local, or reloads the

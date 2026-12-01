@@ -2952,6 +2952,35 @@ void QoreIRToLLVM::takeOrRefCleanupSlot(llvm::Value* boxed, llvm::Value* slot, l
 }
 
 // documented in QoreIRToLLVM.h
+void QoreIRToLLVM::setEntryInsertPoint(llvm::IRBuilder<>& eb) const {
+    llvm::BasicBlock* entry = &builder->GetInsertBlock()->getParent()->getEntryBlock();
+    if (builder->GetInsertBlock() == entry) {
+        // the builder emits the entry block: before its insertion point
+        eb.SetInsertPoint(entry, builder->GetInsertPoint());
+    } else {
+        eb.SetInsertPoint(entry, entry->getFirstNonPHIOrDbgOrAlloca());
+    }
+}
+
+// documented in QoreIRToLLVM.h
+void QoreIRToLLVM::placeInEntry(llvm::Instruction* inst) const {
+    llvm::BasicBlock* block = builder->GetInsertBlock();
+    assert(inst->getParent() == &inst->getFunction()->getEntryBlock());
+    // in another block, the instructions of the entry block dominate the insertion point
+    if (block != inst->getParent() || builder->GetInsertPoint() == block->end()
+            || inst->comesBefore(&*builder->GetInsertPoint())) {
+        return;
+    }
+    // the builder emits the entry block before the instruction: moved to its insertion point, which is still after its
+    // operands, as they precede the uses that the builder emitted before
+#if LLVM_VERSION_MAJOR >= 19
+    inst->moveBefore(*block, builder->GetInsertPoint());
+#else
+    inst->moveBefore(&*builder->GetInsertPoint());
+#endif
+}
+
+// documented in QoreIRToLLVM.h
 llvm::Value* QoreIRToLLVM::valueLayoutTable(llvm::Module& module) {
     llvm::GlobalVariable* layout_ptr = module.getNamedGlobal("qore_aot_value_layout_ptr");
     if (!layout_ptr) {
@@ -2989,9 +3018,22 @@ llvm::Value* QoreIRToLLVM::valueLayoutTable(llvm::Module& module) {
         // before the constructors of the default priority, which may call the runtime
         llvm::appendToGlobalCtors(module, init, 101);
     }
-    // the pointer and the table do not change after the constructor: the loads are invariant
-    llvm::LoadInst* load = builder->CreateAlignedLoad(ptr_type, layout_ptr, llvm::Align(alignof(void*)),
-        "value_layout");
+    // the pointer and the table do not change after the constructor: the loads are invariant, and are made once, in
+    // the entry block of the function, which dominates every use; they are not left to LICM, which takes a load that
+    // is not executed on each iteration out of a loop only if it can speculate it, and whether the dereferenceable
+    // metadata of the pointer allows that depends on the version of LLVM (LLVM 23 does not, as a call in the loop may
+    // free the memory)
+    llvm::Function* func = builder->GetInsertBlock()->getParent();
+    for (llvm::User* user : layout_ptr->users()) {
+        auto* prior = llvm::dyn_cast<llvm::LoadInst>(user);
+        if (prior && prior->getFunction() == func) {
+            placeInEntry(prior);
+            return prior;
+        }
+    }
+    llvm::IRBuilder<> eb(ctx);
+    setEntryInsertPoint(eb);
+    llvm::LoadInst* load = eb.CreateAlignedLoad(ptr_type, layout_ptr, llvm::Align(alignof(void*)), "value_layout");
     llvm::MDNode* empty = llvm::MDNode::get(ctx, {});
     load->setMetadata(llvm::LLVMContext::MD_invariant_load, empty);
     load->setMetadata(llvm::LLVMContext::MD_nonnull, empty);
@@ -3010,10 +3052,32 @@ llvm::Value* QoreIRToLLVM::valueLayoutField(llvm::Module& module, size_t field_o
     }
     assert(!(field_offset % 4) && field_offset < sizeof(QoreValueLayout));
     // the libqore that runs the code filled the table when it was initialized, before any code ran, and does not
-    // change it after that
-    llvm::LoadInst* load = builder->CreateAlignedLoad(i32_type,
-        builder->CreateConstInBoundsGEP1_64(llvm::Type::getInt8Ty(ctx), valueLayoutTable(module), field_offset),
-        llvm::MaybeAlign(4));
+    // change it after that: the field is loaded once, in the entry block, after the load of the table (see
+    // valueLayoutTable())
+    auto* table = llvm::cast<llvm::LoadInst>(valueLayoutTable(module));
+    assert(table->getParent() == &table->getFunction()->getEntryBlock());
+    for (llvm::User* user : table->users()) {
+        auto* gep = llvm::dyn_cast<llvm::GetElementPtrInst>(user);
+        if (!gep || gep->getParent() != table->getParent() || gep->getNumIndices() != 1) {
+            continue;
+        }
+        auto* index = llvm::dyn_cast<llvm::ConstantInt>(gep->getOperand(1));
+        if (!index || index->getZExtValue() != field_offset) {
+            continue;
+        }
+        for (llvm::User* gep_user : gep->users()) {
+            auto* prior = llvm::dyn_cast<llvm::LoadInst>(gep_user);
+            if (prior && prior->getParent() == gep->getParent() && prior->getType() == i32_type) {
+                placeInEntry(gep);
+                placeInEntry(prior);
+                return prior;
+            }
+        }
+    }
+    // after the load of the table, which placeInEntry() keeps before the insertion point of the builder
+    llvm::IRBuilder<> eb(table->getParent(), std::next(table->getIterator()));
+    llvm::LoadInst* load = eb.CreateAlignedLoad(i32_type,
+        eb.CreateConstInBoundsGEP1_64(llvm::Type::getInt8Ty(ctx), table, field_offset), llvm::MaybeAlign(4));
     load->setMetadata(llvm::LLVMContext::MD_invariant_load, llvm::MDNode::get(ctx, {}));
     return load;
 }

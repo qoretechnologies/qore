@@ -15138,8 +15138,8 @@ namespace {
 //! sets the receiver type of a call for its frame (execJITWithDeopt(), QoreNativeMethodContext)
 /** The constructor and the destructor are always inlined: when this type replaced the function-local struct of
     execJITWithDeopt() to be shared with QoreNativeMethodContext, without it, GCC 15 made every fast-call frame that
-    inlines execJITWithDeopt() (try_dispatch_method_fast(), qore_rt_call_fast() and the other fast call paths) 16
-    bytes larger, which each level of a recursion of interpreted code pays (issue #7514)
+    inlines execJITWithDeopt() (try_dispatch_method_fast_borrow(), qore_rt_call_fast() and the other fast call
+    paths) 16 bytes larger, which each level of a recursion of interpreted code pays (issue #7514)
 */
 struct QoreRtReceiverTypeInfoGuard {
     const QoreTypeInfo* old = nullptr;
@@ -26315,6 +26315,18 @@ DLLLOCAL bool try_dispatch_method_fast_consume(QoreObject* o, const QoreMethod* 
 #endif
 
 #ifndef QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
+//! the fast call of a method that does not give the references of its temporary arguments
+/** Out of line, so that try_dispatch_method_fast() stays a test and two tail calls: with this body inlined into it,
+    GCC gave it the whole frame of the call (the saved registers, the stack protector and the spills of its
+    arguments), which every call paid before the test of its arguments (the AOT5 mmse jit row)
+*/
+static QORE_INTERN_NOINLINE bool try_dispatch_method_fast_borrow(QoreObject* o, const QoreMethod* method,
+        const QoreClass* qc, const AbstractQoreFunctionVariant* variant,
+        uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink,
+        uint64_t& result) {
+    return try_dispatch_method_fast_t<false>(o, method, qc, variant, args, arg_cleanups, nargs, xsink, result);
+}
+
 static bool try_dispatch_method_fast(QoreObject* o, const QoreMethod* method,
         const QoreClass* qc, const AbstractQoreFunctionVariant* variant,
         uint64_t* args, uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink,
@@ -26324,7 +26336,7 @@ static bool try_dispatch_method_fast(QoreObject* o, const QoreMethod* method,
     if (arg_cleanups) {
         return try_dispatch_method_fast_consume(o, method, qc, variant, args, arg_cleanups, nargs, xsink, result);
     }
-    return try_dispatch_method_fast_t<false>(o, method, qc, variant, args, arg_cleanups, nargs, xsink, result);
+    return try_dispatch_method_fast_borrow(o, method, qc, variant, args, arg_cleanups, nargs, xsink, result);
 }
 #endif // QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 

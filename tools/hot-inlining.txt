@@ -30,7 +30,7 @@ qore_rt_call_self_recursive QoreJITStackLocation::QoreJITStackLocation
 qore_rt_call_self_recursive_consume_impl QoreJITStackLocation::QoreJITStackLocation
 qore_rt_call_static_method_direct_impl QoreJITStackLocation::QoreJITStackLocation
 qore_rt_call_static_method_direct_consume_impl QoreJITStackLocation::QoreJITStackLocation
-try_dispatch_method_fast QoreJITStackLocation::QoreJITStackLocation
+try_dispatch_method_fast_borrow QoreJITStackLocation::QoreJITStackLocation
 try_dispatch_method_fast_consume QoreJITStackLocation::QoreJITStackLocation
 # the parameters of a fast call (JIT runtime) and of a call of a user variant
 instantiateFastCallParams QoreTypeInfo::acceptInputParam

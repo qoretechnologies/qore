@@ -159,9 +159,14 @@ main();
         string fn = getFunction(dump, "main");
         list<string> tests = select getBlocks(fn), $1 =~ /^ws_container/;
         assertGt(0, tests.size(), "the store tests the container inline: " + fn);
+        # the fields are loaded once, in the entry block, through the pointer of the code: the test uses them
+        assertRegex("@qore_aot_value_layout_ptr", fn, "the function reads the pointer of the code: " + fn);
+        assertFalse(fn =~ /@qore_rt_value_layout\b/, "the function reads the table only through the pointer: " + fn);
+        hash<string, bool> fields = getLayoutFields(fn);
+        assertGt(0, fields.size(), "the fields are loaded from the layout of the running libqore: " + fn);
         foreach string block in (tests) {
-            assertRegex("@qore_aot_value_layout_ptr", block, "the offsets are read from the layout of the running "
-                "libqore: " + block);
+            assertTrue(usesValue(block, fields), "the offsets are read from the layout of the running libqore: "
+                + block);
         }
         checkRuns(exe, "[1, 2] [9, 2]");
     }
@@ -277,6 +282,34 @@ main();
             }
         }
         return rv;
+    }
+
+    #! returns the names of the values of the function definition \a fn that are fields of the layout: those loaded
+    #! from one of its addresses (see getLayoutValues())
+    private static hash<string, bool> getLayoutFields(string fn) {
+        hash<string, bool> layout_values = getLayoutValues(fn);
+        hash<string, bool> rv;
+        foreach string line in (fn.split("\n")) {
+            *list<*string> def = (line =~ x/^\s+%"?([-A-Za-z0-9_.$]+)"? = load [^\n]*?, ptr %"?([-A-Za-z0-9_.$]+)/);
+            if (def && layout_values{def[1]}) {
+                rv{def[0]} = True;
+            }
+        }
+        return rv;
+    }
+
+    #! returns True if the basic block \a block uses one of \a values as an operand
+    private static bool usesValue(string block, hash<string, bool> values) {
+        foreach string line in (block.split("\n")) {
+            # the operands: after the name that the line defines
+            line =~ s/^\s+%"?[-A-Za-z0-9_.$]+"? = //;
+            foreach *string op in (regex_extract(line, "%\"?([-A-Za-z0-9_.$]+)", Qore::RE_Global) ?? ()) {
+                if (values{op}) {
+                    return True;
+                }
+            }
+        }
+        return False;
     }
 
     #! returns True if the basic block \a block reads the layout: names a layout symbol or loads from one of
