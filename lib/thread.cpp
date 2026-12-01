@@ -9929,6 +9929,27 @@ static bool qore_called_provenance_exceeds_program(const ThreadData* td, const Q
     return false;
 }
 
+//! Returns true if a record of a call of a call reference or closure with provenance judges a frame of the call of
+//! the builtin of frame \a own that reports \a pgm (qore#8025)
+/** The frames that qore_get_builtin_call_site_program() judges: the builtin's, those of the builtins below it, and the
+    frame of the Qore code below them; for code that runs in another Program than the one that compiled it, whose
+    frames record the Program that it runs in
+*/
+static bool qore_called_provenance_exceeds_program_walk(const ThreadData* td, const QoreStackLocation* own,
+        QoreProgram* pgm) {
+    const QoreStackLocation* caller = own->getNext();
+    if (qore_called_provenance_exceeds_program(td, caller, pgm)) {
+        return true;
+    }
+    for (; caller && caller->getCallType() == CT_BUILTIN; caller = caller->getNext()) {
+        if (qore_called_provenance_exceeds_program(td, caller->getNext(), pgm)) {
+            return true;
+        }
+    }
+    return caller && caller->getCallType() == CT_USER
+        && qore_called_provenance_exceeds_program(td, caller->getNext(), pgm);
+}
+
 QoreProgram* qore_get_builtin_call_site_program() {
     ThreadData* td = thread_data.get();
     if (!td) {
@@ -9940,9 +9961,18 @@ QoreProgram* qore_get_builtin_call_site_program() {
         return nullptr;
     }
     // code compiled in another Program than the one that it runs in is the code of the Program that compiled it
-    // (qore#7202); the frame records the Program that it runs in
+    // (qore#7202); the frame records the Program that it runs in.  The calls of call references and closures with
+    // provenance that entered the frames of the call judge it as well: a variant of a method that a subclass of
+    // another Program inherited runs as such code, for the call of the subclass's method (qore#8025)
     if (const QoreProgram* code_pgm = qore_foreign_calling_code_program()) {
-        return const_cast<QoreProgram*>(code_pgm);
+        if (td->call_site_lost) {
+            return nullptr;
+        }
+        QoreProgram* cpgm = const_cast<QoreProgram*>(code_pgm);
+        if (!td->call_site_records.empty() && qore_called_provenance_exceeds_program_walk(td, own, cpgm)) {
+            return nullptr;
+        }
+        return cpgm;
     }
     // the Program of the code that made the call, which the frame records (a function, closure or method body runs with
     // its own Program as the Program context of the calls that it makes, qore#7394), if the builtin was called by
@@ -14200,13 +14230,15 @@ static bool qore_dbg_fail_call_site_record() {
 #endif
 
 //! Returns the Program that a call of \a callback enters: the Program that its user code runs in, whose builtin calls
-//! record it (qore#7028, qore#8010)
-/** A closure runs in its own Program; a reference to a user function runs in the Program of the function, and one to a
-    user method in the Program that defines the class of the method that a call runs (which is not the reference's or
-    the object's Program for code that a Program inherited or imported from another one).  A call of a builtin (a
-    reference to a builtin function, method or static method), whose own frame records the calling code's Program,
-    or of a callable whose code cannot be told, is taken to enter \a caller_pgm, so that none of its builtin calls is
-    taken as an argument expression of the call
+//! record it (qore#7028, qore#8010, qore#8025)
+/** A closure created in the code of a class runs in the source Program of that class (its class context), as a method
+    does, and another closure in its own Program; a reference to a user function runs in the Program of the function,
+    and one to a user method in the Program that defines the class of the method that a call runs (which is not the
+    reference's or the object's Program for code that a Program inherited or imported from another one).  A call of a
+    builtin (a reference to a builtin function, method or static method), whose own frame records the calling code's
+    Program, of a method whose call can run a variant inherited from another class (the variant chosen, and so its
+    Program, is known only when the call is dispatched), or of a callable whose code cannot be told, is taken to
+    enter \a caller_pgm, so that none of its builtin calls is taken as an argument expression of the call
 */
 static const QoreProgram* qore_call_entered_program(const ResolvedCallReferenceNode* callback,
         const QoreProgram* caller_pgm) {
@@ -14215,11 +14247,21 @@ static const QoreProgram* qore_call_entered_program(const ResolvedCallReferenceN
         return caller_pgm;
     }
     if (callback->getType() == NT_RUNTIME_CLOSURE) {
-        return callback->getProgram();
+        // a closure created in the code of a class runs in that class's source Program, as its methods do (see
+        // qore_set_method_call_program_context()); the Program of the closure (the Program of its object for an object
+        // closure) otherwise
+        const qore_class_private* class_ctx = static_cast<const QoreClosureBase*>(callback)->getClassCtx();
+        const QoreProgram* pgm = class_ctx ? class_ctx->cls->getSourceProgram() : nullptr;
+        return pgm ? pgm : callback->getProgram();
     }
     // (without a dynamic_cast of the reference, which costs a type name comparison for the library's own classes)
     const QoreProgram* pgm;
     if (const QoreClass* cls = cf->getClass()) {
+        // a call of a method that has variants of its ancestors can run one of them, whose Program is known only when
+        // the call is dispatched: such a call is judged as a whole
+        if (!cf->hasOnlyOwnVariants()) {
+            return caller_pgm;
+        }
         // the code of a method runs in the Program that defines its class (an override in a subclass that a call
         // runs instead runs in the subclass's Program: its builtin calls are then judged, or report the Program of
         // the calling code's own code)
