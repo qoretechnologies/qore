@@ -443,7 +443,8 @@ int sub fibonacci(int num) {
     Functions and methods declared with the @ref deprecated keyword cause a @ref deprecated-warning "deprecated warning"
     to be raised at parse time when a call resolves to a deprecated variant (including an abstract method variant), or
     when a call is resolved at run time and every accessible candidate variant — including inherited and overridden
-    variants in a class hierarchy (excluding runtime-noop variants under @ref require-types "%require-types") — is
+    variants in a class hierarchy (excluding runtime-noop variants under @ref require-types "%require-types" or
+    @ref strict-args "%strict-args") — is
     declared @ref deprecated (but not when the function or method is declared).
 
     In this way API functions (or methods) can be declared as @ref deprecated before eventual removal from the API set.

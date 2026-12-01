@@ -262,7 +262,20 @@ sub ignore_hex(auto v) {
             {"err": "RETURN-VALUE-IGNORED", "line": 3, "desc": "call to function makeHexString\\(\\) does not have any side effects"},
         ), "makeHexString under %require-types");
 
-        # 2) Without %require-types, the RUNTIME_NOOP variant (not CONSTANT) is a candidate, so only DEPRECATED fires
+        # 2) Under %strict-args alone (without %require-types), the RUNTIME_NOOP variant is also excluded, so both
+        #    RETURN-VALUE-IGNORED and DEPRECATED fire
+        wl = parseWarnings("
+sub ignore_hex(auto $v) {
+    makeHexString($v);
+}
+", warn_mask, (), PO_STRICT_ARGS | PO_NO_CHILD_PO_RESTRICTIONS);
+        assertWarnings(wl, (
+            {"err": "DEPRECATED", "line": 3, "desc": "call to deprecated function makeHexString\\(\\)"},
+            {"err": "RETURN-VALUE-IGNORED", "line": 3, "desc": "call to function makeHexString\\(\\) does not have any side effects"},
+        ), "makeHexString under %strict-args alone");
+
+        # 3) Without %require-types or %strict-args, the RUNTIME_NOOP variant (not CONSTANT) is a candidate, so only
+        #    DEPRECATED fires
         wl = parseWarnings("
 sub ignore_hex(auto $v) {
     makeHexString($v);
@@ -270,9 +283,9 @@ sub ignore_hex(auto $v) {
 ", warn_mask, (), PO_NO_CHILD_PO_RESTRICTIONS);
         assertWarnings(wl, (
             {"err": "DEPRECATED", "line": 3, "desc": "call to deprecated function makeHexString\\(\\)"},
-        ), "makeHexString without %require-types");
+        ), "makeHexString without %require-types or %strict-args");
 
-        # 3) Subclass of builtin File (which has File::printf(string, ...) [!isNamedCallable()] and
+        # 4) Subclass of builtin File (which has File::printf(string, ...) [!isNamedCallable()] and
         #    File::printf() [RUNTIME_NOOP]) adding deprecated user overloads: resolved positional and named calls
         #    warn, while unresolved positional and named calls conservatively include File::printf and do not warn
         hash<auto> res = parseWithProgram("
@@ -767,21 +780,30 @@ public class ReflCls {
         assertEq(CF_DEPRECATED, sm.getCodeFlags());
         assertEq(("DEPRECATED",), sm.getCodeFlagList());
 
-        # Cross-Program reflection parse options: this test runs under %modern (PO_REQUIRE_TYPES), while p_nort
-        # does NOT set PO_REQUIRE_TYPES, so RUNTIME_NOOP variants in p_nort must NOT be skipped
+        # Cross-Program reflection parse options: this test runs under %modern (PO_REQUIRE_TYPES), p_sa sets only
+        # PO_STRICT_ARGS (which also excludes RUNTIME_NOOP variants), while p_nort sets neither, so RUNTIME_NOOP
+        # variants in p_nort must NOT be skipped
+        Program p_sa(PO_STRICT_ARGS | PO_NO_CHILD_PO_RESTRICTIONS);
+        p_sa.parse("int sub dummy() { return 1; }", "sa");
         Program p_nort(PO_NO_CHILD_PO_RESTRICTIONS);
         p_nort.parse("int sub dummy() { return 1; }", "nort");
         Reflection::Function f_hex_rt = Reflection::Function::forName(res.pgm, "makeHexString");
+        Reflection::Function f_hex_sa = Reflection::Function::forName(p_sa, "makeHexString");
         Reflection::Function f_hex_nort = Reflection::Function::forName(p_nort, "makeHexString");
         assertEq(CF_CONSTANT | CF_DEPRECATED, f_hex_rt.getCodeFlags());
         assertEq(("CONSTANT", "DEPRECATED", "RET_VALUE_ONLY"), sort(f_hex_rt.getCodeFlagList()));
+        assertEq(CF_CONSTANT | CF_DEPRECATED, f_hex_sa.getCodeFlags());
+        assertEq(("CONSTANT", "DEPRECATED", "RET_VALUE_ONLY"), sort(f_hex_sa.getCodeFlagList()));
         assertEq(CF_DEPRECATED, f_hex_nort.getCodeFlags());
         assertEq(("DEPRECATED",), f_hex_nort.getCodeFlagList());
 
         Reflection::AbstractMethod m_printf_rt = Reflection::Class::forName(res.pgm, "File").getNormalMethod("printf");
+        Reflection::AbstractMethod m_printf_sa = Reflection::Class::forName(p_sa, "File").getNormalMethod("printf");
         Reflection::AbstractMethod m_printf_nort = Reflection::Class::forName(p_nort, "File").getNormalMethod("printf");
         assertEq(CF_USES_EXTRA_ARGS, m_printf_rt.getCodeFlags());
         assertEq(("USES_EXTRA_ARGS",), m_printf_rt.getCodeFlagList());
+        assertEq(CF_USES_EXTRA_ARGS, m_printf_sa.getCodeFlags());
+        assertEq(("USES_EXTRA_ARGS",), m_printf_sa.getCodeFlagList());
         assertEq(CF_NO_FLAGS, m_printf_nort.getCodeFlags());
         assertEq((), m_printf_nort.getCodeFlagList());
 %endif
