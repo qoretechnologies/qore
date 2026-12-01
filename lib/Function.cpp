@@ -8762,6 +8762,13 @@ static void collectStatementLocals(const AbstractStatement* stmt, std::vector<Lo
     if (auto* block = dynamic_cast<const StatementBlock*>(stmt)) {
         collectAllStatementLocals(block, locals);
     } else if (auto* if_stmt = dynamic_cast<const IfStatement*>(stmt)) {
+        // the branch that a boolean constant condition does not take is not lowered, and its locals are not the
+        // function's (qore#8129)
+        const StatementBlock* taken;
+        if (if_stmt->getConstantBranch(taken)) {
+            collectAllStatementLocals(taken, locals);
+            return;
+        }
         collectBlockLocals(if_stmt->getLVList(), locals);
         collectAllStatementLocals(if_stmt->getIfCode(), locals);
         collectAllStatementLocals(if_stmt->getElseCode(), locals);

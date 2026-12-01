@@ -34569,6 +34569,56 @@ static QoreValue f_dbg_ir_returns_pass_through_without_thread_data(const QoreLis
     return rv;
 }
 
+//! returns the locals of the body of a function as its compiled code classifies them (qore#8129)
+/** The compiled modes keep a local in the storage of the function (IR-only) unless code reaches it through the
+    runtime local stack; when every local of the body is IR-only, a call of the function instantiates none of them on
+    that stack.  A test reads this to check that the locals of code that never runs, such as the branch of an if
+    statement that a boolean constant condition does not take, are not locals of the function.
+
+    @param code a call reference to a user function, method or closure with one variant, which is lowered to IR if it
+    has not been
+
+    @return a hash with keys \c locals (the sorted names of the locals of the function's body), \c runtime_stack
+    (the sorted names of those that its compiled code keeps on the runtime local stack) and \c all_ir_only (True if
+    every local of the body is IR-only)
+
+    @throw DBG-ARGUMENT-ERROR the call reference does not refer to a user function, method or closure with one variant
+    that can be lowered to IR
+*/
+static QoreValue f_dbg_ir_body_locals(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* code = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    const QoreFunction* qf = code->getFunction();
+    const AbstractQoreFunctionVariant* variant = qf && qf->numVariants() == 1 ? qf->first() : nullptr;
+    const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
+    const QoreIRFunction* ir = uvb ? uvb->getCachedIR() : nullptr;
+    if (!ir && uvb) {
+        uvb->forceIRLowering(qf->getName(), false, false);
+        ir = uvb->getCachedIR();
+    }
+    if (!ir) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_ir_body_locals() requires a call reference to a user "
+            "function, method or closure with one variant that can be lowered to IR");
+        return QoreValue();
+    }
+    auto names = [xsink](const std::vector<LocalVar*>& locals) {
+        std::vector<std::string> v;
+        for (const LocalVar* lv : locals) {
+            v.push_back(lv->getName());
+        }
+        std::sort(v.begin(), v.end());
+        QoreListNode* l = new QoreListNode(stringTypeInfo);
+        for (const std::string& name : v) {
+            l->push(new QoreStringNode(name), xsink);
+        }
+        return l;
+    };
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("locals", names(ir->all_body_locals), xsink);
+    rv->setKeyValue("runtime_stack", names(ir->ast_visible_body_locals), xsink);
+    rv->setKeyValue("all_ir_only", ir->areAllBodyLocalsIROnly(), xsink);
+    return rv.release();
+}
+
 //! removes the installed native code of a user function without recompiling it, as a recompilation does while it
 //! runs, so that a test can call the function while it has none (qore#6317)
 /** @param code a call reference to a user function with one variant
@@ -42262,6 +42312,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_ir_returns_pass_through_without_thread_data",
         f_dbg_ir_returns_pass_through_without_thread_data, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1,
+        codeTypeInfo, QORE_PARAM_NO_ARG, "code");
+    qns.addBuiltinVariant("dbg_ir_body_locals", f_dbg_ir_body_locals, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 1,
         codeTypeInfo, QORE_PARAM_NO_ARG, "code");
     qns.addBuiltinVariant("dbg_jit_drop_native_code", f_dbg_jit_drop_native_code, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "code");
