@@ -808,6 +808,10 @@ int value = child.echo(42);
     raw compatibility by default; use explicit type arguments such as
     <tt>Box&lt;int&gt;</tt> or <tt>Box&lt;auto&gt;</tt>.
 
+    All specializations of a generic class share its static variables and constants.
+    Their declared types and initializer expressions therefore cannot use the class's type parameters.
+    Methods can declare and use their own type parameters.
+
     Static methods on source-defined generic classes can use class type
     parameters when the call target supplies concrete type arguments:
 

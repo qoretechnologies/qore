@@ -1,0 +1,77 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module of nested-thread-restrictions.qtest: its functions and objects create independent Programs directly and in
+# the threads, timers and pool tasks that they start
+
+%modern
+
+module NtrMaker {
+    version = "1.0";
+    desc = "creates independent Programs in threads, timers and pool tasks (nested-thread-restrictions.qtest)";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace NtrMaker {
+#! returns True if an independent Program created now takes PO_NO_EXTERNAL_PROCESS, otherwise False, or the code of
+#! the exception raised
+public auto sub ntr_taken() {
+    try {
+        Program p(PO_NEW_STYLE, True);
+        return p.getFullParseOptions().hasAll(PO_NO_EXTERNAL_PROCESS);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! returns ntr_taken() in a thread that it starts
+public auto sub ntr_in_thread() {
+    Queue q();
+    background q.push(ntr_taken());
+    return q.get();
+}
+
+#! returns ntr_taken() in the callback of a timer that it adds
+public auto sub ntr_in_timer() {
+    Queue q();
+    AsyncIoController::addTimer(now_us(), sub () { q.push(ntr_taken()); });
+    return q.get();
+}
+
+#! returns ntr_taken() in a task that it submits to a pool that it creates
+public auto sub ntr_in_pool() {
+    ThreadPool tp(1);
+    on_exit tp.stopWait();
+    Queue q();
+    tp.submit(sub () { q.push(ntr_taken()); });
+    return q.get();
+}
+
+#! returns ntr_taken() in a task that it submits to the pool of the asynchronous I/O controller
+public auto sub ntr_in_aio_task() {
+    Queue q();
+    AsyncIoController::submitTask(sub () { q.push(ntr_taken()); });
+    return q.get();
+}
+
+#! the same in the methods of an object
+public class NtrObject {
+    auto taken() {
+        return ntr_taken();
+    }
+
+    auto inThread() {
+        return ntr_in_thread();
+    }
+
+    auto inTimer() {
+        return ntr_in_timer();
+    }
+
+    auto inPool() {
+        return ntr_in_pool();
+    }
+}
+}

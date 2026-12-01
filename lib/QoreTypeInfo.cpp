@@ -524,6 +524,23 @@ static inline bool is_auto_vti(const QoreTypeInfo* ti) {
     return ti == autoTypeInfo || ti == autoNoNarrowTypeInfo;
 }
 
+qore_type_t QoreAcceptSpec::getFastType(const QoreTypeSpec& spec) {
+    switch (spec.getTypeSpec()) {
+        case QTS_TYPE:
+            return spec.getRuntimeBaseType();
+        // the spec's type is the type of the container's values: auto accepts every value as it is; not auto!, as a
+        // union with such a member keeps a value as it is only through an exact member (hasExactMember()), which
+        // auto! is not, so that the fast path would not give the result of the full acceptance there (a soft list
+        // spec always has a map, so it never has a fast type)
+        case QTS_COMPLEXHASH:
+            return spec.getComplexHash() == autoTypeInfo ? NT_HASH : static_cast<qore_type_t>(-1);
+        case QTS_COMPLEXLIST:
+            return spec.getComplexList() == autoTypeInfo ? NT_LIST : static_cast<qore_type_t>(-1);
+        default:
+            return -1;
+    }
+}
+
 typedef std::map<const QoreTypeInfo*, QoreTypeInfo*> tmap_t;
 tmap_t ch_map,          // complex hash map
    chon_map,            // complex hash or nothing map
@@ -8713,7 +8730,8 @@ static bool qore_runtime_type_arg_satisfies_bound(const char* bound_type, const 
     return res != QTI_NOT_EQUAL && !may_not_match;
 }
 
-static const QoreTypeInfo* qore_resolve_parse_type_parameter(const NamedScope& cscope, bool or_nothing) {
+static const QoreTypeInfo* qore_resolve_parse_type_parameter(const NamedScope& cscope, bool or_nothing,
+        const QoreProgramLocation* loc, int& err) {
     if (cscope.size() != 1) {
         return nullptr;
     }
@@ -8744,6 +8762,13 @@ static const QoreTypeInfo* qore_resolve_parse_type_parameter(const NamedScope& c
         for (size_t i = 0, e = qc->getTypeParamCount(); i < e; ++i) {
             const char* param = qc->getTypeParamName(i);
             if (!strcmp(name, param)) {
+                if (auto* decl = DeclarationTypeParamScopeHelper::getSharedDeclaration(qc->cls)) {
+                    parseException(*loc, "PARSE-TYPE-ERROR", "%s '%s::%s' is shared by all specializations and "
+                        "cannot use class type parameter '%s'", decl->getKind(), qc->cls->getName(), decl->getName(),
+                        param);
+                    err = -1;
+                    return autoTypeInfo;
+                }
                 return qore_get_type_parameter_type(qc->cls, i, param, or_nothing);
             }
         }
@@ -9697,7 +9722,7 @@ const QoreTypeInfo* QoreParseTypeInfo::resolveAny(const QoreProgramLocation* loc
         return resolveSubtype(loc, err);
     }
 
-    const QoreTypeInfo* type_param = qore_resolve_parse_type_parameter(*cscope, or_nothing);
+    const QoreTypeInfo* type_param = qore_resolve_parse_type_parameter(*cscope, or_nothing, loc, err);
     if (type_param) {
         return type_param;
     }
@@ -9715,7 +9740,7 @@ const QoreTypeInfo* QoreParseTypeInfo::resolveAndDelete(const QoreProgramLocatio
 
 const QoreTypeInfo* QoreParseTypeInfo::resolveClass(const QoreProgramLocation* loc, const NamedScope& cscope,
         bool or_nothing, int& err) {
-    const QoreTypeInfo* type_param = qore_resolve_parse_type_parameter(cscope, or_nothing);
+    const QoreTypeInfo* type_param = qore_resolve_parse_type_parameter(cscope, or_nothing, loc, err);
     if (type_param) {
         return type_param;
     }

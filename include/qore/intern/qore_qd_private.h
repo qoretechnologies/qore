@@ -378,10 +378,17 @@ public:
         int cnt = getMissingDirsIntern(missing);
         for (const std::string& path : missing) {
             if (::mkdir(path.c_str(), mode)) { // failed
+                int err = errno;
+                // a directory created concurrently since it was found missing is not an error (qore#8069)
+                struct stat sbuf;
+                if (err == EEXIST && !::stat(path.c_str(), &sbuf) && S_ISDIR(sbuf.st_mode)) {
+                    continue;
+                }
                 if (xsink) {
-                    xsink->raiseErrnoException("DIR-CREATE-FAILURE", errno, "cannot mkdir '%s'",
+                    xsink->raiseErrnoException("DIR-CREATE-FAILURE", err, "cannot mkdir '%s'",
                         qore_msg_path(path.c_str()).c_str());
                 }
+                errno = err;
                 return -1;
             }
             cnt++;
