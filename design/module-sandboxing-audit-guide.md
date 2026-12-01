@@ -745,7 +745,11 @@ Further rules of the generic path:
   list that governed code supplied and host code keeps in a context of its own (a member of a host object, a global
   variable): if the governed code still holds a reference to it, or to an lvalue that holds it, storing a reference to
   that context in a registered graph exposes what the reference designates to changes that no registration check
-  sees.  A merge marks only what it stores: the values merged, before the lock is taken (the values for members held
+  sees.  The same holds the other way round: a weak list or hash reference to the list or hash of a member of a
+  registered object that host code hands out (stores outside the registered object, where governed code can reach
+  it) lets governed code write that container in place, which no change check of the registered object sees (only a
+  write whose path goes through the registered object's own member is refused); as with a reference, handing one out
+  is the host's responsibility.  A merge marks only what it stores: the values merged, before the lock is taken (the values for members held
   in external storage are marked by their setters); a merge in an update scope marks nothing, as the other changes
   made there.  The contents of a `Queue` are not read by these walks
 - a member write gate or member accessor of a builtin class keeps its value outside the object's members: the core
