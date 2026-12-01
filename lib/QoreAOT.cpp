@@ -21093,6 +21093,12 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
     }
 
     // returns true if a rewrite changed the function (see aotLowerUnrewrittenDebugIR())
+    // code compiled with debugging that a debugger can attach to keeps each call of a function or a method a call that
+    // reports its entry and exit events: a call that native code folds into the expression that consumes its result,
+    // replaces by a projection or by the result that it knows does not (qore#7697); such code gives these folds up
+    // (the cost of debugging is paid by code compiled with debugging only), which the call guard of qore#7676 cannot
+    // reach once the call is gone
+    const bool keep_calls_for_debugger = aotDebuggerChecks(pgm) == AOTDebuggerChecks::All;
     auto refine_interprocedural = [&](QoreIRFunction& func) -> bool {
         size_t exact_boxed_call_facts = 0;
         if (!QORE_ENV_IS_SET("QORE_DISABLE_AOT_EXACT_BOXED_RETURN_FACTS")) {
@@ -21129,7 +21135,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                 qore_ir_import_exact_boxed_call_facts(func, query);
         }
         size_t folded_list_sizes = 0;
-        if (!QORE_ENV_IS_SET("QORE_DISABLE_AOT_FRESH_LIST_SIZE_CALL_FOLD")) {
+        if (!keep_calls_for_debugger && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_FRESH_LIST_SIZE_CALL_FOLD")) {
             QoreIRFreshListSizeQuery list_size_query =
                 [&](const AbstractQoreFunctionVariant* callee, size_t arg) {
                     auto info = aot_batch_callee_map->find(callee);
@@ -21149,7 +21155,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                 qore_ir_fold_fresh_list_size_calls(func, list_size_query);
         }
         size_t folded_hash_keys = 0;
-        if (!QORE_ENV_IS_SET("QORE_DISABLE_AOT_FRESH_HASH_KEY_CALL_FOLD")) {
+        if (!keep_calls_for_debugger && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_FRESH_HASH_KEY_CALL_FOLD")) {
             QoreIRFreshHashKeyQuery hash_key_query =
                 [&](const AbstractQoreFunctionVariant* callee, size_t arg,
                         std::string& key) {
@@ -21283,7 +21289,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
         }
         size_t aggregate_projections = 0;
         size_t borrowed_aggregate_projections = 0;
-        if (!QORE_ENV_IS_SET("QORE_DISABLE_AOT_AGGREGATE_RETURN_PROJECTION")) {
+        if (!keep_calls_for_debugger && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_AGGREGATE_RETURN_PROJECTION")) {
             QoreIRAggregateProjectionQuery projection_query =
                 [&](const AbstractQoreFunctionVariant* callee,
                         const QoreIRInstruction* call,
@@ -22371,11 +22377,11 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                 func.refineReferenceLocalsFromFacts();
             }
         }
-        size_t object_scalar_projections =
+        size_t object_scalar_projections = keep_calls_for_debugger ? 0 :
             projectAOTNonescapingObjectScalars(
                 func, *aot_batch_callee_map);
         size_t boxed_return_calls = 0;
-        if (!QORE_ENV_IS_SET("QORE_DISABLE_AOT_BOXED_RETURN_PARAM_FOLD")) {
+        if (!keep_calls_for_debugger && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_BOXED_RETURN_PARAM_FOLD")) {
             QoreIRBoxedReturnParamQuery boxed_return_query =
                 [&](const AbstractQoreFunctionVariant* callee,
                         const QoreIRInstruction* call,
@@ -22534,7 +22540,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
             changed = qore_ir_optimize_fresh_list_calls(func, query);
         }
         size_t collection_consumers = 0;
-        if (!QORE_ENV_IS_SET(
+        if (!keep_calls_for_debugger && !QORE_ENV_IS_SET(
                 "QORE_DISABLE_AOT_COLLECTION_PREDICATE_FUSION")) {
             QoreIRCollectionProducerQuery query =
                 [&](const AbstractQoreFunctionVariant* callee,
@@ -22598,13 +22604,13 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
         }
         size_t string_consumers = 0;
         size_t int_string_measure_consumers = 0;
-        if (!QORE_ENV_IS_SET(
+        if (!keep_calls_for_debugger && !QORE_ENV_IS_SET(
                 "QORE_DISABLE_AOT_INT_TO_STRING_MEASURE_FUSION")) {
             int_string_measure_consumers =
                 qore_ir_fuse_native_int_string_measure_consumers(func);
         }
         size_t object_int_string_measure_consumers = 0;
-        if (!QORE_ENV_IS_SET(
+        if (!keep_calls_for_debugger && !QORE_ENV_IS_SET(
                 "QORE_DISABLE_AOT_OBJECT_INT_STRING_MEASURE_FUSION")) {
             QoreIRObjectIntStringMeasureQuery query =
                 [&](const QoreIRDotEvalMethodDirectInstruction* call,
@@ -22651,7 +22657,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                     func, query);
         }
         QoreIRStringProducerQuery string_producer_query;
-        if (!QORE_ENV_IS_SET("QORE_DISABLE_AOT_STRING_PRODUCER_CONSUMER_FUSION")) {
+        if (!keep_calls_for_debugger && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_STRING_PRODUCER_CONSUMER_FUSION")) {
             string_producer_query =
                 [&](const AbstractQoreFunctionVariant* callee,
                         const QoreIRStringConsumerCallInstruction* call,
