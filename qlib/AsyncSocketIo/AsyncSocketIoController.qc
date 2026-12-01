@@ -633,7 +633,7 @@ public synchronized AsyncSocketIoController sub getGlobalAsyncIoController() {
         # the new wrapper is the caller's own, so that it can give it a logger: only a caller to which the owner rules
         # apply (a sandbox at the enforcement level of tenant isolation governs it) owns objects and can be given one;
         # code that a sandbox governs only for code safety owns every object, as trusted code does, and the transfer
-        # would be refused for it (issue #8147)
+        # would be refused for it (issues #8147, #8167)
         if (SandboxManager::isTenantIsolated()) {
             SandboxManager::transferObjectToCaller(rv);
         }
