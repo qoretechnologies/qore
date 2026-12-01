@@ -94,28 +94,50 @@ class DecodeOnlyEncodingsTest inherits QUnit::Test {
     }
 
     #! such an encoding gets the characters of its definition, as where iconv can encode it (the definitions of
-    #! qore#6796): the byte 80 is a character of EUC-KR (a C1 control character) and GBK (the euro sign), but not of
-    #! CP949 (UHC), Big5, GB2312 (EUC-CN) or GB18030, on every platform
+    #! qore#6796), on every platform: each case gives text in the encoding, its bytes, and byte sequences between
+    #! "a" and "b" with the length of the text in characters, or 0 for invalid text; the generic families that probing
+    #! finds differ from the definitions for them (ex: the generic double-byte family takes any byte from 81 as a lead
+    #! byte, and the generic EUC family refuses the C1 bytes and the single shifts of EUC-JP)
     definitions() {
         # the encodings that the iconv library of the platform cannot decode (KSC5601 with glibc)
         list<string> skipped;
-        foreach list<auto> c in ((("EUC-KR", "a가b", <61b0a162>, True), ("KSC5601", "a가b", <61b0a162>, True),
-                ("GBK", "a丂b", <61814062>, True), ("CP949", "a갂b", <61814162>, False),
-                ("Big5", "a功b", <61a55c62>, False), ("BIGFIVE", "a一b", <61a44062>, False),
-                ("GB2312", "a中b", <61d6d062>, False), ("GB18030", "a😀b", <619439fc3662>, False))) {
+        list<auto> cases = (
+            # the C1 control character 80
+            ("EUC-KR", "a가b", <61b0a162>, ((<80>, 3),)),
+            ("KSC5601", "a가b", <61b0a162>, ((<80>, 3),)),
+            # a kana character of JIS X 0201 after the single shift 8e
+            ("EUC-JP", "a日b", <61c6fc62>, ((<8ea1>, 3),)),
+            # the euro sign 80
+            ("GBK", "a丂b", <61814062>, ((<80>, 3),)),
+            # the lead bytes of UHC start at 81, its trail bytes at 41; 80 is neither
+            ("CP949", "a갂b", <61814162>, ((<80>, 0), (<8180>, 0))),
+            # the lead bytes of Big5 start at a1
+            ("Big5", "a功b", <61a55c62>, ((<80>, 0), (<8140>, 0), (<8740>, 0))),
+            ("BIGFIVE", "a一b", <61a44062>, ((<8140>, 0),)),
+            # the lead bytes of CP950 start at 81, those of Big5-HKSCS at 87
+            ("CP950", "a一b", <61a44062>, ((<8140>, 3),)),
+            ("BIG5-HKSCS", "a一b", <61a44062>, ((<8740>, 3),)),
+            # EUC-CN has code set 1 only, and no C1 characters
+            ("GB2312", "a中b", <61d6d062>, ((<80>, 0), (<8ea1>, 0))),
+            ("GB18030", "a😀b", <619439fc3662>, ((<80>, 0),)),
+        );
+        foreach list<auto> c in (cases) {
             *string reason = encoding_cannot_decode(c[0], c[2], c[1]);
             if (reason) {
                 skipped += reason;
                 continue;
             }
-            string s = binary_to_string(<618062>, c[0]);
-            if (c[3]) {
-                assertEq(3, s.length(), c[0] + " 80");
-            } else {
-                assertThrows("INVALID-ENCODING", \length(), (s,), c[0] + " 80");
+            foreach list<auto> seq in (c[3]) {
+                string s = binary_to_string(<61> + seq[0] + <62>, c[0]);
+                string label = sprintf("%s %s", c[0], seq[0].toHex());
+                if (seq[1]) {
+                    assertEq(seq[1], s.length(), label);
+                } else {
+                    assertThrows("INVALID-ENCODING", \length(), (s,), label);
+                }
             }
         }
-        if (skipped.size() == 8) {
+        if (skipped.size() == cases.size()) {
             testSkip(skipped.join("; "));
         }
     }
