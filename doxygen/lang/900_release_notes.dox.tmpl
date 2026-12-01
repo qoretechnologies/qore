@@ -98,17 +98,11 @@
     string can be continued on the next line; it was kept as a newline before (see @ref string_escape_chars;
     <a href="https://github.com/qoretechnologies/qore/issues/786">issue 786</a>).
 
-    @par Library Modules Are Parsed With Their Own Options
-    A module of the process-wide module path no longer inherits the restrictions and allowed options of the %Program
-    that loads it first, so a restricted %Program can load it in any order; its own calls of members declaring a
-    functional domain are still refused (see @ref module_parse_option_masks; <a href="https://github.com/qoretechnologies/qore/issues/6874">issue 6874</a>,
-    <a href="https://github.com/qoretechnologies/qore/issues/8205">8205</a>).
-
-    @par Library Modules Set the Allowed Options That Their Own Code Needs
-    A module of the process-wide module path that relied on an allowed option of the %Program that loaded it, such as
-    @ref Qore::PO_ALLOW_INJECTION "PO_ALLOW_INJECTION" or @ref Qore::PO_ALLOW_DEBUGGER "PO_ALLOW_DEBUGGER", sets it
-    with its own parse directive (see @ref module_parse_option_masks;
-    <a href="https://github.com/qoretechnologies/qore/issues/6874">issue 6874</a>).
+    @par Library Modules Set Their Own Parse Options
+    A library module on the process-wide module path sets the allowed options it needs in its own source,
+    so its parse options are independent of which %Program loads it first. Calls from a restricted %Program
+    remain subject to its functional-domain restrictions (see @ref module_parse_option_masks,
+    <a href="https://github.com/qoretechnologies/qore/issues/6874">issue 6874</a> and <a href="https://github.com/qoretechnologies/qore/issues/8205">issue 8205</a>).
 
     @par A Deleted Object or a Freed Weak Container Is No Value for a Type
     A deleted object or a freed weak list or hash is @ref nothing for a type that accepts it (ex: \c *int) and a type
@@ -487,11 +481,10 @@
     @ref sandbox_module_state; <a href="https://github.com/qoretechnologies/qore/issues/6748">issue 6748</a>,
     <a href="https://github.com/qoretechnologies/qore/issues/6848">issue 6848</a>).
 
-    @par The Internal State and Helpers of HttpServer Are Not Visible to Subclasses
-    The state of an @ref HttpServer::HttpServer "HttpServer" that only the class uses and its internal helper methods
-    are \c private:internal, so that no subclass, which sandboxed code can declare, reaches them (see
-    @ref sandbox_privileged_class_members; <a href="https://github.com/qoretechnologies/qore/issues/7046">issue
-    7046</a>).
+    @par HttpServer Internal Members Are Private to the Class
+    Subclasses of @ref HttpServer::HttpServer "HttpServer" can no longer access the state and helper methods
+    reserved for the server itself (see @ref sandbox_privileged_class_members,
+    <a href="https://github.com/qoretechnologies/qore/issues/7046">issue 7046</a>).
 
     @par The Socket and Goal of System Poll Operations Are Not Visible to Subclasses
     The \c sock and \c goal members of the poll operations and the file members of \c LoggerAppenderFile are
@@ -709,10 +702,10 @@
     @ref Qore::Expression::constructor() "Expression::constructor()").
 
     @par A Locked Program Keeps Its Restrictions
-    @ref Qore::Program::disableParseOptions() "Program::disableParseOptions()", the parse directives that disable
-    options and @ref Qore::Program::replaceParseOptions() "Program::replaceParseOptions()" can no longer remove the
-    restrictions of a locked child Program, and an independent Program of restricted code takes and locks that code's
-    restrictions; see @ref locked_parse_options.
+    A locked child %Program retains its @ref locked_parse_options "restrictions" across parse directives and calls to
+    @ref Qore::Program::disableParseOptions() "disableParseOptions()" or @ref Qore::Program::replaceParseOptions()
+    "replaceParseOptions()". Restricted code passes its restrictions to independent Programs it creates and to
+    non-library modules it loads, whether from source or compiled (see @ref module_parse_option_masks, issue #8122).
 
     @par Undefined or Invalid Types in cast<>() of NOTHING Are Parse Errors
     A @ref cast "cast<>()" of a literal or constant @ref nothing to an or-nothing type or under
@@ -1213,8 +1206,8 @@
     @endparblock
 
     @par OpenSSL 3.5 Is Required
-    %Qore requires OpenSSL 3.5 or later, as its QUIC and HTTP/3 support uses ngtcp2's OpenSSL backend; CMake fails
-    the configuration for an older OpenSSL, LibreSSL or BoringSSL (see the \c BUILDING file;
+    Building %Qore requires OpenSSL 3.5 or later for QUIC and HTTP/3. If CMake finds an older version, set
+    \c OPENSSL_ROOT_DIR to the supported installation (see \c BUILDING,
     <a href="https://github.com/qoretechnologies/qore/issues/8190">issue 8190</a>).
 
     @par Mime::MimeTypeYaml Is the RFC 9512 Type application/yaml
@@ -1278,11 +1271,10 @@
     an object as a nested mapping (<tt>{&lt;C object&gt;: {a: 1}}</tt>); use \c "%n" where the earlier output is
     required; see @ref yaml_format_specifications.
 
-    @par "%y" Escapes Control Characters in Strings
-    The \c "%y" and \c "%Y" @ref string_formatting "format specifiers" write the control characters of strings and
-    chars as escapes (ex: <tt>\\t</tt>, <tt>\\n</tt>, <tt>\\x01</tt>) and quote hash keys with control characters,
-    so that a string or char is written as a %Qore literal; \c "%n" and \c "%N" are unchanged; see
-    @ref yaml_format_escapes.
+    @par Escaping Control Characters in Formatted Strings
+    The \c "%y" and \c "%Y" @ref string_formatting "format specifiers" escape control characters in strings and
+    chars and quote hash keys that contain them (see @ref yaml_format_escapes,
+    issue #301).
 
     @par ProgramControl and Breakpoint Objects Are Created for Each Call
     The methods that return @ref Qore::ProgramControl "ProgramControl" and @ref Qore::Breakpoint "Breakpoint" objects
@@ -1617,10 +1609,15 @@
     functions and their source lines (<a href="https://github.com/qoretechnologies/qore/issues/8142">issue 8142</a>).
 
     @par Password Hashing and Key Derivation
-    @ref Qore::password_hash() "password_hash()" and its companions hash passwords with Argon2id, scrypt, bcrypt or
-    PBKDF2 in PHP's and passlib's formats, and @ref Qore::scrypt() "scrypt()", @ref Qore::argon2id() "argon2id()" and
-    @ref Qore::pbkdf2() "pbkdf2()" derive keys (see @ref password_hashing;
-    <a href="https://github.com/qoretechnologies/qore/issues/2259">issue 2259</a>).
+    @ref password_hashing "Password hashing functions" generate and verify Argon2id, scrypt, bcrypt and PBKDF2
+    hashes in their @ref password_hash_formats "interoperable formats". For raw key bytes, use @ref Qore::argon2id()
+    "argon2id()", @ref Qore::scrypt() "scrypt()" or @ref Qore::pbkdf2() "pbkdf2()" (up to 100,000,000 iterations
+    for PBKDF2, <a href="https://github.com/qoretechnologies/qore/issues/2259">issue 2259</a>).
+
+    @par Timed and Nonblocking Reads from a StreamPipe
+    On the input stream returned by @ref Qore::StreamPipe::getInputStream() "StreamPipe::getInputStream()",
+    @ref Qore::InputStream::readWithTimeout() "readWithTimeout()" accepts a timeout in milliseconds and
+    @ref Qore::InputStream::readNonBlock() "readNonBlock()" returns immediately (issue #8159).
 
     @par Debuggers Get the Runtime's Warnings
     @ref Qore::DebugProgram::onWarning() "DebugProgram::onWarning()" gives a debugger the warnings about the programs
@@ -1951,11 +1948,11 @@
     compilation with the new @ref qcc_tool "qcc" compiler; standard user modules are installed
     @ref aot_modules "AOT-compiled", and LLVM 16 or later is required; see @ref execution_modes "Execution Modes".
 
-    @par Debug Support of AOT-Compiled Code Is Compiled with qcc -g
-    AOT-compiled code gets the debug support that costs performance (call events for a debugger attached at any time,
-    calls that the optimizer does not fold or fuse, stepping into calls at -O0) only with @ref aot_debugging "qcc -g", which standard modules get only with
-    \c QORE_QMOD_DEBUGGING; a debugger attached to a Program with code compiled without it gets a warning once
-    (<a href="https://github.com/qoretechnologies/qore/issues/7676">issue 7676</a>).
+    @par Debugging AOT-Compiled Calls
+    @ref aot_debugging "qcc -g" preserves calls that a debugger can step into at every optimization level and reports
+    their entry and exit even when the debugger attaches while the caller is running. Set \c QORE_QMOD_DEBUGGING to
+    compile standard modules this way. A debugger receives one warning per Program containing AOT code compiled
+    without \c -g (<a href="https://github.com/qoretechnologies/qore/issues/7676">issue 7676</a> and <a href="https://github.com/qoretechnologies/qore/issues/7697">issue 7697</a>).
 
     @par New Required Libraries and Async Networking Stack
     Building %Qore requires Brotli, Zstd, LZ4, Eigen3, ICU, libprotobuf, Kerberos 5 (GSSAPI), LibYAML and the async
@@ -5487,8 +5484,8 @@
       value is unchanged
       (<a href="https://github.com/qoretechnologies/qore/issues/7759">issue 7759</a>)
     - @ref Qore::MDC2() "MDC2()", @ref Qore::MDC2_bin() "MDC2_bin()", @ref Qore::MDC2_hmac() "MDC2_hmac()" and
-      @ref Qore::MD2_bin() "MD2_bin()" always threw \c MISSING-FEATURE-ERROR, and
-      @ref Qore::Option::HAVE_MDC2 "HAVE_MDC2" was always @ref False, also when OpenSSL supports the algorithm
+      @ref Qore::MD2_bin() "MD2_bin()" can use their digest when it is available, and
+      @ref Qore::Option::HAVE_MDC2 "HAVE_MDC2" reports whether OpenSSL was built with MDC2 support
       (<a href="https://github.com/qoretechnologies/qore/issues/8217">issue 8217</a>)
 
     @section qore_2_2_1 Qore 2.2.1
