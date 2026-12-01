@@ -178,6 +178,14 @@ A row is named by its script and loop (`bench-func.q:fc`); names repeat between 
 | `bench-listmut.q` | `lm` `lms` `lp` | a `list<int>` local built with `push` and changed with `+=` and with `-=` on the element pushed, as in the `list_mutate` kernel of `bench/runtime-comparison`, and the same loop reading the element without changing it (qore#5578) |
 | `bench-args.q` | `one` `eight` `sixteen` `seventeen` `thirtytwo` | a call of a function of 1, 8, 16, 17 and 32 int parameters: the IR interpreter passes up to 8 arguments in its C++ frame and counts the slots of up to 16 by a scan, more in the thread's scratch storage (qore#5728) |
 | `bench-floatacc.q` | `fl` `fi` `fd` `fs` `fr` | `+=` on a `float` local (qore#5578) with a `float` local, an `int`, a `float` function's call and a `float` static method's call as operand, which native code adds natively, and a `code<float()>` call reference's result, which takes the lvalue path |
+| `bench-module.q` | `mf` `ms` `xf` | loops of a user module loaded from its source (`bench/modules/CgRowMod.qm`): a loop of the module calling a function of the module and a static method of the module, the module code counterparts of `bench-func.q`'s `fc` and `sc`; a loop of the script calling a function of the module (qore#5719) |
+
+A script that requires a module of `bench/modules` (`%requires <name>` for a `bench/modules/<name>.qm`, as
+`bench-module.q` requires `CgRowMod`) runs with `QORE_MODULE_DIR` set to that directory alone: the module loads from its
+source in the `ast`, `ir`, `jit` and `tiered` modes, and in the `aot` modes the build's `qcc` compiles it with the mode's
+`-O<n>` into the run's temporary directory, once for all layouts, which change only the script (the module's own
+allocations do not move with the layouts).  The other scripts run with the caller's `QORE_MODULE_DIR`, so that their
+environment is unchanged.
 
 A new bench script follows the same form, which `examples/test/runner/test_cgrows_tool.py` checks: its first line is
 `%modern`; it defines `int sub f(int a)` (which the dead statements call); each loop function starts with
