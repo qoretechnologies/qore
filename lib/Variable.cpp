@@ -1493,7 +1493,8 @@ LValueHelper::LValueHelper(LValueHelper&& o) : vl(std::move(o.vl)), tvec(std::mo
         cold_flags(o.cold_flags), before(o.before), rdt(o.rdt), weak_lock_count(o.weak_lock_count),
         assignment_only(o.assignment_only), removal_objects(std::move(o.removal_objects)),
         removed_objects(std::move(o.removed_objects)), vivified(std::move(o.vivified)),
-        member_lvalue(std::move(o.member_lvalue)), registered_write(o.registered_write),
+        member_lvalue(std::move(o.member_lvalue)),
+        registered_write((o.cold_flags & ColdRegisteredWrite) ? o.registered_write : nullptr),
         read_access(o.read_access),
         track_write_protection(o.track_write_protection),
         write_protected(o.write_protected),
@@ -1511,7 +1512,6 @@ LValueHelper::LValueHelper(LValueHelper&& o) : vl(std::move(o.vl)), tvec(std::mo
         bind_retry(nullptr) {
     o.qv = nullptr;
     // the write of a member of a registered object belongs to the new helper (qore#7882)
-    o.registered_write = nullptr;
     o.cold_flags &= ~(ColdRegisteredWrite | ColdVivified);
     // the retry of the store belongs to the new helper (qore#7391)
     if (o.cold_flags & BindRetrySet) {

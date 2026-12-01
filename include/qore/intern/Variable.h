@@ -1286,11 +1286,12 @@ public:
         //! takes the reference in held, once
         DLLLOCAL void holdObject();
     };
-    //! the write of a member of a registered object, or nullptr; see RegisteredMemberWrite
-    /** Owned by the helper, which deletes it in its destructor; set only with ColdRegisteredWrite, so that the normal
-        path tests no more than the byte of the cold work
+    //! the write of a member of a registered object; see RegisteredMemberWrite
+    /** Owned by the helper, which deletes it in its destructor; valid only with ColdRegisteredWrite, which is set with
+        it: it is not initialized otherwise, so that the construction of a helper (every assignment) does not store it,
+        and it is read only when ColdRegisteredWrite is set
     */
-    RegisteredMemberWrite* registered_write = nullptr;
+    RegisteredMemberWrite* registered_write;
 
     //! Marks the whole graph of the new value of a write of code that no sandbox governs before it is committed, with
     //! the object's lock held (see RegisteredMemberWrite); raises SANDBOX-REGISTRATION-ERROR and returns -1 if it
