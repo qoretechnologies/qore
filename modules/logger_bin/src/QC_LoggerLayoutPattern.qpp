@@ -74,7 +74,7 @@
         176 [23] INFO  MyLogger - New record created
     @endverbatim
 */
-qclass LoggerLayoutPattern [ns=Qore::Logger; arg=QoreLoggerLayoutPattern* llp; vparent=LoggerLayout, LoggerPattern];
+qclass LoggerLayoutPattern [ns=Qore::Logger; arg=QoreLoggerLayoutPattern* llp; vparent=LoggerLayout, LoggerPattern; values_visitor=qore_logger_pattern_check_values];
 
 //! Creates the object
 /**

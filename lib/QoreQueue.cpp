@@ -939,3 +939,21 @@ Queue* Queue::queueRefSelf() const {
    ((Queue*)this)->ref();
    return (Queue*)this;
 }
+
+QoreListNode* qore_queue_private::getValuesForCheck() const {
+    try {
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), nullptr);
+        AutoLocker al(l);
+        for (const QoreQueueNode* n = head; n; n = n->next) {
+            rv->push(n->node.refSelf(), nullptr);
+        }
+        return rv.release();
+    } catch (std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
+QoreListNode* qore_queue_check_values(AbstractPrivateData* pd) {
+    Queue* q = static_cast<Queue*>(pd);
+    return qore_queue_private::get(*q)->getValuesForCheck();
+}

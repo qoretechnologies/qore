@@ -1,0 +1,28 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module of program-creator-restrictions.qtest: it passes the code of its callers on to another module, which
+# compiles it in a Program that it creates
+
+%modern
+%requires PcrCompiler
+
+module PcrRelay {
+    version = "1.0";
+    desc = "passes the code of its callers on to PcrCompiler (program-creator-restrictions.qtest)";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace PcrRelay {
+#! has PcrCompiler compile the code in a child Program of PcrCompiler's Program
+public auto sub child(string src) {
+    return PcrCompiler::child(src);
+}
+
+#! has PcrCompiler compile the code in an independent Program
+public auto sub independent(string src) {
+    return PcrCompiler::independent(src);
+}
+}

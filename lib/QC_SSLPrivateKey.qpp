@@ -78,7 +78,7 @@ static void SSLPrivateKey_deserializer(QoreObject& self, const QoreHashNode* sda
     for source data that requires a password to use, the serialized representation of the
     private key should be protected carefully (transmitted only in an encrypted stream)
  */
-qclass SSLPrivateKey [arg=QoreSSLPrivateKey* pk; vparent=Serializable; serializer=reinterpret_cast<q_serializer_t>(SSLPrivateKey_serializer); deserializer=SSLPrivateKey_deserializer];
+qclass SSLPrivateKey [arg=QoreSSLPrivateKey* pk; vparent=Serializable; serializer=reinterpret_cast<q_serializer_t>(SSLPrivateKey_serializer); deserializer=SSLPrivateKey_deserializer; flags=noQoreValues];
 
 //! Creates the SSLPrivateKey object from the PEM-encoded text representation of the private key passed
 /** @param pem The PEM-encoded text representation of the private key

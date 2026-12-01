@@ -66,13 +66,16 @@ public class DataProviderWebhook {
         @param destroy a callback for deleting webhooks; takes the hash returned by \a create
 
         @throw WEBHOOK-API-ERROR the webhook APIs are already registered
-        @throw DATA-PROVIDER-CALLBACK-ERROR a sandbox governs the caller
+        @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code, or a sandbox governs
+        it and a callback records the provenance of a sandbox or runs the code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached(); qore#7745)
     */
     static registerWebhookApis(code create, code destroy) [dom=PROCESS_CONTROL] {
-        # process-wide callbacks run on the threads of every interface that creates a webhook
-        if (SandboxManager::isSandboxed()) {
-            throw "DATA-PROVIDER-CALLBACK-ERROR", "code that a sandbox governs cannot register the webhook APIs: they "
-                "would run on the threads of other tenants and of trusted code";
+        # process-wide callbacks run on the threads of every interface that creates a webhook (qore#7745)
+        if (!SandboxManager::isProcessWideRegistrationAllowedFor((create, destroy))) {
+            throw "DATA-PROVIDER-CALLBACK-ERROR", "code that is restricted or acts for restricted code cannot "
+                "register the webhook APIs, nor code that a sandbox governs callbacks that record the provenance of a "
+                "sandbox: they would run on the threads of other tenants and of trusted code";
         }
         if (webhookCreate) {
             throw "WEBHOOK-API-ERROR", "Webhook APIs are already registered";

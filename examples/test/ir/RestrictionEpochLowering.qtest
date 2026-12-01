@@ -1,0 +1,254 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in qcc executables
+# test-platform: macos - JIT and AOT code generation and linking of the restriction epoch call and sandboxed Programs
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+%exec-class RestrictionEpochLoweringTest
+
+#! The JIT and AOT call of SandboxManager::getRestrictionEpoch() (qore#7856)
+/** JIT and AOT code calls qore_rt_restriction_epoch() in place of the static method, with a native int result: the
+    epochs that trusted code, restricted code, code of this Program that restricted code calls and the code of trusted
+    and restricted child Programs get, also in a try block, are those of the AST interpreter in every execution mode and
+    in qcc executables; the generated code calls the runtime function in place of the static method call, and
+    QORE_DISABLE_AOT_RESTRICTION_EPOCH=1 keeps the static method call.
+*/
+class RestrictionEpochLoweringTest inherits QUnit::Test {
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        string qcc = TestInterpreter::qcc_compiler() ?? libdir + "/qcc";
+        string fixture = get_script_dir() + "/RestrictionEpochLowering.qr";
+        *string expected;
+
+        #! the functions whose only static method call is the call of getRestrictionEpoch()
+        const EpochFunctions = ("epoch", "epochTry", "sameEpoch");
+        const DisabledEnv = "QORE_DISABLE_AOT_RESTRICTION_EPOCH=1 ";
+        const Controls = ({"name": "enabled", "env": "", "enabled": True},
+            {"name": "disabled", "env": DisabledEnv, "enabled": False});
+
+        #! the directory of the compiled files, removed when the test ends
+        TmpDir dir("qore-restriction-epoch-lowering-");
+    }
+
+    constructor() : Test("restriction epoch lowering", "1.0", \ARGV) {
+        addTestCase("interpreter results", \interpreter());
+        addTestCase("execution modes match the interpreter", \modes());
+        addTestCase("the AOT object references the runtime function", \objectSymbols());
+        addTestCase("the epoch calls do not call the static method", \calls());
+        addTestCase("qcc executables match the interpreter", \aot());
+        addTestCase("foreign code: a class imported into a host Program", \foreign());
+        addTestCase("the code of a user module called by restricted code", \userModule());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private string env() {
+        return "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " QORE_LIBDIR="
+            + quote(libdir) + " ";
+    }
+
+    #! returns the undefined symbols of an object file
+    private string undefinedSymbols(string object) {
+        int status;
+        string out = backquote("nm -u " + quote(object), \status);
+        assertEq(0, status, out);
+        return out;
+    }
+
+    #! runs a qcc compile and returns its output
+    private string compile(string args, string prefix = "") {
+        int status;
+        string out = backquote(prefix + env() + quote(qcc) + " " + args + " 2>&1", \status);
+        assertEq(0, status, out);
+        # negative: the compile does not refuse any function
+        assertNRegex("cannot serialize function|slot map walk did not assign", out);
+        return out;
+    }
+
+    #! runs a qcc executable: its output on stdout, with its stderr checked apart from the module loader's warnings
+    private string runExecutable(string executable, string prefix = "") {
+        hash<ModeRunResult> r = ExecModeHarness::run_command(env() + prefix + quote(executable), NOTHING,
+            "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.out);
+        assertEq("", r.stderr, executable);
+        return r.stdout;
+    }
+
+    private string getExpected() {
+        return expected ?? (expected = ExecModeHarness::run_stdout(env() + quote(qore) + " --exec-mode=ast "
+            + quote(fixture)));
+    }
+
+    private assertLine(string out, string line) {
+        assertTrue(inlist(line, out.split("\n")), line);
+    }
+
+    interpreter() {
+        string out = getExpected();
+        # checked by hand
+        assertLine(out, "trusted nonzero: True");
+        assertLine(out, "trusted object: True");
+        # the epoch is the one that a check of a trusted object gives
+        assertLine(out, "check epoch is the epoch: True");
+        assertLine(out, "same epoch: True");
+        assertLine(out, "try: True");
+        assertLine(out, "value: \"integer string integer same\"");
+        assertLine(out, "first check: False");
+        assertLine(out, "kept is the epoch: True");
+        assertLine(out, "kept check: False");
+        assertLine(out, "epoch changed: True");
+        assertLine(out, "kept is the new epoch: True");
+        # negative: restricted code gets 0, also in a try block and from a check
+        assertLine(out, "restricted: 0");
+        assertLine(out, "restricted try: 0");
+        assertLine(out, "restricted check: 0");
+        assertLine(out, "restricted object: True");
+        assertLine(out, "restricted object epoch: 0");
+        assertLine(out, "restricted object check: True");
+        assertLine(out, "kept after restricted: 0");
+        assertLine(out, "trusted object again: False");
+        assertLine(out, "kept again is the epoch: True");
+        # the code of this Program that restricted code calls is this Program's
+        assertLine(out, "trusted code called by restricted code: True");
+        assertLine(out, "trusted closure called by restricted code: True");
+        assertLine(out, "trusted Program: True");
+        assertLine(out, "trusted Program try: True");
+        assertLine(out, "restricted code by reference: 0");
+        assertLine(out, "restricted code called by trusted code by reference: 0");
+    }
+
+    modes() {
+        string ast = getExpected();
+        foreach string mode in (("ir", "jit", "tiered")) {
+            assertEq(ast, ExecModeHarness::run_stdout(env() + quote(qore) + " --exec-mode=" + mode + " "
+                + quote(fixture)), mode);
+        }
+        assertEq(ast, ExecModeHarness::run_ir_tier(env() + quote(qore) + " --exec-mode=tiered " + quote(fixture)),
+            "IR tier");
+        assertEq(ast, ExecModeHarness::run_stdout(env() + DisabledEnv + quote(qore) + " --exec-mode=jit "
+            + quote(fixture)), "jit control");
+    }
+
+    #! the object references qore_rt_restriction_epoch(), and the control does not
+    objectSymbols() {
+        foreach hash<auto> control in (Controls) {
+            string out_dir = dir.path + "/qo-" + control.name;
+            mkdir(out_dir);
+            compile("-O3 -c --output-dir=" + quote(out_dir) + " " + quote(fixture), control.env);
+            string object = out_dir + "/RestrictionEpochLowering.qo";
+            assertTrue(is_file(object), control.name);
+            string undefined = undefinedSymbols(object);
+            # Mach-O (macOS) prefixes C symbol names with an underscore, ELF (Linux) does not; "\b" cannot match between
+            # the underscore and the name, as both are word characters
+            assertEq(control.enabled, undefined =~ /\b_?qore_rt_restriction_epoch\b/,
+                control.name + ": " + undefined);
+        }
+    }
+
+    #! returns the bodies of the functions of the LLVM IR dump of the function (the function and its fast entry)
+    private static list<string> getBodies(string dump, string name) {
+        list<string> bodies = ();
+        string marker = "@" + name + "_";
+        foreach string def in (dump.split("\ndefine ")) {
+            int end = def.find("\n}\n");
+            string head = def.substr(0, def.find("\n"));
+            if (end > 0 && head.find(marker) >= 0) {
+                bodies += def.substr(0, end);
+            }
+        }
+        return bodies;
+    }
+
+    #! returns the number of calls in the code of the runtime functions whose names start with \a prefix
+    private static int countCalls(string code, string prefix) {
+        *list<*string> called = (code =~ x/@(qore_rt_[a-z_]+)\(/g);
+        return (select called ?? (), $1.equalPartial(prefix)).size();
+    }
+
+    #! the functions call qore_rt_restriction_epoch() and no static method; the control calls the static method
+    calls() {
+        foreach hash<auto> control in (Controls) {
+            string executable = dir.path + "/" + control.name;
+            string dump = compile("-O0 -o " + quote(executable) + " " + quote(fixture),
+                control.env + "QORE_DUMP_IR_BEFORE_OPT=1 ");
+            foreach string name in (EpochFunctions) {
+                list<string> bodies = getBodies(dump, name);
+                assertGt(0, bodies.size(), control.name + " " + name);
+                int epoch_calls = (foldl $1 + $2, (map countCalls($1, "qore_rt_restriction_epoch"), bodies)) ?? 0;
+                int static_calls = (foldl $1 + $2, (map countCalls($1, "qore_rt_call_static"), bodies)) ?? 0;
+                assertEq(control.enabled, epoch_calls > 0, control.name + " " + name);
+                assertEq(control.enabled, static_calls == 0, control.name + " " + name);
+            }
+            assertEq(getExpected(), runExecutable(executable), control.name);
+        }
+    }
+
+    #! runs a fixture in each execution mode and as a qcc -O3 executable: the outputs are those of the AST interpreter
+    /** @param name the name of the fixture next to the test, without its extension
+        @param lines lines that the output of the AST interpreter has, checked by hand
+
+        @return the output of the AST interpreter
+    */
+    private string checkFixture(string name, list<string> lines) {
+        string path = get_script_dir() + "/" + name + ".qr";
+        string ast = ExecModeHarness::run_stdout(env() + quote(qore) + " --exec-mode=ast " + quote(path));
+        map assertLine(ast, $1), lines;
+        foreach string mode in (("ir", "jit", "tiered")) {
+            assertEq(ast, ExecModeHarness::run_stdout(env() + quote(qore) + " --exec-mode=" + mode + " "
+                + quote(path)), name + " " + mode);
+        }
+        string executable = dir.path + "/" + name;
+        compile("-O3 -o " + quote(executable) + " " + quote(path));
+        assertEq(ast, runExecutable(executable), name + " qcc -O3");
+        return ast;
+    }
+
+    #! the code of a class that a tenant Program exports to a host Program is the tenant's: restricted when the
+    #! tenant is, trusted when only the host is restricted
+    foreign() {
+        checkFixture("RestrictionEpochForeign", (
+            "both trusted: {tenant own: True, host own: True, obj.ep: True, obj.epTry: True, obj.cb: True, "
+                "via host: True, via host cb: True}",
+            "tenant restricted: {tenant own: False, host own: True, obj.ep: False, obj.epTry: False, obj.cb: False, "
+                "via host: False, via host cb: False}",
+            "host restricted: {tenant own: True, host own: False, obj.ep: True, obj.epTry: True, obj.cb: True, "
+                "via host: True, via host cb: True}",
+        ));
+    }
+
+    #! the code of a user module is the module's: it gets the epoch also when restricted code calls it; a closure of
+    #! restricted code that the module calls is restricted, and code of the host that restricted code calls is not
+    userModule() {
+        checkFixture("RestrictionEpochModule", (
+            "trusted: {own: True, lib: True, lib_try: True, lib_call_own: True, lib_call_lib: True, holder: 1, "
+                "host via child: True}",
+            "restricted: {own: False, lib: True, lib_try: True, lib_call_own: False, lib_call_lib: True, holder: 1, "
+                "host via child: True}",
+            "main lib: True",
+        ));
+    }
+
+    aot() {
+        string ast = getExpected();
+        string executable = dir.path + "/fixture";
+        foreach string prefix in (("", "QORE_AOT_EH=1 ")) {
+            foreach string level in (("-O0", "-O3")) {
+                string label = prefix + level;
+                compile(level + " -o " + quote(executable) + " " + quote(fixture), prefix);
+                assertEq(ast, runExecutable(executable, prefix), label);
+            }
+        }
+    }
+}

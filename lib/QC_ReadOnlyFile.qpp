@@ -220,7 +220,7 @@ const S_ISVTX = S_ISVTX;
     @since %Qore 0.8.6 this class was split from the @ref Qore::File class and added as a base class of
     @ref Qore::File
  */
-qclass ReadOnlyFile [arg=File* f; dom=FILESYSTEM; vparent=AbstractPollableIoObjectBase];
+qclass ReadOnlyFile [arg=File* f; dom=FILESYSTEM; vparent=AbstractPollableIoObjectBase; values_visitor=qore_file_check_values];
 
 //! Creates the %ReadOnlyFile object
 /** The constructor takes the file path and one optional argument that will set the default

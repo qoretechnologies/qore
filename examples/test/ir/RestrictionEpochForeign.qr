@@ -1,0 +1,65 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+# a fixture of RestrictionEpochLowering.qtest (qore#7856): the epoch read by foreign
+# code, a class that a tenant Program exports to a host Program with importClass(), with the tenant or the
+# host restricted
+%modern
+%no-child-restrictions
+
+const TenantCode = "%modern
+int sub own() { return SandboxManager::getRestrictionEpoch(); }
+public class TC {
+    int ep() { return SandboxManager::getRestrictionEpoch(); }
+    int epTry() { try { return SandboxManager::getRestrictionEpoch(); } catch (hash<ExceptionInfo> ex) { return -1; } }
+    code cb() { return int sub () { return SandboxManager::getRestrictionEpoch(); }; }
+}
+sub export_to(Program t) { t.importClass(\"TC\"); }
+";
+
+const HostCode = "%modern
+object sub make() { return new TC(); }
+int sub via_host(object o) { return o.ep(); }
+int sub via_host_cb(object o) { code c = o.cb(); return c(); }
+int sub host_own() { return SandboxManager::getRestrictionEpoch(); }
+";
+
+const Restrict = PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NO_EXTERNAL_INFO | PO_NO_TERMINAL_IO;
+
+sub run(string label, int tenant_po, *SandboxManager tsm, int host_po, *SandboxManager hsm) {
+    Program tenant(tenant_po);
+    if (tsm) {
+        tenant.setSandboxManager(tsm);
+    }
+    tenant.parse(TenantCode, "tenant");
+    Program host(host_po);
+    if (hsm) {
+        host.setSandboxManager(hsm);
+    }
+    tenant.callFunction("export_to", host);
+    host.parse(HostCode, "host");
+    object o = host.callFunction("make");
+    hash<auto> r = {
+        "tenant own": tenant.callFunction("own") != 0,
+        "host own": host.callFunction("host_own") != 0,
+        "obj.ep": o.ep() != 0,
+        "obj.epTry": o.epTry() != 0,
+        "obj.cb": o.cb()() != 0,
+        "via host": host.callFunction("via_host", o) != 0,
+        "via host cb": host.callFunction("via_host_cb", o) != 0,
+    };
+    printf("%s: %y\n", label, r);
+}
+
+run("both trusted", PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, NOTHING, PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS,
+    NOTHING);
+run("tenant restricted", PO_NEW_STYLE | Restrict, new SandboxManager(), PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS,
+    NOTHING);
+run("host restricted", PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, NOTHING, PO_NEW_STYLE | Restrict,
+    new SandboxManager());
+run("tenant sm only", PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, new SandboxManager(),
+    PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, NOTHING);
+run("host sm only", PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, NOTHING, PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS,
+    new SandboxManager());

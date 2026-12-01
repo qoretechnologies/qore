@@ -459,8 +459,9 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
     native bodies, and top-level code with such calls has no debug IR and runs
     its native code, with no statement events.  When a debugger attaches to a Program that
     has AOT code compiled without \c -g, or such code is registered into a Program
-    that a debugger is attached to, %Qore prints a warning once for the Program to
-    standard error.  Only the code of the debugged Program counts: the code of a
+    that a debugger is attached to, %Qore gives the debugger a warning once for the
+    Program (see @ref debugging_warnings), which a debugger that does
+    not report it itself writes to standard error.  Only the code of the debugged Program counts: the code of a
     module runs in the module's own Program, of which a debugger attached to a
     Program that uses the module gets no events, so the modules that a debugger
     such as \c qdbg loads itself give no warning:

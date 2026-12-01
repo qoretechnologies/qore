@@ -304,7 +304,7 @@ static int qore_ftp_wait_controller_queue_relay(QoreObject* queue_obj, OutputStr
                 label, v->getFullTypeName());
             return -1;
         }
-        result = v.release().get<QoreHashNode>();
+        result = v.releaseAs<QoreHashNode>();
         // a transfer that failed is not waited for further
         if (qore_ftp_check_controller_result(*result, label, xsink)) {
             return -1;

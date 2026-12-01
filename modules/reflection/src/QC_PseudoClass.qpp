@@ -141,7 +141,8 @@ qclass PseudoClass [
     ns=Qore::Reflection;
     arg=QoreReflectionClass* c;
     dom=REFLECTION;
-    vparent=AbstractClass
+    vparent=AbstractClass;
+    flags=noQoreValues
 ];
 
 //! Creates a %PseudoClass object for the given value's type

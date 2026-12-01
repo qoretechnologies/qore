@@ -1,0 +1,22 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a data provider registration module that the process configures by name in program-creator-restrictions-
+# modules.qtest (PcrEnvChild.q)
+
+%modern
+
+module PcrDpReg {
+    version = "1.0";
+    desc = "a data provider registration module of the process";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace PcrDpReg {
+#! no data providers
+public hash<string, string> sub get_data_provider_map() {
+    return {};
+}
+}

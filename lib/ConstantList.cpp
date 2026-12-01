@@ -1013,13 +1013,25 @@ ConstantList::ConstantList(const ConstantList& old, const QoreParseOptions& po, 
 
         ConstantEntry* ce = i->second;
 
-        if (ce->getModuleName() || !get_module_context_name()) {
-            ce->ref();
-        } else {
-            ce = new ConstantEntry(*ce);
+        // the destructor does not run if the constructor fails: the entries copied and the references taken are
+        // released here (qore#7708)
+        try {
+            QORE_CLASS_COPY_FAULT_POINT();
+            if (ce->getModuleName() || !get_module_context_name()) {
+                ce->ref();
+            } else {
+                ce = new ConstantEntry(*ce);
+            }
+            try {
+                cnemap.append(cnemap_t::value_type(ce->getName(), ce));
+            } catch (...) {
+                ce->deref(nullptr);
+                throw;
+            }
+        } catch (...) {
+            clearIntern(nullptr);
+            throw;
         }
-
-        cnemap.append(cnemap_t::value_type(ce->getName(), ce));
         //printd(5, "ConstantList::ConstantList(old=%p) this=%p copying %s (%p)\n", &old, this, i->first,
         //  i->second->node);
     }

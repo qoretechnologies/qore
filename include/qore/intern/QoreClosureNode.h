@@ -173,6 +173,15 @@ public:
         return dispatchValue(args, xsink);
     }
 
+    //! Gives references to the values that the closure captured (and the object that it is bound to), for the
+    //! value-aware registration checks (qore#7745)
+    /** The caller releases the values given, also when it fails.
+
+        @return 0 for OK, -1 if a captured variable cannot be read safely now, holds a reference, or an allocation
+        failed (fails closed)
+    */
+    DLLLOCAL virtual int getCapturedValuesForCheck(std::vector<QoreValue>& values) const;
+
 protected:
     const QoreClosureParseNode* closure;
     mutable ThreadSafeLocalVarRuntimeEnvironment closure_env;
@@ -452,6 +461,9 @@ public:
     DLLLOCAL virtual QoreProgram* getProgram() const {
         return obj->getProgram();
     }
+
+    //! The captured values, and the object that the closure is bound to (qore#7745)
+    DLLLOCAL int getCapturedValuesForCheck(std::vector<QoreValue>& values) const override;
 
     DLLLOCAL virtual QoreObject* refSelfForBackground(ExceptionSink* xsink) const;
 

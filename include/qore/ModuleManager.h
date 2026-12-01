@@ -82,7 +82,11 @@
     getEnforcementLevel(), isEnforcementLevelFixed() and qore_caller_tenant_isolated()) with its feature macro
     QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL (#6842), qore_caller_owns_object(), qore_check_caller_owns_object() and
     qore_check_caller_deletes_object() with their feature macro QORE_HAVE_SANDBOX_OBJECT_OWNER_CHECK (#7102, #6842),
-    and qore_transfer_object_to_caller() with its feature macro QORE_HAVE_SANDBOX_OBJECT_TRANSFER (#6842);
+    and qore_transfer_object_to_caller() with its feature macro QORE_HAVE_SANDBOX_OBJECT_TRANSFER (#6842),
+    qore_check_process_wide_registration_of() with its feature macro QORE_HAVE_CHECK_PROCESS_WIDE_REGISTRATION_OF and
+    qore_register_sandbox_class_descriptor() with its feature macro QORE_HAVE_SANDBOX_CLASS_DESCRIPTOR, and
+    qore_class_set_private_data_value_free() and qore_class_set_private_data_visitor() with their feature macro
+    QORE_HAVE_PRIVATE_DATA_VALUE_CHECK (#7745);
     changed in 2.3 (never in a released module API): qore_type_get_code_param_types() and
     qore_type_get_type_arguments() have forms that copy the types to a type_vec_t that the caller gives and return a
     bool (#6419), with their feature macros _QORE_HAS_CODE_PARAM_TYPES_BY_REF and _QORE_HAS_TYPE_ARGUMENTS_BY_REF;
@@ -91,8 +95,10 @@
     built with the earlier 2.3 headers load and run (#6936); SocketPollOperationBase::getReferencedSocketObject() is
     exported instead of inline, and the classes of qore/SocketPollOperation.h (SocketPollSocketOperationBase and its
     subclasses) have the base class SocketPollOperationMembers, which keeps the socket and goal of their objects (#6839)
+    @since %Qore 3.0: 2.4, which keeps opaque registrations across value transfers and releases them when
+    a module's inline holder code takes a raw node (#6049)
 */
-#define QORE_MODULE_API_MINOR 3
+#define QORE_MODULE_API_MINOR 4
 
 #define QORE_MODULE_COMPAT_API_MAJOR QORE_MODULE_API_MAJOR  //!< the major number of the earliest recommended Qore module API
 #define QORE_MODULE_COMPAT_API_MINOR QORE_MODULE_API_MINOR  //!< the minor number of the earliest recommended Qore module API
@@ -242,7 +248,7 @@ struct QoreModuleInfo {
         @warning the module API version is validated only after the description function has filled in the struct; a
         library that implements module API 2.2 or earlier creates a struct without this field, so a module that such a
         library may load (by an explicit path, or by a file name without the API suffix) sets it only if
-        is_module_api_supported(2, 3) is true; the library then refuses the module for its API version without the
+        is_module_api_supported(QORE_MODULE_API_MAJOR, QORE_MODULE_API_MINOR) is true; the library then refuses the module for its API version without the
         write
 
         @see QoreModuleCommandContext

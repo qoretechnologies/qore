@@ -45,6 +45,10 @@ qclass Expression [arg=QoreExpression* e];
     @param source The source to the expression
     @param label the label for the expression
 
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the Program is not
+    (see @ref sandbox_lent_program_information); checked first
+    @throw PROGRAM-ERROR code with functional-domain restrictions that the Program does not have is on the call stack,
+    or its restrictions could not be resolved (see @ref program_creator_restrictions)
     @throw PARSE-EXCEPTION the source of the expression cannot be parsed; a parse directive at the start of a line
     (such as \c %%requires, \c %%define or a parse option) cannot be used in it, nor can a declaration (such as a
     function, class, constant, namespace or global variable) after code that ends the expression, nor a global

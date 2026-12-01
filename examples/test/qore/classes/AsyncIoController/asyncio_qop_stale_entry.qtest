@@ -85,7 +85,7 @@ class AsyncIoQopStaleEntryTest inherits QUnit::Test {
     constructor() : Test("AsyncIoQopStaleEntryTest", "1.0") {
         addTestCase("an operation whose address has the entry of a deleted object completes", \completesTest());
         addTestCase("the deletion of such an operation's object still cancels it", \deletionCancelsTest());
-        addTestCase("an operation of a deleted object submitted again is canceled", \resubmitDeletedTest());
+        addTestCase("an operation of a deleted object cannot be submitted again", \resubmitDeletedTest());
         set_return_value(main());
     }
 
@@ -166,15 +166,17 @@ class AsyncIoQopStaleEntryTest inherits QUnit::Test {
         on_exit AsyncIoController::cancelByOwner(key);
         AsyncIoController::getInfo();
         delete op;
-        # submitted again while its first operation may still be registered: it is canceled, as its object is deleted
-        auto rq2 = AsyncIoController::submit(<SocketPollOperationInfo>{
-            "sock": n,
-            "spop": again,
-            "owner": key,
-            "key": key + "-again",
-            "to": -1s,
+        # submitted again while its first operation may still be registered: the deleted object is no value for the
+        # type of the operation's member, which refuses it (qore#7779)
+        assertThrows("RUNTIME-TYPE-ERROR", sub () {
+            AsyncIoController::submit(<SocketPollOperationInfo>{
+                "sock": n,
+                "spop": again,
+                "owner": key,
+                "key": key + "-again",
+                "to": -1s,
+            });
         });
         assertTrue(rq.get(HangGuard).canceled, "the deletion of the object cancels its first operation");
-        assertTrue(rq2.get(HangGuard).canceled, "the operation of the deleted object submitted again is canceled");
     }
 }
