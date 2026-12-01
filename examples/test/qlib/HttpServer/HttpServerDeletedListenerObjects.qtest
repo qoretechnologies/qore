@@ -854,8 +854,10 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
         The test gives the completions of the accept errors itself, as HttpAcceptPollOperation::onComplete() gives
         them to the controller; the object is deleted by the log appender, in the thread of the completion, when the
         controller logs the start of the delays (before it starts the timer) or the accept error (after it started
-        the timer).  The listening socket of the completions is one of their own, so that the stop of the listener can
-        only come from the delayed accept
+        the timer (whose first delay is 100 ms: a test thread stalled for longer between the two would see the timer
+        submit an accept operation for the socket first, whose deletion then ends the operation, which stops the
+        listener's accepts too, qore#8092)).  The listening socket of the completions is one of their own, so that the
+        stop of the listener can only come from the delayed accept (or from an operation that it submitted)
 
         @param what \c "socket-before": the listening socket is deleted before the timer is started;
         \c "socket-after": after the timer was started; \c "target": the target is deleted before the timer is
@@ -911,8 +913,8 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
         assertEq(1, mlog.matching("^Accept errors in a row").size(), "the second accept error starts the delays");
         if (what == "target") {
             assertTrue(!target, "the target was deleted");
-            # the delayed accept operation takes the deleted target, as the listener's own accept operations do: the
-            # accepted connection is closed, and the listener stops accepting
+            # the delayed accept operation takes the deleted target, as the listener's own accept operations do; the
+            # connection is accepted by any of them, which closes it and stops the listener's accepts
             connectResult(port);
             assertRegex("^the async target of listener \"" + lhash + "\" was deleted", mlog.signals.get(HangTimeout),
                 "the stop of the listener's accepts is logged");
