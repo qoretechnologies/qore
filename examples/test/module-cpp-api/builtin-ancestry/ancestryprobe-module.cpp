@@ -88,6 +88,27 @@
     - <tt>AncestryProbe::copyInGap(Program target, code cb, bool abstract)</tt>: \c B is imported into \a target by
       \a cb in the gap; the copy gets the members and abstract methods of the later ancestors of \c A once \c A is
       complete (qore#7701, qore#7702)
+    - <tt>AncestryProbe::abstractResolveWait(Program p1, Program p2)</tt>,
+      <tt>AncestryProbe::abstractResolveOnce(list<Program> pgms, int calls)</tt>,
+      <tt>AncestryProbe::abstractResolveConcurrent(list<Program> pgms)</tt>: threads copy a class (sharing its private
+      data, as the jni module adds a class to a Program) and resolve the abstract methods of the copies at the same
+      time; the resolutions are serialized, and a resolved class whose methods did not change is not written again
+      (qore#7993)
+    - <tt>AncestryProbe::abstractResolveAddSystemWait(Program p1, Program p2)</tt>,
+      <tt>AncestryProbe::abstractResolveAddSystemConcurrent(list<Program> pgms, int calls)</tt>: threads add copies
+      of a class to their Programs (QoreNamespace::addSystemClass()) while the copies are resolved and a method of
+      the class is called; the flags of a system class are not written again (qore#7993)
+    - <tt>AncestryProbe::abstractResolveParentLater(Program pgm)</tt>: a class resolved while its parent class lacks
+      the implementation of an abstract method is resolved again by the resolution of a copy once the parent class has
+      it (qore#7993)
+    - <tt>AncestryProbe::abstractResolveChain(Program pgm, string shape)</tt>,
+      <tt>AncestryProbe::abstractResolveBaseLater(Program pgm)</tt>,
+      <tt>AncestryProbe::abstractResolveRelaxed(Program pgm)</tt>: a class is resolved again once an
+      ancestor created a method (chains of three and four levels and a diamond, by one copy of each class, the lowest
+      first), once a base class is added to an ancestor, and once its relaxed matching is set (qore#7993)
+    - <tt>AncestryProbe::abstractResolveFault(int step, bool own, bool retry)</tt>: a resolution that fails at a fault
+      point leaves the abstract variant pending, no method half added, and the references balanced, for a class
+      resolved again or destroyed (qore#7993)
 
     Qore Programming Language
 
@@ -124,6 +145,7 @@
 #include <condition_variable>
 #include <cstring>
 #include <functional>
+#include <stdexcept>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -2664,6 +2686,1041 @@ QoreValue f_copy_accessor_race(const QoreListNode* args, RuntimeConfig&, Excepti
     }
     return rv.release();
 }
+
+typedef void (*abstract_resolve_hook_setter_t)(void (*)(const QoreClass*, int));
+typedef void (*abstract_resolve_counters_t)(int64*, int64*, int64*);
+
+//! the counters of the resolutions of the abstract methods of classes (qore#7993); debug builds only
+struct AbstractResolveCounters {
+    int64 inside = 0;
+    int64 writes = 0;
+    int64 resolutions = 0;
+};
+
+abstract_resolve_counters_t get_abstract_resolve_counters() {
+    return reinterpret_cast<abstract_resolve_counters_t>(dlsym(RTLD_DEFAULT, "qore_dbg_abstract_resolve_counters"));
+}
+
+AbstractResolveCounters read_abstract_resolve_counters(abstract_resolve_counters_t f) {
+    AbstractResolveCounters c;
+    f(&c.inside, &c.writes, &c.resolutions);
+    return c;
+}
+
+//! frees the private data of an object of \c C of the jni recipe of qore#7993
+void recipe_destructor(QoreObject*, AbstractPrivateData* data, RuntimeConfig&, ExceptionSink* xsink) {
+    data->deref(xsink);
+}
+
+//! the classes of the jni recipe of qore#7993: builtin \c I declares the abstract method \c m(), builtin \c C
+//! implements it, \c P inherits \c C and \c I (its resolution creates \c P::m() for the variant of \c C), and \c X
+//! inherits \c P and has methods of its own
+struct AbstractRecipe {
+    QoreClass* p = nullptr;
+
+    explicit AbstractRecipe(Scenario& s) {
+        QoreClass* i = s.create("I");
+        i->initializeBuiltin();
+        i->addAbstractMethod("m", Public, QCF_NO_FLAGS, bigIntTypeInfo, 0);
+        s.add(i);
+        QoreClass* c = s.create("C");
+        c->initializeBuiltin();
+        // its private data, which m() returns a value of
+        c->addConstructor(nullptr, late_constructor);
+        c->setDestructor(recipe_destructor);
+        c->addMethod("m", late_value, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
+        s.add(c);
+        p = s.create("P");
+        p->addBaseClass(c, false);
+        p->addBaseClass(i, false);
+        p->initializeBuiltin();
+        p->runtimeResolveAbstractMethods();
+        s.add(p);
+    }
+
+    //! returns a new subclass \a X of \c P with the methods \c x1() and \c x2(), not registered; resolved if
+    //! \a resolve, as the jni module resolves a class before it registers it
+    QoreClass* createX(Scenario& s, bool resolve) {
+        QoreClass* x = s.create("X");
+        x->addBaseClass(p, false);
+        x->initializeBuiltin();
+        x->addMethod("x1", late_value, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
+        x->addMethod("x2", late_value, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
+        if (resolve) {
+            x->runtimeResolveAbstractMethods();
+        }
+        return x;
+    }
+};
+
+//! copies \a x as the jni module adds a class to a Program (the copy shares the private data of the class) and
+//! resolves the abstract methods of the copy with \a pgm as the current Program
+void copy_and_resolve(const QoreClass* x, QoreProgram* pgm) {
+    QoreProgramContextHelper pch(pgm);
+    QoreClassHolder copy(new QoreClass(*x));
+    static_cast<QoreClass*>(copy)->runtimeResolveAbstractMethods();
+}
+
+//! returns the Programs of a list of Program objects, referenced, or an empty vector with an exception raised
+std::vector<QoreProgram*> get_programs(const QoreListNode* l, ExceptionSink* xsink) {
+    std::vector<QoreProgram*> rv;
+    ConstListIterator li(l);
+    while (li.next()) {
+        QoreValue v = li.getValue();
+        if (v.getType() != NT_OBJECT) {
+            xsink->raiseException("ANCESTRY-PROBE-ERROR", "expecting a list of Program objects");
+            break;
+        }
+        QoreProgram* pgm = get_program(v.get<QoreObject>(), xsink);
+        if (*xsink) {
+            break;
+        }
+        rv.push_back(pgm);
+    }
+    if (*xsink) {
+        for (QoreProgram* pgm : rv) {
+            pgm->deref(xsink);
+        }
+        rv.clear();
+    }
+    return rv;
+}
+
+//! releases the Programs of get_programs()
+class ProgramListHolder {
+public:
+    ProgramListHolder(std::vector<QoreProgram*>&& v, ExceptionSink* xsink) : v(std::move(v)), xsink(xsink) {
+    }
+    ~ProgramListHolder() {
+        for (QoreProgram* pgm : v) {
+            pgm->deref(xsink);
+        }
+    }
+    ProgramListHolder(const ProgramListHolder&) = delete;
+    ProgramListHolder& operator=(const ProgramListHolder&) = delete;
+
+    std::vector<QoreProgram*> v;
+
+private:
+    ExceptionSink* xsink;
+};
+
+//! runs \a fn in one thread for each Program of \a pgms, all started together (each thread waits until all of them
+//! are ready); returns the number of the threads whose \a fn threw an exception
+int64 run_together(const std::vector<QoreProgram*>& pgms, const std::function<void(QoreProgram*)>& fn) {
+    std::mutex m;
+    std::condition_variable cond;
+    size_t ready = 0;
+    bool go = false;
+    std::atomic<int64> failures{0};
+    // the threads are released and joined also if starting one of them fails
+    struct Joiner {
+        std::vector<std::thread> v;
+        std::mutex& m;
+        std::condition_variable& cond;
+        bool& go;
+        Joiner(std::mutex& m, std::condition_variable& cond, bool& go) : m(m), cond(cond), go(go) {
+        }
+        ~Joiner() {
+            {
+                std::lock_guard<std::mutex> l(m);
+                go = true;
+                cond.notify_all();
+            }
+            for (std::thread& t : v) {
+                t.join();
+            }
+        }
+        Joiner(const Joiner&) = delete;
+        Joiner& operator=(const Joiner&) = delete;
+    } j(m, cond, go);
+    j.v.reserve(pgms.size());
+    for (QoreProgram* pgm : pgms) {
+        j.v.emplace_back([&, pgm]() {
+            try {
+                QoreForeignThreadHelper foreign;
+                {
+                    std::unique_lock<std::mutex> l(m);
+                    ++ready;
+                    cond.notify_all();
+                    cond.wait(l, [&]() { return go; });
+                }
+                fn(pgm);
+            } catch (...) {
+                ++failures;
+            }
+        });
+    }
+    {
+        std::unique_lock<std::mutex> l(m);
+        cond.wait(l, [&]() { return ready == pgms.size(); });
+        go = true;
+        cond.notify_all();
+    }
+    return failures.load();
+}
+
+//! the state of AncestryProbe::abstractResolveWait()
+struct AbstractWaitState {
+    std::mutex m;
+    std::condition_variable cond;
+    //! the private data of the class resolved (the hook is called with the class of the private data)
+    const QoreClass* target = nullptr;
+    abstract_resolve_counters_t counters = nullptr;
+    std::thread::id first;
+    std::thread::id second;
+    //! true once the first thread waits in the hook (phase 1)
+    bool first_paused = false;
+    //! the phase in which the hook saw the second thread first, or 0
+    int second_phase = 0;
+    //! the number of threads in a resolution then
+    int64 inside_at_second = -1;
+    //! the number of times the hook saw the second thread in phase 1
+    int second_phase1_calls = 0;
+    //! the number of times the hook saw the first thread in phase 1
+    int first_phase1_calls = 0;
+    //! set to end all waits (an error)
+    bool abort = false;
+
+    void hook(const QoreClass* qc, int phase) {
+        std::unique_lock<std::mutex> l(m);
+        if (qc != target) {
+            return;
+        }
+        std::thread::id id = std::this_thread::get_id();
+        if (id == first) {
+            if (phase != 1) {
+                return;
+            }
+            if (++first_phase1_calls > 1) {
+                return;
+            }
+            // the first thread waits in its resolution, between the clearing and the rebuilding of an inheritance
+            // list, until the second thread either waits for the lock (phase 2) or resolves at the same time
+            // (phase 1)
+            first_paused = true;
+            cond.notify_all();
+            cond.wait(l, [this]() { return second_phase || abort; });
+            return;
+        }
+        if (id == second) {
+            if (phase == 1) {
+                ++second_phase1_calls;
+            }
+            if (!second_phase) {
+                second_phase = phase;
+                int64 w, r;
+                counters(&inside_at_second, &w, &r);
+                cond.notify_all();
+            }
+        }
+    }
+};
+
+AbstractWaitState* abstract_wait = nullptr;
+
+void abstract_wait_hook(const QoreClass* qc, int phase) {
+    if (AbstractWaitState* st = abstract_wait) {
+        st->hook(qc, phase);
+    }
+}
+
+//! AncestryProbe::abstractResolveWait(Program p1, Program p2): two threads copy \c X of the jni recipe of qore#7993
+//! (not resolved) and resolve the copies with their own Programs; the first one is paused in its resolution, between
+//! the clearing and the rebuilding of an inheritance list of \c X, by the test hook
+//! \c qore_dbg_set_abstract_resolve_hook(), until the second one either waits for it (phase 2) or resolves at the
+//! same time (phase 1); returns what the hook saw and the change of the counters of the resolutions, or nothing in a
+//! release build
+QoreValue f_abstract_resolve_wait(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    abstract_resolve_hook_setter_t setter = reinterpret_cast<abstract_resolve_hook_setter_t>(dlsym(RTLD_DEFAULT,
+        "qore_dbg_set_abstract_resolve_hook"));
+    abstract_resolve_counters_t counters = get_abstract_resolve_counters();
+    if (!setter || !counters) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreProgram> p1(get_program(HARD_QORE_VALUE_OBJECT(args, 0), xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreProgram> p2(get_program(HARD_QORE_VALUE_OBJECT(args, 1), xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    Scenario s;
+    AbstractRecipe recipe(s);
+    // registered without a resolution: each copy has to resolve it
+    QoreClass* x = recipe.createX(s, false);
+    s.add(x);
+
+    AbstractWaitState st;
+    st.target = x;
+    st.counters = counters;
+    AbstractResolveCounters before = read_abstract_resolve_counters(counters);
+    bool failed = false;
+    {
+        struct Guard {
+            Guard(abstract_resolve_hook_setter_t setter, AbstractWaitState& st) : setter(setter), st(st) {
+                abstract_wait = &st;
+                setter(abstract_wait_hook);
+            }
+            ~Guard() {
+                {
+                    std::lock_guard<std::mutex> l(st.m);
+                    st.abort = true;
+                    st.cond.notify_all();
+                }
+                for (std::thread* t : {&t1, &t2}) {
+                    if (t->joinable()) {
+                        t->join();
+                    }
+                }
+                setter(nullptr);
+                abstract_wait = nullptr;
+            }
+            Guard(const Guard&) = delete;
+            Guard& operator=(const Guard&) = delete;
+            abstract_resolve_hook_setter_t setter;
+            AbstractWaitState& st;
+            std::thread t1;
+            std::thread t2;
+        } g(setter, st);
+        auto run = [&](QoreProgram* pgm) {
+            try {
+                QoreForeignThreadHelper foreign;
+                copy_and_resolve(x, pgm);
+            } catch (...) {
+                std::lock_guard<std::mutex> l(st.m);
+                failed = true;
+                st.abort = true;
+                st.cond.notify_all();
+            }
+        };
+        {
+            // the thread IDs are set before the threads can call the hook
+            std::unique_lock<std::mutex> l(st.m);
+            g.t1 = std::thread(run, *p1);
+            st.first = g.t1.get_id();
+            st.cond.wait(l, [&st]() { return st.first_paused || st.abort; });
+            if (!st.abort) {
+                g.t2 = std::thread(run, *p2);
+                st.second = g.t2.get_id();
+            }
+        }
+        g.t1.join();
+        if (g.t2.joinable()) {
+            g.t2.join();
+        }
+    }
+    AbstractResolveCounters after = read_abstract_resolve_counters(counters);
+    rv->setKeyValue("failed", failed, xsink);
+    rv->setKeyValue("first_paused", st.first_paused, xsink);
+    rv->setKeyValue("second_phase", static_cast<int64>(st.second_phase), xsink);
+    rv->setKeyValue("inside_at_second", st.inside_at_second, xsink);
+    rv->setKeyValue("second_phase1_calls", static_cast<int64>(st.second_phase1_calls), xsink);
+    rv->setKeyValue("resolutions", after.resolutions - before.resolutions, xsink);
+    rv->setKeyValue("inside_after", after.inside, xsink);
+    rv->setKeyValue("x_abstract", x->isAbstract(), xsink);
+    return rv.release();
+}
+
+//! AncestryProbe::abstractResolveOnce(list<Program> pgms, int calls): \c X of the jni recipe of qore#7993 is
+//! resolved and registered; one thread for each Program then copies it and resolves the copy with its Program
+//! \a calls times (all threads start together); then \c Y, resolved, gets an abstract variant of \c m() of its own
+//! before it is registered, and is resolved twice; returns the change of the counters of the resolutions of each step
+//! and the state of the classes, or nothing in a release build
+QoreValue f_abstract_resolve_once(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    abstract_resolve_counters_t counters = get_abstract_resolve_counters();
+    if (!counters) {
+        return QoreValue();
+    }
+    HARD_QORE_VALUE_PARAM(pl, const QoreListNode, args, 0);
+    int64 calls = HARD_QORE_VALUE_INT(args, 1);
+    ProgramListHolder pgms(get_programs(pl, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    Scenario s;
+    AbstractRecipe recipe(s);
+    AbstractResolveCounters c0 = read_abstract_resolve_counters(counters);
+    QoreClass* x = recipe.createX(s, true);
+    AbstractResolveCounters c1 = read_abstract_resolve_counters(counters);
+    s.add(x);
+    // the first resolution of X: its inheritance lists are built again with P::m()
+    rv->setKeyValue("first_resolutions", c1.resolutions - c0.resolutions, xsink);
+    rv->setKeyValue("first_writes", c1.writes - c0.writes, xsink);
+
+    // the copies
+    int64 failures = run_together(pgms.v, [&](QoreProgram* pgm) {
+        for (int64 i = 0; i < calls; ++i) {
+            copy_and_resolve(x, pgm);
+        }
+    });
+    AbstractResolveCounters c2 = read_abstract_resolve_counters(counters);
+    rv->setKeyValue("failures", failures, xsink);
+    // the copies of a resolved class resolve nothing and write nothing
+    rv->setKeyValue("copy_resolutions", c2.resolutions - c1.resolutions, xsink);
+    rv->setKeyValue("copy_writes", c2.writes - c1.writes, xsink);
+    rv->setKeyValue("x_abstract", x->isAbstract(), xsink);
+
+    // a method added after the first resolution: Y gets an abstract variant of m() of its own, which P::m()
+    // implements; the next call resolves Y again, and the one after it does nothing
+    QoreClass* y = recipe.createX(s, true);
+    y->addAbstractMethod("m", Public, QCF_NO_FLAGS, bigIntTypeInfo, 0);
+    rv->setKeyValue("y_abstract_before", y->isAbstract(), xsink);
+    AbstractResolveCounters c3 = read_abstract_resolve_counters(counters);
+    y->runtimeResolveAbstractMethods();
+    AbstractResolveCounters c4 = read_abstract_resolve_counters(counters);
+    y->runtimeResolveAbstractMethods();
+    AbstractResolveCounters c5 = read_abstract_resolve_counters(counters);
+    s.add(y);
+    rv->setKeyValue("late_resolutions", c4.resolutions - c3.resolutions, xsink);
+    rv->setKeyValue("late_again_resolutions", c5.resolutions - c4.resolutions, xsink);
+    rv->setKeyValue("late_again_writes", c5.writes - c4.writes, xsink);
+    rv->setKeyValue("y_abstract", y->isAbstract(), xsink);
+    rv->setKeyValue("inside_after", c5.inside, xsink);
+    return rv.release();
+}
+
+//! AncestryProbe::abstractResolveConcurrent(list<Program> pgms): \c X of the jni recipe of qore#7993 is resolved,
+//! gets the method \c late() and is registered, so that it has to be resolved again; one thread for each Program
+//! then copies it and resolves the copy with its Program, all at once (with no test hook, also in a release build);
+//! returns the number of failed threads, the state of \c X and, in a debug build, the change of the number of
+//! resolutions
+QoreValue f_abstract_resolve_concurrent(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    abstract_resolve_counters_t counters = get_abstract_resolve_counters();
+    HARD_QORE_VALUE_PARAM(pl, const QoreListNode, args, 0);
+    ProgramListHolder pgms(get_programs(pl, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    Scenario s;
+    AbstractRecipe recipe(s);
+    QoreClass* x = recipe.createX(s, true);
+    x->addMethod("late", late_value, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
+    s.add(x);
+    AbstractResolveCounters c0;
+    if (counters) {
+        c0 = read_abstract_resolve_counters(counters);
+    }
+    int64 failures = run_together(pgms.v, [&](QoreProgram* pgm) {
+        copy_and_resolve(x, pgm);
+    });
+    rv->setKeyValue("failures", failures, xsink);
+    rv->setKeyValue("x_abstract", x->isAbstract(), xsink);
+    rv->setKeyValue("x_has_late", x->findLocalMethod("late") != nullptr, xsink);
+    if (counters) {
+        AbstractResolveCounters c1 = read_abstract_resolve_counters(counters);
+        // one resolution: the first copy's; the others find the class resolved under the lock
+        rv->setKeyValue("resolutions", c1.resolutions - c0.resolutions, xsink);
+        rv->setKeyValue("inside_after", c1.inside, xsink);
+    }
+    return rv.release();
+}
+
+typedef int64 (*class_system_writes_t)();
+
+class_system_writes_t get_class_system_writes() {
+    return reinterpret_cast<class_system_writes_t>(dlsym(RTLD_DEFAULT, "qore_dbg_class_system_writes"));
+}
+
+//! adds a copy of \a x (sharing its private data) to the namespace \c AbstractResolveSystem of \a pgm, with the
+//! parse lock of the Program held; with \a resolve, the copy is resolved first, as the jni module adds a class to a
+//! Program
+void add_copy_to_program(const QoreClass* x, QoreProgram* pgm, bool resolve) {
+    QoreProgramContextHelper pch(pgm);
+    ProgramRuntimeExternalParseContextHelper ppch(pgm);
+    if (!ppch) {
+        throw std::runtime_error("the Program is deleted");
+    }
+    QoreClassHolder copy(new QoreClass(*x));
+    if (resolve) {
+        static_cast<QoreClass*>(copy)->runtimeResolveAbstractMethods();
+    }
+    QoreNamespace* ns = pgm->getRootNS()->findCreateNamespacePath("AbstractResolveSystem");
+    // the namespace owns the copy once it is added
+    ns->addSystemClass(copy.release());
+}
+
+//! calls m() of \a obj, an object of \c X of the jni recipe of qore#7993, \a n times; returns the number of calls that
+//! did not return the value of the private data of \c C
+int64 call_m(QoreObject* obj, int64 n) {
+    int64 bad = 0;
+    for (int64 i = 0; i < n; ++i) {
+        ExceptionSink xsink;
+        ValueHolder v(obj->evalMethod("m", nullptr, &xsink), &xsink);
+        if (xsink || v->getType() != NT_INT || v->getAsBigInt() != LateValue) {
+            ++bad;
+        }
+        xsink.clear();
+    }
+    return bad;
+}
+
+//! the state of AncestryProbe::abstractResolveAddSystemWait()
+struct AddSystemWaitState {
+    std::mutex m;
+    std::condition_variable cond;
+    const QoreClass* target = nullptr;
+    std::thread::id first;
+    bool first_paused = false;
+    //! set by the second thread once it added its copy and called m()
+    bool second_done = false;
+    bool abort = false;
+
+    void hook(const QoreClass* qc, int phase) {
+        std::unique_lock<std::mutex> l(m);
+        if (qc != target || phase != 1 || std::this_thread::get_id() != first || first_paused) {
+            return;
+        }
+        // the first thread waits in its resolution of the class, between the clearing and the rebuilding of an
+        // inheritance list, until the second thread has added its copy of the class to its Program and called a
+        // method of the class
+        first_paused = true;
+        cond.notify_all();
+        cond.wait(l, [this]() { return second_done || abort; });
+    }
+};
+
+AddSystemWaitState* add_system_wait = nullptr;
+
+void add_system_wait_hook(const QoreClass* qc, int phase) {
+    if (AddSystemWaitState* st = add_system_wait) {
+        st->hook(qc, phase);
+    }
+}
+
+//! AncestryProbe::abstractResolveAddSystemWait(Program p1, Program p2): \c X of the jni recipe of qore#7993 is
+//! registered with a method added after its first resolution; a first thread adds a copy of it to \a p1 and is paused
+//! in the resolution of the copy (test hook \c qore_dbg_set_abstract_resolve_hook()); meanwhile a second thread adds a
+//! copy to \a p2 (without resolving it, as a module that does not resolve abstract methods adds a class) and calls m()
+//! of an object of \c X; returns whether the second thread did so while the first one was
+//! paused, the number of the writes of QoreClass::setSystem() and of the bad results of m(), or nothing in a release
+//! build
+QoreValue f_abstract_resolve_add_system_wait(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    abstract_resolve_hook_setter_t setter = reinterpret_cast<abstract_resolve_hook_setter_t>(dlsym(RTLD_DEFAULT,
+        "qore_dbg_set_abstract_resolve_hook"));
+    class_system_writes_t system_writes = get_class_system_writes();
+    if (!setter || !system_writes) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreProgram> p1(get_program(HARD_QORE_VALUE_OBJECT(args, 0), xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreProgram> p2(get_program(HARD_QORE_VALUE_OBJECT(args, 1), xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    Scenario s;
+    AbstractRecipe recipe(s);
+    QoreClass* x = recipe.createX(s, true);
+    // the first copy resolves the class again
+    x->addMethod("late", late_value, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
+    s.add(x);
+    ReferenceHolder<QoreObject> obj(x->execConstructor(nullptr, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+
+    AddSystemWaitState st;
+    st.target = x;
+    int64 writes_before = system_writes();
+    bool failed = false;
+    int64 bad_m = -1;
+    bool done_while_paused = false;
+    {
+        struct Guard {
+            Guard(abstract_resolve_hook_setter_t setter, AddSystemWaitState& st) : setter(setter), st(st) {
+                add_system_wait = &st;
+                setter(add_system_wait_hook);
+            }
+            ~Guard() {
+                {
+                    std::lock_guard<std::mutex> l(st.m);
+                    st.abort = true;
+                    st.cond.notify_all();
+                }
+                for (std::thread* t : {&t1, &t2}) {
+                    if (t->joinable()) {
+                        t->join();
+                    }
+                }
+                setter(nullptr);
+                add_system_wait = nullptr;
+            }
+            Guard(const Guard&) = delete;
+            Guard& operator=(const Guard&) = delete;
+            abstract_resolve_hook_setter_t setter;
+            AddSystemWaitState& st;
+            std::thread t1;
+            std::thread t2;
+        } g(setter, st);
+        auto fail = [&]() {
+            std::lock_guard<std::mutex> l(st.m);
+            failed = true;
+            st.abort = true;
+            st.cond.notify_all();
+        };
+        {
+            std::unique_lock<std::mutex> l(st.m);
+            g.t1 = std::thread([&]() {
+                try {
+                    QoreForeignThreadHelper foreign;
+                    add_copy_to_program(x, *p1, true);
+                } catch (...) {
+                    fail();
+                }
+            });
+            st.first = g.t1.get_id();
+            st.cond.wait(l, [&st]() { return st.first_paused || st.abort; });
+        }
+        if (!st.abort) {
+            g.t2 = std::thread([&]() {
+                try {
+                    QoreForeignThreadHelper foreign;
+                    // not resolved: the resolution of the class waits for the first thread's
+                    add_copy_to_program(x, *p2, false);
+                    int64 bad = call_m(*obj, 10);
+                    std::lock_guard<std::mutex> l(st.m);
+                    bad_m = bad;
+                    // the first thread is still paused: the second one did not wait for it
+                    done_while_paused = st.first_paused && !st.abort;
+                    st.second_done = true;
+                    st.cond.notify_all();
+                } catch (...) {
+                    fail();
+                }
+            });
+            g.t2.join();
+        }
+        g.t1.join();
+    }
+    rv->setKeyValue("failed", failed, xsink);
+    rv->setKeyValue("first_paused", st.first_paused, xsink);
+    rv->setKeyValue("done_while_paused", done_while_paused, xsink);
+    // the copies of a system class are added without a write of its flags
+    rv->setKeyValue("system_writes", system_writes() - writes_before, xsink);
+    rv->setKeyValue("bad_m", bad_m, xsink);
+    rv->setKeyValue("x_abstract", x->isAbstract(), xsink);
+    return rv.release();
+}
+
+//! AncestryProbe::abstractResolveAddSystemConcurrent(list<Program> pgms, int calls): \c X of the jni recipe of
+//! qore#7993 is registered with a method added after its first resolution; one thread for each Program then adds a
+//! copy of it to its Program (resolving the copy, with the parse lock of the Program held) and calls m() of an object
+//! of \c X \a calls times, all at once, with no test hook (also in a release build); returns the number of failed
+//! threads and of bad results of m(), and, in a debug build, the number of the writes of QoreClass::setSystem() and
+//! of the resolutions
+QoreValue f_abstract_resolve_add_system_concurrent(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    class_system_writes_t system_writes = get_class_system_writes();
+    abstract_resolve_counters_t counters = get_abstract_resolve_counters();
+    HARD_QORE_VALUE_PARAM(pl, const QoreListNode, args, 0);
+    int64 calls = HARD_QORE_VALUE_INT(args, 1);
+    ProgramListHolder pgms(get_programs(pl, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    Scenario s;
+    AbstractRecipe recipe(s);
+    QoreClass* x = recipe.createX(s, true);
+    x->addMethod("late", late_value, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
+    s.add(x);
+    ReferenceHolder<QoreObject> obj(x->execConstructor(nullptr, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    int64 writes_before = system_writes ? system_writes() : 0;
+    AbstractResolveCounters c0;
+    if (counters) {
+        c0 = read_abstract_resolve_counters(counters);
+    }
+    std::atomic<int64> bad_m{0};
+    int64 failures = run_together(pgms.v, [&](QoreProgram* pgm) {
+        add_copy_to_program(x, pgm, true);
+        bad_m += call_m(*obj, calls);
+    });
+    rv->setKeyValue("failures", failures, xsink);
+    rv->setKeyValue("bad_m", bad_m.load(), xsink);
+    rv->setKeyValue("x_abstract", x->isAbstract(), xsink);
+    if (system_writes) {
+        rv->setKeyValue("system_writes", system_writes() - writes_before, xsink);
+    }
+    if (counters) {
+        AbstractResolveCounters c1 = read_abstract_resolve_counters(counters);
+        rv->setKeyValue("resolutions", c1.resolutions - c0.resolutions, xsink);
+    }
+    return rv.release();
+}
+
+//! AncestryProbe::abstractResolveParentLater(Program pgm): builtin \c I declares the abstract method \c m(); \c P
+//! inherits \c I and gets its methods later, as the jni module populates a class that a subclass created recursively
+//! inherits: \c X inherits \c P and is resolved and registered while \c P has no \c m(); then \c P gets \c m(), is
+//! resolved and registered, and a copy of \c X is resolved with \a pgm, as the jni module adds \c X to a Program; the
+//! resolution of the copy resolves \c X again with the \c m() of its parent class (qore#7993); returns the state of
+//! \c X before and after, and the value that \c m() returns for an object of \c X
+QoreValue f_abstract_resolve_parent_later(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    abstract_resolve_counters_t counters = get_abstract_resolve_counters();
+    ReferenceHolder<QoreProgram> pgm(get_program(HARD_QORE_VALUE_OBJECT(args, 0), xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    Scenario s;
+    QoreClass* i = s.create("I");
+    i->initializeBuiltin();
+    i->addAbstractMethod("m", Public, QCF_NO_FLAGS, bigIntTypeInfo, 0);
+    s.add(i);
+    QoreClass* p = s.create("P");
+    p->addBaseClass(i, false);
+    p->initializeBuiltin();
+    p->addConstructor(nullptr, late_constructor);
+    p->setDestructor(recipe_destructor);
+    QoreClass* x = s.create("X");
+    x->addBaseClass(p, false);
+    x->initializeBuiltin();
+    x->runtimeResolveAbstractMethods();
+    s.add(x);
+    rv->setKeyValue("x_abstract_before", x->isAbstract(), xsink);
+    // P gets m() once X is published
+    p->addMethod("m", late_value, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
+    p->runtimeResolveAbstractMethods();
+    s.add(p);
+    rv->setKeyValue("p_abstract", p->isAbstract(), xsink);
+    AbstractResolveCounters c0;
+    if (counters) {
+        c0 = read_abstract_resolve_counters(counters);
+    }
+    copy_and_resolve(x, *pgm);
+    // a second copy finds X resolved
+    copy_and_resolve(x, *pgm);
+    if (counters) {
+        AbstractResolveCounters c1 = read_abstract_resolve_counters(counters);
+        rv->setKeyValue("copy_resolutions", c1.resolutions - c0.resolutions, xsink);
+    }
+    rv->setKeyValue("x_abstract", x->isAbstract(), xsink);
+    // an abstract class has no objects
+    if (x->isAbstract()) {
+        return rv.release();
+    }
+    ReferenceHolder<QoreObject> obj(x->execConstructor(nullptr, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ValueHolder v(obj->evalMethod("m", nullptr, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    rv->setKeyValue("x_m", v.release(), xsink);
+    return rv.release();
+}
+
+//! the value of the methods \c m(int) of the subclasses of AncestryProbe::abstractResolveChain(), which differs from
+//! the value of the private data of \c H (LateValue)
+constexpr int64 OwnValue = -1;
+
+QoreValue own_value(QoreObject*, AbstractPrivateData*, const QoreListNode*, RuntimeConfig&, ExceptionSink*) {
+    return OwnValue;
+}
+
+//! calls \a method of an object of \a qc with the arguments \a args; returns the value or the error of the call as a
+//! string
+QoreValue call_on_new_object(const QoreClass* qc, const char* method, const QoreListNode* args) {
+    ExceptionSink xsink;
+    ReferenceHolder<QoreObject> obj(qc->execConstructor(nullptr, &xsink), &xsink);
+    ValueHolder v(&xsink);
+    if (!xsink) {
+        v = obj->evalMethod(method, args, &xsink);
+    }
+    if (xsink) {
+        QoreValue err = xsink.getExceptionErr();
+        QoreValue desc = xsink.getExceptionDesc();
+        QoreStringNode* rv = new QoreStringNode(err.getType() == NT_STRING ? err.get<const QoreStringNode>()->c_str()
+            : "exception");
+        if (desc.getType() == NT_STRING) {
+            rv->concat(": ");
+            rv->concat(desc.get<const QoreStringNode>()->c_str());
+        }
+        xsink.clear();
+        return rv;
+    }
+    return v.release();
+}
+
+//! AncestryProbe::abstractResolveChain(Program pgm, string shape): builtin \c G inherits \c I (with the abstract
+//! method \c m(int)) and \c H, which gets its methods later; subclasses of \c G implement \c m(int) and are resolved
+//! and registered: \c shape \c "three": \c X inherits \c G, \c Y inherits \c X; \c "four": also \c Z inherits
+//! \c Y; \c "diamond": \c X1 and \c X2 inherit \c G, \c D inherits \c X1 and \c X2.  Then \c H gets \c m(int)
+//! and \c m(string), and \c G is resolved (it creates \c G::m()); copies of the subclasses are resolved once each,
+//! the lowest class first (\c Y, \c X; \c Z, \c Y, \c X; \c D, \c X1, \c X2), then once each again.  The lowest
+//! class must be resolved again by its first copy, whatever the order, with the methods of \c H and \c G in the
+//! inheritance list of its \c m() (qore#7993).  Returns the value of \c m("x") for an object of the lowest class,
+//! which only that list reaches (\c H::m(string)), and the value of \c m(1) (its own \c m(int))
+QoreValue f_abstract_resolve_chain(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    abstract_resolve_counters_t counters = get_abstract_resolve_counters();
+    ReferenceHolder<QoreProgram> pgm(get_program(HARD_QORE_VALUE_OBJECT(args, 0), xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    HARD_QORE_VALUE_PARAM(shape_str, const QoreStringNode, args, 1);
+    std::string shape = shape_str->c_str();
+    if (shape != "three" && shape != "four" && shape != "diamond") {
+        xsink->raiseException("ANCESTRY-PROBE-ERROR", "unknown shape '%s'", shape.c_str());
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    Scenario s;
+    QoreClass* i = s.create("I");
+    i->initializeBuiltin();
+    i->addAbstractMethod("m", Public, QCF_NO_FLAGS, bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "i");
+    s.add(i);
+    QoreClass* h = s.create("H");
+    h->initializeBuiltin();
+    h->addConstructor(nullptr, late_constructor);
+    h->setDestructor(recipe_destructor);
+    QoreClass* g = s.create("G");
+    g->addBaseClass(i, false);
+    g->addBaseClass(h, false);
+    g->initializeBuiltin();
+    g->runtimeResolveAbstractMethods();
+    // a subclass with its own m(int), which returns OwnValue: m("x") can only match H::m(string), through the
+    // inheritance list of m()
+    auto make = [&](const char* prefix, std::initializer_list<QoreClass*> parents) {
+        QoreClass* c = s.create(prefix);
+        for (QoreClass* p : parents) {
+            c->addBaseClass(p, false);
+        }
+        c->initializeBuiltin();
+        c->addConstructor(nullptr, late_constructor);
+        c->setDestructor(recipe_destructor);
+        c->addMethod("m", own_value, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo, 1, bigIntTypeInfo,
+            QORE_PARAM_NO_ARG, "i");
+        c->runtimeResolveAbstractMethods();
+        s.add(c);
+        return c;
+    };
+    // the subclasses, in the order of their copies: the lowest class first
+    std::vector<QoreClass*> order;
+    if (shape == "diamond") {
+        QoreClass* x1 = make("X", {g});
+        QoreClass* x2 = make("X", {g});
+        QoreClass* d = make("D", {x1, x2});
+        order = {d, x1, x2};
+    } else {
+        QoreClass* x = make("X", {g});
+        QoreClass* y = make("Y", {x});
+        if (shape == "four") {
+            QoreClass* z = make("Z", {y});
+            order = {z, y, x};
+        } else {
+            order = {y, x};
+        }
+    }
+    // H gets its methods, and G is resolved with them: it creates G::m()
+    h->addMethod("m", late_value, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo, 1, bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "i");
+    h->addMethod("m", late_value, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo, 1, stringTypeInfo,
+        QORE_PARAM_NO_ARG, "s");
+    s.add(h);
+    g->runtimeResolveAbstractMethods();
+    s.add(g);
+    rv->setKeyValue("g_abstract", g->isAbstract(), xsink);
+    AbstractResolveCounters c0;
+    if (counters) {
+        c0 = read_abstract_resolve_counters(counters);
+    }
+    // one copy of each, the lowest class first
+    for (QoreClass* c : order) {
+        copy_and_resolve(c, *pgm);
+    }
+    QoreClass* low = order.front();
+    ReferenceHolder<QoreListNode> sargs(new QoreListNode(autoTypeInfo), xsink);
+    sargs->push(new QoreStringNode("x"), xsink);
+    rv->setKeyValue("low_m_string", call_on_new_object(low, "m", *sargs), xsink);
+    ReferenceHolder<QoreListNode> iargs(new QoreListNode(autoTypeInfo), xsink);
+    iargs->push(static_cast<int64>(1), xsink);
+    rv->setKeyValue("low_m_int", call_on_new_object(low, "m", *iargs), xsink);
+    // all resolved: the copies resolve nothing
+    for (QoreClass* c : order) {
+        copy_and_resolve(c, *pgm);
+    }
+    if (counters) {
+        AbstractResolveCounters c1 = read_abstract_resolve_counters(counters);
+        rv->setKeyValue("copy_resolutions", c1.resolutions - c0.resolutions, xsink);
+    }
+    rv->setKeyValue("low_abstract", low->isAbstract(), xsink);
+    return rv.release();
+}
+
+//! AncestryProbe::abstractResolveBaseLater(Program pgm): \c P inherits \c A, which still gets base classes, and
+//! \c I (with the abstract method \c m()); \c X inherits \c P and is resolved and registered (abstract); then \c A
+//! gets the base class \c H, which implements \c m(), and is registered; the resolution of a copy of \c X resolves
+//! \c X again (qore#7993); returns the state of \c X and the value of \c m() for an object of \c X
+QoreValue f_abstract_resolve_base_later(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    abstract_resolve_counters_t counters = get_abstract_resolve_counters();
+    ReferenceHolder<QoreProgram> pgm(get_program(HARD_QORE_VALUE_OBJECT(args, 0), xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    Scenario s;
+    QoreClass* i = s.create("I");
+    i->initializeBuiltin();
+    i->addAbstractMethod("m", Public, QCF_NO_FLAGS, bigIntTypeInfo, 0);
+    s.add(i);
+    QoreClass* h = s.create("H");
+    h->initializeBuiltin();
+    h->addConstructor(nullptr, late_constructor);
+    h->setDestructor(recipe_destructor);
+    h->addMethod("m", late_value, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
+    s.add(h);
+    // A gets its base class later
+    QoreClass* a = s.create("A");
+    QoreClass* p = s.create("P");
+    p->addBaseClass(a, false);
+    p->addBaseClass(i, false);
+    p->initializeBuiltin();
+    s.add(p);
+    QoreClass* x = s.create("X");
+    x->addBaseClass(p, false);
+    x->initializeBuiltin();
+    x->runtimeResolveAbstractMethods();
+    s.add(x);
+    rv->setKeyValue("x_abstract_before", x->isAbstract(), xsink);
+    a->addBaseClass(h, false);
+    a->initializeBuiltin();
+    s.add(a);
+    AbstractResolveCounters c0;
+    if (counters) {
+        c0 = read_abstract_resolve_counters(counters);
+    }
+    copy_and_resolve(x, *pgm);
+    copy_and_resolve(x, *pgm);
+    if (counters) {
+        AbstractResolveCounters c1 = read_abstract_resolve_counters(counters);
+        rv->setKeyValue("copy_resolutions", c1.resolutions - c0.resolutions, xsink);
+    }
+    rv->setKeyValue("x_abstract", x->isAbstract(), xsink);
+    if (!x->isAbstract()) {
+        rv->setKeyValue("x_m", call_on_new_object(x, "m", nullptr), xsink);
+    }
+    return rv.release();
+}
+
+//! AncestryProbe::abstractResolveRelaxed(Program pgm): \c X inherits \c I (with the abstract method \c m() returning
+//! \c int) and \c C, whose \c m() returns \c any, which only the relaxed matching of abstract variants accepts; \c X is
+//! resolved (abstract), then QoreClass::setRelaxedAbstractMatch() is called for it, and the resolution of a copy of
+//! \c X resolves \c X again (qore#7993); returns the state of \c X and the value of \c m() for an object of \c X
+QoreValue f_abstract_resolve_relaxed(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    abstract_resolve_counters_t counters = get_abstract_resolve_counters();
+    ReferenceHolder<QoreProgram> pgm(get_program(HARD_QORE_VALUE_OBJECT(args, 0), xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    Scenario s;
+    QoreClass* i = s.create("I");
+    i->initializeBuiltin();
+    i->addAbstractMethod("m", Public, QCF_NO_FLAGS, bigIntTypeInfo, 0);
+    s.add(i);
+    QoreClass* c = s.create("C");
+    c->initializeBuiltin();
+    c->addConstructor(nullptr, late_constructor);
+    c->setDestructor(recipe_destructor);
+    c->addMethod("m", late_value, Public, QCF_NO_FLAGS, QDOM_DEFAULT, anyTypeInfo);
+    s.add(c);
+    QoreClass* x = s.create("X");
+    x->addBaseClass(c, false);
+    x->addBaseClass(i, false);
+    x->initializeBuiltin();
+    x->runtimeResolveAbstractMethods();
+    rv->setKeyValue("x_abstract_before", x->isAbstract(), xsink);
+    x->setRelaxedAbstractMatch();
+    s.add(x);
+    AbstractResolveCounters c0;
+    if (counters) {
+        c0 = read_abstract_resolve_counters(counters);
+    }
+    copy_and_resolve(x, *pgm);
+    copy_and_resolve(x, *pgm);
+    if (counters) {
+        AbstractResolveCounters c1 = read_abstract_resolve_counters(counters);
+        rv->setKeyValue("copy_resolutions", c1.resolutions - c0.resolutions, xsink);
+    }
+    rv->setKeyValue("x_abstract", x->isAbstract(), xsink);
+    if (!x->isAbstract()) {
+        rv->setKeyValue("x_m", call_on_new_object(x, "m", nullptr), xsink);
+    }
+    return rv.release();
+}
+
+typedef int (*abstract_resolve_fault_t)(int);
+
+//! AncestryProbe::abstractResolveFault(int step, bool own, bool retry): \c P inherits \c C (with \c m()) and \c I (with
+//! the abstract method \c m()); with \a own, \c P has an \c m(string) of its own, in which its resolution replaces the
+//! abstract variant, otherwise its resolution creates \c P::m();
+//! the resolution of \c P fails (std::bad_alloc) at its fault point \a step (libqore debug function
+//! \c qore_dbg_set_abstract_resolve_fault()); with \a retry, \c P is then resolved again and registered, otherwise it
+//! is destroyed (qore#7993); returns whether the fault point was reached, whether the resolution failed, and, with
+//! \a retry, the state of \c P and the value of \c m() for an object of \c P; nothing in a release build
+QoreValue f_abstract_resolve_fault(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    abstract_resolve_fault_t set_fault = reinterpret_cast<abstract_resolve_fault_t>(dlsym(RTLD_DEFAULT,
+        "qore_dbg_set_abstract_resolve_fault"));
+    if (!set_fault) {
+        return QoreValue();
+    }
+    int step = static_cast<int>(HARD_QORE_VALUE_INT(args, 0));
+    bool own = HARD_QORE_VALUE_BOOL(args, 1);
+    bool retry = HARD_QORE_VALUE_BOOL(args, 2);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    Scenario s;
+    QoreClass* i = s.create("I");
+    i->initializeBuiltin();
+    i->addAbstractMethod("m", Public, QCF_NO_FLAGS, bigIntTypeInfo, 0);
+    s.add(i);
+    QoreClass* c = s.create("C");
+    c->initializeBuiltin();
+    c->addConstructor(nullptr, late_constructor);
+    c->setDestructor(recipe_destructor);
+    c->addMethod("m", late_value, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
+    s.add(c);
+    QoreClassHolder p(s.create("P"));
+    QoreClass* pc = p;
+    pc->addBaseClass(c, false);
+    pc->addBaseClass(i, false);
+    pc->initializeBuiltin();
+    if (own) {
+        // a method of its own that does not implement the abstract variant: the resolution replaces it in that
+        // method with the variant of C
+        pc->addMethod("m", own_value, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo, 1, stringTypeInfo,
+            QORE_PARAM_NO_ARG, "s");
+    }
+    bool faulted = false;
+    set_fault(step);
+    try {
+        pc->runtimeResolveAbstractMethods();
+    } catch (std::bad_alloc&) {
+        faulted = true;
+    }
+    int reached = set_fault(0);
+    rv->setKeyValue("reached", reached >= step, xsink);
+    rv->setKeyValue("faulted", faulted, xsink);
+    if (!retry) {
+        // destroyed with the state that the failure left
+        return rv.release();
+    }
+    pc->runtimeResolveAbstractMethods();
+    s.add(p.release());
+    rv->setKeyValue("p_abstract", pc->isAbstract(), xsink);
+    if (!pc->isAbstract()) {
+        rv->setKeyValue("p_m", call_on_new_object(pc, "m", nullptr), xsink);
+    }
+    return rv.release();
+}
 }
 
 static void ancestryprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
@@ -2741,6 +3798,31 @@ static void ancestryprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink&
     module_ns->addBuiltinVariant("copyInGap", f_copy_in_gap, QCF_NO_FLAGS, QDOM_DEFAULT, autoHashTypeInfo, 3,
         objectTypeInfo, QORE_PARAM_NO_ARG, "target", codeTypeInfo, QORE_PARAM_NO_ARG, "cb", boolTypeInfo,
         QORE_PARAM_NO_ARG, "abstract");
+    module_ns->addBuiltinVariant("abstractResolveWait", f_abstract_resolve_wait, QCF_NO_FLAGS, QDOM_DEFAULT,
+        autoHashOrNothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "p1", objectTypeInfo, QORE_PARAM_NO_ARG,
+        "p2");
+    module_ns->addBuiltinVariant("abstractResolveOnce", f_abstract_resolve_once, QCF_NO_FLAGS, QDOM_DEFAULT,
+        autoHashOrNothingTypeInfo, 2, listTypeInfo, QORE_PARAM_NO_ARG, "pgms", bigIntTypeInfo, QORE_PARAM_NO_ARG,
+        "calls");
+    module_ns->addBuiltinVariant("abstractResolveConcurrent", f_abstract_resolve_concurrent, QCF_NO_FLAGS,
+        QDOM_DEFAULT, autoHashTypeInfo, 1, listTypeInfo, QORE_PARAM_NO_ARG, "pgms");
+    module_ns->addBuiltinVariant("abstractResolveParentLater", f_abstract_resolve_parent_later, QCF_NO_FLAGS,
+        QDOM_DEFAULT, autoHashOrNothingTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "pgm");
+    module_ns->addBuiltinVariant("abstractResolveChain", f_abstract_resolve_chain, QCF_NO_FLAGS, QDOM_DEFAULT,
+        autoHashTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "pgm", stringTypeInfo, QORE_PARAM_NO_ARG, "shape");
+    module_ns->addBuiltinVariant("abstractResolveBaseLater", f_abstract_resolve_base_later, QCF_NO_FLAGS,
+        QDOM_DEFAULT, autoHashTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "pgm");
+    module_ns->addBuiltinVariant("abstractResolveRelaxed", f_abstract_resolve_relaxed, QCF_NO_FLAGS,
+        QDOM_DEFAULT, autoHashTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "pgm");
+    module_ns->addBuiltinVariant("abstractResolveFault", f_abstract_resolve_fault, QCF_NO_FLAGS, QDOM_DEFAULT,
+        autoHashOrNothingTypeInfo, 3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "step", boolTypeInfo, QORE_PARAM_NO_ARG,
+        "own", boolTypeInfo, QORE_PARAM_NO_ARG, "retry");
+    module_ns->addBuiltinVariant("abstractResolveAddSystemWait", f_abstract_resolve_add_system_wait, QCF_NO_FLAGS,
+        QDOM_DEFAULT, autoHashOrNothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "p1", objectTypeInfo,
+        QORE_PARAM_NO_ARG, "p2");
+    module_ns->addBuiltinVariant("abstractResolveAddSystemConcurrent", f_abstract_resolve_add_system_concurrent,
+        QCF_NO_FLAGS, QDOM_DEFAULT, autoHashTypeInfo, 2, listTypeInfo, QORE_PARAM_NO_ARG, "pgms", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "calls");
 }
 
 static void ancestryprobe_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink) {

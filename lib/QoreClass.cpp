@@ -1792,14 +1792,132 @@ void AbstractMethodMap::parseDropResolvedInParents(const qore_class_private& qc,
     }
 }
 
+#ifdef DEBUG
+namespace {
+//! a test hook of the resolution of the abstract methods of a class by QoreClass::runtimeResolveAbstractMethods()
+//! (qore#7993), called with the class and a phase: 1 in qore_class_private::runtimeUpdateAbstractAncestors() after the
+//! inheritance list of a method is cleared and before it is built again (with the lock of the registry of the data
+//! held), 2 when a call that must resolve finds the lock of the registry of the data held by another thread, before it
+//! waits for it; see qore_dbg_set_abstract_resolve_hook()
+std::atomic<void (*)(const QoreClass*, int)> abstract_resolve_hook{nullptr};
+//! the number of threads in the resolution of the abstract methods of a class (qore#7993)
+std::atomic<int64> abstract_resolve_inside{0};
+//! the number of the writes of the resolutions to the data of classes: the inheritance lists built again and the
+//! abstract variants resolved (qore#7993)
+std::atomic<int64> abstract_resolve_writes{0};
+//! the number of the resolutions of the abstract methods of classes made by QoreClass::runtimeResolveAbstractMethods()
+//! (qore#7993)
+std::atomic<int64> abstract_resolve_count{0};
+
+void qore_class_abstract_resolve_test_hook(const QoreClass* qc, int phase) {
+    if (void (*hook)(const QoreClass*, int) = abstract_resolve_hook.load(std::memory_order_acquire)) {
+        hook(qc, phase);
+    }
+}
+
+void qore_class_abstract_resolve_write() {
+    abstract_resolve_writes.fetch_add(1, std::memory_order_relaxed);
+}
+
+//! counts the threads in a resolution (abstract_resolve_inside) while it exists
+class AbstractResolveInsideHelper {
+public:
+    AbstractResolveInsideHelper() {
+        abstract_resolve_inside.fetch_add(1, std::memory_order_acq_rel);
+        abstract_resolve_count.fetch_add(1, std::memory_order_relaxed);
+    }
+    ~AbstractResolveInsideHelper() {
+        abstract_resolve_inside.fetch_sub(1, std::memory_order_acq_rel);
+    }
+    AbstractResolveInsideHelper(const AbstractResolveInsideHelper&) = delete;
+    AbstractResolveInsideHelper& operator=(const AbstractResolveInsideHelper&) = delete;
+};
+}
+
+//! the number of the calls of QoreClass::setSystem() that wrote the flags of a class (qore#7993)
+static std::atomic<int64> class_system_writes{0};
+
+//! returns the number of the calls of QoreClass::setSystem() that wrote the flags of a class (qore#7993); debug builds
+//! only, for tests (see dlsym())
+extern "C" DLLEXPORT int64 qore_dbg_class_system_writes() {
+    return class_system_writes.load(std::memory_order_relaxed);
+}
+
+//! sets the test hook of the resolution of the abstract methods of classes by
+//! QoreClass::runtimeResolveAbstractMethods() (qore#7993); debug builds only, looked up by test modules with dlsym()
+/** In phase 1, the hook is called with the lock of the registry of the data of classes held: it must not register,
+    complete, copy nor destroy classes, nor resolve the abstract methods of another class, but it can wait for other
+    threads that call QoreClass::runtimeResolveAbstractMethods() (which call it in phase 2 before they wait for the
+    lock); in phase 2 it holds no lock
+*/
+extern "C" DLLEXPORT void qore_dbg_set_abstract_resolve_hook(void (*hook)(const QoreClass*, int)) {
+    abstract_resolve_hook.store(hook, std::memory_order_release);
+}
+
+//! returns the counters of the resolutions of the abstract methods of classes (qore#7993): the number of threads in a
+//! resolution, the number of writes of the resolutions (inheritance lists built again, abstract variants resolved) and
+//! the number of resolutions; debug builds only, for tests (see dlsym())
+extern "C" DLLEXPORT void qore_dbg_abstract_resolve_counters(int64* inside, int64* writes, int64* resolutions) {
+    *inside = abstract_resolve_inside.load(std::memory_order_acquire);
+    *writes = abstract_resolve_writes.load(std::memory_order_relaxed);
+    *resolutions = abstract_resolve_count.load(std::memory_order_relaxed);
+}
+#endif
+
+#ifdef DEBUG
+namespace {
+//! the fault point of the resolution of the abstract methods of a class that fails (with std::bad_alloc) in the current
+//! thread, or 0 (qore#7993); see qore_dbg_set_abstract_resolve_fault()
+thread_local int abstract_resolve_fault_step = 0;
+//! the number of fault points of the resolutions reached in the current thread since the fault was armed
+thread_local int abstract_resolve_fault_count = 0;
+
+void qore_class_abstract_resolve_fault_point() {
+    if (abstract_resolve_fault_step && ++abstract_resolve_fault_count == abstract_resolve_fault_step) {
+        throw std::bad_alloc();
+    }
+}
+}
+
+//! arms the fault point \a step (1 for the first one, 0 to disarm) of the resolutions of the abstract methods of
+//! classes in the current thread (qore#7993); returns the number of fault points reached since it was last armed;
+//! debug builds only, looked up by test modules with dlsym()
+extern "C" DLLEXPORT int qore_dbg_set_abstract_resolve_fault(int step) {
+    int rv = abstract_resolve_fault_count;
+    abstract_resolve_fault_step = step;
+    abstract_resolve_fault_count = 0;
+    return rv;
+}
+#define ABSTRACT_RESOLVE_FAULT_POINT() qore_class_abstract_resolve_fault_point()
+#else
+#define ABSTRACT_RESOLVE_FAULT_POINT()
+#endif
+
+//! returns a new method of the class \a qc, not added to it, for the abstract variants of the name that the resolution
+//! of its abstract methods implements with the variants of its parent classes (issue #6161)
+static QoreMethod* new_resolution_method(qore_class_private& qc, const char* name) {
+    MethodFunctionBase* f = new NormalUserMethod(qc.cls, name);
+    try {
+        return new QoreMethod(qc.cls, f, false);
+    } catch (...) {
+        f->deref();
+        throw;
+    }
+}
+
 // runtime version of parseInit() for classes created dynamically (e.g., JNI classes)
 // issue #5056: allows abstract method resolution for classes created at runtime
-void AbstractMethodMap::runtimeInit(qore_class_private& qc, BCList* scl) {
+unsigned AbstractMethodMap::runtimeInit(qore_class_private& qc, BCList* scl) {
     //printd(5, "AbstractMethodMap::runtimeInit() this: %p cname: %s scl: %p ae: %d\n", this, qc.name.c_str(), scl,
     //    empty());
     // the methods that the parent classes created by resolving abstract methods are in the inheritance lists of the
-    // class's methods (qore#7307)
+    // class's methods (qore#7307); setting abstract_method_created changes the resolutions of the subclasses, which
+    // check it in all their ancestors (qore#7993)
     qc.runtimeUpdateAbstractAncestors();
+    // the first variant resolved increments the generation of the class (once), after it is replaced: the subclasses
+    // are resolved again with the change
+    unsigned bumps = 0;
+    bool resolved_variant = false;
     // the access of the ancestors is computed once for the methods created (qore#7410)
     AncestorAccessCache ancestor_access;
     for (amap_t::iterator i = begin(), e = end(); i != e;) {
@@ -1829,22 +1947,49 @@ void AbstractMethodMap::runtimeInit(qore_class_private& qc, BCList* scl) {
                 // as in parseInit() (qore#7277)
                 abstract_variant_restrict_access(va, v, vi->second, qc, i->first.c_str());
                 const char* sig = vi->second->getAbstractSignature();
-                i->second->pending_save.insert(vmap_t::value_type(sig, vi->second));
-                vmap_t::iterator ti = vi++;
-
-                i->second->vlist.erase(ti);
+                // a failure (std::bad_alloc) leaves the abstract variant pending, so that a resolution made again
+                // finds it again, and leaves no reference unbalanced: the variant is recorded as resolved first, with
+                // a reference of its own (the map is keyed by its signature: a resolution made again finds it
+                // there), and removed from the list of pending variants last, with the reference of that list
+                std::pair<vmap_t::iterator, bool> saved
+                    = i->second->pending_save.insert(vmap_t::value_type(sig, vi->second));
+                if (saved.second) {
+                    vi->second->ref();
+                }
+                ABSTRACT_RESOLVE_FAULT_POINT();
+#ifdef DEBUG
+                qore_class_abstract_resolve_write();
+#endif
                 // replace abstract variant - create local method if needed
                 QoreMethod* m = qc.findLocalCommittedMethod(i->first.c_str());
                 if (!m) {
-                    m = new QoreMethod(qc.cls, new NormalUserMethod(qc.cls, i->first.c_str()), false);
-                    qc.hm[m->getName()] = m;
+                    // the method is built completely before it is added to the class: a failure leaves nothing in the
+                    // class and frees the method
+                    std::unique_ptr<QoreMethod> nm(new_resolution_method(qc, i->first.c_str()));
+                    ABSTRACT_RESOLVE_FAULT_POINT();
                     // the method of the class also has the variants that the parent classes define: the concrete
                     // variants of the class that declares the abstract variant are found through it (issue #6161)
-                    scl->addAncestors(m, &ancestor_access);
+                    scl->addAncestors(nm.get(), &ancestor_access);
+                    ABSTRACT_RESOLVE_FAULT_POINT();
+                    qore_method_private::get(*nm)->getFunction()->replaceAbstractVariant(v, va);
+                    ABSTRACT_RESOLVE_FAULT_POINT();
+                    qc.hm[nm->getName()] = nm.get();
+                    m = nm.release();
                     // as in parseInit() (qore#7307)
                     qc.abstract_method_created = true;
+                } else {
+                    qore_method_private::get(*m)->getFunction()->replaceAbstractVariant(v, va);
                 }
-                qore_method_private::get(*m)->getFunction()->replaceAbstractVariant(v, va);
+                ABSTRACT_RESOLVE_FAULT_POINT();
+                // no allocation from here on
+                vmap_t::iterator ti = vi++;
+                ti->second->deref();
+                i->second->vlist.erase(ti);
+                if (!resolved_variant) {
+                    resolved_variant = true;
+                    qc.bumpAbstractGeneration();
+                    ++bumps;
+                }
                 continue;
             }
             ++vi;
@@ -1857,6 +2002,7 @@ void AbstractMethodMap::runtimeInit(qore_class_private& qc, BCList* scl) {
             ++i;
         }
     }
+    return bumps;
 }
 
 void AbstractMethodMap::parseAddAbstractVariant(const char* name, MethodVariantBase* f) {
@@ -1995,12 +2141,10 @@ qore_class_private::qore_class_private(QoreClass* n_cls, std::string&& nme, std:
         parse_init_called(false),
         parse_init_partial_called(false),
         parse_init_constants_called(false),
-        has_public_memdecl(false),
         pending_has_public_memdecl(false),
         owns_typeinfo(n_typeInfo ? false : true),
         resolve_copy_done(false),
         has_new_user_changes(false),
-        has_sig_changes(false),
         owns_ornothingtypeinfo(false),
         pub(false),
         final(false),
@@ -2009,7 +2153,6 @@ qore_class_private::qore_class_private(QoreClass* n_cls, std::string&& nme, std:
         committed(false),
         parse_resolve_hierarchy(false),
         parse_resolve_class_members(false),
-        parse_resolve_abstract(false),
         has_transient_member(false),
         // Default false — host explicitly opts in via Program::importClass(...
         // reexport=True), which calls qore_class_private::setReexport(true)
@@ -2018,6 +2161,9 @@ qore_class_private::qore_class_private(QoreClass* n_cls, std::string&& nme, std:
         reexport(false),
         raw_accepts_parameterized(false),
         raw_construction_defaults_to_auto(false),
+        has_public_memdecl(false),
+        has_sig_changes(false),
+        parse_resolve_abstract(false),
         domain(dom),
         num_methods(0),
         num_user_methods(0),
@@ -2087,12 +2233,10 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
         parse_init_called(false),
         parse_init_partial_called(false),
         parse_init_constants_called(false),
-        has_public_memdecl(old.has_public_memdecl),
         pending_has_public_memdecl(false),
         owns_typeinfo(false),
         resolve_copy_done(false),
         has_new_user_changes(false),
-        has_sig_changes(false),
         owns_ornothingtypeinfo(false),
         pub(set_pub == CSP_UNCHANGED ? old.pub : (set_pub == CSP_SETPUB)),
         final(old.final),
@@ -2101,7 +2245,6 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
         committed(true),
         parse_resolve_hierarchy(true),
         parse_resolve_class_members(true),
-        parse_resolve_abstract(true),
         has_transient_member(old.has_transient_member),
         // Preserve the source's reexport marker so inheritParseImports's
         // child-Program propagation continues through transitive %requires
@@ -2109,6 +2252,9 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
         reexport(old.reexport),
         raw_accepts_parameterized(old.raw_accepts_parameterized),
         raw_construction_defaults_to_auto(old.raw_construction_defaults_to_auto),
+        has_public_memdecl(old.has_public_memdecl.load(std::memory_order_relaxed)),
+        has_sig_changes(false),
+        parse_resolve_abstract(true),
         type_params(old.type_params),
         type_param_bound_types(old.type_param_bound_types),
         type_param_default_types(old.type_param_default_types),
@@ -3681,7 +3827,7 @@ int qore_class_private::enterSourceProgramForInitSlow(QoreDeclaringProgramHelper
             if (current_pgm && released == current_pgm->getProgramId()) {
                 return 0;
             }
-        } else if (ns || !ns_deleted) {
+        } else if (ns || !ns_deleted.load(std::memory_order_relaxed)) {
             // a class without a source Program, such as a builtin class
             return 0;
         }
@@ -4553,6 +4699,9 @@ void qore_class_private::addBuiltinMethod(const char* mname, MethodVariantBase* 
     } else {
         ahm.overrideAbstractVariant(mname, variant);
     }
+    // the class and its subclasses resolved by QoreClass::runtimeResolveAbstractMethods() are resolved again by its
+    // next call for them (qore#7993)
+    bumpAbstractGeneration();
     qore_bump_method_dispatch_epoch();
 }
 
@@ -6638,7 +6787,7 @@ bool BCList::parseHasPublicMembersInHierarchy() const {
         if (!visited.insert(priv).second) {
             continue;
         }
-        if (priv->has_public_memdecl || priv->pending_has_public_memdecl) {
+        if (priv->has_public_memdecl.load(std::memory_order_relaxed) || priv->pending_has_public_memdecl) {
             return true;
         }
         if (priv->scl) {
@@ -7149,6 +7298,17 @@ QoreValue QoreClass::evalPseudoMethod(const QoreMethod* m, const QoreExternalMet
 }
 
 void QoreClass::setSystem() {
+    // QoreNamespace::addSystemClass() calls this for each copy of a published class that a module adds to a Program
+    // (QoreClass(const QoreClass&), which shares the private data, module-jni), from any thread: a class that is a
+    // system class already, with no source Program, is not written, as its flags share a memory location with the
+    // ones that other threads read without a lock (qore#7993)
+    if (priv->sys && priv->committed && priv->loc == &loc_builtin && !priv->spgm.load(std::memory_order_acquire)) {
+        assert(!priv->dep_source_program);
+        return;
+    }
+#ifdef DEBUG
+    class_system_writes.fetch_add(1, std::memory_order_relaxed);
+#endif
     priv->sys = true;
     priv->committed = true;
     priv->loc = &loc_builtin;
@@ -8586,6 +8746,16 @@ int qore_class_private::linkBaseClass(QoreClass* qc, bool virt, AncestryLinkMode
         node->parent_only = true;
     }
     qore_class_private* parent = qc->priv;
+    // the class and its subclasses resolved by QoreClass::runtimeResolveAbstractMethods() are resolved again by its
+    // next call for them (qore#7993): the generation is incremented when the function returns, also with an
+    // exception, after the base class is in the lists, so that a resolution that sees the new generation sees the
+    // new base class too
+    struct GenerationBump {
+        qore_class_private& qc;
+        ~GenerationBump() {
+            qc.bumpAbstractGeneration();
+        }
+    } gen_bump{*this};
     // the registry is locked if the class is registered with a parent class (its list of ancestors can then be
     // changed by another thread), if it will be registered with this one, or if the class is not closed (another
     // thread completing the ancestry of a parent class can walk the base classes of the class while they are added);
@@ -10844,7 +11014,7 @@ const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProg
         // a source Program being deleted (see QoreSourceProgramHolder::sourceDeleted()) cannot run the method either
         if (source_pgm_holder.sourceDeleted()
                 || (released ? (!current_pgm || released != current_pgm->getProgramId())
-                    : (!source_pgm && !ns && ns_deleted))) {
+                    : (!source_pgm && !ns && ns_deleted.load(std::memory_order_relaxed)))) {
             raiseDeletedOwnerMethodCall(nme, xsink);
             return nullptr;
         }
@@ -11404,7 +11574,7 @@ bool QoreClass::isPrivateMember(const char* str) const {
 }
 
 bool QoreClass::hasPublicMembersInHierarchy() const {
-    return priv->has_public_memdecl;
+    return priv->has_public_memdecl.load(std::memory_order_relaxed);
 }
 
 //! refuses a constructor call of a class whose owning Program has been deleted, as a direct call (qore#8086)
@@ -13945,8 +14115,23 @@ void qore_class_private::parseUpdateAbstractAncestors(bool aot) {
     }
 }
 
+//! returns true if an ancestor of a class created at run time has created a method by resolving an abstract method
+/** All the ancestors are checked, not only the parent classes as in parent_created_abstract_method(): an ancestor
+    that created a method incremented its generation, which changed the sums of all its descendants
+    (QoreClass::runtimeResolveAbstractMethods()), and each of them rebuilds its lists from its ancestors at its next
+    resolution, whatever the order of the resolutions of the classes between them (qore#7993)
+*/
+static bool ancestor_created_abstract_method(const BCList& scl) {
+    for (auto& i : scl.sml.view()) {
+        if (qore_class_private::get(*i.first)->abstract_method_created) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void qore_class_private::runtimeUpdateAbstractAncestors() {
-    if (!scl || !parent_created_abstract_method(*scl)) {
+    if (!scl || !ancestor_created_abstract_method(*scl)) {
         return;
     }
     // as in parseUpdateAbstractAncestors()
@@ -13959,6 +14144,10 @@ void qore_class_private::runtimeUpdateAbstractAncestors() {
             continue;
         }
         qore_method_private::get(*m)->getFunction()->clearAncestors();
+#ifdef DEBUG
+        qore_class_abstract_resolve_write();
+        qore_class_abstract_resolve_test_hook(cls, 1);
+#endif
         scl->addAncestors(m, &ancestor_access);
     }
 }
@@ -14540,20 +14729,73 @@ const char* QoreClass::getLanguage() const {
 
 void QoreClass::setRelaxedAbstractMatch() {
     priv->ahm.relaxed_match = true;
+    // the class resolved by runtimeResolveAbstractMethods() is resolved again by its next call (qore#7993)
+    priv->bumpAbstractGeneration();
 }
 
 bool QoreClass::getRelaxedAbstractMatch() const {
     return priv->ahm.relaxed_match;
 }
 
+uint64_t qore_class_private::abstractGenerationSum() const {
+    uint64_t sum = abstract_gen.load(std::memory_order_acquire);
+    if (scl) {
+        // the ancestors as they are now (qore#7614): an ancestor added later is added by a base class added to the
+        // class or to one of its ancestors, which increments a generation of the sum
+        for (auto& i : scl->sml.view()) {
+            sum += i.first->priv->abstract_gen.load(std::memory_order_acquire);
+        }
+    }
+    return sum;
+}
+
 void QoreClass::runtimeResolveAbstractMethods() {
+    // resolved once for each state of its hierarchy (qore#7993): the jni module calls this again for each copy of the
+    // class that it adds to a Program (QoreClass(const QoreClass&), which shares the private data), from any thread; a
+    // call for a class that was resolved with the generations that it and its ancestors have now writes nothing
+    if (priv->abstract_resolved_gen.load(std::memory_order_acquire) == priv->abstractGenerationSum()) {
+        return;
+    }
+    // the calls that resolve are serialized by the lock of the registry of the data of classes, which a resolution
+    // can take with the lock of a Program held, and under which it takes only the lock of the registry of ancestries
+    // (through the walk of the ancestors of the class) and leaf locks; never called while the data of classes are
+    // completed (with the lock held)
+    DataRegistry& r = data_registry();
+#ifdef DEBUG
+    assert(!data_completion_active);
+    std::unique_lock<std::mutex> al(r.lck, std::try_to_lock);
+    if (!al.owns_lock()) {
+        qore_class_abstract_resolve_test_hook(priv->cls, 2);
+        al.lock();
+    }
+#else
+    std::lock_guard<std::mutex> al(r.lck);
+#endif
+    // the generations that the class is resolved with, taken before it is resolved: a change made meanwhile (a method
+    // added in another thread) makes the next call resolve again; checked again: another thread can have resolved the
+    // class meanwhile
+    uint64_t gen = priv->abstractGenerationSum();
+    if (priv->abstract_resolved_gen.load(std::memory_order_acquire) == gen) {
+        return;
+    }
+#ifdef DEBUG
+    AbstractResolveInsideHelper inside;
+#endif
+    // a resolution that fails (std::bad_alloc) leaves the recorded generations as they were: the next call resolves
+    // again; AbstractMethodMap::runtimeInit() keeps an abstract variant pending until it is replaced, adds a method
+    // that it creates only once it is complete, and leaves the references balanced, but a failure inside
+    // MethodFunctionBase::replaceAbstractVariant() on a method of the class, which is not transactional, can leave
+    // its replacement partial.  The generation of the class is incremented by the resolution itself when it resolves
+    // a variant (and possibly creates a method), which its subclasses' resolutions read: the class itself is resolved
+    // with its own change
     if (priv->scl) {
-        priv->ahm.runtimeInit(*priv, priv->scl);
+        gen += priv->ahm.runtimeInit(*priv, priv->scl);
     }
     // mark as resolved so that parseResolveAbstract() in parseCommit() is a no-op;
     // this prevents concurrent modification of shared parent class data when
     // multiple Programs share JNI parent class pointers via BCNode::sclass
     priv->parse_resolve_abstract = true;
+    priv->abstract_resolved_gen.store(gen, std::memory_order_release);
 }
 
 const QoreExternalNormalMember* QoreClass::findLocalMember(const char* name) const {

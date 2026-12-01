@@ -1594,6 +1594,24 @@ cls->addBuiltinMemberWithAccessors("count", Public, bigIntOrNothingTypeInfo, jav
         This method checks all abstract method variants against parent class implementations
         and removes abstract variants that have matching concrete implementations in parent classes.
 
+        The class is resolved by the first call, and again by the first call after its abstract resolution input
+        changed: a normal method or a variant of one was added to it or to one of its ancestors (addMethod(),
+        addAbstractMethod() and the like), a base class was added to it or to one of its ancestors,
+        setRelaxedAbstractMatch() was called, or the resolution of an ancestor resolved a variant or created a method;
+        any other call returns without a write (after reading the state of the class and of its ancestors), so it can
+        be made for a copy of the class (QoreClass(const QoreClass&), which shares the data of the class) by any
+        thread, also while other threads use the class.  Calls that resolve are serialized by a lock of
+        the library: threads that resolve copies of the same class at the same time do not write its data at once.
+        The lock is taken after any lock that the caller holds (such as the parse lock of a Program); it must not be
+        called from code that runs under it (no callback of the library is made under it).
+
+        @note A resolution writes the data of the class (the inheritance lists of its methods, its method map and its
+        abstract methods): a thread that only reads them, such as one calling a method of the class or parsing code
+        that uses it, must not run at the same time as a call that resolves.  The class must therefore be resolved
+        before other threads can use it (before it is published in a namespace), and no method may be added to it or
+        to its ancestors afterwards; resolving a published class again after such a change is not safe for such
+        readers (qore#7702)
+
         @since %Qore 3.0
      */
     DLLEXPORT void runtimeResolveAbstractMethods();
