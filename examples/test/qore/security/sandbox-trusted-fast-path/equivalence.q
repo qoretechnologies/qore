@@ -70,6 +70,11 @@ hash<auto> sub counts() {
     return call_function("dbg_sandbox_check_counts");
 }
 
+if (!Option::HAVE_LIBRARY_DEBUGGING) {
+    printf("skip: the hooks of the fast path exist in a debug build of the library only\n");
+    exit(0);
+}
+
 hash<auto> start = counts();
 printf("seen at start: %y\n", call_function("dbg_sandbox_seen"));
 printf("full checks at start: %d\n", start.full);
