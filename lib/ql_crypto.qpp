@@ -1873,7 +1873,7 @@ string str = MD2("hello"); # returns "a9046c73e00331af68917d3804f70655"
     - digest()
  */
 string MD2(data[doc] data) [flags=NAMED_ARGS] {
-#if !defined(OPENSSL_NO_MD2) && !defined(NO_MD2)
+#ifndef OPENSSL_NO_MD2
     DigestHelper dh(args);
     if (dh.doDigest(MD2_ERR, EVP_md2(), xsink)) {
         return QoreValue();
@@ -2015,16 +2015,12 @@ string str = SHA224("hello"); # returns "ea09ae9cc6768c50fcee903ed054556e5bfc834
     - SHA224_bin()
 */
 string SHA224(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA256)
     DigestHelper dh(args);
     if (dh.doDigest(SHA224_ERR, EVP_sha224(), xsink)) {
         return QoreValue();
     }
 
     return dh.getString();
-#else
-    return missing_openssl_feature("SHA224", xsink);
-#endif
 }
 
 //! Returns the SHA-256 message digest (a variant of <a href="http://en.wikipedia.org/wiki/SHA-2">SHA-2</a>) of the supplied argument as a hex string
@@ -2050,16 +2046,12 @@ string str = SHA256("hello"); # returns "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5
     - digest()
 */
 string SHA256(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA256)
     DigestHelper dh(args);
     if (dh.doDigest(SHA256_ERR, EVP_sha256(), xsink)) {
         return QoreValue();
     }
 
     return dh.getString();
-#else
-    return missing_openssl_feature("SHA256", xsink);
-#endif
 }
 
 //! Returns the SHA-384 message digest (a variant of <a href="http://en.wikipedia.org/wiki/SHA-2">SHA-2</a>) of the supplied argument as a hex string
@@ -2085,16 +2077,12 @@ string str = SHA384("hello"); # returns "59e1748777448c69de6b800d7a33bbfb9ff1b46
     - digest()
 */
 string SHA384(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA512)
     DigestHelper dh(args);
     if (dh.doDigest(SHA384_ERR, EVP_sha384(), xsink)) {
         return QoreValue();
     }
 
     return dh.getString();
-#else
-    return missing_openssl_feature("SHA384", xsink);
-#endif
 }
 
 //! Returns the SHA-512 message digest (a variant of <a href="http://en.wikipedia.org/wiki/SHA-2">SHA-2</a>) of the supplied argument as a hex string
@@ -2120,16 +2108,12 @@ string str = SHA512("hello"); # returns "9b71d224bd62f3785d96d46ad3ea3d73319bfbc
     - digest()
 */
 string SHA512(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA512)
     DigestHelper dh(args);
     if (dh.doDigest(SHA512_ERR, EVP_sha512(), xsink)) {
         return QoreValue();
     }
 
     return dh.getString();
-#else
-    return missing_openssl_feature("SHA512", xsink);
-#endif
 }
 
 //! Returns the DSS message digest (based on SHA-0 and <a href="http://en.wikipedia.org/wiki/Digital_Signature_Algorithm">DSA</a>) of the supplied argument as a hex string
@@ -2394,16 +2378,12 @@ binary bin = SHA224_bin("hello");
     - digest()
 */
 binary SHA224_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA256)
     DigestHelper dh(args);
     if (dh.doDigest(SHA224_ERR, EVP_sha224(), xsink)) {
         return QoreValue();
     }
 
     return dh.getBinary();
-#else
-    return missing_openssl_feature("SHA224", xsink);
-#endif
 }
 
 //! Returns the SHA-256 message digest (a variant of <a href="http://en.wikipedia.org/wiki/SHA-2">SHA-2</a>) of the supplied argument as a binary value
@@ -2427,16 +2407,12 @@ binary bin = SHA256_bin("hello");
     - digest()
 */
 binary SHA256_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA256)
     DigestHelper dh(args);
     if (dh.doDigest(SHA256_ERR, EVP_sha256(), xsink)) {
         return QoreValue();
     }
 
     return dh.getBinary();
-#else
-    return missing_openssl_feature("SHA256", xsink);
-#endif
 }
 
 //! Returns the SHA-384 message digest (a variant of <a href="http://en.wikipedia.org/wiki/SHA-2">SHA-2</a>) of the supplied argument as a binary value
@@ -2460,16 +2436,12 @@ binary bin = SHA384_bin("hello");
     - digest()
 */
 binary SHA384_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA512)
     DigestHelper dh(args);
     if (dh.doDigest(SHA384_ERR, EVP_sha384(), xsink)) {
         return QoreValue();
     }
 
     return dh.getBinary();
-#else
-    return missing_openssl_feature("SHA384", xsink);
-#endif
 }
 
 //! Returns the SHA-512 message digest (a variant of <a href="http://en.wikipedia.org/wiki/SHA-2">SHA-2</a>) of the supplied argument as a binary value
@@ -2493,16 +2465,12 @@ binary bin = SHA512_bin("hello");
     - digest()
 */
 binary SHA512_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA512)
     DigestHelper dh(args);
     if (dh.doDigest(SHA512_ERR, EVP_sha512(), xsink)) {
         return QoreValue();
     }
 
     return dh.getBinary();
-#else
-    return missing_openssl_feature("SHA512", xsink);
-#endif
 }
 
 //! Returns the DSS message digest (based on SHA-0 and <a href="http://en.wikipedia.org/wiki/Digital_Signature_Algorithm">DSA</a>) of the supplied argument as a binary value
@@ -2659,7 +2627,7 @@ string str = MD2_hmac("Hello There This is a Test - 1234567890", "a key");
     - MD2_bin()
  */
 string MD2_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
-#if !defined(OPENSSL_NO_MD2) && !defined(NO_MD2)
+#ifndef OPENSSL_NO_MD2
     HMACHelper dh(args);
     const char* ptr;
     size_t len;
@@ -2812,7 +2780,6 @@ string str = SHA224_hmac("Hello There This is a Test - 1234567890", "a key");
     @see hmac()
  */
 string SHA224_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA256)
     HMACHelper dh(args);
     const char* ptr;
     size_t len;
@@ -2822,10 +2789,6 @@ string SHA224_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
     }
 
     return dh.getString();
-#else
-    (void)key;
-    return missing_openssl_feature("SHA224", xsink);
-#endif
 }
 
 //! Returns the <a href="http://en.wikipedia.org/wiki/Secure_Hash_Algorithm">SHA256</a> based HMAC of the supplied argument as a hex string
@@ -2849,7 +2812,6 @@ string str = SHA256_hmac("Hello There This is a Test - 1234567890", "a key");
     @see hmac()
 */
 string SHA256_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA256)
     HMACHelper dh(args);
     const char* ptr;
     size_t len;
@@ -2859,10 +2821,6 @@ string SHA256_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
     }
 
     return dh.getString();
-#else
-    (void)key;
-    return missing_openssl_feature("SHA256", xsink);
-#endif
 }
 
 //! Returns the <a href="http://en.wikipedia.org/wiki/Secure_Hash_Algorithm">SHA384</a> based HMAC of the supplied argument as a hex string
@@ -2886,7 +2844,6 @@ string str = SHA384_hmac("Hello There This is a Test - 1234567890", "a key");
     @see hmac()
 */
 string SHA384_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA256)
     HMACHelper dh(args);
     const char* ptr;
     size_t len;
@@ -2896,10 +2853,6 @@ string SHA384_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
     }
 
     return dh.getString();
-#else
-    (void)key;
-    return missing_openssl_feature("SHA384", xsink);
-#endif
 }
 
 //! Returns the <a href="http://en.wikipedia.org/wiki/Secure_Hash_Algorithm">SHA512</a> based HMAC of the supplied argument as a hex string
@@ -2923,7 +2876,6 @@ string str = SHA512_hmac("Hello There This is a Test - 1234567890", "a key");
     @see hmac()
 */
 string SHA512_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA256)
     HMACHelper dh(args);
     const char* ptr;
     size_t len;
@@ -2933,10 +2885,6 @@ string SHA512_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
     }
 
     return dh.getString();
-#else
-    (void)key;
-    return missing_openssl_feature("SHA512", xsink);
-#endif
 }
 
 //! Returns the DSS (SHA-0 and <a href="http://en.wikipedia.org/wiki/Digital_Signature_Algorithm">DSA</a>) based HMAC of the supplied argument as a hex string

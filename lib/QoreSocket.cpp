@@ -6232,10 +6232,8 @@ int SSLSocketHelper::setIntern(ExceptionSink* xsink, const char* mname, int sd, 
         SSL_set_fd(ssl, sd);
     }
 
-#ifdef SSL_OP_IGNORE_UNEXPECTED_EOF
     // treat EOF as a normal shutdown
     SSL_set_options(ssl, SSL_OP_IGNORE_UNEXPECTED_EOF);
-#endif
 
     // set verification mode
     if (qs.ssl_verify_mode != SSL_VERIFY_NONE

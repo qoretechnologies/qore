@@ -330,38 +330,22 @@ const qore_option_s qore_option_list_l[] = {
    { QORE_OPT_SHA224,
      "HAVE_SSH224",
      QO_ALGORITHM,
-#if !defined(OPENSSL_NO_SHA256)
      true
-#else
-     false
-#endif
    },
    { QORE_OPT_SHA256,
      "HAVE_SSH256",
      QO_ALGORITHM,
-#if !defined(OPENSSL_NO_SHA256)
      true
-#else
-     false
-#endif
    },
    { QORE_OPT_SHA384,
      "HAVE_SSH384",
      QO_ALGORITHM,
-#if !defined(OPENSSL_NO_SHA512)
      true
-#else
-     false
-#endif
    },
    { QORE_OPT_SHA512,
      "HAVE_SSH512",
      QO_ALGORITHM,
-#if !defined(OPENSSL_NO_SHA512)
      true
-#else
-     false
-#endif
    },
    { QORE_OPT_MDC2,
      "HAVE_MDC2",

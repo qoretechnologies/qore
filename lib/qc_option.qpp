@@ -147,17 +147,9 @@
 
 #define QORE_CONST_HAVE_SHA 0
 
-#if !defined(OPENSSL_NO_SHA256)
 #define QORE_CONST_HAVE_SHA256 1
-#else
-#define QORE_CONST_HAVE_SHA256 0
-#endif
 
-#if !defined(OPENSSL_NO_SHA512)
 #define QORE_CONST_HAVE_SHA512 1
-#else
-#define QORE_CONST_HAVE_SHA512 0
-#endif
 
 #ifdef OPENSSL_HAVE_MDC2
 #define QORE_CONST_HAVE_MDC2 1

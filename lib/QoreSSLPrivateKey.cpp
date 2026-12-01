@@ -116,12 +116,10 @@ BinaryNode* QoreSSLPrivateKey::getDER(ExceptionSink* xsink) const {
 
 const char* QoreSSLPrivateKey::getType() const {
     switch (EVP_PKEY_base_id(priv->pk)) {
-#ifndef OPENSSL_NO_RSA
         case EVP_PKEY_RSA:
             return "RSA";
         case EVP_PKEY_RSA2:
             return "RSA2";
-#endif
 #ifndef OPENSSL_NO_DSA
         case EVP_PKEY_DSA:
             return "DSA";
