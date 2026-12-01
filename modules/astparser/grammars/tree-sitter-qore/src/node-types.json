@@ -871,6 +871,16 @@
             "named": true
           }
         ]
+      },
+      "returns": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "type",
+            "named": true
+          }
+        ]
       }
     },
     "children": {
@@ -879,6 +889,10 @@
       "types": [
         {
           "type": "block",
+          "named": true
+        },
+        {
+          "type": "modifiers",
           "named": true
         },
         {
