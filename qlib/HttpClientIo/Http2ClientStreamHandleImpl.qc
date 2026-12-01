@@ -374,6 +374,7 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
         # into a hang.  When the caller passes 0 explicitly, route through
         # tryRecv() so the semantics match the other HTTP reader APIs where
         # 0 means "return NOTHING if no data is pending".
+        callReadWaitHook();
         try {
             auto rv;
             if (wait_timeout == 0ms) {

@@ -39260,12 +39260,15 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     connection found the connection attempt that wins, before the operation's socket takes it over (the I/O thread);
     \c "send-drain-wait": an HTTP/2 or HTTP/3 client connection's streamed send found the stream's send buffer full
     and is about to wait for it to drain (qore#7465); \c "acquire-start": a request is about to acquire a connection
-    from its client's connection manager, before the manager's state is checked (qore#7741)
+    from its client's connection manager, before the manager's state is checked (qore#7741); \c "stream-end-close": an
+    HTTP/1.1, HTTP/2 or HTTP/3 client poll operation queued the end of a streamed response for its reader and is about
+    to close the stream's channel (qore#8145)
     @param reached decremented when a thread reaches the point
     @param release the thread waits until it reaches zero
     @param target if given, only a thread that reaches the point for this object is held: the poll operation of the
     \c "error-record", \c "error-read", \c "value-record", \c "value-read", \c "teardown-read" and
-    \c "stream-end-dispatched" and \c "continue-poll" points (the object is compared, not referenced)
+    \c "stream-end-dispatched", \c "stream-end-close" and \c "continue-poll" points (the object is compared, not
+    referenced)
 
     @throw DBG-ARGUMENT-ERROR unknown point, or the point is already armed
 */
@@ -39314,6 +39317,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::SendDrainWait);
     } else if (!strcmp(name->c_str(), "acquire-start")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::AcquireStart);
+    } else if (!strcmp(name->c_str(), "stream-end-close")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::StreamEndClose);
     } else {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): unknown point '%s'", name->c_str());
         return QoreValue();

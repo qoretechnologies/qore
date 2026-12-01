@@ -161,6 +161,11 @@ public class HttpClientStreamHandle {
         #! The maximum time without receiving data for a request; 0 means no inactivity timeout
         timeout io_timeout = 0;
     }
+    private:internal {
+        #! The test hook that a read of a streamed response calls before it takes the next item from its channel (see
+        #! dbgSetReadWaitHook(); qore#8145): not readable by subclasses
+        static *code<nothing()> dbg_read_wait_hook;
+    }
 
     #! Creates a new stream handle
     /** @param conn the connection to use for this stream
@@ -1969,6 +1974,43 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
     */
     int getMaxDatagramSize() {
         return 0;
+    }
+
+%ifdef QoreDebug
+    #! @cond nodoc
+    #! Sets the test hook that a read of a streamed response calls before it takes the next item from its channel
+    /** For tests (qore#8145): the hook is process-wide (it is called by @ref readData() of every HTTP/1.1, HTTP/2 and
+        HTTP/3 stream in the process), so only trusted code with process control can set it, and the method exists
+        only in a debug build of the library
+
+        @param hook the hook, called in the reading thread after the read found that the stream has not ended and
+        right before it takes the next item from the channel of the stream (or waits for one), or @ref nothing to
+        remove it; an exception that it raises is logged and ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+    */
+    static dbgSetReadWaitHook(*code<nothing()> hook) [dom=PROCESS_CONTROL] {
+        # the method's functional domain refuses a caller restricted from process control; restricted Programs load
+        # this module, so it does not call Program::getCallerCapabilityMask(), which is of that domain itself
+        SandboxManager::checkProcessWideRegistrationOf("set the read-wait hook of HTTP client streams", hook);
+        dbg_read_wait_hook = hook;
+    }
+    #! @endcond
+%endif
+
+    #! Calls the read-wait test hook, if any (a debug build of the library only; see dbgSetReadWaitHook())
+    /** An exception of the hook is logged and ignored
+    */
+    private callReadWaitHook() {
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_read_wait_hook) {
+            try {
+                dbg_read_wait_hook();
+            } catch (hash<ExceptionInfo> ex) {
+                log(LoggerLevel::ERROR, "the read-wait test hook raised an exception: %s", get_exception_string(ex));
+            }
+        }
     }
 
     #! Internal: logging helper

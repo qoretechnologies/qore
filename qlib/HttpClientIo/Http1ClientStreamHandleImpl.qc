@@ -397,6 +397,7 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
         # (matching the other HTTP reader APIs where 0 means "return NOTHING
         # if no data is pending"); route through tryRecv() in that case so
         # drain loops (e.g. DataStreamClientIo.sendDSv1Stream) don't hang.
+        callReadWaitHook();
         try {
             auto rv;
             if (wait_timeout == 0ms) {

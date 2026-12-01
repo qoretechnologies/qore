@@ -645,10 +645,14 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
                 }
                 // On end_stream for a streaming consumer (ChannelAction),
                 // close the channel so readers that call readData() again
-                // see CHANNEL-CLOSED instead of blocking forever.  H2 does
-                // this via action->complete() at the equivalent site
-                // (QC_Http2ClientPollOperationBase.qpp around line 506).
+                // find it closed and empty instead of blocking forever.  H2
+                // does this via action->complete() at the equivalent site in
+                // Http2ClientPollOperationPriv::handleReading().
                 if (is_end && action->isStreaming()) {
+#ifdef DEBUG
+                    // the end of the stream is queued for its reader and the channel is not closed yet (qore#8145)
+                    qore_dbg_http_hold(QoreDbgHttpHoldPoint::StreamEndClose, *self);
+#endif
                     action->complete(xsink);
                 }
                 action->deref(xsink);
@@ -1387,6 +1391,10 @@ void Http3ClientPollOperationPriv::dispatchBufferedResponses(int64_t stream_id,
         }
         if (is_end) {
             if (action->isStreaming()) {
+#ifdef DEBUG
+                // the end of the stream is queued for its reader and the channel is not closed yet (qore#8145)
+                qore_dbg_http_hold(QoreDbgHttpHoldPoint::StreamEndClose, *self);
+#endif
                 action->complete(xsink);
             } else {
                 // the request is complete, so nothing sends on the stream any more; see handleReading()

@@ -3257,6 +3257,10 @@ void Http1ClientPollOperationPriv::dispatchStreamingSwitchEnd(ExceptionSink* xsi
     end_resp->setKeyValue("end_stream", true, xsink);
     end_resp->setKeyValue("stream_id", (int64_t)stream_id, xsink);
     action->execute(end_resp.release(), xsink);
+#ifdef DEBUG
+    // the end of the stream is queued for its reader and the channel is not closed yet (qore#8145)
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::StreamEndClose, *self);
+#endif
     // no more is delivered on the stream: an error of the connection that follows, such as when the caller closes
     // it, is not reported to the reader of the response, which has ended
     action->complete(xsink);
@@ -3362,6 +3366,10 @@ QoreHashNode* Http1ClientPollOperationPriv::dispatchStreamingEnd(ExceptionSink* 
             end_resp->setKeyValue("trailers", end_trailers.release(), xsink);
         }
         action->execute(end_resp.release(), xsink);
+#ifdef DEBUG
+        // the end of the stream is queued for its reader and the channel is not closed yet (qore#8145)
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::StreamEndClose, *self);
+#endif
         action->complete(xsink);
         action->deref(xsink);
         if (!keep_completed_channel) {
