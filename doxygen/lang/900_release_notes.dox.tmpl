@@ -3226,10 +3226,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
-    - a call to an overloaded user function or method whose variant is resolved at run time now raises a \c DEPRECATED
-      warning at parse time when all accessible candidate variants are @ref deprecated-functions "deprecated", and
+    - calls to @ref deprecated-functions "deprecated" abstract method variants and runtime-dispatched calls whose
+      accessible variants are all deprecated now raise \c DEPRECATED at parse time, and
       @ref Qore::Reflection::AbstractReflectionFunction::getCodeFlags() "AbstractReflectionFunction::getCodeFlags()"
-      reports the flags common to all user variants (<a href="https://github.com/qoretechnologies/qore/issues/8201">issue 8201</a>)
+      reports visible user variants' common flags (unlike \c getDomain(); <a href="https://github.com/qoretechnologies/qore/issues/8201">issue 8201</a>)
 
     - a @ref Qore::Program "Program" created while restricted code is on the call stack takes and locks the
       functional-domain restrictions of that code whatever code creates it, and no code is parsed for that code in a

@@ -3,7 +3,7 @@
 /*
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -124,29 +124,6 @@ void append_variant_objects(QoreListNode& l, QoreProgram* pgm, const QoreExterna
         }
         l.push(get_variant_object(pgm, f, mtype, i.getVariant(), xsink, ns), xsink);
     }
-}
-
-static int64 get_visible_code_flags(const QoreReflectionFunction* f, const QoreReflectionCaller& caller) {
-    if (!f->f->getClass() && caller.appliesModuleExports(f->pgm)) {
-        bool nn = static_cast<bool>(f->pgm->getParseOptions() & PO_REQUIRE_TYPES);
-        bool first = true;
-        int64 rv = QCF_NO_FLAGS;
-        QoreExternalFunctionIterator i(*f->f);
-        while (i.next()) {
-            const QoreExternalVariant* v = i.getVariant();
-            if (!caller.canSeeVariant(f->pgm, v)) {
-                continue;
-            }
-            int64 vf = v->getCodeFlags();
-            if (nn && (vf & QCF_RUNTIME_NOOP)) {
-                continue;
-            }
-            rv = first ? vf : (rv & vf);
-            first = false;
-        }
-        return rv;
-    }
-    return f->f->getCodeFlags();
 }
 
 //! The abstract base class for %Qore functions and class methods
@@ -378,6 +355,10 @@ int i = f.getCodeFlags();
 
     @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the function or method has been destroyed
 
+    @note user functions and methods return the code flags common to their variants since %Qore 3.0; for a user
+    function in a user module, unexported variants are excluded when the module's export boundary applies to the
+    caller, as in @ref getVariants() and @ref numVariants() (whereas @ref getDomain() inspects all variants)
+
     @see getCodeFlagList()
 
     @since %Qore 0.9.5
@@ -391,7 +372,7 @@ int AbstractReflectionFunction::getCodeFlags() [flags=CONSTANT] {
     }
 
     // the function ptr must be valid
-    return get_visible_code_flags(f, caller);
+    return f->f->getCodeFlags(f->pgm, caller);
 }
 
 //! returns a list of strings of code flags common to all variants for this function
@@ -416,6 +397,10 @@ list<string> l = f.getCodeFlagList();
 
     @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the function or method has been destroyed
 
+    @note user functions and methods return the code flags common to their variants since %Qore 3.0; for a user
+    function in a user module, unexported variants are excluded when the module's export boundary applies to the
+    caller, as in @ref getVariants() and @ref numVariants() (whereas @ref getDomainStringList() inspects all variants)
+
     @see getCodeFlags()
 
     @since %Qore 0.9.5
@@ -429,7 +414,7 @@ list<string> AbstractReflectionFunction::getCodeFlagList() [flags=RET_VALUE_ONLY
     }
 
     // the function ptr must be valid
-    return get_code_flag_list(get_visible_code_flags(f, caller));
+    return get_code_flag_list(f->f->getCodeFlags(f->pgm, caller));
 }
 
 //! returns the functional domain common to all variants for this function as a bitfield of @ref functional_domain_constants

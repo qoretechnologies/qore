@@ -6605,236 +6605,42 @@ bool QoreFunction::parseHasExplicitTypeArgsVariant(const qore_class_private* cla
     return false;
 }
 
-//! Returns true if concrete variant \a ev completely shadows/implements variant \a v for calls with the given
-//! receiver type and argument-passing mode (qore#8201)
-static bool qore_variant_shadows_candidate(const AbstractQoreFunctionVariant* ev,
-        const AbstractQoreFunctionVariant* v, const QoreTypeInfo* receiver_type_info, bool named_args) {
-    if (ev == v) {
-        return false;
-    }
-    const MethodVariantBase* emv = ev->getMethodVariantBase();
-    if (emv && emv->isAbstract()) {
-        return false;
-    }
-    if (qore_get_variant_generic_signature(ev) || qore_get_variant_generic_signature(v)) {
-        return false;
-    }
-    AbstractFunctionSignature* esig = ev->getSignature();
-    AbstractFunctionSignature* sig = v->getSignature();
-    if (esig->numParams() != sig->numParams()) {
-        return false;
-    }
-    if (v->hasVarargs() && !ev->hasVarargs()) {
-        return false;
-    }
-    if (named_args && (!ev->isNamedCallable() || esig->getParamNames() != sig->getParamNames())) {
-        return false;
-    }
-    const UserSignature* eusig = qore_get_variant_user_signature(ev);
-    for (unsigned pi = 0, pe = sig->numParams(); pi < pe; ++pi) {
-        if (sig->hasDefaultArg(pi) && !esig->hasDefaultArg(pi)) {
-            return false;
-        }
-        if (eusig && eusig->getParameterPolicy(pi).needsFilter()) {
-            return false;
-        }
-        const QoreTypeInfo* epti = qore_substitute_type_params_if_needed(esig->getParamTypeInfo(pi),
-            receiver_type_info);
-        const QoreTypeInfo* pti = qore_substitute_type_params_if_needed(sig->getParamTypeInfo(pi),
-            receiver_type_info);
-        if (qore_type_contains_type_parameter(epti) || qore_type_contains_type_parameter(pti)) {
-            return false;
-        }
-        if (!QoreTypeInfo::isInputIdentical(epti, pti)) {
-            return false;
-        }
-    }
-    return true;
-}
-
-int64 QoreFunction::parseGetUniqueFilteredCallFlags(const qore_class_private* class_ctx,
-        const QoreTypeInfo* receiver_type_info, const type_vec_t* arg_type_info, const name_vec_t* arg_names,
-        bool* out_matched) const {
-    if (out_matched) {
-        *out_matched = false;
-    }
-    assert(!arg_names || (arg_type_info && arg_type_info->size() == arg_names->size()));
-    const QoreClass* self_cls = getClass();
+int64 QoreFunction::getUniqueFlags(QoreParseOptions po, unsigned variant_filter,
+        const qore_class_private* class_ctx, bool include_inherited) const {
     assert(!ilist.empty() && ilist.front().func == this);
-    if (!receiver_type_info && self_cls && !self_cls->hasTypeParameters()) {
-        receiver_type_info = self_cls->getTypeInfo();
-    }
-    const bool named_args = static_cast<bool>(arg_names);
-    QoreParseOptions po = parse_get_parse_options();
     bool nn = static_cast<bool>(po & PO_REQUIRE_TYPES);
+    bool first = true;
+    int64 rv = QCF_NO_FLAGS;
     const qore_class_private* last_class = nullptr;
     bool internal_access = false;
+    ilist_t::const_iterator aqfe = include_inherited ? ilist.end() : ilist.begin() + 1;
 
-    auto matches_named = [&](const AbstractQoreFunctionVariant* v) -> bool {
-        if (!arg_names) {
-            return true;
-        }
-        if (!v->isNamedCallable()) {
-            return false;
-        }
-        bool strict_args = static_cast<bool>(v->getParseOptions(po) & (PO_REQUIRE_TYPES | PO_STRICT_ARGS));
-        if (strict_args && (v->getFlags() & (QCF_NOOP | QCF_RUNTIME_NOOP))) {
-            return false;
-        }
-        AbstractFunctionSignature* sig = v->getSignature();
-        NamedArgCandidateBinding cb;
-        NamedArgBindFailure failure;
-        return bind_named_call_args(sig, *arg_type_info, *arg_names, cb, failure)
-            || qore_signature_takes_only_nothing(sig, arg_type_info->size());
-    };
-
-    if (ilist.size() <= 1) {
-        ilist_t::const_iterator aqfi = ilist.begin();
-        QoreFunction* aqf = self_cls
-            ? ilist.getFunction(class_ctx, last_class, aqfi, ilist.end(), internal_access)
+    for (ilist_t::const_iterator aqfi = ilist.begin(); aqfi != aqfe; ++aqfi) {
+        QoreFunction* aqf = include_inherited
+            ? ilist.getFunction(class_ctx, last_class, aqfi, aqfe, internal_access)
             : const_cast<QoreFunction*>(this);
         if (!aqf) {
-            return QCF_NO_FLAGS;
+            break;
         }
-        bool first = true;
-        int64 rv = QCF_NO_FLAGS;
         for (const AbstractQoreFunctionVariant* v : aqf->vlist) {
-            if (self_cls && last_class && skip_method_variant(aqf, v, class_ctx, internal_access)) {
+            if (variant_filter && skipFilteredVariant(variant_filter, v)) {
+                continue;
+            }
+            if (last_class && skip_method_variant(aqf, v, class_ctx, internal_access)) {
                 continue;
             }
             int64 vf = v->getFlags();
             if (nn && (vf & QCF_RUNTIME_NOOP)) {
                 continue;
             }
-            if (arg_names) {
-                if (UserVariantBase* uvb = const_cast<AbstractQoreFunctionVariant*>(v)->getUserVariantBase()) {
-                    uvb->getUserSignature()->resolve();
-                }
-                if (!matches_named(v)) {
-                    continue;
-                }
-            }
-            if (out_matched) {
-                *out_matched = true;
-            }
             rv = first ? vf : (rv & vf);
             first = false;
-            if (!rv && !out_matched) {
+            if (!rv) {
                 return QCF_NO_FLAGS;
             }
         }
-        return rv;
-    }
-
-    struct Candidate {
-        size_t level;
-        const AbstractQoreFunctionVariant* v;
-        bool is_abstract;
-    };
-    std::vector<Candidate> candidates;
-    size_t level = 0;
-
-    for (ilist_t::const_iterator aqfi = ilist.begin(), aqfe = ilist.end(); aqfi != aqfe; ++aqfi, ++level) {
-        QoreFunction* aqf = ilist.getFunction(class_ctx, last_class, aqfi, aqfe, internal_access);
-        if (!aqf) {
-            break;
-        }
-        for (const AbstractQoreFunctionVariant* v : aqf->vlist) {
-            if (last_class && skip_method_variant(aqf, v, class_ctx, internal_access)) {
-                continue;
-            }
-            if (nn && (v->getFlags() & QCF_RUNTIME_NOOP)) {
-                continue;
-            }
-            if (UserVariantBase* uvb = const_cast<AbstractQoreFunctionVariant*>(v)->getUserVariantBase()) {
-                uvb->getUserSignature()->resolve();
-            }
-            if (!matches_named(v)) {
-                continue;
-            }
-            const MethodVariantBase* mv = v->getMethodVariantBase();
-            candidates.push_back(Candidate{level, v, mv && mv->isAbstract()});
-        }
-    }
-
-    bool first = true;
-    int64 rv = QCF_NO_FLAGS;
-    for (const Candidate& c : candidates) {
-        bool shadowed = false;
-        if (c.is_abstract) {
-            for (const Candidate& other : candidates) {
-                if (!other.is_abstract
-                        && qore_variant_shadows_candidate(other.v, c.v, receiver_type_info, named_args)) {
-                    shadowed = true;
-                    break;
-                }
-            }
-        } else if (c.level > 0) {
-            for (const Candidate& earlier : candidates) {
-                if (earlier.level >= c.level) {
-                    break;
-                }
-                if (!earlier.is_abstract
-                        && qore_variant_shadows_candidate(earlier.v, c.v, receiver_type_info, named_args)) {
-                    shadowed = true;
-                    break;
-                }
-            }
-        }
-        if (shadowed) {
-            continue;
-        }
-        if (out_matched) {
-            *out_matched = true;
-        }
-        int64 vf = c.v->getFlags();
-        rv = first ? vf : (rv & vf);
-        first = false;
-        if (!rv && !out_matched) {
-            return QCF_NO_FLAGS;
-        }
     }
     return rv;
-}
-
-const AbstractQoreFunctionVariant* QoreFunction::parseFindConcreteImplementation(const MethodVariantBase* mv,
-        const qore_class_private* class_ctx, const QoreTypeInfo* receiver_type_info, bool named_args) const {
-    assert(mv && mv->isAbstract());
-    if (ilist.size() <= 1) {
-        return nullptr;
-    }
-    const QoreClass* self_cls = getClass();
-    if (!receiver_type_info && self_cls && !self_cls->hasTypeParameters()) {
-        receiver_type_info = self_cls->getTypeInfo();
-    }
-    if (UserVariantBase* muvb = const_cast<MethodVariantBase*>(mv)->getUserVariantBase()) {
-        muvb->getUserSignature()->resolve();
-    }
-    QoreParseOptions po = parse_get_parse_options();
-    bool nn = static_cast<bool>(po & PO_REQUIRE_TYPES);
-    const qore_class_private* last_class = nullptr;
-    bool internal_access = false;
-    for (ilist_t::const_iterator aqfi = ilist.begin(), aqfe = ilist.end(); aqfi != aqfe; ++aqfi) {
-        QoreFunction* aqf = ilist.getFunction(class_ctx, last_class, aqfi, aqfe, internal_access);
-        if (!aqf) {
-            break;
-        }
-        for (const AbstractQoreFunctionVariant* v : aqf->vlist) {
-            const MethodVariantBase* cand_mv = v->getMethodVariantBase();
-            if ((cand_mv && cand_mv->isAbstract())
-                    || (last_class && skip_method_variant(aqf, v, class_ctx, internal_access))
-                    || (nn && (v->getFlags() & QCF_RUNTIME_NOOP))) {
-                continue;
-            }
-            if (UserVariantBase* uvb = const_cast<AbstractQoreFunctionVariant*>(v)->getUserVariantBase()) {
-                uvb->getUserSignature()->resolve();
-            }
-            if (qore_variant_shadows_candidate(v, mv, receiver_type_info, named_args)) {
-                return v;
-            }
-        }
-    }
-    return nullptr;
 }
 
 //! Returns the type of a parameter of a variant chosen at parse time, with its type parameters substituted with the
