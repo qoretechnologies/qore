@@ -3224,14 +3224,15 @@ MACRO (QORE_USER_MODULE_AOT_RULES _name _is_dir _source_root)
             VERBATIM
         )
         # the script runs in every build and rewrites the stamp only when its content changes, so that the qmod is not
-        # compiled again for nothing; the command touches the .optional.ran stamp after it, from which run_tests.sh
-        # tells whether the build has a change of the script (qore#7902)
+        # compiled again for nothing; it keeps the generation of the candidate list in <stamp>.list (qore#8161); the
+        # command touches the .optional.ran stamp after it, from which run_tests.sh tells whether the build has a
+        # change of the script (qore#7902)
         add_custom_command(
             OUTPUT ${_qmod_optional_stamp}
             COMMAND ${CMAKE_COMMAND} -DCANDIDATES=${_qmod_dep}.optional -DSTAMP=${_qmod_optional_stamp}
                 -P ${QORE_CMAKE_DIR}/QoreOptionalModuleStamp.cmake
             COMMAND ${CMAKE_COMMAND} -E touch ${_qmod_out}.optional.ran
-            BYPRODUCTS ${_qmod_out}.optional.ran
+            BYPRODUCTS ${_qmod_out}.optional.ran ${_qmod_optional_stamp}.list
             DEPENDS ${_qmod_optional_check} ${QORE_CMAKE_DIR}/QoreOptionalModuleStamp.cmake
             VERBATIM
         )
