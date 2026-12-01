@@ -15199,6 +15199,87 @@ llvm::Value* QoreIRToLLVM::emitFallbackResultToFastReturnKind(llvm::Module& modu
     return result;
 }
 
+llvm::Value* QoreIRToLLVM::emitJitDebuggerGuardedStaticCall(llvm::Module& module, llvm::Function* llvm_func,
+        const BatchCalleeInfo& callee_info, const QoreMethod* method, const AbstractQoreFunctionVariant* variant,
+        const std::vector<llvm::Value*>& raw_args, const std::vector<uint32_t>& raw_arg_ids,
+        const std::vector<llvm::Value*>& boxed_args, llvm::Value* arg_cleanups, bool has_arg_cleanups, int nargs,
+        std::string& error) {
+    assert(raw_args.size() == static_cast<size_t>(nargs) && boxed_args.size() == static_cast<size_t>(nargs));
+    llvm::Function* fast_fn = module.getFunction(callee_info.fast_name);
+    assert(fast_fn && "the fast entry of a static method must be in the module");
+    if (!fast_fn) {
+        error = "internal error: the fast entry of a static method is not in the module";
+        return nullptr;
+    }
+    llvm::BasicBlock* fast_bb = llvm::BasicBlock::Create(ctx, "jit_static_no_debugger_call", llvm_func);
+    llvm::BasicBlock* debugger_bb = llvm::BasicBlock::Create(ctx, "jit_static_debugger_call", llvm_func);
+    llvm::BasicBlock* merge_bb = llvm::BasicBlock::Create(ctx, "jit_static_debugger_call_merge", llvm_func);
+    llvm::Value* no_debugger = qore_llvm_emit_no_debugger_attached(*builder, module);
+    builder->CreateCondBr(no_debugger, fast_bb, debugger_bb, llvm::MDBuilder(ctx).createBranchWeights(999, 1));
+
+    // the fast entry, in the context of its class
+    builder->SetInsertPoint(fast_bb);
+    std::vector<llvm::Value*> call_args;
+    for (unsigned i = 0; i < callee_info.num_params; ++i) {
+        if (i && !(i % 100) && qore_check_cancel(nullptr, "LLVM static method fast-entry argument lowering")) {
+            error = "cancelled during LLVM static method fast-entry argument lowering";
+            return nullptr;
+        }
+        call_args.push_back(getFastEntryCallArgument(callee_info, i, raw_args, raw_arg_ids, boxed_args, module));
+    }
+    call_args.push_back(xsink_arg);
+    llvm::Value* fast_result = emitNativeCall(fast_fn, call_args, variant, module, llvm_func, "",
+        has_arg_cleanups ? arg_cleanups : nullptr, nargs, nullptr);
+    builder->CreateBr(merge_bb);
+    fast_bb = builder->GetInsertBlock();
+
+    // the call through the runtime, which reports it to a debugger
+    builder->SetInsertPoint(debugger_bb);
+    llvm::Value* args_array = nargs ? allocCallArray(llvm_func, static_cast<unsigned>(nargs))
+        : llvm::ConstantPointerNull::get(llvm::PointerType::getUnqual(ctx));
+    for (int i = 0; i < nargs; ++i) {
+        if (i && !(i % 100) && qore_check_cancel(nullptr, "LLVM static method debugger call argument boxing")) {
+            error = "cancelled during LLVM static method debugger call argument boxing";
+            return nullptr;
+        }
+        llvm::Value* boxed = boxed_args[i] ? boxed_args[i] : boxValue(raw_args[i], raw_arg_ids[i]);
+        builder->CreateStore(boxed, builder->CreateGEP(i64_type, args_array, llvm::ConstantInt::get(i32_type, i)));
+    }
+    llvm::Value* method_ptr = builder->CreateIntToPtr(
+        llvm::ConstantInt::get(i64_type, reinterpret_cast<uint64_t>(method)), ptr_type);
+    llvm::Value* variant_ptr = builder->CreateIntToPtr(
+        llvm::ConstantInt::get(i64_type, reinterpret_cast<uint64_t>(variant)), ptr_type);
+    llvm::Value* debugger_result;
+    if (has_arg_cleanups) {
+        // the call releases the arguments given to it in the callee's frame (issue #5882)
+        auto helper = module.getOrInsertFunction("qore_rt_call_static_method_direct_consume_args",
+            llvm::FunctionType::get(i64_type, {ptr_type, ptr_type, ptr_type, ptr_type, i32_type, ptr_type}, false));
+        debugger_result = builder->CreateCall(helper, {method_ptr, variant_ptr, args_array, arg_cleanups,
+            llvm::ConstantInt::get(i32_type, nargs), xsink_arg});
+    } else {
+        auto helper = module.getOrInsertFunction("qore_rt_call_static_method_direct",
+            llvm::FunctionType::get(i64_type, {ptr_type, ptr_type, ptr_type, i32_type, ptr_type}, false));
+        debugger_result = builder->CreateCall(helper, {method_ptr, variant_ptr, args_array,
+            llvm::ConstantInt::get(i32_type, nargs), xsink_arg});
+    }
+    // taken only while a debugger is attached: cold, so that the registers of the code go to the other path
+    llvm::cast<llvm::CallInst>(debugger_result)->addFnAttr(llvm::Attribute::Cold);
+    debugger_result = emitFallbackResultToFastReturnKind(module, callee_info, debugger_result);
+    builder->CreateBr(merge_bb);
+    debugger_bb = builder->GetInsertBlock();
+
+    builder->SetInsertPoint(merge_bb);
+    if (debugger_result->getType() != fast_result->getType()) {
+        error = "internal error: the result of a static method call made with a debugger attached does not have "
+            "the type of the fast entry's result";
+        return nullptr;
+    }
+    llvm::PHINode* result = builder->CreatePHI(fast_result->getType(), 2, "jit_static_debugger_call_result");
+    result->addIncoming(fast_result, fast_bb);
+    result->addIncoming(debugger_result, debugger_bb);
+    return result;
+}
+
 llvm::Value* QoreIRToLLVM::emitFastEntryDateKindGuards(llvm::Module& module, llvm::Value* can_use_fast_entry,
         const std::vector<uint8_t>& date_kind_guards, const std::vector<llvm::Value*>& raw_args,
         const std::vector<uint32_t>& raw_arg_ids, const std::vector<llvm::Value*>& boxed_args) {
@@ -26712,25 +26793,13 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     // its class (qore#5697)
                     const auto* static_fast_call = static_cast<const StaticMethodCallNode*>(
                             inv->expr.getInternalNode());
-                    llvm::Function* fast_fn = module.getFunction(invoke_static_callee->fast_name);
-                    assert(fast_fn && "the fast entry of a static method must be in the module");
-                    if (!fast_fn) {
-                        error = "internal error: the fast entry of a static method is not in the module";
+                    // while no debugger is attached to any Program; with one, the runtime reports the call
+                    result = emitJitDebuggerGuardedStaticCall(module, llvm_func, *invoke_static_callee,
+                        static_fast_call->getMethod(), static_fast_call->getVariant(), raw_args, raw_arg_ids,
+                        boxed_args, arg_cleanups, has_arg_cleanups, nargs, error);
+                    if (!result) {
                         return false;
                     }
-                    std::vector<llvm::Value*> call_args;
-                    for (unsigned i = 0; i < invoke_static_callee->num_params; ++i) {
-                        if (i && !(i % 100)
-                                && qore_check_cancel(nullptr, "LLVM static method fast-entry argument lowering")) {
-                            error = "cancelled during LLVM static method fast-entry argument lowering";
-                            return false;
-                        }
-                        call_args.push_back(getFastEntryCallArgument(*invoke_static_callee, i, raw_args,
-                            raw_arg_ids, boxed_args, module));
-                    }
-                    call_args.push_back(xsink_arg);
-                    result = emitNativeCall(fast_fn, call_args, static_fast_call->getVariant(), module, llvm_func, "",
-                        has_arg_cleanups ? arg_cleanups : nullptr, nargs, nullptr);
                     invoke_return_kind = invoke_static_callee->return_kind;
                 } else if (inv->invoke_opcode == QoreIROpcode::CallStaticDirect && !aot_mode
                         && qore_ir_static_call_node_method(inv->expr)) {
@@ -31491,26 +31560,14 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     call_effect_info = aot_static_batch_callee;
                 }
             } else if (jit_static_batch_callee) {
-                // JIT: a direct call of the fast entry of the static method, in the context of its class (qore#5697)
-                llvm::Function* fast_fn = module.getFunction(jit_static_batch_callee->fast_name);
-                assert(fast_fn && "the fast entry of a static method must be in the module");
-                if (!fast_fn) {
-                    error = "internal error: the fast entry of a static method is not in the module";
+                // JIT: a direct call of the fast entry of the static method, in the context of its class (qore#5697),
+                // while no debugger is attached
+                call_result = emitJitDebuggerGuardedStaticCall(module, llvm_func, *jit_static_batch_callee,
+                    direct_inst->method, direct_inst->variant, raw_args, raw_arg_ids, boxed_args, arg_cleanups,
+                    has_arg_cleanups, nargs, error);
+                if (!call_result) {
                     return false;
                 }
-                std::vector<llvm::Value*> call_args;
-                for (unsigned i = 0; i < jit_static_batch_callee->num_params; ++i) {
-                    if (i && !(i % 100)
-                            && qore_check_cancel(nullptr, "LLVM static method fast-entry argument lowering")) {
-                        error = "cancelled during LLVM static method fast-entry argument lowering";
-                        return false;
-                    }
-                    call_args.push_back(getFastEntryCallArgument(*jit_static_batch_callee, i, raw_args,
-                        raw_arg_ids, boxed_args, module));
-                }
-                call_args.push_back(xsink_arg);
-                call_result = emitNativeCall(fast_fn, call_args, direct_inst->variant, module, llvm_func, "",
-                    has_arg_cleanups ? arg_cleanups : nullptr, nargs, nullptr);
                 call_return_kind = jit_static_batch_callee->return_kind;
             } else if (aot_mode) {
                 // AOT mode: always use expression slot — embedded pointer optimization is only valid
