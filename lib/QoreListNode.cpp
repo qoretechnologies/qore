@@ -1391,7 +1391,7 @@ std::atomic<qore_dbg_container_free_hook_t> qore_dbg_container_free_hook{nullptr
 #endif
 
 // documented in qore_container_free.h
-thread_local unsigned qore_container_free_depth = 0;
+constinit thread_local unsigned qore_container_free_depth = 0;
 
 namespace {
 

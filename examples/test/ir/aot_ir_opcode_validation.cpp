@@ -120,6 +120,84 @@ static bool checkVerifier(QoreIROpcode opcode, bool nested) {
     return ok && !xsink;
 }
 
+// An image whose IR has the opcodes of a loop's implicit-argument context (448-451, qore#7917) has format version 57
+// (the AOT6 batch): this reader opens it, refuses it as a v56 (AOT5) image, and its header fails the checks of an AOT5
+// reader (the version 56 only, opcodes up to 447), which therefore refuses it rather than meeting opcodes it does not
+// know
+static bool checkImplicitLoopVersion(unsigned& count) {
+    QoreIRFunction fn("loop", "loop");
+    QoreIRBuilder b(&fn);
+    b.setBlock(fn.createBlock("entry"));
+    QoreIRValue v = b.createConstInt(1)->result;
+    QoreIRValue index = b.createConstInt(0)->result;
+    QoreIRValue ctx = b.createPushImplicitLoopContext()->result;
+    b.createSetImplicitLoopElement(ctx, v, index);
+    b.createClearImplicitLoopElement(ctx);
+    b.createPopImplicitLoopContext(ctx);
+    b.createReturnNothing();
+    QoreAOTBinaryWriter writer;
+    uint32_t section = writer.beginSection(QoreAOTSectionType::TOPLEVEL);
+    if (!serializeIRFunction(writer, fn, [](QoreAOTBinaryWriter& w, const QoreValue&) {
+        w.writeU8(static_cast<uint8_t>(AOTExprKind::CONST_NOTHING));
+        return true;
+    })) {
+        fprintf(stderr, "cannot serialize the implicit loop payload\n");
+        return false;
+    }
+    writer.endSection(section);
+    bool ok = true;
+    // the header that qcc writes (QoreAOT.cpp): this runtime's version and maximum opcode
+    QoreAOTBinaryHeader header{};
+    header.magic = QORE_AOT_BINARY_MAGIC;
+    header.version = QORE_AOT_BINARY_VERSION;
+    header.max_opcode_id = QORE_IR_MAX_OPCODE;
+    std::vector<uint8_t> data;
+    std::string error;
+    {
+        QoreAOTBinaryReader reader;
+        if (!writer.finalize(header, data) || !reader.open(data.data(), data.size(), error)) {
+            fprintf(stderr, "the v%u implicit loop image is not opened: %s\n", (unsigned)header.version,
+                error.c_str());
+            ok = false;
+        }
+        ++count;
+    }
+    // the AOT5 checks: its reader accepts version 56 only, and opcodes up to 447 (HandlerAbandonReturn)
+    constexpr uint16_t aot5_max_opcode = static_cast<uint16_t>(QoreIROpcode::HandlerAbandonReturn);
+    bool aot5_accepts = header.version == QORE_AOT_BATCH_AOT5_VERSION && header.max_opcode_id <= aot5_max_opcode;
+    if (aot5_accepts || header.version != 57 || header.max_opcode_id < 451) {
+        fprintf(stderr, "an AOT5 reader would accept the image: version %u, max opcode %u\n",
+            (unsigned)header.version, (unsigned)header.max_opcode_id);
+        ok = false;
+    }
+    ++count;
+    // the same image written as a v56 image: refused, to be rebuilt
+    {
+        QoreAOTBinaryWriter writer56;
+        uint32_t section56 = writer56.beginSection(QoreAOTSectionType::TOPLEVEL);
+        if (!serializeIRFunction(writer56, fn, [](QoreAOTBinaryWriter& w, const QoreValue&) {
+            w.writeU8(static_cast<uint8_t>(AOTExprKind::CONST_NOTHING));
+            return true;
+        })) {
+            fprintf(stderr, "cannot serialize the v56 implicit loop payload\n");
+            return false;
+        }
+        writer56.endSection(section56);
+        QoreAOTBinaryHeader header56 = header;
+        header56.version = QORE_AOT_BATCH_AOT5_VERSION;
+        std::vector<uint8_t> data56;
+        QoreAOTBinaryReader reader;
+        error.clear();
+        if (!writer56.finalize(header56, data56) || reader.open(data56.data(), data56.size(), error)
+                || error.find("unsupported binary format version 56") == std::string::npos) {
+            fprintf(stderr, "the v56 implicit loop image is not refused: '%s'\n", error.c_str());
+            ok = false;
+        }
+        ++count;
+    }
+    return ok;
+}
+
 int main() {
     // The signal thread must stay disabled for valgrind, just as for qore -b.
     qore_init(QL_MIT, "UTF-8", false, QLO_DISABLE_SIGNAL_HANDLING);
@@ -146,6 +224,7 @@ int main() {
             ++count;
         }
     }
+    ok = checkImplicitLoopVersion(count) && ok;
     qore_destroy_program(pgm);
     qore_cleanup();
     if (ok) {
