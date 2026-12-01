@@ -5,7 +5,7 @@
 #
 # a string formatted with "%y" or "%N" was escaped as a C string, so a string with a NUL character was cut at the NUL
 # character ("a\x00b" was formatted as "a"), and the text after it was missing from logs and messages; the whole
-# string is now formatted
+# string is now formatted ("%y" writes the NUL character as "\x00", qore#301)
 
 %modern
 
@@ -23,11 +23,11 @@ class FormatNulTest inherits QUnit::Test {
 
     formatted() {
         string v = "a\x00b\"c";
-        assertEq("\"a\x00b\\\"c\"", sprintf("%y", v));
+        assertEq("\"a\\x00b\\\"c\"", sprintf("%y", v));
         assertEq("\"a\x00b\\\"c\"", sprintf("%N", v));
         # in containers; a short string is kept in the value itself
-        assertEq("[\"a\x00b\"]", sprintf("%y", ("a\x00b",)));
-        assertEq("{k: \"a\x00b\\\"c\"}", sprintf("%y", {"k": v}));
+        assertEq("[\"a\\x00b\"]", sprintf("%y", ("a\x00b",)));
+        assertEq("{k: \"a\\x00b\\\"c\"}", sprintf("%y", {"k": v}));
         # the strings themselves
         assertEq("\"abc\"", sprintf("%y", "abc"));
     }
@@ -36,7 +36,7 @@ class FormatNulTest inherits QUnit::Test {
         # a string longer than the output budget is cut to the budget, not at its NUL character
         string v = "a\x00" + strmul("b", 100);
         string out = format_bounded(v, <FormatBounds>{"max_bytes": 20});
-        assertEq("\"a\x00", out.substr(0, 3));
+        assertEq("\"a\\x00", out.substr(0, 6));
         assertRegex("b+\"\\.\\.\\.<truncated>", out);
     }
 }

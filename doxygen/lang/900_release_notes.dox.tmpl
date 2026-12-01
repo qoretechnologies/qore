@@ -1245,6 +1245,12 @@
     an object as a nested mapping (<tt>{&lt;C object&gt;: {a: 1}}</tt>); use \c "%n" where the earlier output is
     required; see @ref yaml_format_specifications.
 
+    @par "%y" Escapes Control Characters in Strings
+    The \c "%y" and \c "%Y" @ref string_formatting "format specifiers" write the control characters of strings and
+    chars as escapes (ex: <tt>\\t</tt>, <tt>\\n</tt>, <tt>\\x01</tt>) and quote hash keys with control characters,
+    so that a string or char is written as a %Qore literal; \c "%n" and \c "%N" are unchanged; see
+    @ref yaml_format_escapes.
+
     @par ProgramControl and Breakpoint Objects Are Created for Each Call
     The methods that return @ref Qore::ProgramControl "ProgramControl" and @ref Qore::Breakpoint "Breakpoint" objects
     return a new object for each call, so such objects must be compared by their IDs, not by identity; see
