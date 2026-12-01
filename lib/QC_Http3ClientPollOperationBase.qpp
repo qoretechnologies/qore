@@ -1510,8 +1510,8 @@ void Http3ClientPollOperationPriv::dispatchBufferedResponses(int64_t stream_id,
     // Keep the action alive while completeStream() drops stream_actions' ref before dispatching a buffered final
     // response; until here, the reference of the action's registration keeps it alive, which a close
     // (notifyPendingStreams()) or a cancel (cancelStream()) leaves to the dispatch (buffered_dispatch)
-    action->ref();
     std::string sid = std::to_string(stream_id);
+    action->ref();
     bool dispatched_end = false;
     for (size_t i = 0; i < buffered->size(); ++i) {
         QoreValue v = buffered->retrieveEntry(i);
@@ -1525,10 +1525,16 @@ void Http3ClientPollOperationPriv::dispatchBufferedResponses(int64_t stream_id,
         // action itself during the delivery of a part): a cancel during the dispatch leaves its error to the
         // dispatch, which delivers it after the responses that it delivered, in endPartialDispatch() (qore#8214)
         if (is_end ? !completeStream(stream_id, xsink) : !takeBufferedDispatchTurn(sid)) {
-            if (is_end) {
-                // the response ended the stream, so nothing sends on it any more: its records are released, as the
-                // I/O thread releases those of a stream whose end arrives with no request (handleReading())
-                releaseStream(stream_id);
+            // a buffered response that ended the stream (this one, or one after the part) is not delivered, so
+            // nothing sends on the stream any more: its records are released, as the I/O thread releases those of a
+            // stream whose end arrives with no request (handleReading())
+            for (size_t j = i; j < buffered->size(); ++j) {
+                QoreValue rest = buffered->retrieveEntry(j);
+                if (rest.getType() == NT_HASH
+                        && rest.get<const QoreHashNode>()->getKeyValue("end_stream").getAsBool()) {
+                    releaseStream(stream_id);
+                    break;
+                }
             }
             break;
         }
