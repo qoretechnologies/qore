@@ -1,0 +1,306 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  builtin-class-source-program.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%enable-all-warnings
+%no-child-restrictions
+
+# the "cppapiuser" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is not
+# installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires cppapiuser
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+
+%exec-class BuiltinClassSourceProgramTest
+
+#! builtin classes created with a source Program and added to a namespace of a Program (qore#8074)
+/** A class created with QoreBuiltinClass(QoreProgram*, ...) holds a dependency reference on its source Program
+    (qore#7797); QoreNamespace::addSystemClass() calls QoreClass::setSystem(), which cleared the source Program without
+    releasing that reference, so the Program was never freed, which valgrind reported as definitely lost.  With
+    library debugging (a debug build, as in CI), the cases check that each Program is freed when nothing refers to it
+    any more (dbg_is_live_program()); run under valgrind, the test must also report no leaks.  The cases also check
+    that the classes and their objects work and are destroyed with each order of deletion.
+*/
+class BuiltinClassSourceProgramTest inherits QUnit::Test {
+    constructor() : QUnit::Test("builtin-class-source-program", "1.0") {
+        addTestCase("own Program, no objects", \ownProgramNoObjectsTest());
+        addTestCase("own Program, objects released first", \ownProgramObjectsTest());
+        addTestCase("own Program deleted with objects", \ownProgramDeletedWithObjectsTest());
+        addTestCase("class in no namespace outlives its Program", \unpublishedClassTest());
+        addTestCase("other Program as source", \otherSourceProgramTest());
+        addTestCase("class without a source Program", \noSourceProgramTest());
+        addTestCase("repeated create and delete", \repeatedTest());
+        addTestCase("negative", \negativeTest());
+        set_return_value(main());
+    }
+
+    #! returns a Program with the test module loaded and the class added to its root namespace
+    /** @param cls the name of the class
+        @param source the source Program of the class; the new Program if not given
+        @param no_source creates the class without a source Program
+    */
+    private Program getProgram(string cls, *Program source, bool no_source = False) {
+        Program p(PO_NEW_STYLE);
+        p.loadModule("cppapiuser");
+        if (no_source) {
+            assertTrue(p.callFunction("cpp_api_add_builtin_class", cls));
+        } else {
+            assertTrue(p.callFunction("cpp_api_add_source_program_class", cls, source));
+        }
+        # the class is in the Program's root namespace: the parse resolves it as a type of a parameter and in new
+        # (it raises PARSE-EXCEPTION otherwise); no object is created here, as some cases need a class with none
+        p.parse(sprintf("object sub make() { return new %s(); } int sub value(object o) { return o.value(); } "
+            "sub resolve(*%s o) {}", cls, cls), "objects");
+        return p;
+    }
+
+    #! checks whether the Program with the given ID is allocated, with library debugging
+    /** Without library debugging, the leak is checked only by valgrind; called through call_function(), so that the
+        test parses without library debugging
+
+        A check for a Program that is no longer allocated follows its deletion directly: these Programs start no
+        threads and nothing else holds a dependency reference on them, so the deleting thread destroys them (with the
+        leak of qore#7890/#8074, the class's dependency reference keeps the Program allocated, which the check finds)
+    */
+    private checkLive(int id, bool live, string label) {
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertEq(live, call_function("dbg_is_live_program", id), label);
+        }
+    }
+
+    ownProgramNoObjectsTest() {
+        Program p = getProgram("SrcNoObjects");
+        int id = p.getProgramId();
+        checkLive(id, True, "before deletion");
+        delete p;
+        checkLive(id, False, "after deletion");
+
+        # two classes with the Program as their source Program
+        p = getProgram("SrcNoObjects2");
+        assertTrue(p.callFunction("cpp_api_add_source_program_class", "SrcNoObjects3"));
+        id = p.getProgramId();
+        delete p;
+        checkLive(id, False, "two classes");
+    }
+
+    ownProgramObjectsTest() {
+        int before = cpp_api_source_program_class_destroyed();
+        Program p = getProgram("SrcObjects");
+        object o1 = p.callFunction("make");
+        object o2 = p.callFunction("make");
+        assertEq("SrcObjects", o1.className());
+        assertEq(1, o1.value());
+        assertEq(1, p.callFunction("value", o2));
+        delete o1;
+        assertEq(before + 1, cpp_api_source_program_class_destroyed());
+        delete o2;
+        assertEq(before + 2, cpp_api_source_program_class_destroyed());
+        int id = p.getProgramId();
+        delete p;
+        assertEq(before + 2, cpp_api_source_program_class_destroyed());
+        checkLive(id, False, "after deletion");
+    }
+
+    ownProgramDeletedWithObjectsTest() {
+        int before = cpp_api_source_program_class_destroyed();
+        object o;
+        int id;
+        {
+            Program p = getProgram("SrcOutlives");
+            id = p.getProgramId();
+            o = p.callFunction("make");
+            assertEq(1, o.value());
+            delete p;
+        }
+        # the object keeps the deleted Program's memory
+        checkLive(id, True, "held by the object");
+        # the object holds its class after the Program has been deleted: its methods cannot be called, and its C++
+        # destructor runs when it is deleted
+        assertThrows("PROGRAM-ERROR", "SrcOutlives::value", sub () { o.value(); });
+        assertEq(before, cpp_api_source_program_class_destroyed());
+        delete o;
+        assertEq(before + 1, cpp_api_source_program_class_destroyed());
+        checkLive(id, False, "after the object");
+
+        # many objects, released in turn after the Program
+        list<object> l = ();
+        {
+            Program p = getProgram("SrcOutlivesMany");
+            id = p.getProgramId();
+            for (int i = 0; i < 10; ++i) {
+                l += p.callFunction("make");
+            }
+        }
+        assertEq(before + 1, cpp_api_source_program_class_destroyed());
+        foreach object lo in (l) {
+            assertThrows("PROGRAM-ERROR", "SrcOutlivesMany::value", sub () { lo.value(); });
+        }
+        remove l;
+        assertEq(before + 11, cpp_api_source_program_class_destroyed());
+        checkLive(id, False, "after the objects");
+    }
+
+    #! the case of qore#7797: a class in no namespace, held only by its object, which outlives the Program
+    unpublishedClassTest() {
+        int before = cpp_api_source_program_class_destroyed();
+        object o;
+        int id;
+        {
+            Program p(PO_NEW_STYLE);
+            p.loadModule("cppapiuser");
+            id = p.getProgramId();
+            o = p.callFunction("cpp_api_new_source_program_object", "SrcUnpublished");
+            assertEq("SrcUnpublished", o.className());
+            assertEq(1, o.value());
+        }
+        # the class keeps the deleted Program's memory: a method call is refused, as is its destructor, as for the
+        # object of a class that the deleted Program declared; the object is released without it
+        checkLive(id, True, "held by the class");
+        assertThrows("PROGRAM-ERROR", "SrcUnpublished::value", sub () { o.value(); });
+        assertThrows("PROGRAM-ERROR", "already been deleted", sub () { delete o; });
+        assertEq(before, cpp_api_source_program_class_destroyed());
+        remove o;
+        checkLive(id, False, "after the object");
+
+        # while the Program exists, the class works and its destructor runs
+        Program p(PO_NEW_STYLE);
+        p.loadModule("cppapiuser");
+        id = p.getProgramId();
+        o = p.callFunction("cpp_api_new_source_program_object", "SrcUnpublishedLive");
+        assertEq(1, o.value());
+        delete o;
+        assertEq(before + 1, cpp_api_source_program_class_destroyed());
+        delete p;
+        checkLive(id, False, "live Program deleted");
+    }
+
+    otherSourceProgramTest() {
+        int before = cpp_api_source_program_class_destroyed();
+        # the target Program is deleted first, then the source Program
+        int src_id;
+        int id;
+        {
+            Program src(PO_NEW_STYLE);
+            src_id = src.getProgramId();
+            Program p = getProgram("OtherSrc1", src);
+            id = p.getProgramId();
+            object o = p.callFunction("make");
+            assertEq(1, o.value());
+            delete o;
+            delete p;
+            checkLive(id, False, "target deleted first");
+            delete src;
+            checkLive(src_id, False, "source deleted second");
+        }
+        assertEq(before + 1, cpp_api_source_program_class_destroyed());
+        # the source Program is deleted first, while the class is in the target Program's namespace
+        {
+            Program src(PO_NEW_STYLE);
+            src_id = src.getProgramId();
+            Program p = getProgram("OtherSrc2", src);
+            id = p.getProgramId();
+            delete src;
+            checkLive(src_id, False, "source deleted first");
+            object o = p.callFunction("make");
+            assertEq(1, o.value());
+            delete o;
+            delete p;
+            checkLive(id, False, "target deleted second");
+        }
+        assertEq(before + 2, cpp_api_source_program_class_destroyed());
+        # one source Program for the classes of two Programs, and an object that outlives both
+        object o;
+        {
+            Program src(PO_NEW_STYLE);
+            src_id = src.getProgramId();
+            Program p1 = getProgram("OtherSrc3", src);
+            Program p2 = getProgram("OtherSrc4", src);
+            id = p2.getProgramId();
+            o = p2.callFunction("make");
+            object o1 = p1.callFunction("make");
+            assertEq(1, o1.value());
+            delete p1;
+            delete src;
+            checkLive(src_id, False, "shared source deleted");
+            assertEq(1, o.value());
+            delete p2;
+        }
+        assertEq(before + 3, cpp_api_source_program_class_destroyed());
+        assertThrows("PROGRAM-ERROR", "OtherSrc4::value", sub () { o.value(); });
+        delete o;
+        assertEq(before + 4, cpp_api_source_program_class_destroyed());
+        checkLive(id, False, "after the object");
+    }
+
+    noSourceProgramTest() {
+        int before = cpp_api_source_program_class_destroyed();
+        Program p = getProgram("NoSrc", NOTHING, True);
+        int id = p.getProgramId();
+        object o = p.callFunction("make");
+        assertEq(1, o.value());
+        delete o;
+        delete p;
+        assertEq(before + 1, cpp_api_source_program_class_destroyed());
+        checkLive(id, False, "after deletion");
+    }
+
+    repeatedTest() {
+        int before = cpp_api_source_program_class_destroyed();
+        for (int i = 0; i < 20; ++i) {
+            Program p = getProgram(sprintf("SrcRepeat%d", i));
+            int id = p.getProgramId();
+            # more classes with the same source Program
+            assertTrue(p.callFunction("cpp_api_add_source_program_class", sprintf("SrcRepeatB%d", i)));
+            object o = p.callFunction("make");
+            assertEq(1, o.value());
+            delete o;
+            delete p;
+            checkLive(id, False, sprintf("iteration %d", i));
+        }
+        assertEq(before + 20, cpp_api_source_program_class_destroyed());
+    }
+
+    negativeTest() {
+        Program p(PO_NEW_STYLE);
+        p.loadModule("cppapiuser");
+        # an object that is not a Program is refused, and no class is added
+        assertThrows("OBJECT-INCOMPATIBLE", \p.callFunction(), ("cpp_api_add_source_program_class", "SrcBad",
+            new Mutex()));
+        assertThrows("PARSE-EXCEPTION", "SrcBad", \p.parse(), ("object sub make() { return new SrcBad(); }",
+            "bad"));
+        delete p;
+
+        # a class name that the root namespace already has is refused, with or without a source Program, and the
+        # Program is still released
+        p = getProgram("SrcDup");
+        int id = p.getProgramId();
+        assertThrows("CPP-API-ERROR", "SrcDup", \p.callFunction(), ("cpp_api_add_source_program_class", "SrcDup"));
+        assertThrows("CPP-API-ERROR", "SrcDup", \p.callFunction(), ("cpp_api_add_builtin_class", "SrcDup"));
+        delete p;
+        checkLive(id, False, "duplicate refused");
+
+        # (a deleted Program cannot be given: a deleted object is no value for a type, so it is passed as NOTHING,
+        # Refs #7760)
+    }
+}

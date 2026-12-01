@@ -903,6 +903,32 @@ public:
     std::vector<std::string> prepended_module_paths;
     //! per-Program appended module search paths (see prepended_module_paths)
     std::vector<std::string> appended_module_paths;
+    //! the entries of prepended_module_paths and appended_module_paths that code that is not trusted added with its
+    //! own parse directives, in this Program or in the Program that it took its lists from (qore#7908)
+    /** The module search for a name in such a directory is that code's choice, whatever code requests the name: the
+        directory is never one of library code, and a module found there cannot have the name of a library module and
+        is that code's own (see QoreModuleManager::checkShadowingLoad()); the directories that a Program's host gave it
+        are not in the set
+    */
+    std::set<std::string> tenant_module_paths;
+    //! the lock of prepended_module_paths, appended_module_paths and tenant_module_paths
+    /** A parse directive adds to the lists while another thread can search the module path for the Program (a module
+        load at run time) or copy them (a Program or module Program that takes them): every access after the Program is
+        created takes it.  A leaf lock: no other lock is taken while it is held (qore#7908)
+    */
+    mutable QoreThreadLock module_path_lock;
+
+    //! returns true if \a dir is in tenant_module_paths, under module_path_lock
+    DLLLOCAL bool isTenantModulePath(const std::string& dir) const {
+        AutoLocker al(module_path_lock);
+        return tenant_module_paths.find(dir) != tenant_module_paths.end();
+    }
+
+    //! returns a copy of tenant_module_paths, taken under module_path_lock
+    DLLLOCAL std::set<std::string> getTenantModulePaths() const {
+        AutoLocker al(module_path_lock);
+        return tenant_module_paths;
+    }
 
     // parse lock, making parsing actions atomic and thread-safe, also for runtime thread attachment
     mutable QoreThreadLock plock;
@@ -6019,8 +6045,12 @@ public:
             return lockRefusesChange(po, set, current, reset);
         }
         if (frame) {
+            // the restrictions that the parsing thread's scoped options get are noted before they are applied (see
+            // qore_program_restrictions_seen; qore#8023)
             QoreParseOptions before = frame->view(pwo.parse_options.loadShared());
-            frame->applyChange(before, withImplications(set ? ((before & ~reset) | po) : (before & ~po)), po, set);
+            QoreParseOptions after = withImplications(set ? ((before & ~reset) | po) : (before & ~po));
+            qore_note_program_parse_options(after);
+            frame->applyChange(before, after, po, set);
             if (!set) {
                 frame->directive_compat &= ~po;
             } else if (directive) {
@@ -6611,6 +6641,8 @@ public:
     DLLLOCAL QoreParseOptions linkModuleHeaderFrame(ParseOptionsOverlayFrame& frame, const QoreParseOptions& header_po) {
         assert(frame.kind == ParseOptionsOverlayFrame::MODULE_HEADER);
         QoreParseOptions added = header_po & ~pwo.parse_options.load();
+        // noted before the frame applies them (see qore_program_restrictions_seen; qore#8023)
+        qore_note_program_parse_options(added);
         linkDeltaFrame(frame);
         frame.add |= added;
         frame.remove &= ~added;
@@ -7646,9 +7678,14 @@ public:
         same fix for the source/interpreted module-loading path.  See
         design/qore-module-structure.md, "Module Search Path".
 
+        @param host_dirs_only true for library code that code that is not trusted loads (or that trusted code loads
+        for a restricted target Program): only the directories that the code of a Program that is not trusted did
+        not add (see tenant_module_paths) are inherited, so that the names that the library code requests are never
+        searched in that code's directories, while those that the host added stay available to it (qore#7908)
+
         @since %Qore 3.0
      */
-    DLLLOCAL static void inheritModulePathLists(QoreProgram& child, QoreProgram& parent);
+    DLLLOCAL static void inheritModulePathLists(QoreProgram& child, QoreProgram& parent, bool host_dirs_only = false);
 
     //! Returns the module search-path lists that resolve modules for \a pgm in this thread
     /** These are the lists of \a pgm, with the directories of the AOT modules whose dependencies this thread is
@@ -7662,6 +7699,19 @@ public:
      */
     DLLLOCAL static void getEffectiveModulePathLists(const QoreProgram* pgm, std::vector<std::string>& prepended,
             std::vector<std::string>& appended);
+
+    //! Returns the directories that code that is not trusted added to the module search-path lists of \a pgm in this
+    //! thread
+    /** These are the Program's tenant_module_paths, with the directories of the scopes of AOT modules that code that
+        is not trusted chose (see QoreModulePathScope) whose dependencies this thread is resolving for \a pgm
+
+        @param pgm the Program, or nullptr for none
+     */
+    DLLLOCAL static std::set<std::string> getEffectiveTenantModulePaths(const QoreProgram* pgm);
+
+    //! Returns true if \a dir is a directory that code that is not trusted added to the module search-path lists of
+    //! \a pgm in this thread (see getEffectiveTenantModulePaths())
+    DLLLOCAL static bool isEffectiveTenantModulePath(const QoreProgram* pgm, const std::string& dir);
 
     DLLLOCAL static void runTimeDefine(QoreProgram* pgm, const char* str, QoreValue val, ExceptionSink* xsink) {
         pgm->priv->runTimeDefine(str, val, xsink);
@@ -9184,19 +9234,42 @@ DLLLOCAL QoreProgram* q_get_runtime_call_program(RuntimeConfig& runtime_cfg);
     source, would find, this scope adds the directories, which qcc writes in the module's metadata, to the lists of
     the loading Program for this thread (see qore_program_private::getEffectiveModulePathLists()), also for the
     Programs of the source modules loaded in it, which inherit them.  Scopes nest for a dependency's dependencies.
+
+    The directories of an AOT module that code that is not trusted chose are that code's choice, as its Program
+    records them once it exists (inheritAOTModulePathLists()): such a scope reports them as directories that the code
+    added (qore_program_private::getEffectiveTenantModulePaths()) from the start, so that a dependency found there is
+    never library code and cannot take the name of a library module before the module is mapped either (qore#7908)
 */
 class QoreModulePathScope {
 public:
     //! Adds \a prepended and \a appended to the lists of \a pgm for this thread until destroyed
     /** the lists must outlive the scope
     */
+    /** @param pgm the loading Program, or nullptr for none
+        @param prepended the module's own prepended directories
+        @param appended the module's own appended directories
+        @param tenant true if code that is not trusted chose the module: its directories are that code's choice
+    */
     DLLLOCAL QoreModulePathScope(const QoreProgram* pgm, const std::vector<std::string>& prepended,
-            const std::vector<std::string>& appended);
+            const std::vector<std::string>& appended, bool tenant = false);
 
     DLLLOCAL ~QoreModulePathScope();
 
+    //! returns the Program whose lists the scope adds to
+    /** The module search takes the directories of a scope, and whether they are directories that code that is not
+        trusted added, by this Program (the \c ctx_pgm of QoreModuleManager::loadModuleIntern()), both in the same way:
+        a search for another Program gets neither, so the directories of a tenant scope are never searched unmarked.
+        The dependencies of the scope's module are searched with this Program
+    */
+    DLLLOCAL const QoreProgram* program() const {
+        return pgm;
+    }
+
     QoreModulePathScope(const QoreModulePathScope&) = delete;
     QoreModulePathScope& operator=(const QoreModulePathScope&) = delete;
+
+private:
+    const QoreProgram* pgm;
 };
 
 //! sets the execution mode requested for the process (the qore binary's --exec-mode): the mode of the Programs that

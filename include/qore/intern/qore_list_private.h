@@ -84,18 +84,21 @@ struct qore_list_private {
     QoreSandboxChargeRecord sb;
     bool finalized : 1;
     bool vlist : 1;
-    //! false if the list cannot be changed: it was freed, or it is a copy of a freed list (see copyFreedState())
-    bool valid : 1;
     //! true once the list has been freed (see QoreListNode::derefImpl())
     bool freed : 1;
     //! true for an implicit argument list of a thread (thread_push_single_implicit_arg()), which can be kept for reuse
     //! when it is released (see releaseForReuse(); qore#5694)
     bool implicit_argv : 1;
+    //! false if the list cannot be changed: it was freed, or it is a copy of a freed list (see copyFreedState())
+    /** Not in the bit field: the inline checks of JIT and AOT code read it (QoreValueLayout, qore#7850), at the offset
+        that validOffset() gives.
+    */
+    bool valid = true;
     //! true if the weak holders of the list hold one reference of their own since its free started (see
     //! QoreContainerWeakRefs); not in the bit field, as lockWeak() reads it while the free writes the bit field
     bool weak_hold = false;
 
-    DLLLOCAL qore_list_private() : finalized(false), vlist(false), valid(true), freed(false), implicit_argv(false) {
+    DLLLOCAL qore_list_private() : finalized(false), vlist(false), freed(false), implicit_argv(false) {
 #ifdef DEBUG
         qore_dbg_live_lists.fetch_add(1, std::memory_order_relaxed);
 #endif
@@ -1260,8 +1263,16 @@ public:
         vlist = true;
     }
 
-    //! the offsets of the private data in the node and of weak_holders in it, for the inline test of the JIT
-    //! (qore#7342)
+    //! Returns the byte offset of \c valid in the private data (QoreValueLayout, qore#7850)
+    DLLLOCAL static size_t validOffset() {
+        QoreListNode* c = new QoreListNode;
+        size_t off = reinterpret_cast<const char*>(&c->priv->valid) - reinterpret_cast<const char*>(c->priv);
+        c->deref(nullptr);
+        return off;
+    }
+
+    //! the offsets of the private data in the node and of weak_holders in it, for the inline weak share test of JIT and
+    //! AOT code (QoreValueLayout, qore#7342)
     DLLLOCAL static void weakSharedOffsets(size_t& priv_off, size_t& holders_off) {
         QoreListNode* c = new QoreListNode;
         priv_off = reinterpret_cast<const char*>(&c->priv) - reinterpret_cast<const char*>(c);

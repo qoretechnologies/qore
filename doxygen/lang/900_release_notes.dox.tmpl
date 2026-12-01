@@ -93,6 +93,16 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par Rebuilding AOT Artifacts from Earlier 3.0 Development Builds
+    Rebuild executables, <tt>.qmod</tt> modules and <tt>.qo</tt> objects generated in AOT format v55 or earlier
+    with the current @ref qcc_tool "qcc" compiler. The runtime and linker require format v56.
+
+    @par Restricted Code Cannot Give a Module It Chose a Library Module's Name
+    A module that restricted or sandboxed code chooses, by its name in a module directory that it added itself or by its
+    path in its own parse directives, cannot take a library module's name and is private to that code, also when trusted
+    code loads it for that code; load library modules by their name (see @ref program_creator_restrictions;
+    <a href="https://github.com/qoretechnologies/qore/issues/7908">issue 7908</a>).
+
     @par A Deleted Object or a Freed Weak Container Is No Value for a Type
     A deleted object or a freed weak list or hash is @ref nothing for a type that accepts it (ex: \c *int) and a type
     error otherwise (ex: a class type), also to select a variant, for a scalar <tt>cast&lt;&gt;</tt> and \c instanceof
@@ -1604,6 +1614,11 @@
     \c v6only key of the @ref socket_info_hash "socket information hash"
     (<a href="https://github.com/qoretechnologies/qore/issues/7951">issue 7951</a>).
 
+    @par Atomic Rename Without Replacing the Target
+    @ref Qore::rename_no_replace() "rename_no_replace()" renames a path only if the target does not exist, checking
+    and renaming atomically, so that of concurrent renames to one absent target exactly one succeeds
+    (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>).
+
     @par Calls Confined to a Directory
     @ref Qore::SandboxManager::callWithFilesystemRoot() "SandboxManager::callWithFilesystemRoot()" confines the
     file-system access of a call to a directory by real path, pinned against concurrent path changes, in addition to
@@ -2003,7 +2018,8 @@
       @ref sandbox_resource_limits "wall time", @ref sandbox_cpu_limit "CPU time" and @ref sandbox_stack_limit "stack size"
       limits, a @ref sandbox_memory_limit "memory limit" and safe interruption of running code; see @ref sandboxing (issues
       <a href="https://github.com/qoretechnologies/qore/issues/5000">5000</a>, <a href="https://github.com/qoretechnologies/qore/issues/5581">5581</a>)
-    - @ref thread_cancellation "cooperative thread cancellation" with @ref Qore::cancel_thread() "cancel_thread()"
+    - @ref thread_cancellation "cooperative thread cancellation" with @ref Qore::cancel_thread() "cancel_thread()",
+      whose requests are kept per requester, and @ref cancel_scopes "cancellation scopes"
     - threading primitives @ref Qore::Thread::Future "Future", @ref Qore::Thread::Channel "Channel",
       @ref Qore::Thread::WaitGroup "WaitGroup", @ref Qore::Thread::Semaphore "Semaphore",
       @ref Qore::call_async() "call_async()" and @ref Qore::parallel_map() "parallel_map()"; see
@@ -2205,10 +2221,16 @@
     sandboxed callers are refused the actions, factories and connections of an app that is not sandbox-aware (see
     @ref sandbox_external_io).
 
+    @par Cancellation Scopes
+    @ref Qore::Thread::CancellationScope "CancellationScope" bounds the code of a thread with a deadline or request of
+    its own that only its release withdraws, so a deadline or budget never discards another requester's cancellation;
+    see @ref cancel_scopes (<a href="https://github.com/qoretechnologies/qore/issues/7941">issue 7941</a>).
+
     @par C++ API: Cancellable Waits in Binary Modules
-    \c qore_cancellable_poll() and the \c QoreCancelWakeupHelper class let a binary module's waits end when the
-    thread is @ref thread_cancellation "cancelled" or its %Program is @ref sandbox_interrupt "interrupted"; see
-    @ref interruptible_io_module_guide "Interruptible I/O in Binary Modules".
+    \c qore_cancellable_poll() and \c QoreCancelWakeupHelper end a binary module's waits when the thread is
+    @ref thread_cancellation "cancelled" or its %Program is @ref sandbox_interrupt "interrupted", and
+    \c qore_cancel_scope_enter() (\c QoreCancelScopeHelper) bounds module code with a cancellation scope; see
+    @ref cancel_scopes and @ref interruptible_io_module_guide "Interruptible I/O in Binary Modules".
 
     @par C++ API: Declarations Report Their Program
     \c TypedHashDecl::getProgram() and \c QoreEnumDecl::getProgram() return the %Program that owns a declaration, and
@@ -2482,6 +2504,8 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/6604">issue 6604</a>)
       - the \c lock of a root directory holds against symbolic links (see @ref filedataprovider_root_lock)
         (<a href="https://github.com/qoretechnologies/qore/issues/7821">issue 7821</a>)
+      - \c create and \c mkdir take the \c exclusive option, and the \c mkdir response the \c created field (see
+        @ref filedataprovider_no_replace; <a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>)
       - see @ref filedataprovider_v2_2 for all changes
 
     - @ref filelocationhandlerintro "FileLocationHandler" module
@@ -2517,6 +2541,9 @@
     - @ref fsutilintro "FsUtil" module
       - @ref FsUtil::remove_tree() and @ref FsUtil::TmpDir can remove entries whose names use a different
         encoding from the process
+      - the new @ref FsUtil::create_file_no_replace() writes a file that appears at its path only complete and never
+        replaces a file there (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>)
+      - see @ref fsutil_v1_4 for all changes
 
     - @ref ftpclientdataproviderintro "FtpClientDataProvider" module
       - the \c get-file request takes the \c encoding_errors field for text (see @ref encoding_errors)
@@ -3232,10 +3259,22 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - the type in the declaration of a global variable is resolved in the namespace of the variable, before the code
+      that uses the variable, not in the namespace of the code that used it first; a use with the namespace path
+      aborted a debug build (see @ref global_variable_type_resolution;
+      <a href="https://github.com/qoretechnologies/qore/issues/8047">issue 8047</a>)
     - a @ref Qore::Program "Program" created while restricted code is on the call stack takes and locks the
       functional-domain restrictions of that code whatever code creates it, and no code is parsed for that code in a
       Program with fewer restrictions (@ref program_creator_restrictions;
       <a href="https://github.com/qoretechnologies/qore/issues/7860">issue 7860</a>)
+    - @ref Qore::mkdir() "mkdir()" and @ref Qore::mkdir_ex() "mkdir_ex()" with \c parents and
+      @ref Qore::Dir::create() "Dir::create()" failed with \c DIR-CREATE-FAILURE (\c EEXIST) when another thread or
+      process created one of the missing directories at the same time; such a directory is no longer an error
+      (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>)
+    - @ref FsUtil::move_path() "move_path()", @ref FsUtil::copy_path() "copy_path()" and the \c move and \c copy
+      actions of @ref filedataproviderintro "FileDataProvider" without \c overwrite could replace a target created
+      concurrently after their check; they now never replace a target (see @ref fsutil_v1_4;
+      <a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>)
     - @ref HttpServer::HttpServer::stopListener() "HttpServer::stopListener()" and the other methods that find a
       listener by its name or bind address find the first listener of a server (ID 0), and the stop of a listener
       added on a random port releases its bind address, so that the port can be bound again

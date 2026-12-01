@@ -287,6 +287,7 @@ set(LIBQORE_QPP_SRC
     lib/QC_Promise.qpp
     lib/QC_Semaphore.qpp
     lib/QC_AutoSemaphore.qpp
+    lib/QC_CancellationScope.qpp
     lib/QC_WaitGroup.qpp
     lib/QC_AbstractIterator.qpp
     lib/QC_AbstractQuantifiedIterator.qpp
@@ -1654,6 +1655,10 @@ qore_check_funcs(
     strcasecmp strcasestr strchr strdup strerror strncasecmp strspn strstr
     strtoll strtol symlink system tbbmalloc timegm unsetenv usleep vfork vprintf
 )
+# the atomic rename without replacing the target of rename_no_replace() (qore#8069): renameat2() on Linux (glibc 2.28
+# and later; otherwise the system call), renameatx_np() on macOS
+check_cxx_symbol_exists(renameat2 stdio.h HAVE_RENAMEAT2)
+check_cxx_symbol_exists(renameatx_np stdio.h HAVE_RENAMEATX_NP)
 qore_func_strerror_r()
 qore_gethost_checks()
 qore_find_pthread_setname_np()
@@ -1875,6 +1880,7 @@ set(LIBQORE_CPP_SRC
     lib/NegotiatingConnectionPollOp.cpp
     lib/QoreSandboxManager.cpp
     lib/QoreSandboxLimits.cpp
+    lib/QoreWatchdog.cpp
     lib/QoreSandboxMemory.cpp
     lib/DateTime.cpp
     lib/QoreLib.cpp
@@ -2248,6 +2254,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_SOURCE_DIR}/lib/NegotiatingConnectionPollOp.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreSandboxManager.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreSandboxLimits.cpp\"
+#include \"${CMAKE_SOURCE_DIR}/lib/QoreWatchdog.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreSandboxMemory.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/DateTime.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreLib.cpp\"
@@ -2505,6 +2512,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_BINARY_DIR}/QC_Promise.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_Semaphore.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_AutoSemaphore.cpp\"
+#include \"${CMAKE_BINARY_DIR}/QC_CancellationScope.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_WaitGroup.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_SSLCertificate.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_SSLPrivateKey.cpp\"

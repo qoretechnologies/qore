@@ -326,6 +326,12 @@ class PathNulTest inherits QUnit::Test {
             "rename() target");
         assertTrue(is_file(real), "rename(): the file is not moved");
         assertFalse(is_file(moved), "rename(): the file is not moved");
+        assertNul("RENAME-ERROR", nulpath, sub () { rename_no_replace(nulpath, moved); },
+            "rename_no_replace() source");
+        assertNul("RENAME-ERROR", moved + "\x00.txt", sub () { rename_no_replace(real, moved + "\x00.txt"); },
+            "rename_no_replace() target");
+        assertTrue(is_file(real), "rename_no_replace(): the file is not moved");
+        assertFalse(is_file(moved), "rename_no_replace(): the file is not moved");
 
         string new_dir = dir + "/new-ex";
         assertNul("DIR-CREATE-FAILURE", new_dir + "\x00.txt", sub () { mkdir_ex(new_dir + "\x00.txt"); },

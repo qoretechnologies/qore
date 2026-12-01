@@ -441,12 +441,15 @@ res += (map $1, d.listInfo(), $1.name == \"lnk\")[0].link;
     #! a closure gets the form of the code that it runs for, as getcwd() is allowed or not for it; module code that
     #! restricted code calls gets the restricted form
     testCallers() {
-        string mod = dir.path + DirSep + "DirPath7662.qm";
-        {
-            File f();
-            f.open2(mod, O_CREAT | O_WRONLY | O_TRUNC);
-            f.write("%modern
-module DirPath7662 {
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            # each restricted Program requires a module of its own by its path: a module that a parse directive of
+            # restricted code requests by its path is that code's own, which no other Program gets (qore#7908)
+            string mod = dir.path + DirSep + "DirPath7662" + m.key + ".qm";
+            {
+                File f();
+                f.open2(mod, O_CREAT | O_WRONLY | O_TRUNC);
+                f.write(sprintf("%%modern
+module DirPath7662%s {
     version = \"1.0\";
     desc = \"test\";
     author = \"test\";
@@ -454,9 +457,8 @@ module DirPath7662 {
 public namespace DirPath7662 {
     public string sub dir_path(Dir d) { return d.path(); }
 }
-");
-        }
-        foreach hash<auto> m in (Modes.pairIterator()) {
+", m.key));
+            }
             Program p(PO_MODERN | PO_NO_EXTERNAL_INFO);
             p.setExecMode(m.value);
             p.parse(sprintf("%%requires %s
