@@ -6368,6 +6368,20 @@ public:
     //! whose method a call site's cache resolved; returns false with an exception raised if the call cannot be made
     DLLLOCAL bool enterMethodEvalContext(const char* nme, QoreProgram* pgm, ExceptionSink* xsink) const;
 
+    //! calls the method \a w of \a self that getMethodForEval() found for \a nme and \a class_ctx, as evalMethod()
+    //! calls the method that it finds, without the lookup (a call site's cache, qore#8162)
+    /** The checks of evalMethod() that do not depend on the lookup's key are made: a deleted object and a class that
+        is not initialized are called by evalMethod(), and the context of the lookup is checked
+        (enterMethodEvalContext())
+    */
+    DLLLOCAL QoreValue evalFoundMethod(const QoreMethod& w, QoreObject* self, const char* nme,
+            const QoreListNode* args, const qore_class_private* class_ctx, RuntimeConfig& rc,
+            ExceptionSink* xsink) const;
+
+    //! as evalFoundMethod(), as evalMethodGivenArgs() calls the method that it finds (qore#8162)
+    DLLLOCAL QoreValue evalFoundMethodGivenArgs(const QoreMethod& w, QoreObject* self, const char* nme,
+            QoreListNode* args, const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink) const;
+
     // allow_abstract = true if only for other languages that have inherited this class and have implemented
     // the abstract methods
     // tmp_args = true if args is a temporary list with one reference, whose values the constructor takes over
