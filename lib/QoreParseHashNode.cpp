@@ -36,6 +36,7 @@
 #include "qore/intern/SelfVarrefNode.h"
 #include "qore/intern/StaticClassVarRefNode.h"
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/QoreAmbientDateLiteral.h"
 #include "qore/intern/typed_hash_decl_private.h"
 
 namespace {
@@ -122,6 +123,9 @@ void QoreParseHashNode::finalizeBlock(int sline, int eline) {
 int QoreParseHashNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
     assert(keys.size() == values.size());
     bool needs_eval = false;
+    // the date literals without a zone met before the keys and values: qcc keeps them for the zone of the process that
+    // runs the code (QoreAmbientDateLiteral)
+    unsigned ambient_dates = qore_parse_ambient_date_literals;
 
     // turn off "return value ignored" flags
     QoreParseContextFlagHelper fh(parse_context);
@@ -273,6 +277,12 @@ int QoreParseHashNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_con
         if (!needs_eval && values[i].needsEval()) {
             needs_eval = true;
         }
+    }
+
+    // a hash with such a literal is made when the code runs, not folded here: a folded hash would be a value, and an
+    // operator with it would be folded with the zone of the compiler (qore#8045)
+    if (qore_parse_ambient_date_literals != ambient_dates) {
+        needs_eval = true;
     }
 
     kmap.clear();

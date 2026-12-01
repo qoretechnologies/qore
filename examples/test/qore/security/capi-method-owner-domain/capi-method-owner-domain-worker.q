@@ -163,6 +163,29 @@ foreach hash<auto> i in ({"name": "restricted", "pgm": restricted_owner, "fs": R
         check(n + "-function-call" + v, i.cwd,
             run(auto sub () { return RestrictedBuiltinProbe::apiFunctionCall(p, "getcwd", fixed); }));
     }
+
+    # the calls of the C++ API that take a variant, called without one (nullptr), as module-jni does: the call selects
+    # the variant for the arguments, as the call without a variant does (qore#8227)
+    check(n + "-object-static-call-null-variant", i.fs,
+        run(auto sub () { return RestrictedBuiltinProbe::objStaticCall(oo, "staticFsTouch", False, False, True); }));
+    check(n + "-object-static-ctx-call-null-variant", i.fs,
+        run(auto sub () { return RestrictedBuiltinProbe::objStaticCall(oo, "staticFsTouch", False, True, True); }));
+    check(n + "-allowed-domain-object-static-call-null-variant", True,
+        run(auto sub () { return RestrictedBuiltinProbe::objStaticCall(oo, "staticTouch", False, True, True); }));
+    check(n + "-object-normal-call-null-variant", i.fs,
+        run(auto sub () { return RestrictedBuiltinProbe::objNormalCall(oo, "fsTouch", False, False, True); }));
+    check(n + "-object-normal-ctx-call-null-variant", i.fs,
+        run(auto sub () { return RestrictedBuiltinProbe::objNormalCall(oo, "fsTouch", False, True, True); }));
+    check(n + "-allowed-domain-object-normal-call-null-variant", True,
+        run(auto sub () { return RestrictedBuiltinProbe::objNormalCall(oo, "touch", False, False, True); }));
+    # a user method, whose declared domain is decided against the options of this code, which allow it
+    check(n + "-user-method-call-null-variant", True, run(auto sub () {
+        return RestrictedBuiltinProbe::objNormalCall(p.callFunction("mk_user"), "fs", False, False, True);
+    }));
+    check(n + "-class-constructor-call-null-variant", i.fs,
+        run(auto sub () { return RestrictedBuiltinProbe::classConstruct(oo, False, (1,), 3); }));
+    check(n + "-allowed-domain-class-constructor-call-null-variant", True,
+        run(auto sub () { return RestrictedBuiltinProbe::classConstruct(oo, False, (), 3); }));
 }
 
 # the Program given is not the one that owns the class: the call is decided against the options of the Program that
@@ -300,6 +323,18 @@ foreach hash<auto> i in ({"name": "restricted", "pgm": restricted_owner, "fs": R
         check("deleted-owner-allowed-domain" + v, ProgramError,
             run(auto sub () { return RestrictedBuiltinProbe::objNormalCall(doo, "touch", fixed, False); }));
     }
+    # the calls of the C++ API that take a variant, called without one (nullptr): refused as the call without a
+    # variant is (qore#8227)
+    check("deleted-owner-object-static-call-null-variant", ProgramError,
+        run(auto sub () { return RestrictedBuiltinProbe::objStaticCall(doo, "staticFsTouch", False, False, True); }));
+    check("deleted-owner-object-static-ctx-call-null-variant", ProgramError,
+        run(auto sub () { return RestrictedBuiltinProbe::objStaticCall(doo, "staticFsTouch", False, True, True); }));
+    check("deleted-owner-object-normal-call-null-variant", ProgramError,
+        run(auto sub () { return RestrictedBuiltinProbe::objNormalCall(doo, "fsTouch", False, False, True); }));
+    check("deleted-owner-object-normal-ctx-call-null-variant", ProgramError,
+        run(auto sub () { return RestrictedBuiltinProbe::objNormalCall(doo, "fsTouch", False, True, True); }));
+    check("deleted-owner-class-constructor-call-null-variant", ProgramError,
+        run(auto sub () { return RestrictedBuiltinProbe::classConstruct(doo, False, (1,), 3); }));
 }
 
 # after the refused calls above, the options of this code are as before: the filesystem domain is still allowed

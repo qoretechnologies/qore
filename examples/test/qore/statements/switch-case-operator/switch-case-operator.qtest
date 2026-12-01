@@ -46,6 +46,7 @@ class SwitchCaseOperatorTest inherits QUnit::Test {
         addTestCase("AOT executables", \aotTest());
         addTestCase("strict boolean semantics", \strictTest());
         addTestCase("AOT date cases in the time zone of the run", \aotZoneTest());
+        addTestCase("duplicate date cases without a zone", \duplicateZoneTest());
         set_return_value(main());
     }
 
@@ -108,7 +109,7 @@ class SwitchCaseOperatorTest inherits QUnit::Test {
         if (!is_file(qcc_bin)) {
             testSkip("qcc is not available at " + qcc_bin);
         }
-        string exp = "== match\n< match\n>= match\n";
+        string exp = "== match\n< match\n>= match\n+ == match\n- < match\n- >= match\n> no match\n";
         TmpDir dir("switch-case-operator-zone-");
         foreach string opt in ("-O0", "-O3") {
             string exe = sprintf("%s/zone%s", dir.path, opt);
@@ -125,6 +126,30 @@ class SwitchCaseOperatorTest inherits QUnit::Test {
         foreach string mode in (ExecModeHarness::ExecModes) {
             assertEq(exp, ExecModeHarness::run_any(sprintf("TZ=America/New_York %s %s --exec-mode=%s %s", env, qore_bin,
                 mode, scriptPath("zone")), NativeCheck::Jit), "zone: " + mode);
+        }
+    }
+
+    #! two case values that are the same date literal without a zone are a duplicate for qcc, which evaluates them
+    #! when the case is matched, as for the interpreter (qore#8045 follow-up)
+    private duplicateZoneTest() {
+        string script = scriptPath("dup-zone");
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            # the script fails to parse, before it runs code
+            string out = ExecModeHarness::run_any(sprintf("%s %s --exec-mode=%s %s 2>&1", env, qore_bin, mode, script),
+                NativeCheck::None);
+            assertTrue(out =~ /duplicate case values in switch/, "interpreter " + mode + ": " + out);
+            assertFalse(out =~ /first|second/, "interpreter " + mode + ": " + out);
+        }
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("switch-case-operator-dup-zone-");
+        foreach string opt in ("-O0", "-O3") {
+            string exe = sprintf("%s/dup-zone%s", dir.path, opt);
+            string out = ExecModeHarness::run_any(sprintf("TZ=Asia/Tokyo %s %s %s -o %s %s 2>&1", env, qcc_bin, opt,
+                exe, script));
+            assertTrue(out =~ /duplicate case values in switch/, sprintf("qcc %s: %s", opt, out));
+            assertFalse(is_file(exe), sprintf("qcc %s: no executable", opt));
         }
     }
 

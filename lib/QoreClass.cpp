@@ -975,6 +975,8 @@ QoreParseOptions qore_get_entered_call_parse_options(const QoreProgram* pgm, con
 
 int qore_check_external_fixed_method_variant(const QoreFunction* func, const QoreClass& cls,
         const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink) {
+    // a call without a variant selects it for the arguments and is not checked here (qore#8227)
+    assert(variant);
     if (!variant->getFunctionality()) {
         return 0;
     }
@@ -11611,9 +11613,13 @@ QoreObject* QoreClass::execConstructor(const QoreClass& obj_cls, const QoreListN
 
 QoreObject* QoreClass::execConstructorVariant(const QoreExternalMethodVariant* mv, const QoreListNode *args,
         ExceptionSink* xsink) const {
-    // a variant fixed by the caller is decided as one selected for the arguments (qore#8086)
-    if (qore_check_external_fixed_method_variant(reinterpret_cast<const QoreFunction*>(mv->getMethod()->getFunction()),
-            *mv->getClass(), reinterpret_cast<const AbstractQoreFunctionVariant*>(mv), xsink)) {
+    // a variant fixed by the caller is decided as one selected for the arguments (qore#8086); without one (nullptr),
+    // the call selects it for the arguments as execConstructor() does, which checks the variant that it selects
+    // (qore#8227)
+    if (mv ? qore_check_external_fixed_method_variant(
+                reinterpret_cast<const QoreFunction*>(mv->getMethod()->getFunction()), *mv->getClass(),
+                reinterpret_cast<const AbstractQoreFunctionVariant*>(mv), xsink)
+            : qore_check_constructor_deleted_owner(*this, xsink)) {
         return nullptr;
     }
     RuntimeConfig& rc = rc_get_current_ref();

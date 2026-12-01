@@ -822,7 +822,8 @@ public:
         current Program) and, for a builtin method, against those of the calling code, as in a direct call of the
         method; \c INVALID-FUNCTION-ACCESS is raised if they are not allowed.
 
-        @param mv the constructor variant to use; must belong to a constructor method of the current class
+        @param mv the constructor variant to use; must belong to a constructor method of the current class; if nullptr,
+        the call selects the variant for the arguments, as execConstructor() does
         @param args the arguments for the method
         @param xsink Qore-language exception information is added here
 
