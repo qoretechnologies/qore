@@ -338,17 +338,25 @@ class StaticTemplateManagerSandboxTest inherits QUnit::Test {
     return tfm.render(\"recompile.qhtml\", path, mtime, {}).body;
 }", "tenant");
 
+        # each source uses a domain that the parse option "po" excludes
         list<hash<auto>> sources = (
             {"name": "process", "src": "{{ backquote(\"echo RECOMPILED-7857\") }}", "out": "RECOMPILED-7857",
-                "err": "EXTERNAL_PROCESS"},
+                "err": "EXTERNAL_PROCESS", "po": PO_NO_EXTERNAL_PROCESS},
             {"name": "file", "src": sprintf("{{ ReadOnlyFile::readTextFile(%y) }}", secret_path), "out": Secret,
-                "err": "ReadOnlyFile"},
+                "err": "ReadOnlyFile", "po": PO_NO_FILESYSTEM},
         );
+        # how the template is compiled first: by trusted code ("trusted"), by trusted code with setup code that
+        # restricts the first Program ("restricted"), or by the restricted tenant, whose restrictions a Program that
+        # is created while its code is on the stack takes (qore#7860), with no restricting setup code ("tenant")
         foreach hash<auto> s in (sources) {
-            foreach bool restricted_first in ((False, True)) {
-                string mode = (restricted_first ? "restricted first " : "trusted first ") + s.name;
-                # the first template Program gets restrictions, as the Program that restricted code compiles first
-                bool first = restricted_first;
+            foreach string first_by in (("trusted", "restricted", "tenant")) {
+                string mode = first_by + " first " + s.name;
+                # the recompile is refused if the first Program had the restriction that excludes the source: the
+                # setup code gives both; the tenant gives only its own, as it is not restricted from the file system
+                bool restricted_first = first_by == "restricted"
+                    || (first_by == "tenant" && (tenant.getParseOptions() & s.po));
+                # the first template Program gets restrictions from its setup code
+                bool first = first_by == "restricted";
                 RestrictedFirstTemplateFileManager tfm(sub (Program p) {
                     if (first) {
                         p.setParseOptions(PO_NO_EXTERNAL_PROCESS | PO_NO_FILESYSTEM);
@@ -357,7 +365,11 @@ class StaticTemplateManagerSandboxTest inherits QUnit::Test {
                 });
                 date mtime = now_us();
                 writeFile(path, "<p>FIRST-7857</p>");
-                assertEq("<p>FIRST-7857</p>", tenant.callFunction("render_first", tfm, path, mtime), mode);
+                if (first_by == "tenant") {
+                    assertEq("<p>FIRST-7857</p>", tenant.callFunction("render_first", tfm, path, mtime), mode);
+                } else {
+                    assertEq("<p>FIRST-7857</p>", tfm.render("recompile.qhtml", path, mtime, {}).body, mode);
+                }
 
                 # trusted code renders the template after the file was changed to use an excluded domain
                 writeFile(path, s.src);
@@ -373,6 +385,23 @@ class StaticTemplateManagerSandboxTest inherits QUnit::Test {
                     assertEq(s.out, trim(tfm.render("recompile.qhtml", path, mtime, {}).body), mode);
                 }
             }
+        }
+
+        # code restricted from the file system cannot give the path of a template that it creates (qore#6980): its
+        # render is refused before the template is compiled, so the name gets no restrictions, and trusted code that
+        # renders it later is not restricted
+        {
+            Program fs_tenant(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS | PO_NO_FILESYSTEM);
+            fs_tenant.parse("string sub render_first(TemplateFileManager tfm, string path, date mtime) {
+    return tfm.render(\"recompile.qhtml\", path, mtime, {}).body;
+}", "fs tenant");
+            RestrictedFirstTemplateFileManager tfm(sub (Program p) {});
+            date mtime = now_us();
+            writeFile(path, "{{ backquote(\"echo AFTER-REFUSED-7857\") }}");
+            assertThrows("PERMISSION-DENIED", \fs_tenant.callFunction(), ("render_first", tfm, path, mtime),
+                "fs tenant first");
+            assertEq("AFTER-REFUSED-7857", trim(tfm.render("recompile.qhtml", path, mtime, {}).body),
+                "trusted after fs tenant");
         }
 
         # a template whose Program cannot be read is not compiled again

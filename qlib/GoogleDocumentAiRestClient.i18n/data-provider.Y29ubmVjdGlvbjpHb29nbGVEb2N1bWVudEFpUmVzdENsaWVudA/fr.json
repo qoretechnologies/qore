@@ -16,7 +16,7 @@
           "message": "ID du projet GCP (requis pour l'URL du processus)."
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3Byb2plY3RfaWQ.display_name": {
-          "source": "GCP Project ID",
+          "source": "GCP project ID",
           "message": "ID du projet GCP"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3Byb2plY3RfaWQ.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Remplace `GOOGLE_CLOUD_QUOTA_PROJECT` et `quota_project_id` du fichier de crédentials. Envoyé en tant que `x-goog-user-project` ; indépendant du projet de ressources. Le fichier de crédentials doit avoir `serviceusage.services.use` sur ce projet."
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3F1b3RhX3Byb2plY3RfaWQ.display_name": {
-          "source": "Quota Project",
+          "source": "Quota project",
           "message": "Projet de quota"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3F1b3RhX3Byb2plY3RfaWQ.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Région Document AI (par ex. `us`, `eu`). Détermine l'hôte du point d'entrée régional."
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3JlZ2lvbg.display_name": {
-          "source": "GCP Region",
+          "source": "GCP region",
           "message": "Région GCP"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3JlZ2lvbg.short_desc": {
@@ -88,7 +88,7 @@
           "message": "Emplacement d'un fichier JSON de service-account GCP ou d'un fichier d'utilisateur autorisé ; traité avec `FileLocationHandler::getTextFileFromLocation()`, peut donc être un chemin simple ou n'importe quel schéma enregistré (ex : `file:///etc/gcp/sa.json`, `http(s)://`, `sftp://`). Lorsqu'il est omis, les identifiants par défaut de l'application sont utilisés."
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3NhX2pzb25fcGF0aA.display_name": {
-          "source": "Google Credential Location",
+          "source": "Google credential location",
           "message": "Emplacement des identifiants Google"
         },
         "connection.R29vZ2xlRG9jdW1lbnRBaVJlc3RDbGllbnQ.scheme.R29vZ2xlRG9jdW1lbnRBaVJlc3RDb25uZWN0aW9u.option.Z2NwX3NhX2pzb25fcGF0aA.short_desc": {

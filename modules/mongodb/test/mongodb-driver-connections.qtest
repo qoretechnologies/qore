@@ -488,9 +488,12 @@ class MongoDbDriverConnectionsTest inherits QUnit::Test {
         assertNothing(u.callFunction("create", url));
     }
 
+    # without the process module, the certificates cannot be made with openssl, and the test that uses them is not
+    # run (see ocspTest()): the method is left out, as a method whose declared return type takes no NOTHING must
+    # return a value
+%ifndef NoProcess
     #! Makes a CA and a server certificate for 127.0.0.1 that names an OCSP responder; returns the server's
     private hash<auto> makeCertificates(string dir, string ocsp_url) {
-%ifndef NoProcess
         File f();
         f.open2(dir + "/ca.cnf", O_CREAT | O_EXCL | O_WRONLY, 0600);
         f.write("[req]\ndistinguished_name = dn\nx509_extensions = v3_ca\nprompt = no\n[dn]\nCN = test-ca\n"
@@ -512,8 +515,8 @@ class MongoDbDriverConnectionsTest inherits QUnit::Test {
             "cert": ReadOnlyFile::readTextFile(dir + "/srv.pem"),
             "key": ReadOnlyFile::readTextFile(dir + "/srv.key"),
         };
-%endif
     }
+%endif
 
 %ifndef NoProcess
     private run(list<string> args) {

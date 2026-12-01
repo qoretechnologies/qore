@@ -16,7 +16,7 @@
           "message": "ID klúča AWS"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX2tleWlk.display_name": {
-          "source": "AWS Key ID",
+          "source": "AWS key ID",
           "message": "ID klúča AWS"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX2tleWlk.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Oblasť AWS na použitie (napr. `us-east-1`)"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3JlZ2lvbg.display_name": {
-          "source": "AWS Region",
+          "source": "AWS region",
           "message": "AWS región"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3JlZ2lvbg.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Hodnota privátneho prístupového kľúča AWS"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3NlY3JldA.display_name": {
-          "source": "AWS Secret",
+          "source": "AWS secret",
           "message": "AWS tajný kľúč"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3NlY3JldA.short_desc": {
@@ -64,7 +64,7 @@
           "message": "AWS služba na použitie (napr: `iam`)"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3NlcnZpY2U.display_name": {
-          "source": "AWS Service",
+          "source": "AWS service",
           "message": "AWS služba"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3NlcnZpY2U.short_desc": {
@@ -76,7 +76,7 @@
           "message": "Dočasný relačný token z AWS Security Token Service pre tento HTTP session"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3Rva2Vu.display_name": {
-          "source": "AWS Token",
+          "source": "AWS token",
           "message": "AWS token"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.YXdzX3Rva2Vu.short_desc": {
@@ -92,7 +92,7 @@
           "message": "Možnosti serializácie dát sú obmedzené na `json` s týmto objektom"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.ZGF0YQ.display_name": {
-          "source": "Data Serialization",
+          "source": "Data serialization",
           "message": "Serializácia dát"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUmVzdENvbm5lY3Rpb24.option.ZGF0YQ.short_desc": {
@@ -120,7 +120,7 @@
           "message": "Adresovať kontajnery v ceste URI (`https://<host>/<bucket>/<key>`) namiesto hostiteľa (`https://<bucket>.<host>/<key>`).\n\nToto je výchozí a momentálne jediný podporovaný režim: virtuálne adresovanie vyžaduje samostatný koncový bod pre každý kontajner, ktorý modul spracovania dát ešte nevytvára. Väčšina služieb kompatibilných s S3 vyžaduje adresovanie v ceste"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.option.cGF0aF9zdHlsZQ.display_name": {
-          "source": "Path-Style Addressing",
+          "source": "Path-style addressing",
           "message": "Adresovanie v ceste"
         },
         "connection.QXdzUmVzdENsaWVudA.scheme.QXdzUzNDb21wYXRpYmxlUmVzdENvbm5lY3Rpb24.option.cGF0aF9zdHlsZQ.short_desc": {

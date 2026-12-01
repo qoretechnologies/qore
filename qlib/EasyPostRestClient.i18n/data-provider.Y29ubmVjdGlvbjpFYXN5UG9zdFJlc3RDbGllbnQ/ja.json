@@ -24,7 +24,7 @@
           "message": "EasyPost API キー。テストキーは接頭辞 `EZTK...` が付いており、モックされたラベル/追跡データのみを返します。本番キーは接頭辞 `EZAK...` が付いており、実際の配送に対してウォレットから請求されます。キーは https://www.easypost.com/account/api-keys で取得できます。"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.RWFzeVBvc3RSZXN0Q2xpZW50.scheme.RWFzeVBvc3RSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

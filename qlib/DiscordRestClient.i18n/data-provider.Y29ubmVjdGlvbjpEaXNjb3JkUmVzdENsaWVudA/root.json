@@ -16,8 +16,8 @@
           "message": "A connection to the Discord REST API"
         },
         "connection.RGlzY29yZFJlc3RDbGllbnQ.scheme.RGlzY29yZFJlc3RDb25uZWN0aW9u.option.YXBp.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "connection.RGlzY29yZFJlc3RDbGllbnQ.scheme.RGlzY29yZFJlc3RDb25uZWN0aW9u.option.YXBp.short_desc": {
           "source": "The API version to use",

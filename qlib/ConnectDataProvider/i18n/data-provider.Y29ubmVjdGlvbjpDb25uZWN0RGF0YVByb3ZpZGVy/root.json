@@ -16,8 +16,8 @@
           "message": "Connect RPC protocol connection for DataStream 2.0"
         },
         "connection.Q29ubmVjdERhdGFQcm92aWRlcg.scheme.Q29ubmVjdENvbm5lY3Rpb24.option.YWNjZXB0X2FsbF9jZXJ0cw.display_name": {
-          "source": "Accept All Certs",
-          "message": "Accept All Certs"
+          "source": "Accept all certs",
+          "message": "Accept all certs"
         },
         "connection.Q29ubmVjdERhdGFQcm92aWRlcg.scheme.Q29ubmVjdENvbm5lY3Rpb24.option.YWNjZXB0X2FsbF9jZXJ0cw.short_desc": {
           "source": "Accept all TLS certificates",
@@ -140,8 +140,8 @@
           "message": "Default request timeout in milliseconds"
         },
         "connection.Q29ubmVjdERhdGFQcm92aWRlcg.scheme.Q29ubmVjdENvbm5lY3Rpb24.option.dXNlX2Rpc2NvdmVyeQ.display_name": {
-          "source": "Use Discovery",
-          "message": "Use Discovery"
+          "source": "Use discovery",
+          "message": "Use discovery"
         },
         "connection.Q29ubmVjdERhdGFQcm92aWRlcg.scheme.Q29ubmVjdENvbm5lY3Rpb24.option.dXNlX2Rpc2NvdmVyeQ.short_desc": {
           "source": "Enable service discovery",

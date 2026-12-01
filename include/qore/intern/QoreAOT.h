@@ -61,6 +61,35 @@ class AbstractStatement;
 */
 std::string qore_aot_map_source_path(const char* path);
 
+//! The longest source identity that qore_aot_script_source_id() returns, in bytes
+/** The identity names a source's files in a build directory: the `.qo` and its sidecars (the longest suffix,
+    `.qo.declaration-contract.stamp`, plus a temporary-file suffix, stays well under 100 bytes), and the
+    `.sha256` digest of QORE_QCC_COMPILE_OBJECTS(); this leaves those names within the 255-byte limit (NAME_MAX)
+    of a file name.  QORE_QCC_SOURCE_ID() in cmake/QoreMacros.cmake uses the same value.
+*/
+constexpr size_t QORE_AOT_SOURCE_ID_MAX = 128;
+
+//! The number of hex digits of the SHA-256 digest in a shortened source identity (128 bits)
+constexpr size_t QORE_AOT_SOURCE_ID_HASH_HEX = 32;
+
+//! Returns the source identity of a script-context `.qo`: its file name stem and the name in its register symbols
+/** The identity is the canonical path with every byte outside `[A-Za-z0-9_]` replaced by `_`.  When that is longer
+    than QORE_AOT_SOURCE_ID_MAX bytes, it is `_h`, the first QORE_AOT_SOURCE_ID_HASH_HEX hex digits of the SHA-256
+    digest of the canonical path, `_` and the last bytes of the replaced path that fill QORE_AOT_SOURCE_ID_MAX
+    bytes, so it still ends with the source's file name.  `qcc -c --output-dir`, the batch compile in libqore and
+    QORE_QCC_SOURCE_ID() in cmake/QoreMacros.cmake all name a source's objects with it, and must agree.
+
+    The digest is computed with OpenSSL, so the library must be initialized: qore_cleanup() unloads the OpenSSL
+    providers, after which a long path cannot be named.
+
+    @param canonical_path the canonical (real) path of the source
+    @param id the identity on success
+    @param error the error message on failure
+
+    @return true on success, false if the digest could not be computed (@p error is set)
+*/
+DLLEXPORT bool qore_aot_script_source_id(const std::string& canonical_path, std::string& id, std::string& error);
+
 class AbstractQoreFunctionVariant;
 class CaseNodeRegex;
 class ExceptionSink;
@@ -919,7 +948,12 @@ extern "C" void qore_aot_unregister_module_fast_entries_v1(const char* mod_name,
     int32_t num_entries);
 
 //! The highest number of parameters of a function with a call-reference entry (QoreAOTCallRefEntry)
+//! The highest number of parameters and captured values together of a closure with a call-reference entry
 constexpr unsigned QORE_AOT_CALLREF_MAX_PARAMS = 15;
+
+//! The highest number of captured values of a closure with a call-reference entry (as many as
+//! qore_ir_get_readonly_scalar_closure_captures() admits)
+constexpr unsigned QORE_AOT_CALLREF_MAX_CAPTURES = 4;
 
 //! The native entry of an AOT function that a call through a reference to it can take (qore#5578)
 /** The entry takes the arguments in an array of raw slots, one for each parameter, in the kind of the parameter
@@ -927,11 +961,17 @@ constexpr unsigned QORE_AOT_CALLREF_MAX_PARAMS = 15;
     value in the same raw form, in the kind of its return (BatchCalleeReturnKind).  qcc generates it as an adapter that
     calls the function's native fast entry, which reads nothing of its own AOT context (a context-independent fast
     entry), with the AOT context of the callee's Program; see QoreIRToLLVM::emitAOTCallRefEntries().
+
+    The entry of a closure (QoreAOTCallRefEntry::ncaptures) takes the values of the variables that the closure captures
+    after its arguments, one slot for each, in the order of QoreAOTCallRefEntry::capture_names, each in the native kind
+    of its variable: the adapter calls the closure's native fast entry
+    (<tt>\<closure\>_direct_fast(params..., captures..., ctx, xsink)</tt>), which takes them as parameters.
 */
 using QoreAOTCallRefFn = uint64_t (*)(const uint64_t* raw_args, QoreAOTContext* callee_ctx, ExceptionSink* xsink);
 
 //! Encodes the signature of a call-reference entry: the return kind in the low two bits, then two bits for each
-//! parameter kind, the first parameter's first (the code of qore#5578: ret | arg << 2)
+//! parameter kind, the first parameter's first (the code of qore#5578: ret | arg << 2); for a closure, the kinds of
+//! its captured values follow those of its parameters
 constexpr uint32_t qore_aot_callref_sig_code(uint8_t ret_kind, const uint8_t* kinds, unsigned nparams) {
     uint32_t code = ret_kind & 3;
     for (unsigned i = 0; i < nparams; ++i) {
@@ -941,7 +981,9 @@ constexpr uint32_t qore_aot_callref_sig_code(uint8_t ret_kind, const uint8_t* ki
 }
 
 //! A call-reference entry of an AOT function in the table that its image registers (qore#5578)
-/** The layout is the one that qcc generates (QoreIRToLLVM::emitAOTCallRefEntries()).
+/** The layout is the one that qcc generates (QoreIRToLLVM::emitAOTCallRefEntries()); an image gives its table to
+    qore_aot_register_callref_entries_v2().  A change of the layout needs registration functions of a new version, as
+    the image's constructor function registers its table before the reader checks the image's format.
 */
 struct QoreAOTCallRefEntry {
     //! the function's standard native entry, which its variant holds (UserVariantBase::getCachedAOTFunction())
@@ -950,10 +992,23 @@ struct QoreAOTCallRefEntry {
     QoreAOTCallRefFn cref_fn;
     //! the signature: qore_aot_callref_sig_code() of the return kind and the parameter kinds
     uint32_t sig_code;
-    //! the number of parameters, at most QORE_AOT_CALLREF_MAX_PARAMS
+    //! the number of parameters; with ncaptures, at most QORE_AOT_CALLREF_MAX_PARAMS
     uint8_t nparams;
-    //! the kind of each parameter (BatchCalleeParamKind)
+    //! the kind of each parameter (BatchCalleeParamKind), then of each captured value of a closure
     uint8_t kinds[QORE_AOT_CALLREF_MAX_PARAMS];
+    //! the number of captured values that the entry of a closure takes after its arguments (0 for a function), at
+    //! most QORE_AOT_CALLREF_MAX_CAPTURES
+    /** Each is a native int, float or bool (the closure captures read-only variables of those exact types only, see
+        qore_ir_get_readonly_scalar_closure_captures()), and the closure's body makes no call (qore#5578 A2: the
+        runtime reads them when the call is made, see qore_rt_call_ref_closure_t())
+    */
+    uint8_t ncaptures;
+    //! the names of the captured variables in the order of the entry's slots, or nullptr if it takes none
+    /** The order of a closure's captured variables at run time (the declaration order of the variables of the code
+        that the image loaded) is not the one that the compiler saw, so the runtime maps them by name (unique among
+        the variables that a closure captures: an inner declaration hides an outer one)
+    */
+    const char* const* capture_names;
 
     //! returns the kind of the value that the entry returns (BatchCalleeReturnKind)
     DLLLOCAL uint8_t retKind() const {
@@ -966,15 +1021,42 @@ struct QoreAOTCallRefEntry {
 /** The entries are found by the standard native entry of their function (qore_aot_find_callref_entry()), which
     publishes the entry on the function's variant (UserVariantBase::getAOTCallRefEntry()).  The array is the image's own
     data: it stays valid until a destructor function of the image unregisters it with
-    qore_aot_unregister_callref_entries_v1() when the image is unloaded.  Malformed entries are ignored.
+    qore_aot_unregister_callref_entries_v2() when the image is unloaded.  Malformed entries are ignored.
+
+    The records have the layout of QoreAOTCallRefEntry with the captured values of closures (48 bytes, qore#5578 A2);
+    the 40-byte records (without them) of the images of qcc of qore#5578 A1b are given to
+    qore_aot_register_callref_entries_v1(), which registers nothing.
 */
-extern "C" DLLEXPORT void qore_aot_register_callref_entries_v1(const QoreAOTCallRefEntry* entries,
+extern "C" DLLEXPORT void qore_aot_register_callref_entries_v2(const QoreAOTCallRefEntry* entries,
     int32_t num_entries);
 
-//! Removes the registration of qore_aot_register_callref_entries_v1(); called by a destructor function of the image
+//! Removes the registration of qore_aot_register_callref_entries_v2(); called by a destructor function of the image
 //! when it is unloaded
-extern "C" DLLEXPORT void qore_aot_unregister_callref_entries_v1(const QoreAOTCallRefEntry* entries,
+extern "C" DLLEXPORT void qore_aot_unregister_callref_entries_v2(const QoreAOTCallRefEntry* entries,
     int32_t num_entries);
+
+//! Does nothing: the registration function of the call-reference entries of the images of qcc of qore#5578 A1b
+/** The constructor function of such an image calls it when the image is loaded, before Qore checks the image (its AOT
+    runtime identity and format) and refuses it, with a table of 40-byte records (QoreAOTCallRefEntry without
+    \c ncaptures and \c capture_names).  The table is not read: read as an array of QoreAOTCallRefEntry, its
+    records would be misaligned and read beyond its end, and the bytes after a record's kinds and the next record's
+    standard entry would be taken as the number and the names of captured values.  Nothing is registered, so a call
+    through a reference to a function of such an image would take the generic call path.  Images with the 48-byte
+    records register through qore_aot_register_callref_entries_v2().
+
+    @param entries the image's table of 40-byte records, which is not read
+    @param num_entries the number of records
+*/
+extern "C" DLLEXPORT void qore_aot_register_callref_entries_v1(const void* entries, int32_t num_entries);
+
+//! Does nothing: the unregistration function of the call-reference entries of the images of qcc of qore#5578 A1b
+/** The destructor function of such an image calls it with the table that its constructor function gave to
+    qore_aot_register_callref_entries_v1(), which registered nothing; the table is not read.
+
+    @param entries the image's table of 40-byte records, which is not read
+    @param num_entries the number of records
+*/
+extern "C" DLLEXPORT void qore_aot_unregister_callref_entries_v1(const void* entries, int32_t num_entries);
 
 //! Returns the call-reference entry of the function whose standard native entry is \a fn, or nullptr (qore#5578)
 /** @param generation set to the generation of the registrations that the lookup saw, which a variant compares with

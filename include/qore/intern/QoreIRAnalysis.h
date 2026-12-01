@@ -306,6 +306,9 @@ const QoreIRInstruction* qore_ir_call_of_target_check(const QoreIRInstruction* c
 */
 size_t qore_ir_fold_debug_statements(QoreIRFunction& func);
 
+//! Keeps source statement ends as debugger metadata on the instruction after them, after optimization.
+void qore_ir_compact_source_statement_ends(QoreIRFunction& func);
+
 struct QoreIROptimizationStats {
     size_t loops_analyzed = 0;
     size_t instructions_hoisted = 0;
@@ -472,11 +475,11 @@ constexpr uint32_t QORE_IR_RELEASE_RECEIVER = UINT32_MAX;
 */
 DLLLOCAL void qore_ir_build_exception_release_groups(const QoreIRFunction& func, std::vector<uint32_t>& groups);
 
-//! Finds the implicit arguments and elements open at each instruction that leaves the function on an exception
+//! Finds the implicit arguments and elements open at instructions that may be left by an exception or a dismissal
 /** The PushImplicitArg, SetImplicitArgv and PushImplicitElement instructions that the lowering restores on every path
     in the function (QoreIRInstruction::restore_on_exception_exit) are followed through the control flow, normal and exception edges;
-    an instruction with no exception target that runs while some are set gets them in \a open, outermost first, so
-    that the frame's exit restores them, innermost first, before it releases the frame's values (qore#5670)
+    each recorded instruction has its contexts in \a open, outermost first. Frame exit restores them innermost
+    first (qore#5670). A debugger dismissal restores the contexts opened since the statement began.
 */
 DLLLOCAL void qore_ir_find_open_implicit_contexts(const QoreIRFunction& func,
         std::unordered_map<const QoreIRInstruction*, std::vector<const QoreIRInstruction*>>& open);

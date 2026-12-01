@@ -16,7 +16,7 @@
           "message": "側車部署中啟用驗證時的選擇性 API 金鑰；以 `Authorization: Bearer` 標頭傳送。本地部署通常不需要金鑰。\n\n**注意：此連接的 ping 無法驗證此選項。** BGE-M3 側車在未驗證的情況下提供 `/health`、`/metrics` 和 `/embed`，而 `/health` —— ping 目標 —— 也是 Kubernetes 存活與就緒探針路徑，因此即使前段有閘道強制驗證，也必須保持未驗證狀態。因此，不存在對缺失或錯誤金鑰回應 401 的端點。成功的 ping 僅表示側車可達且模型已載入；不代表此金鑰正確。當閘道強制驗證時，錯誤或缺失的金鑰會在第一個 `/embed` 呼叫時暴露。"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {
@@ -28,7 +28,7 @@
           "message": "模型名稱由 `getModel()` 回傳。BGE-M3 FastAPI sidecar 始終提供 `bge-m3` 模型；此選項可讓下游收集的元資料記錄模型名稱，無需額外的伺服器資訊往返通訊。"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.bW9kZWw.display_name": {
-          "source": "Model Name",
+          "source": "Model name",
           "message": "模型名稱"
         },
         "connection.QmdlTTNSZXN0Q2xpZW50.scheme.QmdlTTNSZXN0Q29ubmVjdGlvbg.option.bW9kZWw.short_desc": {

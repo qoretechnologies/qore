@@ -74,6 +74,9 @@ public class UrlDownloader {
         #! the stream of the download in progress, if any
         *HttpClientResponseStream stream;
 
+        #! the cancellation scope of the download in progress, if any; cancel() requests it
+        *CancellationScope scope;
+
         #! True once cancel() has been called
         bool cancelled = False;
     }
@@ -156,10 +159,24 @@ public class UrlDownloader {
         file of a downloader whose creator is restricted from the file system, and for a local file (a \c file://
         URL) that the calling code may not read, also when a connection name gives it (the URL of a connection that
         the caller names is the caller's input)
+
+        @throw DOWNLOAD-ERROR also for an \c ftp or \c ftps URL of code restricted from the network (see
+            @ref sandbox_caller_domains, <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
     hash<UrlDownloadResult> download(string url, *UrlDownloadListener listener, *OutputStream output) {
         hash<UrlDownloadResult> res(<UrlDownloadResult>{"url": url});
         int start = clock_getmicros();
+        # the download runs in a scope of its own: cancel() requests only it, and its release withdraws only that
+        # request, so a cancellation of the thread by anyone else stays pending; it is created before anything is
+        # recorded, so that a download that cannot start leaves the object as it was
+        *CancellationScope dl_scope;
+        try {
+            dl_scope = new CancellationScope(NOTHING, "download cancelled");
+        } catch (hash<ExceptionInfo> ex) {
+            res.cause = ex;
+            throw "DOWNLOAD-ERROR", sprintf("%s: the download cannot start: %s: %s", get_masked_url(url), ex.err,
+                ex.desc), res;
+        }
         {
             AutoLock al(m);
             if (cancelled) {
@@ -169,6 +186,7 @@ public class UrlDownloader {
                 throw "DOWNLOAD-ERROR", "a download is already in progress", res;
             }
             tid = gettid();
+            scope = dl_scope;
         }
 
         # the output of the download
@@ -180,16 +198,15 @@ public class UrlDownloader {
         } catch (hash<ExceptionInfo> ex) {
             err = ex;
         }
-        # a cancellation is for this download only; it is cleared with cancellation deferred, as acquiring the lock
-        # is a cancellation point
+        # a cancellation is for this download only: its scope is released, with cancellation deferred, as acquiring
+        # the lock is a cancellation point
         defer_thread_cancel(sub () {
             AutoLock al(m);
             remove tid;
             remove stream;
-            if (cancelled) {
-                clear_thread_cancel();
-            }
+            remove scope;
         });
+        dl_scope.release();
         res.elapsed_us = clock_getmicros() - start;
 
         # the output is closed and moved to its final name, or its partial data is kept or removed
@@ -225,8 +242,8 @@ public class UrlDownloader {
         if (stream) {
             stream.cancel();
         }
-        if (tid && tid != gettid()) {
-            cancel_thread(tid, "download cancelled");
+        if (scope && tid != gettid()) {
+            scope.cancel("download cancelled");
         }
     }
 
@@ -523,6 +540,8 @@ public class UrlDownloader {
         if (!path || path =~ /\/$/) {
             throw "DOWNLOAD-URL-ERROR", sprintf("URL %y does not name a file", get_masked_url(url));
         }
+        # the server is the caller's input; the FtpClient of the module judges the module's access (qore#6943)
+        check_caller_domain_access(DOM_NETWORK, sprintf("downloading %y", get_masked_url(url)));
         FtpClient fc(UrlDownloader::getUrlWithoutUserInfo(url, info));
         if (opts.user) {
             (*string user, *string pass) = (opts.user =~ x/^([^:]*):?(.*)$/s);

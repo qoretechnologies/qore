@@ -20,7 +20,7 @@
           "message": "Un token di accesso personale GitHub, inviato come token di portatore.\n\n**Per ottenerne uno:** **Impostazioni > Impostazioni per sviluppatori > Token di accesso personale**. Un token fine-granulare è limitato a repository e permessi selezionati ed è la scelta più ristretta; un token classico usa ambiti come `repo`.\n\nLascialo vuoto per usare invece il flusso OAuth2."
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Access Token",
+          "source": "Access token",
           "message": "Token di accesso"
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

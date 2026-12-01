@@ -111,6 +111,18 @@
           "source": "The string or binary data for the file",
           "message": "ファイルの文字列またはバイナリデータ"
         },
+        "app.RmlsZXN5c3RlbQ.action.Y3JlYXRl.option.ZXhjbHVzaXZl.display_name": {
+          "source": "Exclusive",
+          "message": "排他的"
+        },
+        "app.RmlsZXN5c3RlbQ.action.Y3JlYXRl.option.ZXhjbHVzaXZl.short_desc": {
+          "source": "Fail if the file exists",
+          "message": "ファイルが存在する場合は失敗する"
+        },
+        "app.RmlsZXN5c3RlbQ.action.Y3JlYXRl.option.ZXhjbHVzaXZl.desc": {
+          "source": "Fail if the file exists. If True, the file is created exclusively, and the request fails with `PATH-EXISTS-ERROR` if it exists; otherwise an existing file is replaced",
+          "message": "ファイルが存在する場合は失敗します。True の場合、ファイルは排他的に作成され、存在する場合は要求が `PATH-EXISTS-ERROR` で失敗します。それ以外の場合、既存のファイルは置き換えられます"
+        },
         "app.RmlsZXN5c3RlbQ.action.Y3JlYXRl.option.bW9kZQ.display_name": {
           "source": "Mode",
           "message": "モード"
@@ -278,6 +290,18 @@
         "app.RmlsZXN5c3RlbQ.action.bWtkaXI.option.bW9kZQ.desc": {
           "source": "The mode for the new file (default `0775`)",
           "message": "新しいディレクトリのモード (デフォルト: `0775`)"
+        },
+        "app.RmlsZXN5c3RlbQ.action.bWtkaXI.option.ZXhjbHVzaXZl.display_name": {
+          "source": "Exclusive",
+          "message": "排他的"
+        },
+        "app.RmlsZXN5c3RlbQ.action.bWtkaXI.option.ZXhjbHVzaXZl.short_desc": {
+          "source": "Fail if the directory exists",
+          "message": "ディレクトリが存在する場合は失敗する"
+        },
+        "app.RmlsZXN5c3RlbQ.action.bWtkaXI.option.ZXhjbHVzaXZl.desc": {
+          "source": "Fail if the directory exists. If True, the directory is created exclusively, and the request fails with `PATH-EXISTS-ERROR` if it exists",
+          "message": "ディレクトリが存在する場合は失敗します。True の場合、ディレクトリは排他的に作成され、存在する場合は要求が `PATH-EXISTS-ERROR` で失敗します"
         },
         "app.RmlsZXN5c3RlbQ.action.bW92ZQ.display_name": {
           "source": "Move file",

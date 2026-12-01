@@ -16,7 +16,7 @@
           "message": "Тайм-аут з'єднання у мілісекундах"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
+          "source": "Connect timeout",
           "message": "Тайм-аут з'єднання"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
@@ -60,7 +60,7 @@
           "message": "Примусово встановлює певний механізм SASL-автентифікації замість вибору одного з механізмів, які сервер оголошує у своїй відповіді `CAPABILITY`.\n\nЗалиште це значення `auto`, якщо сервер не оголошує механізм, який не може бути успішно завершений; автоматичний вибір використовує список можливостей, прочитаний після `STARTTLS` та знову після входу, що відображає реальні можливості з'єднання"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.display_name": {
-          "source": "Auth Mechanism",
+          "source": "Auth mechanism",
           "message": "Механізм автентифікації"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.short_desc": {
@@ -72,7 +72,7 @@
           "message": "Час очікування введення/виведення у мілісекундах"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.aW9fdGltZW91dA.display_name": {
-          "source": "I/O Timeout",
+          "source": "I/O timeout",
           "message": "Таймаут вводу/виводу"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.aW9fdGltZW91dA.short_desc": {
@@ -84,7 +84,7 @@
           "message": "Максимальний прийнятний розмір одного відповіді IMAP у байтах.\n\nЦе обмежує використання пам'яті при взаємодії з несправним або ворожим сервером; збільште це значення при отриманні дуже великих повідомлень або вкладень"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.bWF4X3Jlc3BvbnNlX3NpemU.display_name": {
-          "source": "Maximum Response Size",
+          "source": "Maximum response size",
           "message": "Максимальний розмір відповіді"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.bWF4X3Jlc3BvbnNlX3NpemU.short_desc": {
@@ -108,7 +108,7 @@
           "message": "Токен OAuth2 для автентифікації.\n\nПісля встановлення з'єднання автентифікується за допомогою механізму SASL з носієм (`XOAUTH2` або `OAUTHBEARER`), замість пароля, що вимагають провайдери, які відмовилися від паролів.\n\n**Вимагає опції `username`** і несумісна з опцією `password`. Токени закінчуються; оновлюйте їх під час з'єднання, а не покладайтеся на токен, отриманий один раз"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
+          "source": "Authorization token",
           "message": "Токен авторизації"
         },
         "connection.SW1hcENsaWVudA.scheme.SW1hcENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

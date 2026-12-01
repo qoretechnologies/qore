@@ -37,7 +37,7 @@
 //! Abstract class that defines the interface for logger appenders
 /** Event data (@ref LoggerEvent) are formatted before the record is passed to the target
 */
-qclass LoggerAppender [ns=Qore::Logger; arg=QoreLoggerAppender* a; internal_members=LoggerAppenderQueue q,auto filters];
+qclass LoggerAppender [ns=Qore::Logger; arg=QoreLoggerAppender* a; internal_members=LoggerAppenderQueue q,auto filters; values_visitor=qore_logger_appender_check_values];
 
 //! Destroys the appender
 /** The private data of the appender, which a Logger can still reference, keeps its filters, queue and layout

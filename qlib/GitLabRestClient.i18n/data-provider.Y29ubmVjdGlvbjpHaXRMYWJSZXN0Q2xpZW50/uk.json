@@ -16,7 +16,7 @@
           "message": "Базовий URL встановлення GitLab, з яким працює це з’єднання, наприклад, `https://gitlab.com` або `https://gitlab.example.com`.\n\nЦе визначальна опція з’єднання: цільовий URL і обидва точки входу OAuth2 виводяться з неї, і збережений URL, що не відповідає їй, ігнорується замість того, щоб вирішувати, куди надсилати запити.\n\nБезпосередній хост отримує `https`."
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.display_name": {
-          "source": "GitLab Hostname",
+          "source": "GitLab hostname",
           "message": "Хост GitLab"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.short_desc": {
@@ -36,7 +36,7 @@
           "message": "Токен доступу до GitLab, надсилається як носій токена.\n\n**Щоб отримати його:**\n1. Увійдіть у екземпляр GitLab, на який спрямована ця з’єднання\n2. Перейдіть до **Налаштування користувача > Токени доступу** (або до **Налаштування проекту або групи > Токени доступу**)\n3. Створіть токен із дозволом `api`, або `read_api` для тільки читання\n\nЗалиште порожнім, щоб використовувати потік OAuth2 замість цього."
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Access Token",
+          "source": "Access token",
           "message": "Токен доступу"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

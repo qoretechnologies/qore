@@ -16,7 +16,7 @@
           "message": "`YYYYMM` 形式の LinkedIn API バージョン。バージョン付きリクエストごとに `LinkedIn-Version` ヘッダーに送信される。LinkedIn は最新バージョンにデフォルトしない。バージョンが欠落または廃止されている場合、エラーとなる。各バージョンは限定的な期間サポートされるため、定期的に更新が必要。\n\nLinkedIn のマーケティング API と Pages Data Portability (DMA) API は **別々の** バージョンシリーズを持つことに注意。一方のシリーズの値は他方では無効である"
         },
         "connection.TGlua2VkSW5SZXN0Q2xpZW50.scheme.TGlua2VkSW5EbWFSZXN0Q29ubmVjdGlvbg.option.bGlua2VkaW5fdmVyc2lvbg.display_name": {
-          "source": "LinkedIn API Version",
+          "source": "LinkedIn API version",
           "message": "LinkedIn API バージョン"
         },
         "connection.TGlua2VkSW5SZXN0Q2xpZW50.scheme.TGlua2VkSW5EbWFSZXN0Q29ubmVjdGlvbg.option.bGlua2VkaW5fdmVyc2lvbg.short_desc": {
@@ -40,7 +40,7 @@
           "message": "`YYYYMM` 形式の LinkedIn API バージョン。バージョン付きリクエストごとに `LinkedIn-Version` ヘッダーに送信される。LinkedIn は最新バージョンにデフォルトしない。バージョンが欠落または廃止されている場合、エラーとなる。各バージョンは限定的な期間サポートされるため、定期的に更新が必要。\n\nLinkedIn のマーケティング API と Pages Data Portability (DMA) API は **別々の** バージョンシリーズを持つことに注意。一方のシリーズの値は他方では無効である"
         },
         "connection.TGlua2VkSW5SZXN0Q2xpZW50.scheme.TGlua2VkSW5SZXN0Q29ubmVjdGlvbg.option.bGlua2VkaW5fdmVyc2lvbg.display_name": {
-          "source": "LinkedIn API Version",
+          "source": "LinkedIn API version",
           "message": "LinkedIn API バージョン"
         },
         "connection.TGlua2VkSW5SZXN0Q2xpZW50.scheme.TGlua2VkSW5SZXN0Q29ubmVjdGlvbg.option.bGlua2VkaW5fdmVyc2lvbg.short_desc": {

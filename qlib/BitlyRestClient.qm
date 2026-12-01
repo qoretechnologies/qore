@@ -236,7 +236,7 @@ public class BitlyRestConnection inherits RestClient::RestConnection {
             "required_options": "oauth2_client_id,oauth2_client_secret",
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Access Token",
+                    "display_name": "API access token",
                     "short_desc": "Bitly API access token for authentication",
                     "type": "string",
                     "desc": "The Bitly API access token used for Bearer token authentication.\n\n"

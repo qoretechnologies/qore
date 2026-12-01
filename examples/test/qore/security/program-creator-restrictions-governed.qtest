@@ -1,0 +1,131 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/program-creator-restrictions"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+# loaded here first, so that its Program has the options of this unrestricted Program
+%requires PcrCompiler
+
+%exec-class ProgramCreatorRestrictionsGovernedTest
+
+#! Tests that a trusted (governed) loader with restricted code below it does not load a module as library code
+#! (qore#7860, qore#7745)
+/** Code that only a trusted (governed) sandbox governs loads a module as library code is loaded (qore#7745); when
+    code with restrictions is on the call stack below it, also reached through module code, the module is the
+    restricted code's own: it is not library code, and its Program has the restrictions of that code, locked
+    (qore#7860).
+*/
+class ProgramCreatorRestrictionsGovernedTest inherits QUnit::Test {
+    public {
+        #! the code of the trusted (governed) loader
+        const LoaderSource = "%modern
+string sub load(string path) {
+    try {
+        load_module(path);
+        return 'loaded';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+        #! the code of the restricted Program: it calls the loader through module code
+        const TenantSource = "%modern
+%requires PcrCompiler
+string sub load_through_module(code load, string path) {
+    return PcrCompiler::call(string sub () { return load(path); });
+}
+";
+    }
+
+    private {
+        TmpDir tmp("pcr-governed-");
+    }
+
+    constructor() : QUnit::Test("ProgramCreatorRestrictionsGovernedTest", "1.0", \ARGV) {
+        addTestCase("a trusted (governed) loader loads a module as library code", \governedTest());
+        addTestCase("a trusted (governed) loader with restricted code below it loads a restricted module",
+            \restrictedBelowTest());
+        addTestCase("a module that the initialization of library code that such a loader loads loads is restricted",
+            \nestedInitTest());
+        set_return_value(main());
+    }
+
+    #! code restricted from external processes calls, through module code, a trusted (governed) loader that loads a
+    #! library module, whose initialization loads a module by its path: the nested module is not library code and has
+    #! the restriction, as for the direct case (a child process, which has the fixture directory in its module path,
+    #! so that the modules there are library code)
+    nestedInitTest() {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string dir = get_script_dir() + "program-creator-restrictions";
+        string mod_path = (dir, get_script_dir() + "../../../../qlib", ENV.QORE_MODULE_DIR ?? "").join(PathSep);
+        string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s "
+            "%s -b %s 2>&1", quote(libdir), quote(libdir), quote(libdir), quote(mod_path), quote(qore_bin),
+            quote(dir + "/PcrNestedInitChild.q")));
+        assertEq("load: loaded\nnested: PARSE-EXCEPTION\n", out);
+    }
+
+    #! quotes a value for the shell
+    private static string quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+
+    #! writes a module that runs an external process; returns its path
+    private string module(string name) {
+        string path = tmp.path + DirSep + name + ".qm";
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(sprintf("%%modern
+module %s {
+    version = '1.0';
+    desc = 'test module';
+    author = 'Qore Technologies, s.r.o.';
+    url = 'https://qore.org';
+    license = 'MIT';
+}
+public namespace %s {
+public string sub run() { return backquote('true'); }
+}
+", name, name));
+        f.close();
+        return path;
+    }
+
+    #! returns a new loader Program that a trusted (governed) sandbox governs
+    private static Program loader() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse(LoaderSource, "loader");
+        return p;
+    }
+
+    #! the trusted (governed) loader called by trusted code loads the module (qore#7745)
+    governedTest() {
+        Program p = loader();
+        assertEq("loaded", p.callFunction("load", module("PcrGovernedA")));
+        assertTrue(exists get_module_hash().PcrGovernedA);
+    }
+
+    #! the trusted (governed) loader called by restricted code through module code: the module is the restricted
+    #! code's own and has its restrictions, so its code that runs an external process cannot be parsed
+    restrictedBelowTest() {
+        Program p = loader();
+        Program restricted(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
+        restricted.parse(TenantSource, "tenant");
+        assertEq("PARSE-EXCEPTION", restricted.callFunction("load_through_module", p.getCallReference("load"),
+            module("PcrGovernedB")));
+        assertFalse(exists get_module_hash().PcrGovernedB);
+    }
+}

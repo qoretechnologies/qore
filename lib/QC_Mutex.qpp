@@ -63,7 +63,7 @@
 
     @note This class is not available with the @ref PO_NO_THREAD_CLASSES parse option
  */
-qclass Mutex [dom=THREAD_CLASS; arg=SmartMutex* m; ns=Qore::Thread; vparent=AbstractSmartLock];
+qclass Mutex [dom=THREAD_CLASS; arg=SmartMutex* m; ns=Qore::Thread; vparent=AbstractSmartLock; flags=noQoreValues];
 
 //! Creates the Mutex object
 /** @par Example:

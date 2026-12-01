@@ -248,3 +248,37 @@ void QoreLoggerEvent::renderMessageLocked(ExceptionSink* xsink) const {
     // message is considered as printf() format so we process it this way.
     renderedMessage = q_sprintf(*args, 0, 0, xsink);
 }
+
+QoreListNode* QoreLoggerEvent::getValuesForCheck() {
+    // the location is held only here; the logger, level, arguments and throwable are the internal members too
+    // (qore#7848)
+    try {
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), nullptr);
+        if (m0.trylock()) {
+            return nullptr;
+        }
+        ON_BLOCK_EXIT_OBJ(m0, &QoreThreadLock::unlock);
+        if (logger) {
+            rv->push(logger->objectRefSelf(), nullptr);
+        }
+        if (level) {
+            rv->push(level->objectRefSelf(), nullptr);
+        }
+        if (messageArgs) {
+            rv->push(messageArgs->refSelf(), nullptr);
+        }
+        if (locationInfo) {
+            rv->push(locationInfo->refSelf(), nullptr);
+        }
+        if (throwableInfo) {
+            rv->push(throwableInfo->refSelf(), nullptr);
+        }
+        return rv.release();
+    } catch (std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
+QoreListNode* qore_logger_event_check_values(AbstractPrivateData* pd) {
+    return static_cast<QoreLoggerEvent*>(pd)->getValuesForCheck();
+}

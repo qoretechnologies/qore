@@ -1,0 +1,198 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run the C++ host, qcc and the executable that qcc links in child processes
+# started without an execution mode
+# test-platform: macos - the registration functions that AOT image constructor functions call, looked up with dlsym() in a C++ host linked with libqore, and records followed by an inaccessible page (mmap/mprotect)
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires ../TestBuildTools.qm
+%requires ../ExecModeHarness.qm
+%requires FsUtil
+%requires Util
+
+%exec-class AOTCallRefRegistrationAbiTest
+
+#! The tables of call-reference entries of AOT images are read with the layout of the image's format
+/** An AOT image registers its table of call-reference entries (QoreAOTCallRefEntry) from a constructor function when
+    it is loaded, which runs before Qore checks the image's format, and unregisters it from a destructor function
+    (qore#5578).  The records of the images of qcc of qore#5578 A1b have 40 bytes and are given to
+    qore_aot_register_callref_entries_v1() and qore_aot_unregister_callref_entries_v1(); the records of later images
+    have 48 bytes (the captured values of closures, qore#5578 A2) and are given to
+    qore_aot_register_callref_entries_v2() and qore_aot_unregister_callref_entries_v2().  The library keeps the _v1
+    functions, which do nothing: an A1b image calls them with its table before Qore refuses the image, which
+    must never be read as 48-byte records (beyond its end, or with the next record's standard entry taken as the array
+    of the names of captured values).
+
+    A C++ host (aot-callref-registration-abi/host.cpp) calls the functions as an image would, with tables that end
+    where an inaccessible page starts: the _v1 functions must return without reading a 40-byte table with another
+    stride, and the _v2 functions must read a 48-byte table, with a record of a closure that has captured values,
+    within its end.  The code that qcc generates registers its table through the _v2 functions.
+*/
+class AOTCallRefRegistrationAbiTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        *string qcc_bin;
+        string libqore_dir;
+        string source_root;
+        string env;
+
+        #! the temporary directory with the host
+        *TmpDir tmp;
+        #! the host program, if it was built
+        *string exe;
+        #! the reason the host could not be built, if it could not
+        *string skip_reason;
+    }
+
+    constructor() : QUnit::Test("AOTCallRefRegistrationAbiTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        qcc_bin = TestInterpreter::qcc_compiler();
+        libqore_dir = normalize_dir(ENV.QORE_LIBDIR ?? dirname(qore_bin));
+        source_root = realpath(dirname(get_script_path()) + "/../../..");
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir,
+            libqore_dir);
+
+        addTestCase("an A1b table registered through _v1 is not read beyond its end", sub () {
+            checkScenario("v1-register-bounds");
+        });
+        addTestCase("an A1b table unregistered through _v1 is not read beyond its end", sub () {
+            checkScenario("v1-unregister-bounds");
+        });
+        addTestCase("an A1b table registered through _v1 is not read as records with captured values", sub () {
+            checkScenario("v1-register-captures");
+        });
+        addTestCase("a 48-byte table is registered and unregistered through _v2 within its end", sub () {
+            checkScenario("v2", "v2-register: returned\nv2-unregister: returned");
+        });
+        addTestCase("generated code registers its table through _v2", \generatedCodeTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        # removes the temporary directory
+        remove tmp;
+    }
+
+    private static list<string> libqoreTargetFlags() {
+        *list<*string> m = (Qore::CFLAGS =~ x/(-mmacosx-version-min=\S+)/);
+        return m ? (m[0],) : ();
+    }
+
+    #! returns the settings of the link configuration that qcc links with (aot-link.conf)
+    /** As in AOTStaticModuleShadowing.qtest: \c QORE_AOT_LINK_CONF if set, else the one that the build wrote next to
+        libqore, else the installed one; the host is linked with the settings of the Qore under test
+    */
+    private hash<string, string> linkConfig() {
+        hash<string, string> rv = {};
+        list<string> paths = exists ENV.QORE_AOT_LINK_CONF
+            ? (ENV.QORE_AOT_LINK_CONF,)
+            : (libqore_dir + "/aot-link.conf", libqore_dir + "/qore/aot-link.conf");
+        foreach string path in (paths) {
+            if (!is_file(path)) {
+                continue;
+            }
+            foreach string line in (ReadOnlyFile::readTextFile(path).split("\n")) {
+                if (!line.val() || line[0] == "#") {
+                    continue;
+                }
+                *int eq = line.find("=");
+                if (eq > 0) {
+                    rv{line.substr(0, eq)} = line.substr(eq + 1);
+                }
+            }
+            return rv;
+        }
+        fail(sprintf("no aot-link.conf found (%s); set QORE_AOT_LINK_CONF to the aot-link.conf of the Qore under test "
+            "(%s)", paths.join(", "), qore_bin));
+    }
+
+    #! quotes a single value for the shell
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+
+    #! builds the host once; returns it, or skips the test case if there is no C++ compiler
+    private string getHost() {
+        if (exe) {
+            return exe;
+        }
+        if (skip_reason) {
+            testSkip(skip_reason);
+        }
+        tmp = new TmpDir("qore-aot-callref-abi-");
+        hash<string, string> conf = linkConfig();
+        # CXX is a command line, which can name a launcher first; the configured compiler is a path, quoted for the
+        # shell; the tool checked is the one run
+        list<string> cxx_words = TestBuildTools::command_words(ENV.CXX, "");
+        string tool = cxx_words ? cxx_words[0] : (conf.cxx ?: "c++");
+        string cxx = cxx_words
+            ? cxx_words.join(" ")
+            : (conf.cxx ? AOTCallRefRegistrationAbiTest::shellQuote(conf.cxx) : "c++");
+        # only a compiler that the shell cannot run skips: any other failure of the build is a failure of the test
+        if (!TestBuildTools::find_command(tool)) {
+            skip_reason = sprintf("no C++ compiler to build the host: %y is not available", tool);
+            testSkip(skip_reason);
+        }
+        # the target of libqore on macOS, and the sanitizer runtime of a sanitizer build
+        string flags = AOTCallRefRegistrationAbiTest::libqoreTargetFlags().join(" ") + " "
+            + (conf.sanitize_flags ?? "");
+        string includes = sprintf("-I%s -I%s", source_root + "/include", libqore_dir + "/include");
+        string link = sprintf("-L%s -Xlinker -rpath -Xlinker %s -lqore", libqore_dir, libqore_dir);
+        string host_exe = tmp.path + "/callref-abi-host";
+        # dlsym() is in libdl on older glibc (the build's dynamic_libs) and in libSystem on macOS
+        string out = backquote(sprintf("%s -std=c++17 %s %s/aot-callref-registration-abi/host.cpp %s %s -o %s %s "
+            "2>&1", cxx, includes, get_script_dir(), link, conf.dynamic_libs ?? "", host_exe, flags));
+        assertTrue(is_file(host_exe), "built the C++ host: " + out);
+        return exe = host_exe;
+    }
+
+    #! runs a program: it must end normally, print the expected output and write nothing on stderr
+    /** the module loader's warnings are not output of the program (qore#7805)
+    */
+    private checkRun(string cmd, string expected, string label) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, sprintf("%s: exit status (output: %y)", label, r.out));
+        assertEq(expected, r.stdout, label);
+        assertEq("", r.stderr, label + ": stderr");
+    }
+
+    #! runs the host with the scenario: it must print the expected lines and end normally
+    private checkScenario(string scenario, *string expected) {
+        string host = getHost();
+        checkRun(sprintf("%s %s %s", env, host, scenario), (expected ?? scenario + ": returned") + "\n", scenario);
+    }
+
+    #! the constructor and destructor functions that qcc generates call the _v2 functions, weakly
+    private generatedCodeTest() {
+        if (!qcc_bin) {
+            testSkip("qcc not found");
+        }
+        TmpDir dir("qore-aot-callref-abi-ir-");
+        string script = dir.path + "/callref.q";
+        File f();
+        f.open2(script, O_WRONLY | O_CREAT | O_TRUNC);
+        # a function that has a call-reference entry, called through a reference
+        f.write("%modern\nint sub twice(int x) { return x * 2; }\ncode c = \\twice();\nprintf(\"%d\\n\", c(21));\n");
+        f.close();
+        string ir = backquote(sprintf("cd %s && QORE_DUMP_LLVM_IR=1 %s -O0 -o %s %s 2>&1", shellQuote(dir.path),
+            shellQuote(qcc_bin), shellQuote(dir.path + "/program"), shellQuote(script)));
+        assertTrue(is_file(dir.path + "/program"), "compiled: " + ir);
+        assertRegex("(?m)^declare extern_weak void @qore_aot_register_callref_entries_v2\\(ptr, i32\\)", ir,
+            "register declared weakly");
+        assertRegex("(?m)^declare extern_weak void @qore_aot_unregister_callref_entries_v2\\(ptr, i32\\)", ir,
+            "unregister declared weakly");
+        assertRegex("call void @qore_aot_register_callref_entries_v2\\(ptr @qore_aot_callref_entries, i32 ", ir,
+            "registration");
+        assertRegex("call void @qore_aot_unregister_callref_entries_v2\\(ptr @qore_aot_callref_entries, i32 ", ir,
+            "unregistration");
+        assertFalse(ir =~ /callref_entries_v1/, "no call of the A1b functions");
+        checkRun(sprintf("%s %s", env, shellQuote(dir.path + "/program")), "42\n", "result");
+    }
+}

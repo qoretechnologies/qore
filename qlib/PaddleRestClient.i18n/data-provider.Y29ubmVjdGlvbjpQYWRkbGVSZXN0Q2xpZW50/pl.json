@@ -32,7 +32,7 @@
           "message": "Środowisko Paddle, z którym nawiązana jest ta połączenie, które również określa docelowy adres URL.\n\n- `api`: **Produkcja** - `https://api.paddle.com`\n- `sandbox-api`: **Sandbox** - `https://sandbox-api.paddle.com`\n\nTe dwa środowiska są całkowicie odseparowane: przechowują różne dane i akceptują różne klucze API, dlatego muszą one odpowiadać kluczowi w `token`.\n\nDomyślnie ustawione na **sandbox**, więc połączenie utworzone bez ustawienia tej wartości komunikuje się z danymi testowymi, a nie z faktycznymi rozliczeniami klientów."
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.display_name": {
-          "source": "Instance Type",
+          "source": "Instance type",
           "message": "Typ wystąpienia"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.short_desc": {
@@ -44,7 +44,7 @@
           "message": "Klucz API Paddle (`pdl_live_apikey_…` lub `pdl_sdbx_apikey_…`), wysyłany jako token nośnikowy.\n\n**Aby go uzyskać:**\n1. Zaloguj się do pulpitu Paddle dla środowiska, do którego nawiązane jest połączenie\n2. Przejdź do Paddle > Narzędzia deweloperskie > Uwierzytelnianie\n3. Utwórz klucz API i przyznaj mu uprawnienia wymagane przez tę integrację\n\n**Uwaga:** klucz należy tylko do jednego środowiska; klucz sandbox jest odrzucany przez środowisko produkcyjne i odwrotnie. Ustaw `instance_type` tak, aby odpowiadał."
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klucz API"
         },
         "connection.UGFkZGxlUmVzdENsaWVudA.scheme.UGFkZGxlUmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

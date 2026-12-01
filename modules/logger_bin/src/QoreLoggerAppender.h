@@ -104,6 +104,14 @@ public:
     */
     DLLLOCAL void destructor(ExceptionSink* xsink);
 
+    //! Returns the Qore values that the private data holds, for the value-aware registration checks (qore#7848)
+    /** The lock is only tried: if it is held (also by the current thread, which can run Qore code with it held), the
+        values cannot be read safely now and nullptr is returned, so that the object is refused (fails closed)
+
+        @return a new list of the values (referenced), or nullptr if they cannot be read now
+    */
+    DLLLOCAL QoreListNode* getValuesForCheck();
+
 protected:
     //! The owning object
     QoreObject* self;
@@ -142,8 +150,19 @@ protected:
     DLLLOCAL virtual void takeRefsLocked() {
     }
 
+    //! Adds the Qore values that a subclass's private data holds to the list; called with the lock held (qore#7848)
+    DLLLOCAL virtual void addValuesForCheckLocked(QoreListNode& l) const {
+    }
+
     //! Sets the filters internal member to the given list and points to it; called with the lock held
-    DLLLOCAL void setFiltersLocked(ExceptionSink* xsink, QoreListNode* l);
+    /** The member is written first: a write that is refused (a shared object changed by restricted code) releases
+        the list and leaves the appender as it was (qore#7950); the list that the member held is kept in
+        \a displaced, so that the write releases nothing that runs code (the destructor of a filter), and the caller
+        releases it after the lock
+
+        @return 0 if the filters were set, -1 if an exception was raised
+    */
+    DLLLOCAL int setFiltersLocked(ExceptionSink* xsink, QoreListNode* l, ReferenceHolder<QoreListNode>& displaced);
     QoreLoggerAppenderQueue* qqueue = nullptr;
 
     // Native implementation for the serializeImpl() call
@@ -163,5 +182,8 @@ protected:
     //! Setup methods
     DLLLOCAL void setupMethods();
 };
+
+//! the private data visitor of the LoggerAppender classes (qore#7848)
+DLLLOCAL QoreListNode* qore_logger_appender_check_values(AbstractPrivateData* pd);
 
 #endif

@@ -24,7 +24,7 @@
           "message": "La clé API PDF.co utilisée pour l'authentification.\n\nObtenez votre clé API depuis votre [tableau de bord PDF.co](https://app.pdf.co/)."
         },
         "connection.UGRmQ29SZXN0Q2xpZW50.scheme.UGRmQ29SZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clé d'API"
         },
         "connection.UGRmQ29SZXN0Q2xpZW50.scheme.UGRmQ29SZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

@@ -7,7 +7,10 @@
 %no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/independent-restrictions"
 %requires QUnit
+# loaded here first, so that its Program has no restrictions of the creators that require it
+%requires IrsMaker
 
 %exec-class IndependentRestrictionsSandboxedTest
 
@@ -42,12 +45,240 @@ hash<string, auto> sub probe(int opts) {
     }
     return rv;
 }
+
+# an independent Program of a class that inherits Program
+class SubProgram inherits Program {
+    constructor(int opts) : Program(opts, True) {
+    }
+}
+
+hash<string, auto> sub probeSubclass(int opts) {
+    SubProgram p(opts);
+    return {
+        \"taken\": p.getFullParseOptions().hasAll(PO_NO_EXTERNAL_PROCESS),
+        \"injection\": p.getFullParseOptions().hasAll(PO_ALLOW_INJECTION),
+    };
+}
+
+# an independent Program for the caller, which uses it later
+Program sub make(int opts) {
+    return new Program(opts, True);
+}
+
+# the same in a detached call (SandboxManager::callDetached())
+Program sub makeDetached(int opts) {
+    return SandboxManager::callDetached(Program sub () { return new Program(opts, True); });
+}
+";
+
+        #! parsed by other code in a Program that a creator created: creates an independent Program in the Program's
+        #! code, parses code that runs an external process in it and runs it
+        const MakeEscape = "string sub escape() {
+    try {
+        Program p(PO_NEW_STYLE, True);
+        p.parse(\"string sub f() { return backquote('echo escaped'); }\", \"escape\");
+        return trim(p.callFunction(\"f\"));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}";
+
+        #! runs in a creator: creates independent Programs in the threads that it starts and the closures that it
+        #! creates
+        const Threads = "%modern
+# True if an independent Program created now takes PO_NO_EXTERNAL_PROCESS
+bool sub taken() {
+    Program p(PO_NEW_STYLE, True);
+    return p.getFullParseOptions().hasAll(PO_NO_EXTERNAL_PROCESS);
+}
+
+# calls the code in a background thread and returns its value; calls the optional code before just before the thread
+# is started
+auto sub on_thread(code c, *code before) {
+    Counter cnt(1);
+    auto rv;
+    *hash<ExceptionInfo> err;
+    if (before) {
+        before();
+    }
+    background sub () {
+        on_exit cnt.dec();
+        try {
+            rv = c();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+    }();
+    cnt.waitForZero();
+    if (err) {
+        throw err.err, err.desc;
+    }
+    return rv;
+}
+
+bool sub in_thread() {
+    return on_thread(\\taken());
+}
+
+bool sub in_closure() {
+    code c = bool sub () { return taken(); };
+    return c();
+}
+
+bool sub closure_in_thread() {
+    code c = bool sub () { return taken(); };
+    return on_thread(c);
+}
+
+# a thread started in a thread
+bool sub in_nested_thread() {
+    return on_thread(bool sub () { return on_thread(\\taken()); });
+}
+
+# a closure for other code
+code sub get_closure() {
+    return bool sub () { return taken(); };
+}
+
+# an independent Program that the creator creates in a thread, for other code
+Program sub make_in_thread(int opts) {
+    return on_thread(Program sub () { return new Program(opts, True); });
+}
+
+# the thread's restrictions for the Programs that it creates are not recorded (fails closed)
+bool sub thread_record_fails(code fail) {
+    return on_thread(\\taken(), fail);
+}
+";
+
+        #! runs in a creator with Threads: creates independent Programs in a reference to builtin code and in the
+        #! objects and closures of a module
+        const Modules = "%modern
+%requires IrsMaker
+
+# a reference to builtin code that calls the creator's code
+bool sub builtin_reference() {
+    code c = \\call_function();
+    return c('taken');
+}
+
+bool sub module_object() {
+    IrsMakerObject o();
+    return o.taken();
+}
+
+bool sub module_object_in_thread() {
+    IrsMakerObject o();
+    return on_thread(\\o.taken());
+}
+
+bool sub module_closure() {
+    code c = irs_closure();
+    return c();
+}
+
+bool sub module_closure_in_thread() {
+    return on_thread(irs_closure());
+}
+
+# a closure of the module that the creator created, for other code
+code sub get_module_closure() {
+    return irs_closure();
+}
+
+# the closure's restrictions for the Programs that it creates are not recorded (fails closed)
+bool sub module_closure_record_fails(code fail) {
+    fail();
+    code c = irs_closure();
+    return c();
+}
+
+# the result of irs_escape() called by the creator
+string sub module_escape() {
+    return irs_escape();
+}
+
+# what the creator makes for other code, which uses it later
+IrsMakerObject sub module_object_new() {
+    return new IrsMakerObject();
+}
+
+code sub get_module_escape_closure() {
+    return irs_escape_closure();
+}
+
+code sub get_module_function_ref() {
+    return \\irs_escape();
+}
+
+IrsWorker sub module_worker() {
+    return new IrsWorker();
+}
+
+Program sub builtin_program() {
+    return new Program(PO_NEW_STYLE, True);
+}
+
+# submits the code of the caller to a pool
+nothing sub submit(ThreadPool tp, code c) {
+    tp.submit(c);
+}
+
+# a thread of the creator's own code that calls irs_escape() when it is told to (the queues of the result)
+hash<string, Queue> sub own_thread() {
+    Queue req();
+    Queue res();
+    background sub () {
+        if (req.get()) {
+            res.push(irs_escape());
+        }
+    }();
+    return {'requests': req, 'results': res};
+}
+";
+
+        #! the code of a restricted caller
+        const CallerSource = "%modern
+# calls the code given (the code of another Program)
+auto sub call(code c) {
+    return c();
+}
+
+# calls the method of the object given (a lent object)
+auto sub borrow(object o, string method) {
+    return call_object_method(o, method);
+}
 ";
     }
 
     constructor() : QUnit::Test("IndependentRestrictionsSandboxedTest", "1.0", \ARGV) {
         addTestCase("code that may lift restrictions creates an independent Program with the options it gives",
             \notSandboxed());
+        addTestCase("an independent Program of a class that inherits Program", \notSandboxedSubclass());
+        addTestCase("an independent Program used later by other code", \notSandboxedLaterUse());
+        addTestCase("an independent Program created in a detached call", \notSandboxedDetached());
+        addTestCase("an independent Program whose restrictions could not be recorded", \notSandboxedRecordFails());
+        addTestCase("code that may lift restrictions keeps that in its threads and closures",
+            \notSandboxedThreads());
+        addTestCase("code that may lift restrictions keeps that in its references to builtin code and in the objects "
+            "and closures of a module that it creates", \notSandboxedModuleCode());
+        addTestCase("the threads of an independent Program follow its own options", \notSandboxedNestedThreads());
+        addTestCase("a closure of code that may lift restrictions called by restricted code",
+            \notSandboxedClosureRestrictedCaller());
+        addTestCase("restricted code without %no-child-restrictions in its threads and closures",
+            \restrictedThreads());
+        addTestCase("the restrictions of a thread or closure that could not be recorded",
+            \notSandboxedThreadRecordFails());
+        addTestCase("what code that may lift restrictions made, used after it was sandboxed",
+            \notSandboxedLaterSandboxed());
+        addTestCase("module code for code that may lift restrictions governed by a trusted manager",
+            \notSandboxedGovernedModuleCode());
+        addTestCase("what code that may lift restrictions made, used after the creator lost "
+            "%no-child-restrictions", \notSandboxedOptionRemoved());
+        addTestCase("what restricted code made through code that may lift restrictions, used by unrestricted code",
+            \restrictedCallerRecords());
+        addTestCase("what a lent object made for a restricted borrower, used by unrestricted code",
+            \lentRestrictedBorrower());
         addTestCase("sandboxed code that may lift restrictions cannot create an independent Program without them",
             \sandboxed());
         addTestCase("sandboxed code without restrictions cannot give an independent Program more freedom",
@@ -70,6 +301,441 @@ hash<string, auto> sub probe(int opts) {
             "use": "parsed",
         }, creator.callFunction("probe", PO_NEW_STYLE | PO_ALLOW_INJECTION),
             "the independent Program has the options given");
+    }
+
+    #! the same for an independent Program of a class that inherits Program
+    /** The restrictions that an object of such a class records for its builtin methods do not count for the Program
+        that its constructor creates, as they would not for its creator (qore#7039)
+    */
+    notSandboxedSubclass() {
+        Program creator(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+        creator.parse(Probe, "probe");
+        assertEq({
+            "taken": False,
+            "injection": True,
+        }, creator.callFunction("probeSubclass", PO_NEW_STYLE | PO_ALLOW_INJECTION),
+            "the independent Program has the options given");
+    }
+
+    #! code that uses the independent Program of such a creator later can parse code in it with the options given
+    /** The restrictions that the Program object records for its builtin methods are those that a Program that its
+        creator created would take: none (qore#7039)
+    */
+    notSandboxedLaterUse() {
+        Program creator(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+        creator.parse(Probe, "probe");
+        Program p = creator.callFunction("make", PO_NEW_STYLE);
+        assertFalse(p.getFullParseOptions().hasAll(PO_NO_EXTERNAL_PROCESS), "the options given");
+        p.parse("string sub f() { return backquote('echo escaped'); }", "use");
+        assertEq("escaped\n", p.callFunction("f"));
+    }
+
+    #! a creator governed by a trusted manager creates an independent Program with the options it gives, also in a
+    #! detached call
+    /** The Program object that a detached call creates records the restrictions for the Programs that its builtin
+        methods create, its constructor among them, as outside of the call (qore#7039)
+    */
+    notSandboxedDetached() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        Program creator(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+        creator.setSandboxManager(sm);
+        creator.parse(Probe, "probe");
+        foreach string f in ("make", "makeDetached") {
+            Program p = creator.callFunction(f, PO_NEW_STYLE);
+            assertFalse(p.getFullParseOptions().hasAll(PO_NO_EXTERNAL_PROCESS), f + ": the options given");
+        }
+    }
+
+    #! the Program object of a creator that may lift restrictions counts the creator's restrictions when the
+    #! restrictions for its Programs could not be recorded (fails closed; qore#7039)
+    notSandboxedRecordFails() {
+%ifdef QoreDebug
+        Program creator(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+        creator.parse(Probe, "probe");
+        call_function("dbg_fail_next_program_creation_records", 1);
+        on_exit call_function("dbg_fail_next_program_creation_records", 0);
+        assertTrue(creator.callFunction("probeSubclass", PO_NEW_STYLE).taken, "not recorded: the creator's");
+        assertFalse(creator.callFunction("probeSubclass", PO_NEW_STYLE).taken, "recorded");
+%else
+        testSkip("needs a debug build of the library");
+%endif
+    }
+
+    #! returns a creator with the options given and the code of Threads and Modules
+    static Program threadCreator(int opts) {
+        Program creator(opts);
+        creator.parse(Threads + Modules, "threads");
+        return creator;
+    }
+
+    #! a creator with %no-child-restrictions that is not sandboxed creates independent Programs with the options given
+    #! in the threads that it starts and the closures that it creates (qore#7039)
+    /** The restrictions of the code that starts a thread count for the Programs created there as they would for that
+        code itself
+    */
+    notSandboxedThreads() {
+        Program creator = threadCreator(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+        assertFalse(creator.callFunction("taken"), "directly");
+        assertFalse(creator.callFunction("in_thread"), "in a thread");
+        assertFalse(creator.callFunction("in_closure"), "in a closure");
+        assertFalse(creator.callFunction("closure_in_thread"), "in a closure called in a thread");
+        assertFalse(creator.callFunction("in_nested_thread"), "in a thread started in a thread");
+        # the independent Program that the creator creates in a thread has the options given
+        Program p = creator.callFunction("make_in_thread", PO_NEW_STYLE);
+        assertFalse(p.getFullParseOptions().hasAll(PO_NO_EXTERNAL_PROCESS), "created in a thread");
+        p.parse("string sub f() { return backquote('echo escaped'); }", "use");
+        assertEq("escaped\n", p.callFunction("f"));
+    }
+
+    #! the same for the Programs that a reference to builtin code, and an object and a closure of a module, create
+    #! for such a creator (qore#7039)
+    /** They record the restrictions of the code that creates them, which count where that code is not on the stack;
+        for the creation of Programs, those that a Program that that code would create takes count instead
+    */
+    notSandboxedModuleCode() {
+        Program creator = threadCreator(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+        assertFalse(creator.callFunction("builtin_reference"), "in a reference to builtin code");
+        assertFalse(creator.callFunction("module_object"), "in a method of an object of a module's class");
+        assertFalse(creator.callFunction("module_object_in_thread"), "in such a method called in a thread");
+        assertFalse(creator.callFunction("module_closure"), "in a closure of a module");
+        assertFalse(creator.callFunction("module_closure_in_thread"), "in a closure of a module called in a thread");
+    }
+
+    #! the threads of an independent Program that such a creator created in a thread follow that Program's own options
+    notSandboxedNestedThreads() {
+        Program creator = threadCreator(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+        hash<string, int> opts = {
+            "unrestricted": PO_NEW_STYLE,
+            "restricted": PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS,
+            "lifts": PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS,
+        };
+        hash<string, bool> rv;
+        foreach hash<auto> i in (opts.pairIterator()) {
+            Program child = creator.callFunction("make_in_thread", i.value);
+            child.parse(Threads, "threads");
+            rv{i.key} = child.callFunction("in_thread");
+        }
+        assertEq({
+            "unrestricted": False,
+            "restricted": True,
+            "lifts": False,
+        }, rv, "the independent Program's own options decide");
+    }
+
+    #! a closure that such a creator created, called by restricted code, creates Programs that take the restrictions
+    #! of that code, also in a thread that it starts (qore#7039)
+    notSandboxedClosureRestrictedCaller() {
+        Program creator = threadCreator(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+        Program restricted(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
+        restricted.parse(Threads + "bool sub call(code c) { return c(); }
+bool sub call_in_thread(code c) { return on_thread(c); }", "calls");
+        foreach string f in ("get_closure", "get_module_closure") {
+            code c = creator.callFunction(f);
+            assertFalse(c(), f + ": called by unrestricted code");
+            assertTrue(restricted.callFunction("call", c), f + ": called by restricted code");
+            assertTrue(restricted.callFunction("call_in_thread", c), f + ": called in a thread of restricted code");
+        }
+    }
+
+    #! a creator with restrictions that cannot lift them: the Programs created in its threads and closures take them
+    restrictedThreads() {
+        Program creator = threadCreator(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
+        foreach string f in ("taken", "in_thread", "in_closure", "closure_in_thread", "in_nested_thread",
+                "builtin_reference", "module_object", "module_object_in_thread", "module_closure",
+                "module_closure_in_thread") {
+            assertTrue(creator.callFunction(f), f);
+        }
+        Program p = creator.callFunction("make_in_thread", PO_NEW_STYLE);
+        assertTrue(p.getFullParseOptions().hasAll(PO_NO_EXTERNAL_PROCESS), "created in a thread");
+    }
+
+    #! the threads and closures of such a creator count its restrictions when the restrictions for their Programs
+    #! could not be recorded (fails closed; qore#7039)
+    notSandboxedThreadRecordFails() {
+%ifdef QoreDebug
+        Program creator = threadCreator(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+        code fail = sub () {
+            call_function("dbg_fail_next_program_creation_records", 1);
+        };
+        on_exit call_function("dbg_fail_next_program_creation_records", 0);
+        assertTrue(creator.callFunction("thread_record_fails", fail), "thread: not recorded: the creator's");
+        assertFalse(creator.callFunction("in_thread"), "thread: recorded");
+        assertTrue(creator.callFunction("module_closure_record_fails", fail), "closure: not recorded: the creator's");
+        assertFalse(creator.callFunction("module_closure"), "closure: recorded");
+%else
+        testSkip("needs a debug build of the library");
+%endif
+    }
+
+    #! parses code that runs an external process in the Program given and runs it
+    /** @return \c "escaped" if the code ran, otherwise the code of the exception raised
+    */
+    static string escapeIn(Program p) {
+        try {
+            p.parse("string sub f() { return backquote('echo escaped'); }", "escape");
+            return trim(p.callFunction("f"));
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! creates an independent Program in the caller's code and returns escapeIn() for it
+    static string escapeHere() {
+        return escapeIn(new Program(PO_NEW_STYLE, True));
+    }
+
+    #! what a creator that may lift restrictions made for other code before, used by that code after the creator was
+    #! sandboxed: the Programs created and parsed take the creator's restrictions (qore#7039)
+    /** The records of the restrictions for the creation of Programs hold only while the creator still may lift the
+        restrictions of its children; code without the creator's restrictions cannot parse code in a Program that the
+        creator created then (PROGRAM-ERROR)
+    */
+    notSandboxedLaterSandboxed() {
+        Program creator = threadCreator(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+        object o = creator.callFunction("module_object_new");
+        code c = creator.callFunction("get_module_escape_closure");
+        code f = creator.callFunction("get_module_function_ref");
+        object w1 = creator.callFunction("module_worker");
+        object w2 = creator.callFunction("module_worker");
+        Program p1 = creator.callFunction("builtin_program");
+        Program p2 = creator.callFunction("builtin_program");
+        Program p3 = creator.callFunction("builtin_program");
+        p3.parse(MakeEscape, "escape");
+        ThreadPool tp();
+        Queue go();
+        Queue res();
+        # each task waits until it is told to run, or to end
+        on_exit {
+            go.push(False);
+            go.push(False);
+            tp.stopWait();
+        }
+        code task = sub () {
+            if (go.get()) {
+                res.push(escapeHere());
+            }
+        };
+        creator.callFunction("submit", tp, task);
+        creator.callFunction("submit", tp, task);
+        # before: the creator may lift the restrictions of its children
+        hash<string, string> before = {
+            "module object": o.escape(),
+            "module closure": c(),
+            "module function reference": f(),
+            "module thread": w1.escape(),
+            "builtin object": escapeIn(p1),
+            "builtin object call": p3.callFunction("escape"),
+        };
+        go.push(True);
+        before."pool task" = res.get();
+        assertEq({
+            "module object": "escaped",
+            "module closure": "escaped",
+            "module function reference": "escaped",
+            "module thread": "escaped",
+            "builtin object": "escaped",
+            "builtin object call": "escaped",
+            "pool task": "escaped",
+        }, before, "before the creator was sandboxed");
+        creator.setSandboxManager(SandboxManager::createLockdown());
+        hash<string, string> after = {
+            "module object": o.escape(),
+            "module closure": c(),
+            "module function reference": f(),
+            "module thread": w2.escape(),
+            "builtin object": escapeIn(p2),
+            "builtin object call": p3.callFunction("escape"),
+        };
+        go.push(True);
+        after."pool task" = res.get();
+        assertEq({
+            "module object": "PARSE-EXCEPTION",
+            "module closure": "PARSE-EXCEPTION",
+            "module function reference": "PARSE-EXCEPTION",
+            "module thread": "PARSE-EXCEPTION",
+            "builtin object": "PROGRAM-ERROR",
+            "builtin object call": "PARSE-EXCEPTION",
+            "pool task": "PARSE-EXCEPTION",
+        }, after, "after the creator was sandboxed");
+    }
+
+    #! the restricted callers of restrictedCallerRecords() and lentRestrictedBorrower(): a Program with a parse
+    #! restriction, and one that a lockdown manager governs
+    static hash<string, code> restrictedCallers() {
+        return {
+            "parse-option restricted": Program sub () {
+                Program r(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
+                r.parse(CallerSource, "caller");
+                return r;
+            },
+            "lockdown": Program sub () {
+                Program r(PO_NEW_STYLE);
+                # a manager of its own for each caller: the lockdown allows one thread
+                r.setSandboxManager(SandboxManager::createLockdown());
+                r.parse(CallerSource, "caller");
+                return r;
+            },
+        };
+    }
+
+    #! what restricted code makes through a creator that may lift restrictions, used later by unrestricted code: the
+    #! Programs created take the restrictions of the restricted code (qore#7039, qore#7860)
+    /** The records are made while the restricted caller is on the stack; they are used where no restricted code is:
+        the restricted caller is a restriction of the code that made them, which the creator's exemption does not
+        lift.  The Programs of the lockdown caller's work are governed by its sandbox as well, which refuses the
+        parse of a Program that module code creates for it (FILESYSTEM-ACCESS-DENIED)
+    */
+    restrictedCallerRecords() {
+        hash<string, hash<string, string>> expected = {
+            "parse-option restricted": {
+                "module closure": "PARSE-EXCEPTION",
+                "module object": "PARSE-EXCEPTION",
+                "module thread": "PARSE-EXCEPTION",
+                "creator thread": "PARSE-EXCEPTION",
+            },
+            "lockdown": {
+                "module closure": "FILESYSTEM-ACCESS-DENIED",
+                "module object": "FILESYSTEM-ACCESS-DENIED",
+                "module thread": "FILESYSTEM-ACCESS-DENIED",
+                "creator thread": "PARSE-EXCEPTION",
+            },
+        };
+        foreach hash<auto> i in (restrictedCallers().pairIterator()) {
+            Program creator = threadCreator(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+            code make = i.value;
+            hash<string, string> rv;
+            code c = make().callFunction("call", creator.getCallReference("get_module_escape_closure"));
+            rv."module closure" = c();
+            object o = make().callFunction("call", creator.getCallReference("module_object_new"));
+            rv."module object" = o.escape();
+            object w = make().callFunction("call", creator.getCallReference("module_worker"));
+            rv."module thread" = w.escape();
+            hash<string, Queue> t = make().callFunction("call", creator.getCallReference("own_thread"));
+            t.requests.push(True);
+            rv."creator thread" = t.results.get();
+            assertEq(expected{i.key}, rv, i.key);
+        }
+    }
+
+    #! what a method of a lent object makes for a restricted borrower, used later by unrestricted code: the Programs
+    #! created take the restrictions of the borrower (qore#7039, qore#7052)
+    /** The object is lent by unrestricted code (a capability): the records of what its methods make are made while
+        the borrower is on the stack
+    */
+    lentRestrictedBorrower() {
+        hash<string, hash<string, string>> expected = {
+            "parse-option restricted": {
+                "module closure": "PARSE-EXCEPTION",
+                "module object": "PARSE-EXCEPTION",
+                "module thread": "PARSE-EXCEPTION",
+            },
+            "lockdown": {
+                "module closure": "FILESYSTEM-ACCESS-DENIED",
+                "module object": "FILESYSTEM-ACCESS-DENIED",
+                "module thread": "FILESYSTEM-ACCESS-DENIED",
+            },
+        };
+        IrsLender lender();
+        foreach hash<auto> i in (restrictedCallers().pairIterator()) {
+            code make = i.value;
+            hash<string, string> rv;
+            code c = make().callFunction("borrow", lender, "closure");
+            rv."module closure" = c();
+            object o = make().callFunction("borrow", lender, "object");
+            rv."module object" = o.escape();
+            object w = make().callFunction("borrow", lender, "worker");
+            rv."module thread" = w.escape();
+            assertEq(expected{i.key}, rv, i.key);
+        }
+    }
+
+    #! what a creator that may lift restrictions made for other code before, used by that code after the creator lost
+    #! PO_NO_CHILD_PO_RESTRICTIONS (Program::disableParseOptions(), Program::replaceParseOptions()): the Programs
+    #! created take the creator's restrictions (qore#7039)
+    /** The removal of the option changes the restriction epoch, so the records that leave out the creator's
+        restrictions are checked again when they are used
+    */
+    notSandboxedOptionRemoved() {
+        foreach string how in ("disable", "replace") {
+            # what such a creator makes creates Programs with the options given (this changes the epoch)
+            {
+                Program creator = threadCreator(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+                code c = creator.callFunction("get_module_escape_closure");
+                object o = creator.callFunction("module_object_new");
+                assertEq({"module closure": "escaped", "module object": "escaped"},
+                    {"module closure": c(), "module object": o.escape()}, how + ": with the option");
+            }
+            # nothing changes the epoch between the records and their use but the removal of the option
+            Program creator = threadCreator(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+            code c = creator.callFunction("get_module_escape_closure");
+            object o = creator.callFunction("module_object_new");
+            int epoch = SandboxManager::getRestrictionEpoch();
+            if (how == "disable") {
+                creator.disableParseOptions(PO_NO_CHILD_PO_RESTRICTIONS);
+            } else {
+                creator.replaceParseOptions(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
+            }
+            int after = SandboxManager::getRestrictionEpoch();
+            assertFalse(creator.getFullParseOptions().hasAll(PO_NO_CHILD_PO_RESTRICTIONS), how + ": removed");
+            assertEq({"module closure": "PARSE-EXCEPTION", "module object": "PARSE-EXCEPTION"},
+                {"module closure": c(), "module object": o.escape()}, how + ": after the removal");
+            assertNeq(epoch, after, how + ": the removal changes the epoch");
+        }
+    }
+
+    #! a creator that may lift restrictions governed by a trusted manager: its own code creates Programs with the
+    #! options given, module code that runs for it counts its restrictions, also later for other code; once its
+    #! manager no longer trusts it, the Programs of its builtin objects count them too (qore#7039)
+    /** Module code that a sandboxed Program calls runs with the restrictions of that Program (see
+        runtime_module_call_inherits_caller_restrictions()): so do the methods of the objects of a module's class, the
+        closures and the references to module code that it creates, and the threads that module code starts for it
+    */
+    notSandboxedGovernedModuleCode() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        Program creator = threadCreator(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+        creator.setSandboxManager(sm);
+        assertFalse(creator.callFunction("taken"), "the creator's own code");
+        object o = creator.callFunction("module_object_new");
+        code c = creator.callFunction("get_module_escape_closure");
+        code f = creator.callFunction("get_module_function_ref");
+        object w = creator.callFunction("module_worker");
+        Program p1 = creator.callFunction("builtin_program");
+        Program p2 = creator.callFunction("builtin_program");
+        Program p3 = creator.callFunction("builtin_program");
+        p3.parse(MakeEscape, "escape");
+        assertEq({
+            "module call": "PARSE-EXCEPTION",
+            "module object": "PARSE-EXCEPTION",
+            "module closure": "PARSE-EXCEPTION",
+            "module function reference": "PARSE-EXCEPTION",
+            "module thread": "PARSE-EXCEPTION",
+            "builtin object": "escaped",
+            "builtin object call": "escaped",
+        }, {
+            "module call": creator.callFunction("module_escape"),
+            "module object": o.escape(),
+            "module closure": c(),
+            "module function reference": f(),
+            "module thread": w.escape(),
+            "builtin object": escapeIn(p1),
+            "builtin object call": p3.callFunction("escape"),
+        }, "module code counts the restrictions of the governed creator");
+        sm.setUncontrolledApiPolicy(False);
+        assertEq({
+            "module object": "PARSE-EXCEPTION",
+            "builtin object": "PROGRAM-ERROR",
+            "builtin object call": "PARSE-EXCEPTION",
+        }, {
+            "module object": o.escape(),
+            "builtin object": escapeIn(p2),
+            "builtin object call": p3.callFunction("escape"),
+        }, "after the creator's manager no longer trusts it");
     }
 
     #! a sandboxed creator with %no-child-restrictions: its independent Program takes and keeps its restrictions

@@ -193,7 +193,7 @@ public class FireworksRestConnection inherits RestClient::RestConnection {
             "base_scheme_map": {"https": "fireworks"},
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{
-                    "display_name": "API Key",
+                    "display_name": "API key",
                     "short_desc": "Fireworks AI API key for authentication",
                     "type": "string",
                     "desc": "The Fireworks AI API key used for Bearer authentication.\n\n"
@@ -203,7 +203,7 @@ public class FireworksRestConnection inherits RestClient::RestConnection {
                     "preselected": True,
                 },
                 "api": <ConnectionOptionInfo>{
-                    "display_name": "API Version",
+                    "display_name": "API version",
                     "short_desc": "The API version to use",
                     "desc": "The API version to use.",
                     "type": "string",
@@ -213,7 +213,7 @@ public class FireworksRestConnection inherits RestClient::RestConnection {
                     ),
                 },
                 "chat-model": <ConnectionOptionInfo>{
-                    "display_name": "Chat Model",
+                    "display_name": "Chat model",
                     "short_desc": "Fireworks chat model name",
                     "desc": "The Fireworks chat model used by LLM clients when this connection is "
                         "selected for chat.\n\n"

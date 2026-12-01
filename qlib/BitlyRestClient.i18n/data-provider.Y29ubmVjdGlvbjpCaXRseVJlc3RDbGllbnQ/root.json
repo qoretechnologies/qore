@@ -16,8 +16,8 @@
           "message": "A connection to the Bitly REST API for URL shortening, branded links, QR codes, campaigns, and click analytics"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Access Token",
-          "message": "API Access Token"
+          "source": "API access token",
+          "message": "API access token"
         },
         "connection.Qml0bHlSZXN0Q2xpZW50.scheme.Qml0bHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {
           "source": "Bitly API access token for authentication",

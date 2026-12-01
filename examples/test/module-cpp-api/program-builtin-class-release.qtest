@@ -1,0 +1,178 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the "cppapiuser" and "restrictedbuiltinprobe" test modules are built into the build tree by
+# examples/test/module-cpp-api/CMakeLists.txt and are not installed
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires cppapiuser
+%requires restrictedbuiltinprobe
+%requires QUnit
+
+%exec-class ProgramBuiltinClassReleaseTest
+
+#! A Program that a module creates builtin classes for is destroyed after it is deleted (qore#7890)
+/** A module creates a builtin class for a Program with QoreBuiltinClass(QoreProgram*, ...), which takes a dependency
+    reference on the Program (qore#7797).  When the module adds the class to a namespace with
+    QoreNamespace::addSystemClass(), the class's source Program is cleared, and the dependency reference must be
+    released with it; it was not, so the Program was never destroyed (module-jni leaked every Program that imported a
+    Java class).  A class that is not added to a namespace keeps the reference while its objects live, and releases it
+    once when it is destroyed.
+
+    The checks need library debugging (dbg_is_live_program(), dbg_wait_program_destroyed()): a deleted Program leaves
+    the registry of Programs as its last strong reference is released, but is destroyed only when nothing depends on
+    it any more.
+*/
+class ProgramBuiltinClassReleaseTest inherits QUnit::Test {
+    public {
+        #! the bound of the wait for the destruction of a Program: for a broken build only
+        const DestroyTimeout = 120000;
+
+        #! the code of the Program that creates an object of a class of the restrictedbuiltinprobe module
+        const ProbeSource = "%modern
+object sub make() {
+    return RestrictedBuiltinProbe::make();
+}
+";
+    }
+
+    constructor() : Test("Builtin class release of its Program", "1.0") {
+        addTestCase("a class added to a namespace of the Program", \namespaceClassTest());
+        addTestCase("a class added to a namespace of the Program, several Programs", \namespaceClassManyTest());
+        addTestCase("an object of a class added to a namespace outlives the Program", \namespaceClassObjectTest());
+        addTestCase("a class added to a namespace of a Program with code pending", \pendingProgramTest());
+        addTestCase("a class in no namespace is released with its last object", \noNamespaceClassTest());
+        set_return_value(main());
+    }
+
+    #! skips the test case without library debugging, which the checks need; returns True if skipped
+    private bool skipWithoutDebugging() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_is_live_program() and dbg_wait_program_destroyed() require library debugging");
+            return True;
+        }
+        return False;
+    }
+
+    #! returns True if the Program with the given ID has not been destroyed
+    private bool isLive(int id) {
+        return call_function("dbg_is_live_program", id);
+    }
+
+    #! returns True when the Program with the given ID has been destroyed
+    private bool waitDestroyed(int id) {
+        return call_function("dbg_wait_program_destroyed", id, DestroyTimeout);
+    }
+
+    #! creates a Program, has the cppapiuser module create its builtin class in a namespace of the Program and an
+    #! object of it in a constant, and deletes the Program; returns the Program's ID
+    private int createAndDeleteNamespaceClassProgram(string const_name = "x") {
+        int before = cpp_api_pending_probe_destroyed();
+        int id;
+        {
+            Program p(PO_NEW_STYLE);
+            id = p.getProgramId();
+            p.loadModule("cppapiuser");
+            p.issueModuleCmd("cppapiuser", "pending-const " + const_name);
+            p.parse("int sub get() { return CppApiPendingProbe::" + const_name + ".value(); }", "get");
+            # the class is a class of the Program
+            assertEq(1, p.callFunction("get"));
+        }
+        # the constant's object was destroyed with the Program's namespace
+        assertEq(before + 1, cpp_api_pending_probe_destroyed());
+        return id;
+    }
+
+    namespaceClassTest() {
+        if (skipWithoutDebugging()) {
+            return;
+        }
+        int id = createAndDeleteNamespaceClassProgram();
+        assertTrue(waitDestroyed(id), "the Program was destroyed");
+    }
+
+    namespaceClassManyTest() {
+        if (skipWithoutDebugging()) {
+            return;
+        }
+        list<int> ids;
+        for (int i = 0; i < 5; ++i) {
+            ids += createAndDeleteNamespaceClassProgram("c" + i);
+        }
+        foreach int id in (ids) {
+            assertTrue(waitDestroyed(id), sprintf("Program %d was destroyed", id));
+        }
+    }
+
+    namespaceClassObjectTest() {
+        if (skipWithoutDebugging()) {
+            return;
+        }
+        int before = cpp_api_pending_probe_destroyed();
+        int id;
+        object o;
+        {
+            Program p(PO_NEW_STYLE);
+            id = p.getProgramId();
+            p.loadModule("cppapiuser");
+            try {
+                p.issueModuleCmd("cppapiuser", "pending-error");
+                fail("the module command did not raise an exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("CPPAPIUSER-PENDING-ERROR", ex.err);
+                o = ex.arg;
+            }
+            assertEq(1, o.value());
+        }
+        assertEq(before, cpp_api_pending_probe_destroyed());
+        # the object holds the class, not the Program
+        remove o;
+        assertEq(before + 1, cpp_api_pending_probe_destroyed());
+        assertTrue(waitDestroyed(id), "the Program was destroyed");
+    }
+
+    pendingProgramTest() {
+        if (skipWithoutDebugging()) {
+            return;
+        }
+        int before = cpp_api_pending_probe_destroyed();
+        int id;
+        {
+            Program p(PO_NEW_STYLE);
+            id = p.getProgramId();
+            p.parsePending("sub f() {}", "pending");
+            p.loadModule("cppapiuser");
+            p.issueModuleCmd("cppapiuser", "pending-const x");
+            p.parseCommit();
+        }
+        # the constant's object was destroyed with the Program's namespace
+        assertEq(before + 1, cpp_api_pending_probe_destroyed());
+        assertTrue(waitDestroyed(id), "the Program was destroyed");
+    }
+
+    noNamespaceClassTest() {
+        if (skipWithoutDebugging()) {
+            return;
+        }
+        int id;
+        object o;
+        {
+            Program p(PO_NEW_STYLE);
+            id = p.getProgramId();
+            p.parse(ProbeSource, "probe");
+            o = p.callFunction("make");
+        }
+        # the class keeps the deleted Program allocated while it exists (qore#7797)
+        assertTrue(isLive(id), "the class keeps the Program allocated");
+        assertThrows("PROGRAM-ERROR", \o.touch());
+        assertTrue(isLive(id), "the class keeps the Program allocated after the refused call");
+        # the last object releases the class, which releases the Program
+        remove o;
+        assertTrue(waitDestroyed(id), "the Program was destroyed");
+    }
+}

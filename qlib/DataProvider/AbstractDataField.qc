@@ -446,12 +446,16 @@ public class AbstractDataField inherits Qore::Serializable {
         shared_object = SandboxManager::createsSharedObjects();
     }
 
+    #! Raises an exception if the caller cannot change this field, because it is shared by every Program of the process
+    /** Decides as AbstractDataProviderType::checkChange() does (qore#7879, qore#7745)
+
+        @throw SANDBOX-REGISTRATION-ERROR the field is shared, and the caller is restricted or acts for restricted
+        code, or a sandbox with an isolation domain (or a mixed or unresolvable one) governs it and did not create the
+        field
+    */
     private checkChange() {
-        # the classification that makes the field shared (qore#7737): code that creates shared objects changes them;
-        # restricted code and code acting for it do not (fails closed) (qore#7879)
-        if (shared_object && !SandboxManager::createsSharedObjects()) {
-            throw "SANDBOX-REGISTRATION-ERROR", sprintf("code that is restricted or acts for restricted code cannot "
-                "change data field %y, which is shared by every Program of the process", getName());
+        if (shared_object && !DataProviderSandboxState::mayChangeShared(self)) {
+            DataProviderSandboxState::refuseSharedChange(sprintf("change data field %y", getName()));
         }
     }
 

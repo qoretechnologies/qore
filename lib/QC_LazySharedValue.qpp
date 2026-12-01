@@ -86,8 +86,10 @@
     - the value is returned as it is: the builder must mark (@ref Qore::SandboxManager::shareObject()
       "SandboxManager::shareObject()", or the \c freeze() of the data provider types) or otherwise protect the objects
       that it shares; the check of the value before it is published refuses objects and callable values that
-      sandboxed or restricted code created (in lists and hashes, not in the members of objects), but not objects that
-      are not marked and that their callers can change
+      sandboxed or restricted code created (in lists and hashes; also in the members of objects and the values of
+      closures when code that a sandbox governs created the object or its builder, or the builder is the code of a
+      sandboxed %Program, see @ref sandbox_lazy_shared_values), but not objects that are not marked and that their
+      callers can change
     - a thread that waits for a value that another thread builds holds the locks that it holds: a builder must not
       take a lock that a caller of get() can hold while it calls get(), or the two threads wait for each other
 
@@ -110,7 +112,7 @@ class MySchema {
 
     @since %Qore 3.0
 */
-qclass LazySharedValue [arg=QoreLazySharedValue* v; ns=Qore::Thread];
+qclass LazySharedValue [arg=QoreLazySharedValue* v; ns=Qore::Thread; values_visitor=qore_lazy_shared_check_values];
 
 //! Creates the object with the builder of its value
 /** @param builder the code that builds the value; it takes no arguments; a plain callback (not a bound callback or a

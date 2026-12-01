@@ -247,7 +247,11 @@ int QoreMLPipeline::addStep(const std::string& name, PipelineStepType type, Qore
 int QoreMLPipeline::setStepsMember(QoreObject* self, ExceptionSink* xsink) {
     ReferenceHolder<QoreListNode> l(new QoreListNode(QC_ABSTRACTMLMODEL->getTypeInfo()), xsink);
     for (const PipelineStep& step : steps) {
-        l->push(step.obj->refSelf(), xsink);
+        if (l->push(step.obj->refSelf(), xsink)) {
+            // the list could not be made (ex: no memory): the member is not written, and the caller keeps the steps
+            // as they were (qore#7950)
+            return -1;
+        }
     }
     return self->setMemberValue("steps", QC_MLPIPELINE, l.release(), xsink);
 }
