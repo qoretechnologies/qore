@@ -34,6 +34,7 @@
 #define _QORE_QORELIBINTERN_H
 
 #include <map>
+#include <new>
 #include <string>
 #include <vector>
 #include <type_traits>
@@ -2600,6 +2601,12 @@ public:
     }
 };
 
+#ifdef DEBUG
+//! true if the debug hook armed with qore_dbg_fail_stack_block() makes this allocation of a block of a thread's local
+//! or closure variable stack fail (dbg_fail_allocation(n, -3); qore#8106)
+DLLLOCAL bool qore_dbg_stack_block_fails();
+#endif
+
 //! A stack of a thread in blocks of \a S1 entries: the local variable stack and the closure variable stack
 /** The entries are in a doubly-linked list of blocks; \c curr is the block of the top of the stack.  The blocks after
     the current one that the stack has used are kept for reuse, up to MaxSpareBlocks of them (qore#8106): a call
@@ -2683,6 +2690,11 @@ protected:
         } else {
             assert(!spare_blocks);
             assert(curr == tail);
+#ifdef DEBUG
+            if (qore_dbg_stack_block_fails()) {
+                throw std::bad_alloc();
+            }
+#endif
             // allocated before the stack is changed, so that a failure leaves it unchanged
             curr->next = new Block(curr);
             tail = curr->next;

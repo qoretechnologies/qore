@@ -290,10 +290,14 @@ public:
         return nullptr;
     }
 
+    //! pushes a frame boundary marker
+    /** @throw std::bad_alloc if a new block cannot be allocated; the stack is then unchanged (qore#8106)
+    */
     DLLLOCAL void pushFrameBoundary() {
+        // the frame count is incremented once the marker is in place
+        instantiateIntern(nullptr, 0);
         ++frame_count;
         //printd(5, "ThreadClosureVariableStack::pushFrameBoundary(): fc:%d\n", frame_count);
-        instantiateIntern(nullptr, 0);
     }
 
     DLLLOCAL void popFrameBoundary() {

@@ -6093,4 +6093,15 @@ void qore_dbg_fail_lvalue_temp_save(int64 n) {
 bool qore_dbg_lvalue_temp_save_fails() {
     return qore_dbg_lvalue_temp_save_fail_countdown && !--qore_dbg_lvalue_temp_save_fail_countdown;
 }
+
+//! the allocations of blocks of the thread's local and closure variable stacks left before one fails; 0: none fails
+static thread_local int64 qore_dbg_stack_block_fail_countdown = 0;
+
+void qore_dbg_fail_stack_block(int64 n) {
+    qore_dbg_stack_block_fail_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_stack_block_fails() {
+    return qore_dbg_stack_block_fail_countdown && !--qore_dbg_stack_block_fail_countdown;
+}
 #endif

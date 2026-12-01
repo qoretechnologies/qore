@@ -68,6 +68,10 @@ DLLLOCAL void qore_dbg_fail_lvalue_temp_save(int64 n);
 
 //! true if the debug hook armed with qore_dbg_fail_lvalue_temp_save() makes this save fail
 DLLLOCAL bool qore_dbg_lvalue_temp_save_fails();
+
+//! Makes the \a n th allocation of a block of a thread's local or closure variable stack that follows in the current
+//! thread fail with std::bad_alloc (debug builds only; qore#8106); 0 disarms it; see qore_dbg_stack_block_fails()
+DLLLOCAL void qore_dbg_fail_stack_block(int64 n);
 #endif
 
 //! Throws std::bad_alloc; out of line, so that the allocation functions below add only a test to the code that calls

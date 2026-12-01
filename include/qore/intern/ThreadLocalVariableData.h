@@ -192,15 +192,26 @@ public:
         return nullptr;
     }
 
+    //! pushes a frame boundary marker
+    /** @throw std::bad_alloc if the record of the marker or its entry cannot be allocated; the stack is then unchanged
+        (qore#8106)
+    */
     DLLLOCAL void pushFrameBoundary() {
+        // the record of the marker, for an O(1) lookup at pop time, is added first and the marker's entry next, either
+        // of which can fail; the frame count is incremented once both are in place
+        frame_marker_stack.push_back({nullptr, 0});
+        LocalVarValue* v;
+        try {
+            v = instantiate();
+        } catch (...) {
+            frame_marker_stack.pop_back();
+            throw;
+        }
         ++frame_count;
-        LocalVarValue* v = instantiate();
         v->setFrameBoundary();
         v->frame_marker_id = frame_count;  // Store the frame count this marker belongs to
-
-        // Record the exact location of this marker for O(1) lookup at pop time
-        // Note: instantiate() incremented curr->pos, so the marker is at curr->pos - 1
-        frame_marker_stack.push_back({curr, (int)curr->pos - 1});
+        // instantiate() incremented curr->pos, so the marker is at curr->pos - 1
+        frame_marker_stack.back() = {curr, (int)curr->pos - 1};
     }
 
     DLLLOCAL void popFrameBoundary() {
