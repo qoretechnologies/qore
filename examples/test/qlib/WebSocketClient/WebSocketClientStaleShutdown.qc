@@ -1,7 +1,14 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The cases of the WebSocketClientStaleShutdown-<n>.qtest tests (see addPartCase()), so that each part fits the time
+# limit of a test also when the loopback interface is slow (on a loaded macOS host each TLS connect and close can take
+# seconds, the lossy-loopback effect of qore#7059): part 1 runs the cases of HTTP/1.1, parts 2 to 5 those of HTTP/2 and
+# parts 6 to 9 those of HTTP/3 (about 13 cases each, in their order), part 10 the other cases; part 11 runs the
+# HTTP/1.1 and HTTP/2 connect, reconnect and teardown cases again with connects that race two address families
+# (qore#7054): the clients connect to a name that resolves to ::1, then 127.0.0.1, and the IPv6 address never answers,
+# as every connect to "localhost" does on macOS (see examples/test/HappyEyeballsRace.qm).
 
 # Regression tests for the connection lifecycle of WebSocketClient (see "Connection Lifecycle and Concurrency" in the
 # module documentation):
@@ -18,28 +25,8 @@
 # Every interleaving is forced with lock handoffs (Counters and Queues) in a subclass; no case depends on timing,
 # except the action timeout cases, which check that the wait lasts at least the timeout.
 
-%modern
 
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
-%requires Util
-%requires QUnit
-%requires Logger
-%requires DataProvider
-%requires ConnectionProvider
-%requires HttpServerUtil
-%requires AsyncSocketIo
-%requires HttpServerAsyncIo
-%requires HttpServer
-%requires HttpClientIo
-%requires WebSocketUtil
-%requires WebSocketHandler
-%requires WebSocketClient
-%requires DiscordWebSocketClient
-%requires DiscordDataProvider
-%requires json
-%requires ../../TestCertificates.qm
 
-%exec-class WebSocketClientStaleShutdownTest
 
 class LifecycleWsConnection inherits WebSocketConnection {
     public {
@@ -1020,206 +1007,243 @@ class LifecycleCtx {
     }
 }
 
-class WebSocketClientStaleShutdownTest inherits QUnit::Test {
+class WebSocketClientStaleShutdownBase inherits QUnit::Test {
     public {
         HttpServer server;
         Logger logger;
         #! listener ports by protocol: "h1", "h2", "h3"
         hash<string, int> ports();
+
+        #! the part of the cases that this test runs (see addPartCase())
+        int part;
+        #! the number of cases added so far per protocol (see addProtoCase())
+        hash<string, int> proto_case_count = {"h1": 0, "h2": 0, "h3": 0};
+        #! the index within its protocol of the first case of each of the four parts of HTTP/2 and of HTTP/3
+        const ProtoPartFirstCase = (0, 14, 28, 41);
+        #! the host of the clients' URLs: "127.0.0.1", or in part 11 a name with both address families
+        string host = "127.0.0.1";
+        #! part 11: the name, the silent IPv6 ports and the attempt counters of the race
+        *HappyEyeballsRace race;
+        #! part 11: the reason that the race cannot be made here, if any (the cases skip)
+        *string race_skip;
+        #! part 11: the reason that the race does not hold on this platform, if any (the cases fail)
+        *string race_error;
+        #! part 11: the attempt counters of each race case
+        hash<string, hash<auto>> race_counts();
+        #! part 11: the number of race cases
+        int race_case_count;
+
+        #! the cases of HTTP/1.1 and HTTP/2 that part 11 runs again with connects that race (the connect, reconnect and teardown
+        #! paths of HTTP/1.1 and HTTP/2 that hung on macOS, where every connect to "localhost" races)
+        const RaceCases = {
+            "stale teardown after the next connect": True,
+            "connect while a reconnect is about to connect": True,
+            "reconnect connects before a later connect": True,
+            "user calls on the reconnect thread": True,
+            "Discord-style reconnect preamble": True,
+            "disconnect while a reconnect waits between attempts": True,
+            "the first delivery task of a connection running after connect()": True,
+            "disconnect while a reconnect is about to connect": True,
+            "close cause in a nested closing report": True,
+            "destructor while a reconnect connects": True,
+            # the destructor cancels the reconnect's handshake, after its TCP connect
+            "destructor cancels a reconnect's handshake": True,
+        };
     }
 
-    constructor() : Test("WebSocketClientStaleShutdownTest", "1.0") {
+    constructor(string name, int part) : Test(name, "1.0") {
+        self.part = part;
         foreach string proto in ("h1", "h2", "h3") {
-            addTestCase(proto + ": stale teardown after the next connect", \staleTeardownAfterConnectTest(), proto);
-            addTestCase(proto + ": teardown in progress across the next connect", \teardownAcrossConnectTest(), proto);
-            addTestCase(proto + ": destructor in the closing callback", \destructorInClosingCallbackTest(), proto);
-            addTestCase(proto + ": destructor on the delivery task waits for a thread of the client",
+            addProtoCase(proto + ": stale teardown after the next connect", \staleTeardownAfterConnectTest(), proto);
+            addProtoCase(proto + ": teardown in progress across the next connect", \teardownAcrossConnectTest(), proto);
+            addProtoCase(proto + ": destructor in the closing callback", \destructorInClosingCallbackTest(), proto);
+            addProtoCase(proto + ": destructor on the delivery task waits for a thread of the client",
                 \destructorOnDeliveryWithThreadTest(), proto);
-            addTestCase(proto + ": destructor during a teardown", \destructorDuringTeardownTest(), proto);
-            addTestCase(proto + ": destructor of an open connection", \destructorOpenTest(), proto);
-            addTestCase(proto + ": destructor of an open connection on a cancelled thread",
+            addProtoCase(proto + ": destructor during a teardown", \destructorDuringTeardownTest(), proto);
+            addProtoCase(proto + ": destructor of an open connection", \destructorOpenTest(), proto);
+            addProtoCase(proto + ": destructor of an open connection on a cancelled thread",
                 \destructorOnCancelledThreadTest(), proto);
-            addTestCase(proto + ": disconnect in progress while the closing callback connects",
+            addProtoCase(proto + ": disconnect in progress while the closing callback connects",
                 \actionInProgressTest(), (proto, "disconnect"));
-            addTestCase(proto + ": reconnect in progress while the closing callback connects", \actionInProgressTest(),
+            addProtoCase(proto + ": reconnect in progress while the closing callback connects", \actionInProgressTest(),
                 (proto, "reconnect"));
-            addTestCase(proto + ": disconnect during a teardown", \closeDuringTeardownTest(), (proto, "disconnect"));
-            addTestCase(proto + ": reconnect during a teardown", \closeDuringTeardownTest(), (proto, "reconnect"));
-            addTestCase(proto + ": connect during a teardown that starts a reconnect",
+            addProtoCase(proto + ": disconnect during a teardown", \closeDuringTeardownTest(), (proto, "disconnect"));
+            addProtoCase(proto + ": reconnect during a teardown", \closeDuringTeardownTest(), (proto, "reconnect"));
+            addProtoCase(proto + ": connect during a teardown that starts a reconnect",
                 \connectDuringReconnectTeardownTest(), proto);
-            addTestCase(proto + ": connect while a reconnect is about to disconnect", \connectDuringReconnectStepTest(),
+            addProtoCase(proto + ": connect while a reconnect is about to disconnect", \connectDuringReconnectStepTest(),
                 (proto, "preamble"));
-            addTestCase(proto + ": connect while a reconnect is about to connect", \connectDuringReconnectStepTest(),
+            addProtoCase(proto + ": connect while a reconnect is about to connect", \connectDuringReconnectStepTest(),
                 (proto, "reestablish"));
-            addTestCase(proto + ": reconnect queued behind a connect", \reconnectQueuedBehindConnectTest(), proto);
-            addTestCase(proto + ": reconnect connects before a later connect", \reconnectBeforeConnectTest(), proto);
-            addTestCase(proto + ": two reconnect threads", \twoReconnectThreadsTest(), proto);
-            addTestCase(proto + ": user calls on the reconnect thread", \reconnectThreadUserCallsTest(), proto);
-            addTestCase(proto + ": Discord-style reconnect preamble", \discordPreambleTest(), proto);
-            addTestCase(proto + ": disconnect while a reconnect waits between attempts",
+            addProtoCase(proto + ": reconnect queued behind a connect", \reconnectQueuedBehindConnectTest(), proto);
+            addProtoCase(proto + ": reconnect connects before a later connect", \reconnectBeforeConnectTest(), proto);
+            addProtoCase(proto + ": two reconnect threads", \twoReconnectThreadsTest(), proto);
+            addProtoCase(proto + ": user calls on the reconnect thread", \reconnectThreadUserCallsTest(), proto);
+            addProtoCase(proto + ": Discord-style reconnect preamble", \discordPreambleTest(), proto);
+            addProtoCase(proto + ": disconnect while a reconnect waits between attempts",
                 \disconnectBetweenAttemptsTest(), proto);
-            addTestCase(proto + ": reconnect() while a reconnect waits between attempts", \reconnectDuringSleepTest(),
+            addProtoCase(proto + ": reconnect() while a reconnect waits between attempts", \reconnectDuringSleepTest(),
                 proto);
-            addTestCase(proto + ": action timeout in the reconnect preamble", \reconnectPreambleActionTimeoutTest(),
+            addProtoCase(proto + ": action timeout in the reconnect preamble", \reconnectPreambleActionTimeoutTest(),
                 proto);
-            addTestCase(proto + ": destructor cancels a reconnect's handshake",
+            addProtoCase(proto + ": destructor cancels a reconnect's handshake",
                 \destructorCancelsReconnectHandshakeTest(), proto);
-            addTestCase(proto + ": destructor reports a reconnect's connection open",
+            addProtoCase(proto + ": destructor reports a reconnect's connection open",
                 \destructorReportsReconnectOpenTest(), proto);
-            addTestCase(proto + ": destructor reports a reconnect's connection open when the close answer is early",
+            addProtoCase(proto + ": destructor reports a reconnect's connection open when the close answer is early",
                 \destructorReportsReconnectOpenTest(), (proto, True));
-            addTestCase(proto + ": destructor while a reconnect connects", \destructorDuringReconnectConnectTest(),
+            addProtoCase(proto + ": destructor while a reconnect connects", \destructorDuringReconnectConnectTest(),
                 proto);
-            addTestCase(proto + ": destructor after a reconnect closes its connection",
+            addProtoCase(proto + ": destructor after a reconnect closes its connection",
                 \destructorAfterReconnectDisconnectTest(), proto);
-            addTestCase(proto + ": connect waiting for an action times out", \actionTimeoutTest(), (proto, "connect"));
-            addTestCase(proto + ": disconnect waiting for an action times out", \actionTimeoutTest(),
+            addProtoCase(proto + ": connect waiting for an action times out", \actionTimeoutTest(), (proto, "connect"));
+            addProtoCase(proto + ": disconnect waiting for an action times out", \actionTimeoutTest(),
                 (proto, "disconnect"));
-            addTestCase(proto + ": re-entry in an action on the same thread", \reentryTest(), proto);
-            addTestCase(proto + ": connect and disconnect in the closing callback",
+            addProtoCase(proto + ": re-entry in an action on the same thread", \reentryTest(), proto);
+            addProtoCase(proto + ": connect and disconnect in the closing callback",
                 \connectDisconnectInClosingCallbackTest(), proto);
-            addTestCase(proto + ": failed connect in the closing callback with reconnect",
+            addProtoCase(proto + ": failed connect in the closing callback with reconnect",
                 \failedConnectInClosingCallbackTest(), proto);
-            addTestCase(proto + ": failed connect after the handshake", \failedConnectTest(), (proto, "handshake"));
-            addTestCase(proto + ": failed connect when the async I/O starts", \failedConnectTest(), (proto, "start"));
-            addTestCase(proto + ": delivery task of a closed connection starting late", \lateDeliveryTaskTest(), proto);
+            addProtoCase(proto + ": failed connect after the handshake", \failedConnectTest(), (proto, "handshake"));
+            addProtoCase(proto + ": failed connect when the async I/O starts", \failedConnectTest(), (proto, "start"));
+            addProtoCase(proto + ": delivery task of a closed connection starting late", \lateDeliveryTaskTest(), proto);
             if (proto != "h1") {
-                addTestCase(proto + ": the first delivery task of a connection running after connect()",
+                addProtoCase(proto + ": the first delivery task of a connection running after connect()",
                     \firstDeliveryTaskTest(), proto);
             }
-            addTestCase(proto + ": delivery task of a closed connection ending during a callback",
+            addProtoCase(proto + ": delivery task of a closed connection ending during a callback",
                 \lateDeliveryTaskThreadTest(), proto);
-            addTestCase(proto + ": callback disconnects and waits for the close", \callbackDisconnectWaitsForCloseTest(),
+            addProtoCase(proto + ": callback disconnects and waits for the close", \callbackDisconnectWaitsForCloseTest(),
                 proto);
-            addTestCase(proto + ": data before the connecting thread reports open", \dataBeforeOpenTest(), proto);
-            addTestCase(proto + ": open report while data is pending", \openWhileDataPendingTest(), proto);
-            addTestCase(proto + ": connect observer waits for a reply", \connectedObserverWaitsForReplyTest(), proto);
-            addTestCase(proto + ": connection ID on every event", \eventConnectionIdTest(), proto);
-            addTestCase(proto + ": connect event before the close event", \connectedBeforeClosedTest(), proto);
-            addTestCase(proto + ": disconnect from a raw callback during a close handshake",
+            addProtoCase(proto + ": data before the connecting thread reports open", \dataBeforeOpenTest(), proto);
+            addProtoCase(proto + ": open report while data is pending", \openWhileDataPendingTest(), proto);
+            addProtoCase(proto + ": connect observer waits for a reply", \connectedObserverWaitsForReplyTest(), proto);
+            addProtoCase(proto + ": connection ID on every event", \eventConnectionIdTest(), proto);
+            addProtoCase(proto + ": connect event before the close event", \connectedBeforeClosedTest(), proto);
+            addProtoCase(proto + ": disconnect from a raw callback during a close handshake",
                 \rawCallbackDuringHandshakeTest(), proto);
-            addTestCase(proto + ": disconnect while a reconnect is about to connect", \reconnectStoppedTest(), proto);
-            addTestCase(proto + ": destructor while connectAsync connects", \destructorDuringConnectAsyncTest(),
+            addProtoCase(proto + ": disconnect while a reconnect is about to connect", \reconnectStoppedTest(), proto);
+            addProtoCase(proto + ": destructor while connectAsync connects", \destructorDuringConnectAsyncTest(),
                 proto);
-            addTestCase(proto + ": close cause in a nested closing report", \nestedCloseCauseTest(), proto);
-            addTestCase(proto + ": connectAsync from a raw callback during a close handshake",
+            addProtoCase(proto + ": close cause in a nested closing report", \nestedCloseCauseTest(), proto);
+            addProtoCase(proto + ": connectAsync from a raw callback during a close handshake",
                 \connectAsyncExemptTest(), proto);
-            addTestCase(proto + ": connection ID in closing callbacks", \closingEventCidTest(), proto);
-            addTestCase(proto + ": connection ID in nested closing callbacks", \nestedClosingEventCidTest(), proto);
-            addTestCase(proto + ": pong and error events carry the connection ID", \pongErrorCidTest(), proto);
+            addProtoCase(proto + ": connection ID in closing callbacks", \closingEventCidTest(), proto);
+            addProtoCase(proto + ": connection ID in nested closing callbacks", \nestedClosingEventCidTest(), proto);
+            addProtoCase(proto + ": pong and error events carry the connection ID", \pongErrorCidTest(), proto);
         }
-        addTestCase("Discord HELLO handled in the connect report", \discordHelloTest());
-        addTestCase("connect observer on the delivery task waits for a reply", \observerOnDeliveryTaskTest());
-        addTestCase("start failing after the connection was reported open", \startFailsAfterOpenTest());
-        addTestCase("replaced connection reported closed before a connection that failed to start",
+        addPartCase(10, "Discord HELLO handled in the connect report", \discordHelloTest());
+        addPartCase(10, "connect observer on the delivery task waits for a reply", \observerOnDeliveryTaskTest());
+        addPartCase(10, "start failing after the connection was reported open", \startFailsAfterOpenTest());
+        addPartCase(10, "replaced connection reported closed before a connection that failed to start",
             \replacedClosedBeforeUnstartedTest());
-        addTestCase("Discord: concurrent stops of a heartbeat leave the new connection's heartbeat",
+        addPartCase(10, "Discord: concurrent stops of a heartbeat leave the new connection's heartbeat",
             \discordHeartbeatStopRaceTest(), True);
-        addTestCase("Discord: concurrent stops of a heartbeat leave the new connection's heartbeat, with "
+        addPartCase(10, "Discord: concurrent stops of a heartbeat leave the new connection's heartbeat, with "
             "acknowledgements later than the interval", \discordHeartbeatStopRaceTest(), False);
-        addTestCase("Discord: a superseded reconnect keeps the HELLO watchdog of the new connection",
+        addPartCase(10, "Discord: a superseded reconnect keeps the HELLO watchdog of the new connection",
             \discordWatchdogSupersededReconnectTest());
-        addTestCase("Discord: a connect that fails keeps the HELLO watchdog of the connection",
+        addPartCase(10, "Discord: a connect that fails keeps the HELLO watchdog of the connection",
             \discordWatchdogFailedConnectTest());
-        addTestCase("Discord: an older connection's close during a handshake keeps the new HELLO watchdog",
+        addPartCase(10, "Discord: an older connection's close during a handshake keeps the new HELLO watchdog",
             \discordWatchdogCloseDuringHandshakeTest());
-        addTestCase("a connect failing once its connection was published leaves no connection",
+        addPartCase(10, "a connect failing once its connection was published leaves no connection",
             \publishFailsTest());
-        addTestCase("a poll connect failing once its connection was published leaves no connection",
+        addPartCase(10, "a poll connect failing once its connection was published leaves no connection",
             \pollPublishFailsTest());
-        addTestCase("Discord: a HELLO watchdog that cannot be armed does not fail the connect",
+        addPartCase(10, "Discord: a HELLO watchdog that cannot be armed does not fail the connect",
             \discordArmFailsTest());
-        addTestCase("Discord: a connect that publishes and fails cancels its HELLO watchdog",
+        addPartCase(10, "Discord: a connect that publishes and fails cancels its HELLO watchdog",
             \discordPublishedConnectFailsTest());
-        addTestCase("Discord: a forced reconnect does not replace a newer connection",
+        addPartCase(10, "Discord: a forced reconnect does not replace a newer connection",
             \discordForcedReconnectNewerConnectionTest());
-        addTestCase("Discord: a forced reconnect does not reopen a disconnected client",
+        addPartCase(10, "Discord: a forced reconnect does not reopen a disconnected client",
             \discordForcedReconnectAfterDisconnectTest());
-        addTestCase("Discord: a HELLO watchdog timer of an earlier generation does nothing",
+        addPartCase(10, "Discord: a HELLO watchdog timer of an earlier generation does nothing",
             \discordStaleHelloFireTest());
-        addTestCase("Discord: a RESUME watchdog timer of an earlier generation does nothing",
+        addPartCase(10, "Discord: a RESUME watchdog timer of an earlier generation does nothing",
             \discordStaleResumeFireTest());
-        addTestCase("Discord: a RESUME watchdog is canceled only for its connection", \discordResumeKeyedTest());
-        addTestCase("Discord: a heartbeat whose zombie reconnect is not made is cleared",
+        addPartCase(10, "Discord: a RESUME watchdog is canceled only for its connection", \discordResumeKeyedTest());
+        addPartCase(10, "Discord: a heartbeat whose zombie reconnect is not made is cleared",
             \discordZombieHandoffFailsTest());
-        addTestCase("Discord: EVENT_WS_CLOSED and the data provider's connection events", \discordClosedEventTest());
-        addTestCase("Discord: a gateway data provider going out of scope is destroyed and stops observing",
+        addPartCase(10, "Discord: EVENT_WS_CLOSED and the data provider's connection events", \discordClosedEventTest());
+        addPartCase(10, "Discord: a gateway data provider going out of scope is destroyed and stops observing",
             \discordProviderScopeTest());
-        addTestCase("Discord: a deleted gateway data provider stops observing", \discordProviderDeleteTest());
-        addTestCase("Discord: two gateway data providers on one client", \discordTwoProvidersTest());
-        addTestCase("Discord: the destructor waits for a forced reconnect", \discordDestructorWaitsReconnectTest());
-        addTestCase("Discord: the last reference released on the heartbeat thread",
+        addPartCase(10, "Discord: a deleted gateway data provider stops observing", \discordProviderDeleteTest());
+        addPartCase(10, "Discord: two gateway data providers on one client", \discordTwoProvidersTest());
+        addPartCase(10, "Discord: the destructor waits for a forced reconnect", \discordDestructorWaitsReconnectTest());
+        addPartCase(10, "Discord: the last reference released on the heartbeat thread",
             \discordLastRefOnHeartbeatThreadTest());
-        addTestCase("Discord: dropping the last reference to a connected client destroys it",
+        addPartCase(10, "Discord: dropping the last reference to a connected client destroys it",
             \discordDropConnectedClientTest());
-        addTestCase("Discord: the destructor on a cancelled thread stops the heartbeat thread",
+        addPartCase(10, "Discord: the destructor on a cancelled thread stops the heartbeat thread",
             \discordDestructorOnCancelledThreadTest());
-        addTestCase("Discord: EVENT_WS_CLOSED is raised when a closing step fails", \discordClosedOnStepErrorTest());
-        addTestCase("Discord: a failed handoff on the heartbeat thread does not wait for itself",
+        addPartCase(10, "Discord: EVENT_WS_CLOSED is raised when a closing step fails", \discordClosedOnStepErrorTest());
+        addPartCase(10, "Discord: a failed handoff on the heartbeat thread does not wait for itself",
             \discordHandoffOnHeartbeatThreadTest());
-        addTestCase("Discord: a heartbeat started with start_thread does not keep the client alive",
+        addPartCase(10, "Discord: a heartbeat started with start_thread does not keep the client alive",
             \discordStartThreadHeartbeatDropTest());
-        addTestCase("Discord: the destructor on the heartbeat thread and a forced reconnect do not wait for each "
+        addPartCase(10, "Discord: the destructor on the heartbeat thread and a forced reconnect do not wait for each "
             "other", \discordDestructorOnHeartbeatWithReconnectTest());
-        addTestCase("Discord: the destructor on the heartbeat thread and a forced reconnect do not wait for each "
+        addPartCase(10, "Discord: the destructor on the heartbeat thread and a forced reconnect do not wait for each "
             "other, with the heartbeat's first beat before its start returns",
             \discordDestructorOnHeartbeatWithReconnectTest(), True);
-        addTestCase("Discord: a failing closing step does not skip the heartbeat stop", \discordClosingStepsGuardedTest());
-        addTestCase("library thread accounting", \libraryThreadAccountingTest());
-        addTestCase("no library thread is started once the destructor runs", \noLibraryThreadOnDestroyTest());
-        addTestCase("a cancelled thread of the client is not waited for", \cancelledLibraryThreadTest());
-        addTestCase("a cancelled thread whose code the hook deferred is not waited for", \cancelledDeferredThreadTest());
-        addTestCase("Discord: a cancelled heartbeat thread is not waited for", \cancelledHeartbeatThreadTest());
-        addTestCase("Discord: a heartbeat wait of less than a millisecond does not wait for a wakeup",
+        addPartCase(10, "Discord: a failing closing step does not skip the heartbeat stop", \discordClosingStepsGuardedTest());
+        addPartCase(10, "library thread accounting", \libraryThreadAccountingTest());
+        addPartCase(10, "no library thread is started once the destructor runs", \noLibraryThreadOnDestroyTest());
+        addPartCase(10, "a cancelled thread of the client is not waited for", \cancelledLibraryThreadTest());
+        addPartCase(10, "a cancelled thread whose code the hook deferred is not waited for", \cancelledDeferredThreadTest());
+        addPartCase(10, "Discord: a cancelled heartbeat thread is not waited for", \cancelledHeartbeatThreadTest());
+        addPartCase(10, "Discord: a heartbeat wait of less than a millisecond does not wait for a wakeup",
             \heartbeatShortSleepTest());
-        addTestCase("the handoff of an action is decided once", \actionHandoffDecisionTest());
-        addTestCase("a cancelled connectAsync() worker does not keep the action", \cancelledConnectAsyncWorkerTest());
-        addTestCase("a cancelled connectAsync() caller and its cancelled worker do not keep the action",
+        addPartCase(10, "the handoff of an action is decided once", \actionHandoffDecisionTest());
+        addPartCase(10, "a cancelled connectAsync() worker does not keep the action", \cancelledConnectAsyncWorkerTest());
+        addPartCase(10, "a cancelled connectAsync() caller and its cancelled worker do not keep the action",
             \cancelledConnectAsyncCallerAndWorkerTest());
-        addTestCase("an action released while its waiter checked and did not wait yet is not missed",
+        addPartCase(10, "an action released while its waiter checked and did not wait yet is not missed",
             \orphanedActionWakeupTest(), "wait");
-        addTestCase("an action released while its waiter checked and did not register yet is not missed",
+        addPartCase(10, "an action released while its waiter checked and did not register yet is not missed",
             \orphanedActionWakeupTest(), "register");
-        addTestCase("Discord: a destructor on another thread waits for a heartbeat thread reconnecting itself",
+        addPartCase(10, "Discord: a destructor on another thread waits for a heartbeat thread reconnecting itself",
             \discordDeleteDuringInlineReconnectTest());
-        addTestCase("Discord: a destructor on another thread waits for a heartbeat thread that stopped its own record",
+        addPartCase(10, "Discord: a destructor on another thread waits for a heartbeat thread that stopped its own record",
             \discordDeleteAfterInlineStopTest());
-        addTestCase("Discord: the destructor does not wait for a forced reconnect whose code the hook dropped",
+        addPartCase(10, "Discord: the destructor does not wait for a forced reconnect whose code the hook dropped",
             \discordDroppedStartTest());
-        addTestCase("Discord: the destructor on the heartbeat thread does not wait for a forced reconnect whose code "
+        addPartCase(10, "Discord: the destructor on the heartbeat thread does not wait for a forced reconnect whose code "
             "was released unrun", \discordDestructorOnHeartbeatDroppedReconnectTest());
-        addTestCase("an action wait ends when the client is destroyed", \actionWaitEndsOnDestroyTest());
-        addTestCase("an action wait ended by the destructor gets WEBSOCKET-ERROR when the destructor is first",
+        addPartCase(10, "an action wait ends when the client is destroyed", \actionWaitEndsOnDestroyTest());
+        addPartCase(10, "an action wait ended by the destructor gets WEBSOCKET-ERROR when the destructor is first",
             \actionWaitDestructorFirstTest());
-        addTestCase("the destructor in a call that waited for the action does not wait for itself",
+        addPartCase(10, "the destructor in a call that waited for the action does not wait for itself",
             \destructorInWaitedCallTest());
-        addTestCase("a waiter cancelled after the action was released to it wakes the next waiter",
+        addPartCase(10, "a waiter cancelled after the action was released to it wakes the next waiter",
             \cancelledActionWaiterPassesWakeupTest());
-        addTestCase("the waiter registry completes its bookkeeping on a cancelled thread",
+        addPartCase(10, "the waiter registry completes its bookkeeping on a cancelled thread",
             \actionWaitersOnCancelledThreadTest());
-        addTestCase("an explicit disconnect cancelled in its subclass step releases its action",
+        addPartCase(10, "an explicit disconnect cancelled in its subclass step releases its action",
             \cancelledExplicitDisconnectTest());
-        addTestCase("connections taken by a thread cancelled while it reports them closed are all released",
+        addPartCase(10, "connections taken by a thread cancelled while it reports them closed are all released",
             \cancelledReleaseAndNotifyTest());
-        addTestCase("a handshake in progress is canceled when the client is destroyed",
+        addPartCase(10, "a handshake in progress is canceled when the client is destroyed",
             \handshakeCanceledOnDestroyTest());
         foreach string proto in ("h2", "h3") {
-            addTestCase(proto + ": raw callback during the initial drain", \rawCallbackInitialDrainTest(), proto);
-            addTestCase(proto + ": raw callback exception during the initial drain",
+            addProtoCase(proto + ": raw callback during the initial drain", \rawCallbackInitialDrainTest(), proto);
+            addProtoCase(proto + ": raw callback exception during the initial drain",
                 \rawCallbackInitialDrainErrorTest(), proto);
         }
-        addTestCase("HTTP/1.1 connection whose HttpClientIo operation ended", \endedHttpClientIoOperationTest());
-        addTestCase("HTTP/1.1 connection whose HttpClientIo operation completes after the upgrade",
+        addPartCase(10, "HTTP/1.1 connection whose HttpClientIo operation ended", \endedHttpClientIoOperationTest());
+        addPartCase(10, "HTTP/1.1 connection whose HttpClientIo operation completes after the upgrade",
             \completedHttpClientIoOperationTest());
-        addTestCase("disconnect from the raw frame callback", \rawCallbackDisconnectTest());
-        addTestCase("startPollConnect lifecycle", \startPollConnectTest());
-        addTestCase("startPollConnect closed before its event loop", \startPollConnectClosedTest());
-        addTestCase("startEventLoop without a connection", \startEventLoopFailureTest());
-        addTestCase("connectAsync lifecycle", \connectAsyncTest());
-        addTestCase("failed connectAsync", \connectAsyncFailureTest());
-        addTestCase("connectAsync followed by disconnect", \connectAsyncOrderTest());
-        addTestCase("action timeout rules", \actionTimeoutRulesTest());
-        addTestCase("disconnect timing out keeps automatic reconnects", \disconnectTimeoutKeepsReconnectTest());
+        addPartCase(10, "disconnect from the raw frame callback", \rawCallbackDisconnectTest());
+        addPartCase(10, "startPollConnect lifecycle", \startPollConnectTest());
+        addPartCase(10, "startPollConnect closed before its event loop", \startPollConnectClosedTest());
+        addPartCase(10, "startEventLoop without a connection", \startEventLoopFailureTest());
+        addPartCase(10, "connectAsync lifecycle", \connectAsyncTest());
+        addPartCase(10, "failed connectAsync", \connectAsyncFailureTest());
+        addPartCase(10, "connectAsync followed by disconnect", \connectAsyncOrderTest());
+        addPartCase(10, "action timeout rules", \actionTimeoutRulesTest());
+        addPartCase(10, "disconnect timing out keeps automatic reconnects", \disconnectTimeoutKeepsReconnectTest());
 
         logger = new Logger("test", LoggerLevel::getLevelInfo());
         if (m_options.verbose > 2) {
@@ -1227,48 +1251,218 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
         }
         server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
         server.setDefaultHandler("ws-handler", new LifecycleWsHandler());
-        ports.h1 = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
-        try {
-            ports.h2 = server.addListener(<HttpListenerOptionInfo>{
-                "node": "127.0.0.1",
-                "service": 0,
-                "cert": new SSLCertificate(TestCertificates::CertPem),
-                "key": new SSLPrivateKey(TestCertificates::KeyPem),
-                "http_version": "auto",
-                "enable_h3": False,
-            }).port;
-            ports.h3 = server.addListener(<HttpListenerOptionInfo>{
-                "node": "127.0.0.1",
-                "service": 0,
-                "cert": new SSLCertificate(TestCertificates::CertPem),
-                "key": new SSLPrivateKey(TestCertificates::KeyPem),
-                "http_version": "auto",
-            }).port;
-            server.waitForAsyncIo();
-        } catch (hash<ExceptionInfo> ex) {
-            # TLS listeners not available: the HTTP/2 and HTTP/3 cases are skipped
+        if (part == 11) {
+            startRaceListeners();
+        } else {
+            ports.h1 = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+            try {
+                ports.h2 = server.addListener(<HttpListenerOptionInfo>{
+                    "node": "127.0.0.1",
+                    "service": 0,
+                    "cert": new SSLCertificate(TestCertificates::CertPem),
+                    "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                    "http_version": "auto",
+                    "enable_h3": False,
+                }).port;
+                ports.h3 = server.addListener(<HttpListenerOptionInfo>{
+                    "node": "127.0.0.1",
+                    "service": 0,
+                    "cert": new SSLCertificate(TestCertificates::CertPem),
+                    "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                    "http_version": "auto",
+                }).port;
+                server.waitForAsyncIo();
+            } catch (hash<ExceptionInfo> ex) {
+                # TLS listeners not available: the HTTP/2 and HTTP/3 cases are skipped
+            }
         }
 
-        addTestCase("Discord: a heartbeat that reconnects on its own thread is not detached",
+        addPartCase(10, "Discord: a heartbeat that reconnects on its own thread is not detached",
             \discordInlineReconnectNotDetachedTest());
-        addTestCase("a canceled HTTP/2 WebSocket handshake does not fall back to HTTP/1.1",
+        addPartCase(10, "a canceled HTTP/2 WebSocket handshake does not fall back to HTTP/1.1",
             \destroyDuringTunnelHandshakeTest());
         foreach string hv in (("auto", "1.1", "2.0")) {
-            addTestCase(sprintf("the destructor ends a connect in its TLS handshake (HTTP version %s)", hv),
+            addPartCase(10, sprintf("the destructor ends a connect in its TLS handshake (HTTP version %s)", hv),
                 \destroyDuringTlsHandshakeTest(), hv);
         }
-        addTestCase("the destructor ends a connect in its QUIC handshake (HTTP/3)", \destroyDuringQuicHandshakeTest());
+        addPartCase(10, "the destructor ends a connect in its QUIC handshake (HTTP/3)", \destroyDuringQuicHandshakeTest());
         # last: an exception that no thread of the tests handled fails the run
-        addTestCase("no unhandled exception in a thread of the tests", \noUnhandledThreadExceptionsTest());
+        addPartCase(10, "no unhandled exception in a thread of the tests", \noUnhandledThreadExceptionsTest());
+        # part 11: the connects of the cases raced the two address families
+        addPartCase(11, "every connect raced the two address families", \raceRanTest());
         set_return_value(main());
 
         server.stop();
+        if (race) {
+            race.close();
+        }
         AsyncSocketIo::AsyncSocketIoController ctrl = AsyncSocketIo::getGlobalAsyncIoController();
         ctrl.stopClear();
     }
 
+    #! Adds a case if it is in the part that this test runs (see the part tests)
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
+    }
+
+    #! Adds a case of a protocol to its part, and an HTTP/1.1 or HTTP/2 case of RaceCases to part 11 as well
+    /** The HTTP/1.1 cases are in part 1; the HTTP/2 and HTTP/3 cases are in four parts each (2 to 5 and 6 to 9), in
+        their order: ProtoPartFirstCase gives the index of the first case of each part within its protocol
+    */
+    private addProtoCase(string name, code call, *softlist<auto> args) {
+        (*string proto, *string case_name) = (name =~ x/^(h[123]): (.*)$/);
+        int index = proto_case_count{proto}++;
+        int case_part;
+        switch (proto) {
+            case "h1": case_part = 1; break;
+            case "h2": case_part = 2 + protoChunk(index); break;
+            default: case_part = 6 + protoChunk(index); break;
+        }
+        addNumberedPartCase(case_part, name, call, args);
+        if ((proto == "h1" || proto == "h2") && RaceCases{case_name}) {
+            addPartCase(11, name, \raceCase(), (name, call, args));
+            ++race_case_count;
+        }
+    }
+
+    #! Returns the chunk (0 to 3) of the case with the given index within its protocol (see ProtoPartFirstCase)
+    private static int protoChunk(int index) {
+        int chunk = 0;
+        foreach int first in (ProtoPartFirstCase) {
+            if (index >= first) {
+                chunk = $#;
+            }
+        }
+        return chunk;
+    }
+
+    #! Adds a case to the given protocol part (see addPartCase())
+    private addNumberedPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        switch (case_part) {
+            case 1: addPartCase(1, name, call, args); break;
+            case 2: addPartCase(2, name, call, args); break;
+            case 3: addPartCase(3, name, call, args); break;
+            case 4: addPartCase(4, name, call, args); break;
+            case 5: addPartCase(5, name, call, args); break;
+            case 6: addPartCase(6, name, call, args); break;
+            case 7: addPartCase(7, name, call, args); break;
+            case 8: addPartCase(8, name, call, args); break;
+            case 9: addPartCase(9, name, call, args); break;
+        }
+    }
+
+    #! Part 11: runs a case and checks that each of its connects raced the two address families
+    /** The counters are reset before the case; the case's clients have ended when it returns, so the counters are
+        those of its own connects.  Each IPv4 attempt must have started while the IPv6 attempt was in progress, each
+        IPv6 attempt must have been given up in progress, none may have won, and each connect has an IPv4 attempt: no
+        case ends a connect within its TCP connect, so the counts of a case are always the same.
+    */
+    private raceCase(string name, code call, *softlist<auto> args) {
+        if (race_skip) {
+            testSkip(race_skip);
+        }
+        if (race_error) {
+            fail(race_error);
+        }
+        race.resetCounters();
+        call_function_args(call, args);
+        hash<auto> c = race.getCounters();
+        race_counts{name} = c;
+        assertGt(0, c.started.inet6, "the case made connects");
+        assertEq(c.started.inet6, c.started.inet, "each connect of the case started an IPv4 attempt as well");
+        assertEq(c.started.inet, c.started_while_racing.inet,
+            "each IPv4 attempt started while the IPv6 attempt was in progress (if not, the silent port did not hold "
+            "the IPv6 attempt in progress)");
+        assertEq(c.started.inet6, c.lost_in_progress.inet6 + c.ended_in_progress.inet6,
+            "each IPv6 attempt was given up in progress");
+        assertEq(0, c.lost_in_progress.inet + c.started_while_racing.inet6, "no IPv6 attempt won");
+    }
+
+    #! Part 11: listens on 127.0.0.1 on ports that never answer on ::1, and connects to a name with both addresses
+    /** Where the race cannot be made (a release build, no IPv6 loopback address, a platform without a silent-port
+        mechanism), @ref race_skip says why, and the cases skip.  On Linux and macOS, one race to the HTTP/1.1 listener
+        must be won by IPv4 after racing (HappyEyeballsRace::checkRace()); if not, or if no free port is found,
+        @ref race_error says why, and every race case fails.
+    */
+    private startRaceListeners() {
+        race_skip = HappyEyeballsRace::skipReason();
+        if (race_skip) {
+            return;
+        }
+        race = new HappyEyeballsRace(tmp_location());
+        host = HappyEyeballsRace::Host;
+        *int h1 = raceListener();
+        if (!h1) {
+            return;
+        }
+        race_error = race.checkRace(h1);
+        if (race_error) {
+            return;
+        }
+        ports.h1 = h1;
+        try {
+            *int h2 = raceListener({
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                "http_version": "auto",
+                "enable_h3": False,
+            });
+            if (h2) {
+                ports.h2 = h2;
+            }
+            server.waitForAsyncIo();
+        } catch (hash<ExceptionInfo> ex) {
+            # TLS listeners not available: the HTTP/2 cases are skipped
+        }
+        # the connects that made the silent ports are not those of the cases
+        race.resetCounters();
+    }
+
+    #! Part 11: starts a listener on 127.0.0.1 on a port that is silent on ::1; returns its port
+    private *int raceListener(*hash<auto> opts) {
+        for (int i = 0; i < 5; ++i) {
+            *int port = race.makeSilentPort("::1");
+            if (!port) {
+                # the port is used on ::1: another one is tried
+                continue;
+            }
+            try {
+                return server.addListener(cast<hash<HttpListenerOptionInfo>>({"node": "127.0.0.1", "service": port}
+                    + opts)).port;
+            } catch (hash<ExceptionInfo> ex) {
+                # the port is used on 127.0.0.1: another one is tried
+            }
+        }
+        race_error = "no port that is free on ::1 and 127.0.0.1 was found in 5 tries";
+        return NOTHING;
+    }
+
+    #! Part 11: the cases made connects, and every connect raced (each case checks its own connects; see raceCase())
+    raceRanTest() {
+        if (race_skip) {
+            testSkip(race_skip);
+        }
+        if (race_error) {
+            fail(race_error);
+        }
+        int connects;
+        foreach hash<auto> i in (race_counts.pairIterator()) {
+            connects += i.value.started.inet6;
+            if (m_options.verbose > 1) {
+                printf("%s: %y\n", i.key, i.value);
+            }
+        }
+        assertGt(0, connects, "the race cases made connects");
+        assertEq(race_case_count, race_counts.size(), "every race case ran and checked its connects");
+    }
+
     #! creates the client of a test case; skips the case when the protocol is not available
     private LifecycleCtx makeCtx(string proto = "h1", *hash<auto> opts) {
+        if (race_skip) {
+            testSkip(race_skip);
+        }
         if (!ports{proto}) {
             testSkip(sprintf("%s listener not available", proto));
         }
@@ -1277,11 +1471,13 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
         o.logger = logger;
         o += opts;
         if (proto == "h1") {
-            o.url = "ws://127.0.0.1:" + ports.h1;
+            o.url = "ws://" + host + ":" + ports.h1;
         } else {
             o += {
-                "url": "wss://127.0.0.1:" + ports{proto},
-                "http_version": "auto",
+                "url": "wss://" + host + ":" + ports{proto},
+                # part 11: the HTTP/2 cases connect with HTTP/2 only, so that only the TCP attempts race (nothing
+                # listens on UDP there)
+                "http_version": part == 11 && proto == "h2" ? "2.0" : "auto",
                 "ssl_verify_cert": False,
             };
         }
@@ -1454,7 +1650,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
     cancelledLibraryThreadTest() {
         TestThreads::cancel_expected = True;
         on_exit TestThreads::cancel_expected = False;
-        LifecycleWsClient c(sub (*data msg) {}, {"url": "ws://127.0.0.1:" + ports.h1, "logger": logger});
+        LifecycleWsClient c(sub (*data msg) {}, {"url": "ws://" + host + ":" + ports.h1, "logger": logger});
         Counter running(1);
         Counter block(1);
         on_exit if (block.getCount()) {
@@ -1488,7 +1684,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
         on_exit TestThreads::cancel_expected = False;
         GatedStarter starter();
         on_exit starter.dropPending();
-        LifecycleWsClient c(sub (*data msg) {}, {"url": "ws://127.0.0.1:" + ports.h1, "logger": logger,
+        LifecycleWsClient c(sub (*data msg) {}, {"url": "ws://" + host + ":" + ports.h1, "logger": logger,
             "start_thread": \starter.start()});
         starter.gate_next = True;
         Queue started_tid();
@@ -1507,7 +1703,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
         TestThreads::cancel_expected = True;
         on_exit TestThreads::cancel_expected = False;
         Queue tids();
-        HbDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger,
+        HbDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger,
             "start_thread": int sub (code c) {
                 int t = background TestThreads::run(c);
                 tids.push(t);
@@ -1543,7 +1739,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
     cancelledConnectAsyncWorkerTest() {
         TestThreads::cancel_expected = True;
         on_exit TestThreads::cancel_expected = False;
-        LifecycleWsClient c(sub (*data msg) {}, {"url": "ws://127.0.0.1:" + ports.h1, "logger": logger,
+        LifecycleWsClient c(sub (*data msg) {}, {"url": "ws://" + host + ":" + ports.h1, "logger": logger,
             "connect_timeout": LifecycleWsClient::HandoffTimeout});
         Queue events = c.events;
         Counter release = c.release_worker;
@@ -1577,7 +1773,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
         TestThreads::cancel_expected = True;
         on_exit TestThreads::cancel_expected = False;
         # the action wait of the waiter is bounded only by a timeout far longer than the test's own waits
-        LifecycleWsClient c(sub (*data msg) {}, {"url": "ws://127.0.0.1:" + ports.h1, "logger": logger,
+        LifecycleWsClient c(sub (*data msg) {}, {"url": "ws://" + host + ":" + ports.h1, "logger": logger,
             "connect_timeout": LifecycleWsClient::HandoffTimeout * 4});
         Queue events = c.events;
         Counter release = c.release_worker;
@@ -1684,7 +1880,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
     cancelledConnectAsyncCallerAndWorkerTest() {
         TestThreads::cancel_expected = True;
         on_exit TestThreads::cancel_expected = False;
-        LifecycleWsClient c(sub (*data msg) {}, {"url": "ws://127.0.0.1:" + ports.h1, "logger": logger,
+        LifecycleWsClient c(sub (*data msg) {}, {"url": "ws://" + host + ":" + ports.h1, "logger": logger,
             "connect_timeout": LifecycleWsClient::HandoffTimeout});
         Queue events = c.events;
         Counter release = c.release_worker;
@@ -2211,13 +2407,24 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
     firstDeliveryTaskTest(string proto) {
         LifecycleCtx ctx = makeCtx(proto);
         ctx.wsc.gate_next_task = True;
-        connectChecked(ctx, proto);
+        # the server sends a frame as soon as the connection is registered (X-Greet), so that frames arrive with the
+        # handshake; without it, the first frame would be the server's heartbeat ping, 20 seconds later
+        ctx.wsc.connect({"hdr": {"X-Greet": "1"}});
+        if (proto == "h2" && !ctx.wsc.isHttp2()) {
+            testSkip("HTTP/2 was not negotiated");
+        }
+        if (proto == "h3" && !ctx.wsc.isHttp3()) {
+            testSkip("HTTP/3 was not negotiated");
+        }
+        assertTrue(ctx.wsc.isOpen(), "the connection is open");
         # the delivery task scheduled for the frames received with the handshake runs after connect() returned
         assertEq("task-gated", ctx.wsc.events.get(LifecycleWsClient::HandoffTimeout));
         assertTrue(ctx.wsc.deliveryActive(), "the connection's first delivery task is still running");
-        # it is released once the echo of the next message is queued: it delivers it, the connection being open
+        # it is released once the echo of the next message is queued: it delivers the greeting and the echo, the
+        # connection being open
         ctx.wsc.release_gate_on_schedule = True;
         ctx.wsc.send("one");
+        assertEq("HELLO", ctx.msgs.get(LifecycleWsClient::HandoffTimeout));
         assertEq("ECHO:one", ctx.msgs.get(LifecycleWsClient::HandoffTimeout));
         ctx.wsc.waitDeliveryIdle();
         assertFalse(ctx.wsc.deliveryActive(), "no delivery task of the connection runs");
@@ -2285,7 +2492,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
             return WSC_Process;
         };
         ctx.wsc = client = new LifecycleWsClient(ctx.getCallback(), {
-            "url": "ws://127.0.0.1:" + ports.h1,
+            "url": "ws://" + host + ":" + ports.h1,
             "logger": logger,
             "raw_callback": raw,
         });
@@ -2774,10 +2981,10 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
         hash<auto> opts = {};
         opts.logger = logger;
         if (proto == "h1") {
-            opts.url = "ws://127.0.0.1:" + ports.h1;
+            opts.url = "ws://" + host + ":" + ports.h1;
         } else {
             opts += {
-                "url": "wss://127.0.0.1:" + ports{proto},
+                "url": "wss://" + host + ":" + ports{proto},
                 "http_version": "auto",
                 "ssl_verify_cert": False,
             };
@@ -3021,7 +3228,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
     #! record: the record is not detached (only a destructor running on the heartbeat thread detaches it)
     discordInlineReconnectNotDetachedTest() {
         FailingStarter starter();
-        HbDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger,
+        HbDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger,
             "start_thread": \starter.start()});
         on_exit {
             d.releaseAll();
@@ -3047,7 +3254,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
         if (!ports.h2) {
             testSkip("h2 listener not available");
         }
-        LifecycleWsClient c(sub (*data msg) {}, {"url": "wss://127.0.0.1:" + ports.h2, "http_version": "auto",
+        LifecycleWsClient c(sub (*data msg) {}, {"url": "wss://" + host + ":" + ports.h2, "http_version": "auto",
             "ssl_verify_cert": False, "logger": logger});
         Queue events = c.events;
         Counter release = c.release_tunnel_read;
@@ -3098,7 +3305,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
             accepted.push(exists s);
             server_done.waitForZero(LifecycleWsClient::HandoffTimeout * 4);
         });
-        LifecycleWsClient c(sub (*data msg) {}, {"url": "wss://127.0.0.1:" + port, "http_version": http_version,
+        LifecycleWsClient c(sub (*data msg) {}, {"url": "wss://" + host + ":" + port, "http_version": http_version,
             "ssl_verify_cert": False, "logger": logger, "timeout": LifecycleWsClient::HandoffTimeout * 4,
             "connect_timeout": LifecycleWsClient::HandoffTimeout * 4});
         Queue ready();
@@ -3261,7 +3468,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
 
     #! A Discord client whose HELLO is handled while its connection is reported open keeps no HELLO watchdog armed
     discordHelloTest() {
-        HelloDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger});
+        HelloDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger});
         on_exit delete d;
         HelloObserver o(d);
         d.registerObserver(o);
@@ -3278,7 +3485,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
     #! An EVENT_WS_CONNECTED observer run by the delivery task, which makes the open report, gets the reply it waits
     #! for
     observerOnDeliveryTaskTest() {
-        ReplyClient c({"url": "ws://127.0.0.1:" + ports.h1, "logger": logger});
+        ReplyClient c({"url": "ws://" + host + ":" + ports.h1, "logger": logger});
         on_exit delete c;
         ReplyObserver o(c);
         c.registerObserver(o);
@@ -3331,7 +3538,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
     #! 100 ms interval on a slow host; the case is about the stops of a heartbeat, so the client ignores the
     #! acknowledgements (qore#7088)
     discordHeartbeatStopRaceTest(bool acks) {
-        HbDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger});
+        HbDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger});
         on_exit {
             d.releaseAll();
             delete d;
@@ -3394,7 +3601,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
     #! An automatic reconnect superseded by an explicit connect neither arms nor cancels the HELLO watchdog of the
     #! explicit connect's connection
     discordWatchdogSupersededReconnectTest() {
-        WdDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger, "reconnect": True});
+        WdDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger, "reconnect": True});
         on_exit {
             d.releaseAll();
             delete d;
@@ -3433,7 +3640,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
     #! A connect that times out waiting for another action does not cancel the HELLO watchdog of the connection the
     #! client keeps
     discordWatchdogFailedConnectTest() {
-        WdDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger, "connect_timeout": 500});
+        WdDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger, "connect_timeout": 500});
         on_exit {
             d.releaseAll();
             delete d;
@@ -3463,7 +3670,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
     #! The close of an older connection, reported while a connect runs its handshake, does not cancel the HELLO
     #! watchdog of the connection the connect makes
     discordWatchdogCloseDuringHandshakeTest() {
-        WdDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger});
+        WdDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger});
         on_exit {
             d.releaseAll();
             delete d;
@@ -3526,7 +3733,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
 
     #! A HELLO watchdog that cannot be armed is logged; the connect succeeds
     discordArmFailsTest() {
-        WdDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger});
+        WdDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger});
         on_exit {
             d.releaseAll();
             delete d;
@@ -3541,7 +3748,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
     #! A connect whose connection was published (arming its watchdog) and whose start then fails cancels the watchdog
     #! of that connection, which is no longer the client's
     discordPublishedConnectFailsTest() {
-        WdDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger});
+        WdDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger});
         on_exit {
             d.releaseAll();
             delete d;
@@ -3556,7 +3763,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
 
     #! A reconnect forced for a connection that an explicit connect replaced while it waited is not made
     discordForcedReconnectNewerConnectionTest() {
-        WdDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger});
+        WdDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger});
         on_exit {
             d.releaseAll();
             delete d;
@@ -3588,7 +3795,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
 
     #! A reconnect forced for a connection that an explicit disconnect, ahead of it, closed is not made
     discordForcedReconnectAfterDisconnectTest() {
-        WdDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger});
+        WdDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger});
         on_exit {
             d.releaseAll();
             delete d;
@@ -3620,7 +3827,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
 
     #! A HELLO watchdog timer whose callback runs after the watchdog was re-armed for a newer connection does nothing
     discordStaleHelloFireTest() {
-        WdDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger});
+        WdDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger});
         on_exit {
             d.releaseAll();
             delete d;
@@ -3646,7 +3853,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
 
     #! As discordStaleHelloFireTest() for the RESUME watchdog
     discordStaleResumeFireTest() {
-        WdDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger});
+        WdDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger});
         on_exit {
             d.releaseAll();
             delete d;
@@ -3669,7 +3876,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
 
     #! The RESUME watchdog is canceled by the events and the close of its own connection only
     discordResumeKeyedTest() {
-        WdDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger});
+        WdDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger});
         on_exit {
             d.releaseAll();
             delete d;
@@ -3688,7 +3895,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
     #! A heartbeat that detected a zombie connection whose reconnect is not made is cleared once its thread ended, so
     #! a new connection starts its own
     discordZombieHandoffFailsTest() {
-        HbDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger});
+        HbDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger});
         on_exit {
             d.releaseAll();
             delete d;
@@ -3711,7 +3918,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
     #! A Discord client raises EVENT_WS_CLOSED, and its gateway data provider its connection and disconnection
     #! events
     discordClosedEventTest() {
-        WdDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger});
+        WdDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger});
         on_exit {
             d.releaseAll();
         }
@@ -3745,7 +3952,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
     #! A gateway data provider created from a client the caller keeps is destroyed when it goes out of scope: it
     #! disconnects the client and is no longer its observer
     discordProviderScopeTest() {
-        WdDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger});
+        WdDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger});
         on_exit {
             d.releaseAll();
             delete d;
@@ -3764,7 +3971,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
 
     #! A deleted gateway data provider is no longer an observer of the client, so later events do not reach it
     discordProviderDeleteTest() {
-        WdDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger});
+        WdDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger});
         on_exit {
             d.releaseAll();
             delete d;
@@ -3786,7 +3993,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
 
     #! Two gateway data providers on one client both get its events and both stop observing it
     discordTwoProvidersTest() {
-        WdDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger});
+        WdDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger});
         on_exit {
             d.releaseAll();
             delete d;
@@ -3817,7 +4024,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
     #! The destructor waits for a forced reconnect that waits for the action, so the reconnect does not run on a
     #! destroyed client
     discordDestructorWaitsReconnectTest() {
-        WdDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger});
+        WdDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger});
         Queue events = d.events;
         Counter release_action = d.release_action;
         on_exit if (release_action.getCount()) {
@@ -3845,7 +4052,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
 
     #! When the heartbeat thread releases the last reference to the client, the destructor runs on it and completes
     discordLastRefOnHeartbeatThreadTest() {
-        HbDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger});
+        HbDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger});
         Queue events = d.events;
         Queue lifecycle = d.lifecycle;
         Queue hb_tids = d.hb_tids;
@@ -3876,7 +4083,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
 
     #! Dropping the last reference to a connected client whose heartbeat runs destroys it at once
     discordDropConnectedClientTest() {
-        HbDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger});
+        HbDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger});
         Queue events = d.events;
         Queue lifecycle = d.lifecycle;
         # no HELLO, so no delivery task holds a reference: the heartbeat is started directly
@@ -3893,7 +4100,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
     discordDestructorOnCancelledThreadTest() {
         TestThreads::cancel_expected = True;
         on_exit TestThreads::cancel_expected = False;
-        HbDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger});
+        HbDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger});
         Queue events = d.events;
         Queue lifecycle = d.lifecycle;
         # no HELLO, so no delivery task holds a reference: the heartbeat is started directly
@@ -3932,7 +4139,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
 
     #! EVENT_WS_CLOSED is raised also when a step of the Discord closing callback fails
     discordClosedOnStepErrorTest() {
-        WdDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger});
+        WdDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger});
         on_exit {
             d.releaseAll();
             delete d;
@@ -3950,7 +4157,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
 
     #! heartbeatHandoffFailed() called on the heartbeat thread does not wait for that thread
     discordHandoffOnHeartbeatThreadTest() {
-        HbDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger});
+        HbDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger});
         on_exit {
             d.releaseAll();
             delete d;
@@ -3965,7 +4172,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
 
     #! A heartbeat thread started with the start_thread option holds no reference to the client while it waits
     discordStartThreadHeartbeatDropTest() {
-        HbDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger,
+        HbDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger,
             "start_thread": int sub (code c) { return background TestThreads::run(c); }});
         Queue events = d.events;
         Queue lifecycle = d.lifecycle;
@@ -3983,7 +4190,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
     */
     discordDestructorOnHeartbeatWithReconnectTest(*bool beat_first) {
         GatedStarter starter();
-        HbDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger,
+        HbDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger,
             "start_thread": \starter.start()});
         if (beat_first) {
             starter.wait_before_return = d.zombie_reached;
@@ -4024,7 +4231,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
     #! waits for the heartbeat thread, which stops its own record in the reconnect, and does not detach it
     discordDeleteDuringInlineReconnectTest() {
         FailingStarter starter();
-        InlineHoldDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger,
+        InlineHoldDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger,
             "start_thread": \starter.start()});
         Queue events = d.events;
         Counter rel1 = d.release_inline;
@@ -4061,7 +4268,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
     #! then waits for the heartbeat thread to end
     discordDeleteAfterInlineStopTest() {
         FailingStarter starter();
-        InlineHoldDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger,
+        InlineHoldDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger,
             "start_thread": \starter.start()});
         Queue events = d.events;
         Counter rel1 = d.release_inline;
@@ -4097,7 +4304,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
     #! thread that will never run it
     discordDroppedStartTest() {
         Queue dropped();
-        WdDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger,
+        WdDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger,
             "start_thread": int sub (code c) { dropped.push(True); return 0; }});
         d.connect();
         d.triggerZombieForTest(d.getCurrentConnectionId());
@@ -4114,7 +4321,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
     #! the hook's thread then ends without running it: the destructor, on the heartbeat thread, does not wait for it
     discordDestructorOnHeartbeatDroppedReconnectTest() {
         GatedStarter starter();
-        HbDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger,
+        HbDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger,
             "start_thread": \starter.start()});
         Queue events = d.events;
         Queue lifecycle = d.lifecycle;
@@ -4146,7 +4353,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
 
     #! A step of the closing callback that fails does not keep the heartbeat from being stopped
     discordClosingStepsGuardedTest() {
-        HbDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger});
+        HbDiscord d({"url": "ws://" + host + ":" + ports.h1, "token": "x", "logger": logger});
         on_exit {
             d.releaseAll();
             delete d;
@@ -4654,7 +4861,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
             server_events.push("request");
             server_done.waitForZero(LifecycleWsClient::HandoffTimeout * 2);
         });
-        LifecycleWsClient c(sub (*data msg) {}, {"url": "ws://127.0.0.1:" + port, "logger": logger,
+        LifecycleWsClient c(sub (*data msg) {}, {"url": "ws://" + host + ":" + port, "logger": logger,
             "timeout": LifecycleWsClient::HandoffTimeout * 4, "connect_timeout": LifecycleWsClient::HandoffTimeout * 4});
         Queue ready();
         c.connectAsync(NOTHING, ready);
