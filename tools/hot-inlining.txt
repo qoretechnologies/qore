@@ -66,3 +66,6 @@ QoreIRInterpreter::execute qore_rt_try_self_call_fast_object
 # function): GCC stopped inlining it into the fast method call when the unit grew (qore#8033, jit fs row +3 Ir)
 qore_rt_call_method_fast_impl qore_rt_ast_visible_body_locals
 qore_rt_call_fast qore_rt_ast_visible_body_locals
+# the release of the argument list of a call matched at run time to the thread's spare lists (qore#7917: GCC stopped
+# inlining it when the loop's implicit-argument context gave it a third caller)
+thread_release_call_args qore_list_private::releaseForReuse
