@@ -135,7 +135,8 @@ public:
     //! checks the context and applies it; on failure, active() returns false and the exception is in \a xsink
     /** @param ctx the context; the scope takes a reference to it
         @param mode see Mode
-        @param xsink for the exceptions; must remain valid until the scope is destroyed
+        @param xsink for the exceptions, and for the release of the Program references that the scope holds; must
+        remain valid until the scope is destroyed
     */
     DLLLOCAL QoreCallContextScope(const qore_call_context_private& ctx, Mode mode, ExceptionSink* xsink);
 
@@ -153,8 +154,6 @@ public:
 private:
     //! the context, referenced; released last
     SimpleRefHolder<qore_call_context_private> ctx;
-    //! for the release of the Program references
-    ExceptionSink* xsink;
     //! the application of the context, referenced while the context is applied
     ReferenceHolder<QoreProgram> app;
     //! the Program of the context, referenced while it is entered (EnterProgram)
@@ -172,7 +171,7 @@ private:
     bool is_active = false;
 
     //! checks the context and installs it; returns 0 if applied, -1 with an exception in xsink if refused
-    DLLLOCAL int apply(Mode mode);
+    DLLLOCAL int apply(Mode mode, ExceptionSink* xsink);
 };
 
 #endif // _QORE_CLASS_CALLCONTEXT_H

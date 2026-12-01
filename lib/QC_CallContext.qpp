@@ -109,14 +109,14 @@ QoreValue qore_call_context_private::run(const ResolvedCallReferenceNode* code, 
 }
 
 QoreCallContextScope::QoreCallContextScope(const qore_call_context_private& c, Mode mode, ExceptionSink* xsink)
-        : ctx(const_cast<qore_call_context_private*>(&c)), xsink(xsink), app(xsink), ctx_pgm(xsink)
+        : ctx(const_cast<qore_call_context_private*>(&c)), app(xsink), ctx_pgm(xsink)
 #ifdef DEBUG
         , tid(q_gettid())
 #endif
         {
     assert(xsink);
     c.ref();
-    is_active = !apply(mode);
+    is_active = !apply(mode, xsink);
 }
 
 QoreCallContextScope::~QoreCallContextScope() {
@@ -126,7 +126,7 @@ QoreCallContextScope::~QoreCallContextScope() {
     assert(tid == q_gettid());
 }
 
-int QoreCallContextScope::apply(Mode mode) {
+int QoreCallContextScope::apply(Mode mode, ExceptionSink* xsink) {
     const qore_call_context_private& c = **ctx;
 
     // the Program that the context was captured in
