@@ -3370,6 +3370,9 @@
       common to visible user variants (such as \c CF_DEPRECATED and \c CF_USES_EXTRA_ARGS), and
       @ref Qore::Reflection::AbstractReflectionFunction::getDomain() "getDomain()" uses the defining Program's parse options (<a href="https://github.com/qoretechnologies/qore/issues/8201">issue 8201</a>)
 
+
+    - a closure declared with a modifier other than \c synchronized, such as <tt>deprecated sub () {}</tt>, is no longer
+      created as synchronized (@ref closure_modifiers; <a href="https://github.com/qoretechnologies/qore/issues/8202">issue 8202</a>)
     - a @ref Qore::Program "Program" created while restricted code is on the call stack takes and locks the
       functional-domain restrictions of that code whatever code creates it, and no code is parsed for that code in a
       Program with fewer restrictions (@ref program_creator_restrictions;
