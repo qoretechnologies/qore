@@ -22769,6 +22769,104 @@ static void ut_manager_streaming_abandon_releases_connection(UnitTestCounters& c
     UT_ASSERT(c, closed_by_client.load(), "the server sees the client close the connection");
 }
 
+//! An HTTP/1.1 connection that the manager may reserve two streams of
+/** The second stream models a request that reserved a stream of a multiplexed connection concurrently and has not
+    submitted it yet; the requests of the tests are submitted on the real HTTP/1.1 connection, one at a time.
+*/
+class DLLLOCAL UtTwoStreamH1Connection : public Http1ClientConnection {
+public:
+    DLLLOCAL UtTwoStreamH1Connection(int port, ExceptionSink* xsink, HttpClientConnectionManagerBase* mgr)
+        : Http1ClientConnection("127.0.0.1", port, false, xsink, mgr) {
+    }
+
+    DLLLOCAL int getMaxConcurrentStreams() const override {
+        return 2;
+    }
+};
+
+// The code that takes a stream reservation releases it once, after the submit (qore#7309): requestStreaming()
+// released the reservation of its request twice, as the connection's submit released it too, and so released the
+// reservation of another request of the connection, whose stream could then be reserved by a third request.
+// request() released it once, in the submit; both must leave the reservation of the other request.
+static void ut_manager_request_keeps_concurrent_reservation(UnitTestCounters& c) {
+    for (int streaming = 0; streaming < 2; ++streaming) {
+        std::string l(streaming ? "requestStreaming()" : "request()");
+        ExceptionSink xsink;
+        UtCountingH1Server server;
+        if (server.start() != 0) {
+            UT_ASSERT(c, false, "test server bind/listen failed");
+            return;
+        }
+        server.serveOneResponse();
+
+        HttpClientConnectionManagerBase::Options opts;
+        opts.connect_timeout_ms = 5000;
+        opts.request_timeout_ms = 5000;
+        ReferenceHolder<UtCloseQueueManager> mgr(new UtCloseQueueManager(opts, &xsink), &xsink);
+        ReferenceHolder<UtTwoStreamH1Connection> conn(new UtTwoStreamH1Connection(server.port, &xsink, *mgr),
+            &xsink);
+        UT_ASSERT(c, !xsink, (l + ": the fixtures construct").c_str());
+        if (xsink || !mgr || !conn) {
+            xsink.clear();
+            if (conn) {
+                conn->setManager(nullptr);
+            }
+            server.wakeUnused();
+            return;
+        }
+        bool ready = conn->waitForReadyOrError(5000, &xsink);
+        UT_ASSERT(c, ready && !xsink, (l + ": the connection is ready").c_str());
+        if (!ready || xsink) {
+            xsink.clear();
+            conn->setManager(nullptr);
+            conn->closeConnection(&xsink);
+            xsink.clear();
+            server.wakeUnused();
+            return;
+        }
+        mgr->addPooledForOrigin(*conn, "127.0.0.1", server.port, false);
+
+        // the reservation of another request of the connection, which it has not submitted yet
+        UT_ASSERT(c, conn->tryReserveStream(), (l + ": the other request reserves a stream").c_str());
+        UT_ASSERT_EQ(c, 1, conn->getPendingStreamCount(), (l + ": one reservation").c_str());
+
+        if (streaming) {
+            QoreChannel* channel_raw = nullptr;
+            int64_t stream_id = mgr->requestStreaming("GET", "http", "127.0.0.1", server.port, "/", nullptr,
+                nullptr, 0, channel_raw, &xsink);
+            ReferenceHolder<QoreChannel> channel(channel_raw, &xsink);
+            UT_ASSERT(c, !xsink && stream_id >= 0 && channel_raw, (l + ": the request is submitted").c_str());
+            UT_ASSERT_EQ(c, 1, conn->getPendingStreamCount(),
+                (l + ": the request released its own reservation only").c_str());
+            if (channel_raw) {
+                UT_ASSERT_EQ(c, (int64)200, ut_read_streaming_status(channel_raw, &xsink),
+                    (l + ": the request is answered").c_str());
+                channel_raw->close();
+            }
+        } else {
+            ReferenceHolder<QoreHashNode> resp(mgr->request("GET", "http", "127.0.0.1", server.port, "/", nullptr,
+                nullptr, 0, 5000, &xsink, nullptr), &xsink);
+            UT_ASSERT(c, !xsink && resp, (l + ": the request is answered").c_str());
+            if (resp) {
+                UT_ASSERT_EQ(c, (int64)200, resp->getKeyValue("status_code").getAsBigInt(),
+                    (l + ": the response status").c_str());
+            }
+            UT_ASSERT_EQ(c, 1, conn->getPendingStreamCount(),
+                (l + ": the request released its own reservation only").c_str());
+        }
+        xsink.clear();
+        UT_ASSERT_EQ(c, 1, server.accepted.load(), (l + ": the request was served on the pooled connection").c_str());
+
+        // the other request gives up its reservation
+        conn->releaseStreamReservation();
+        UT_ASSERT_EQ(c, 0, conn->getPendingStreamCount(), (l + ": no reservation is left").c_str());
+        server.wakeUnused();
+        mgr->closeAll(&xsink);
+        xsink.clear();
+        conn->setManager(nullptr);
+    }
+}
+
 // the calls of the hook of ut_manager_new_connection_closed_before_reservation()
 static std::atomic<int> ut_new_connection_hook_calls{0};
 
@@ -33723,6 +33821,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_manager_streaming_repeats_on_closed_reused_connection(c);
     ut_manager_streaming_repeat_limits(c);
     ut_manager_streaming_abandon_releases_connection(c);
+    ut_manager_request_keeps_concurrent_reservation(c);
     ut_manager_new_connection_closed_before_reservation(c);
     ut_manager_closed_new_connection_detached(c);
     ut_manager_evicted_closed_connection_detached(c);
