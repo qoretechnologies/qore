@@ -870,7 +870,7 @@ if (!exists result) {
         @param reason explanation delivered to workers @return number of requests delivered
         @note Completion is separate: use getProgram().waitForThreads() from a worker and deliver an idle event.
     */
-    int cancelThreads(string reason = "REPL requested thread termination") {
+    int cancelThreads(string reason = "REPL requested thread termination") [dom=THREAD_CONTROL,EMBEDDED_LOGIC] {
         return pgm.cancelThreads(reason);
     }
 
@@ -1964,7 +1964,7 @@ if (!exists result) {
         - Reverse history search (Ctrl+R)
         - Tab completion for REPL commands
     */
-    run(*hash<auto> options) {
+    run(*hash<auto> options) [dom=TERMINAL_IO] {
         # Print banner unless disabled
         if (!options.no_banner) {
             printOutput(sprintf("%s %s %s\n%s %s %s %s %s\n",
