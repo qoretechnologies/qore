@@ -444,6 +444,9 @@ void DatasourcePool::freeDS(ExceptionSink* xsink) {
    thread_use_t::iterator i = tmap.find(tid);
    // the thread must hold a connection: see freeDSIfHeld()
    assert(i != tmap.end());
+   if (i == tmap.end()) {
+      return;
+   }
    assert(!pool[i->second]->isInTransaction());
    free_list.push_back(i->second);
    tid_list[i->second] = 0;
@@ -461,7 +464,7 @@ void DatasourcePool::freeDSIfHeld(Datasource* ds, ExceptionSink* xsink) {
     {
         AutoLocker al((QoreThreadLock*)this);
         thread_use_t::iterator i = tmap.find(q_gettid());
-        if (i == tmap.end() || pool[i->second] != ds) {
+        if (i == tmap.end() || (ds && pool[i->second] != ds)) {
             return;
         }
     }

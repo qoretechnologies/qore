@@ -1080,9 +1080,10 @@ static QoreValue f_dbitest_release_open(const QoreListNode* args, RuntimeConfig&
     return QoreValue();
 }
 
-//! Qore::DbiTest::fail_next_open(): the next connection opened by the driver fails with DBI-TEST-OPEN-ERROR
+//! Qore::DbiTest::fail_next_open(bool fail = True): the next connection opened by the driver fails with
+//! DBI-TEST-OPEN-ERROR; False clears the request
 static QoreValue f_dbitest_fail_next_open(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
-    dbitest_fail_next_open = true;
+    dbitest_fail_next_open = get_param_value(args, 0).getAsBool();
     return QoreValue();
 }
 
@@ -1098,7 +1099,7 @@ static void dbitest_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink
     DbiTestNS.addBuiltinVariant("release_open", f_dbitest_release_open, QCF_NO_FLAGS, QDOM_DATABASE,
         nothingTypeInfo);
     DbiTestNS.addBuiltinVariant("fail_next_open", f_dbitest_fail_next_open, QCF_NO_FLAGS, QDOM_DATABASE,
-        nothingTypeInfo);
+        nothingTypeInfo, 1, boolTypeInfo, QoreValue(true), "fail");
 
     qore_dbi_method_list methods;
     dbitest_add_methods(methods, true, true);

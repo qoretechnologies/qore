@@ -48,6 +48,8 @@ public class DatasourcePoolReleaseOnceTest inherits QUnit::Test {
         addTestCase("a lost connection whose recovery releases the thread's connection", \recoveryRollbackTest());
         addTestCase("a lost connection whose recovery commits through the pool", \recoveryCommitTest());
         addTestCase("a lost connection whose recovery cannot reopen the connection", \recoveryOpenFailsTest());
+        addTestCase("a lost connection of a statement whose recovery cannot reopen the connection",
+            \statementRecoveryOpenFailsTest());
         addTestCase("a lost connection with no recovery", \noRecoveryTest());
         addTestCase("the pool is usable after a recovery", \poolUsableTest());
         set_return_value(main());
@@ -79,6 +81,8 @@ public class DatasourcePoolReleaseOnceTest inherits QUnit::Test {
         recoveries = 0;
         recovery = rec;
         remove recovery_ex;
+        # a request that no open consumed does not fail the open of this test
+        Qore::DbiTest::fail_next_open(False);
         try {
             dsp = new DatasourcePool("dbitest:u/p@db{min=1,max=2}");
             dsp.getServerVersion();
@@ -119,6 +123,29 @@ public class DatasourcePoolReleaseOnceTest inherits QUnit::Test {
         assertEq("DBI-TEST-OPEN-ERROR", recovery_ex.err, "the recovery's call through the pool failed to open");
         assertFalse(dsp.inTransaction(), "no connection is allocated to the thread");
         # the pool's connection was released once: a thread can still allocate it
+        dsp.beginTransaction();
+        assertTrue(dsp.inTransaction());
+        dsp.rollback();
+    }
+
+    #! the statement of a pool releases the connection with the same rule
+    statementRecoveryOpenFailsTest() {
+        init("rollback-open-fails");
+        SQLStatement stmt(dsp);
+        stmt.prepare("insert into t values (%v)");
+        stmt.bind(1);
+        SqlMutationDeclaration decl(dsp, OpInfo);
+        try {
+            call_function("dbg_ds_arm_connection_abort", dsp, OpInfo.op_id, FaultAfterExec);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "NO-FUNCTION" || ex.err == "UNDEFINED-FUNCTION-CALL") {
+                testSkip("debug build required for dbg_ds_arm_connection_abort()");
+            }
+            rethrow;
+        }
+        assertThrows("DBI:DBG:CONNECTION-ABORTED", \stmt.exec());
+        assertEq(1, recoveries);
+        assertFalse(dsp.inTransaction(), "no connection is allocated to the thread");
         dsp.beginTransaction();
         assertTrue(dsp.inTransaction());
         dsp.rollback();

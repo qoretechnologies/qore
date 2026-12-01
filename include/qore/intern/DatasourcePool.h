@@ -309,7 +309,7 @@ protected:
     DLLLOCAL Datasource* getDS(bool& new_ds, ExceptionSink* xsink);
     //! releases the connection that the calling thread holds; the thread must hold one
     DLLLOCAL void freeDS(ExceptionSink* xsink);
-    //! releases the connection \a ds if the calling thread still holds it, and does nothing if it does not
+    //! releases the connection \a ds (any connection if \a ds is null) if the calling thread still holds it, and does nothing if it does not
     /** A connection is released by the call that allocated it, and also by a call that recovery code makes while that
         call runs (ex: from a mutation observer, with the connection lost), so that the call that allocated it must not
         release it again (qore#8226)
@@ -491,7 +491,9 @@ public:
     DLLLOCAL virtual Datasource* helperEndActionImpl(char cmd, bool new_transaction, ExceptionSink* xsink) {
         //printd(5, "DatasourcePool::helperEndAction() cmd: %d '%s', nt: %d\n", cmd, DAH_TEXT(cmd), new_transaction);
         if (cmd == DAH_RELEASE) {
-            freeDS(xsink);
+            // a call made while the call of the statement ran (recovery code) can have released the connection
+            // already (qore#8226)
+            freeDSIfHeld(nullptr, xsink);
             return 0;
         }
 
