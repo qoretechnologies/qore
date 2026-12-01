@@ -89,6 +89,20 @@ if (order =~ /^dispatch-/) {
             printf("%s: %s\n", label, ex.err);
         }
     }
+} else if (order == "qunit-injected") {
+    # a library module's member that reads a file that its caller names declares FILESYSTEM: code restricted from the
+    # file system cannot create such an object (QUnit's DependencyInjectedTest)
+    Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+    p.setExecMode(Modes{mode});
+    try {
+        p.parse("%requires QUnit\nclass T inherits QUnit::DependencyInjectedTest { "
+            "constructor() : DependencyInjectedTest(\"t\", \"1.0\", ()) {} "
+            "private performInjectionsImpl() {} private string getScriptPathImpl() { return \"/x\"; } }", "qunit");
+        printf("qunit-injected: parsed\n");
+    } catch (hash<ExceptionInfo> ex) {
+        # the constructor's FILESYSTEM domain refuses it, not anything else
+        printf("qunit-injected: %s%s\n", ex.err, ex.desc =~ /DependencyInjectedTest.*FILESYSTEM/ ? " FILESYSTEM" : "");
+    }
 } else if (order == "container-importer") {
     # a Program container given with Program::loadUserModuleWithProgram(): the module keeps the previous rule, with the
     # options of the importing Program

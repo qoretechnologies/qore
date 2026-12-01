@@ -66,6 +66,7 @@ class ModuleOwnOptionsTest inherits QUnit::Test {
         addTestCase("the AOT images of library modules", \testAot());
         addTestCase("a module loaded by its path keeps the restrictions of its loader", \testByPath());
         addTestCase("a library module in a restricted Program container", \testContainer());
+        addTestCase("QUnit's injected test refuses code restricted from the file system", \testQUnitInjected());
         addTestCase("a library module calls the call references of its callers with its own options", \testDispatch());
         set_return_value(main());
     }
@@ -213,6 +214,14 @@ class ModuleOwnOptionsTest inherits QUnit::Test {
             ("dispatch-plain-first",));
         check("Q6874DispatchDbg", "Q6874DispatchDbg", "-", lib_dir, exp_debugger + exp_plain, "dispatch with debugger",
             ("dispatch-debugger-first",));
+    }
+
+    testQUnitInjected() {
+        # QUnit's DependencyInjectedTest reads and parses a file that its subclass names: code restricted from the file
+        # system cannot create it, although QUnit loads in such a Program (qore#6874)
+        string qlib = normalize_dir(get_script_dir() + "/../../../../../qlib");
+        check("QUnit", "-", "-", lib_dir + ":" + qlib + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : ""),
+            "qunit-injected: PARSE-EXCEPTION FILESYSTEM\n", "QUnit DependencyInjectedTest", ("qunit-injected",));
     }
 
     testContainer() {
