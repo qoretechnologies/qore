@@ -249,10 +249,11 @@ c(2.5); # calls f(float)
     sandbox; the sandbox of a sandboxed caller still governs it too, as it does a method of a class of that
     %Program.  Once the deletion of that %Program has started, a call of the closure raises \c PROGRAM-ERROR.\n\n
     @anchor closure_modifiers
-    A closure declared with @ref synchronized "synchronized" executes in at most one thread at a time: entering the
-    closure acquires a recursive per-closure lock that participates in %Qore's deadlock detection, as with a
-    synchronized function.  Other modifiers accepted on a closure (@ref deprecated "deprecated" and
-    @ref mod_public "public") do not synchronize calls to the closure.\n\n
+    A closure declared with @ref synchronized "synchronized" acquires a recursive per-closure lock that participates in
+    %Qore's deadlock detection on entry, as with a synchronized function (note: \c qcc AOT output does not preserve the
+    closure \c synchronized flag yet; see <a href="https://github.com/qoretechnologies/qore/issues/8236">issue 8236</a>).
+    Other modifiers accepted on a closure (@ref deprecated "deprecated" and @ref mod_public "public") do not
+    synchronize calls to the closure.\n\n
     Note that parameter and return types are required when the @ref Qore::PO_REQUIRE_TYPES or @ref Qore::PO_REQUIRE_PROTOTYPES parse options are set.
 
     @par Example

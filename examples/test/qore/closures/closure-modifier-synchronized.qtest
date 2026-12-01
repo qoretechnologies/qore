@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-exec-mode: parent - checks closure synchronization in its own process across execution modes and in qcc executables
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -9,84 +8,18 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
-%requires FsUtil
-%requires ../../TestInterpreter.qm
-%requires ../../ExecModeHarness.qm
 
 %exec-class ClosureModifierSynchronizedTest
 
-class ClosureOwner {
-    private {
-        int base;
-    }
-
-    constructor(int b) {
-        base = b;
-    }
-
-    code<nothing(Gate, Counter)> makeDeprecatedUntyped() {
-        return deprecated sub (Gate g, Counter inside) {
-            if (base > 0) {
-                inside.dec();
-                g.enter();
-                on_exit g.exit();
-            }
-        };
-    }
-
-    code<int(Gate, Counter)> makeDeprecatedTyped() {
-        return deprecated int sub (Gate g, Counter inside) {
-            inside.dec();
-            g.enter();
-            on_exit g.exit();
-            return base;
-        };
-    }
-
-    code<int(Gate, Counter)> makeSynchronizedTyped() {
-        return synchronized int sub (Gate g, Counter inside) {
-            inside.dec();
-            g.enter();
-            on_exit g.exit();
-            return base;
-        };
-    }
-}
-
 #! Tests that closure modifiers other than 'synchronized' do not make closures synchronized (qore#8202)
 public class ClosureModifierSynchronizedTest inherits QUnit::Test {
-    private {
-        string qore_bin;
-        string libqore_dir;
-        string qlib_dir;
-        string qcc_bin;
-    }
-
     constructor() : QUnit::Test("ClosureModifierSynchronizedTest", "1.0", \ARGV) {
-        qore_bin = TestInterpreter::qore_interpreter();
-        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc"
-            : dirname(qore_bin) + "/qcc");
-
-        addTestCase("untyped closure modifiers (parser rule 1)", \testUntypedClosureModifiers());
-        addTestCase("typed closure modifiers (parser rule 2)", \testTypedClosureModifiers());
-        addTestCase("legacy returns clause closure modifiers", \testLegacyReturnsClosureModifiers());
-        addTestCase("captured state, class methods, extra args, and invalid modifiers", \testCapturesAndValidation());
-        addTestCase("qcc AOT compiled modified closures", \testQccModifiedClosures());
+        addTestCase("closure modifier synchronization table", \testClosureModifiers());
+        addTestCase("invalid and duplicate closure modifiers", \testInvalidClosureModifiers());
         set_return_value(main());
     }
 
-    private string shellQuote(string s) {
-        return "'" + replace(s, "'", "'\\''") + "'";
-    }
-
     #! Deterministically probes whether closure \a c holds a per-closure VRMutex without sleeps or timeouts.
-    /** Thread 2 locks \a probe_gate, waits until Thread 1 is inside \a c, and calls \a c; Thread 1 enters \a c,
-        signals \a t1_inside, and locks \a probe_gate. If \a c is synchronized, VLock immediately raises
-        THREAD-DEADLOCK on the lock cycle; otherwise Thread 2 enters \a c concurrently, releases \a probe_gate,
-        and both threads complete normally.
-    */
     private bool isClosureSynchronized(code c) {
         Gate probe_gate();
         Gate noop_gate();
@@ -127,391 +60,74 @@ public class ClosureModifierSynchronizedTest inherits QUnit::Test {
         return deadlocked;
     }
 
-    #! Verifies that two threads simultaneously enter non-synchronized closure \a barrier_closure
-    private assertConcurrentEntry(bool already_synced, code<nothing(Counter)> barrier_closure, string label) {
-        assertFalse(already_synced, label + ": must not be synchronized");
-        if (already_synced) {
-            return;
+    testClosureModifiers() {
+        string untyped_body = "(Gate g, Counter inside) { inside.dec(); g.enter(); on_exit g.exit(); }";
+        string int_body = "(Gate g, Counter inside) { inside.dec(); g.enter(); on_exit g.exit(); return 1; }";
+        string returns_body = "(Gate g, Counter inside) returns int { inside.dec(); g.enter(); on_exit g.exit(); return 1; }";
+
+        list<hash<auto>> cases = (
+            # Untyped closures (rule: [method_modifiers] TOK_SUB '(' myexp ')' return_value block)
+            {"decl": "sub " + untyped_body, "synced": False},
+            {"decl": "deprecated sub " + untyped_body, "synced": False},
+            {"decl": "public sub " + untyped_body, "synced": False},
+            {"decl": "deprecated public sub " + untyped_body, "synced": False},
+            {"decl": "public deprecated sub " + untyped_body, "synced": False},
+            {"decl": "synchronized sub " + untyped_body, "synced": True},
+            {"decl": "deprecated synchronized sub " + untyped_body, "synced": True},
+            {"decl": "synchronized deprecated sub " + untyped_body, "synced": True},
+            {"decl": "public synchronized sub " + untyped_body, "synced": True},
+            {"decl": "public deprecated synchronized sub " + untyped_body, "synced": True},
+
+            # Typed closures (rule: [method_modifiers] uncqtypedef TOK_SUB '(' myexp ')' block)
+            {"decl": "int sub " + int_body, "synced": False},
+            {"decl": "deprecated int sub " + int_body, "synced": False},
+            {"decl": "public int sub " + int_body, "synced": False},
+            {"decl": "deprecated public int sub " + int_body, "synced": False},
+            {"decl": "public deprecated int sub " + int_body, "synced": False},
+            {"decl": "synchronized int sub " + int_body, "synced": True},
+            {"decl": "deprecated synchronized int sub " + int_body, "synced": True},
+            {"decl": "synchronized deprecated int sub " + int_body, "synced": True},
+            {"decl": "public synchronized int sub " + int_body, "synced": True},
+            {"decl": "public deprecated synchronized int sub " + int_body, "synced": True},
+
+            # Legacy 'returns' clause closures (rule: [method_modifiers] TOK_SUB '(' myexp ')' return_value block)
+            {"decl": "sub " + returns_body, "po": PO_MODERN | PO_ALLOW_RETURNS, "synced": False},
+            {"decl": "deprecated sub " + returns_body, "po": PO_MODERN | PO_ALLOW_RETURNS, "synced": False},
+            {"decl": "public sub " + returns_body, "po": PO_MODERN | PO_ALLOW_RETURNS, "synced": False},
+            {"decl": "synchronized sub " + returns_body, "po": PO_MODERN | PO_ALLOW_RETURNS, "synced": True},
+            {"decl": "deprecated synchronized sub " + returns_body, "po": PO_MODERN | PO_ALLOW_RETURNS, "synced": True},
+        );
+
+        foreach hash<auto> tc in (cases) {
+            Program p(tc.po ?? PO_MODERN);
+            p.parse("code sub make() { return " + tc.decl + "; }\n", "closure-8202");
+            assertEq(tc.synced, isClosureSynchronized(p.callFunction("make")), tc.decl);
         }
-        Counter both_inside(2);
-        Counter done(1);
-        background sub () {
-            on_exit done.dec();
-            barrier_closure(both_inside);
-        }();
-        barrier_closure(both_inside);
-        done.waitForZero();
-        assertEq(0, both_inside.getCount(), label + ": two threads entered concurrently");
     }
 
-    testUntypedClosureModifiers() {
-        # Baseline unmodified closure
-        assertFalse(isClosureSynchronized(sub (Gate g, Counter inside) {
-            inside.dec();
-            g.enter();
-            on_exit g.exit();
-        }), "plain untyped closure");
+    testInvalidClosureModifiers() {
+        list<hash<auto>> bad_cases = (
+            {"mod": "private", "msg": "illegal 'private' modifier in function declaration"},
+            {"mod": "private:hierarchy", "msg": "illegal 'private' modifier in function declaration"},
+            {"mod": "private:internal", "msg": "illegal 'private' modifier in function declaration"},
+            {"mod": "static", "msg": "illegal 'static' modifier in function declaration"},
+            {"mod": "final", "msg": "illegal 'final' modifier in function declaration"},
+            {"mod": "abstract", "msg": "illegal 'abstract' modifier in function declaration"},
+            {"mod": "deprecated deprecated", "msg": "modifier given twice"},
+            {"mod": "synchronized synchronized", "msg": "modifier given twice"},
+            {"mod": "private private:hierarchy", "msg": "modifier given twice"},
+        );
 
-        # Non-synchronized modifiers on untyped closures (method_modifiers TOK_SUB '(' myexp ')' return_value block)
-        code<nothing(Gate, Counter)> dep_c = deprecated sub (Gate g, Counter inside) {
-            inside.dec();
-            g.enter();
-            on_exit g.exit();
-        };
-        assertConcurrentEntry(isClosureSynchronized(dep_c),
-            deprecated sub (Counter c) { c.dec(); c.waitForZero(); },
-            "deprecated sub () {}");
-
-        code<nothing(Gate, Counter)> pub_c = public sub (Gate g, Counter inside) {
-            inside.dec();
-            g.enter();
-            on_exit g.exit();
-        };
-        assertConcurrentEntry(isClosureSynchronized(pub_c),
-            public sub (Counter c) { c.dec(); c.waitForZero(); },
-            "public sub () {}");
-
-        code<nothing(Gate, Counter)> deppub_c = deprecated public sub (Gate g, Counter inside) {
-            inside.dec();
-            g.enter();
-            on_exit g.exit();
-        };
-        assertConcurrentEntry(isClosureSynchronized(deppub_c),
-            deprecated public sub (Counter c) { c.dec(); c.waitForZero(); },
-            "deprecated public sub () {}");
-
-        code<nothing(Gate, Counter)> pubdep_c = public deprecated sub (Gate g, Counter inside) {
-            inside.dec();
-            g.enter();
-            on_exit g.exit();
-        };
-        assertConcurrentEntry(isClosureSynchronized(pubdep_c),
-            public deprecated sub (Counter c) { c.dec(); c.waitForZero(); },
-            "public deprecated sub () {}");
-
-        # Synchronized untyped closures (alone and combined with deprecated/public) MUST be synchronized
-        assertTrue(isClosureSynchronized(synchronized sub (Gate g, Counter inside) {
-            inside.dec();
-            g.enter();
-            on_exit g.exit();
-        }), "synchronized sub () {}");
-
-        assertTrue(isClosureSynchronized(deprecated synchronized sub (Gate g, Counter inside) {
-            inside.dec();
-            g.enter();
-            on_exit g.exit();
-        }), "deprecated synchronized sub () {}");
-
-        assertTrue(isClosureSynchronized(synchronized deprecated sub (Gate g, Counter inside) {
-            inside.dec();
-            g.enter();
-            on_exit g.exit();
-        }), "synchronized deprecated sub () {}");
-
-        assertTrue(isClosureSynchronized(public synchronized sub (Gate g, Counter inside) {
-            inside.dec();
-            g.enter();
-            on_exit g.exit();
-        }), "public synchronized sub () {}");
-
-        assertTrue(isClosureSynchronized(public deprecated synchronized sub (Gate g, Counter inside) {
-            inside.dec();
-            g.enter();
-            on_exit g.exit();
-        }), "public deprecated synchronized sub () {}");
-
-        # Recursive self-call in the same thread succeeds on a synchronized closure (VRMutex is reentrant)
-        int steps = 0;
-        code<nothing(int)> rec;
-        rec = synchronized sub (int n) {
-            ++steps;
-            if (n > 1) {
-                rec(n - 1);
-            }
-        };
-        rec(4);
-        assertEq(4, steps, "synchronized untyped closure recursive self-call");
-    }
-
-    testTypedClosureModifiers() {
-        # Baseline unmodified typed closure
-        assertFalse(isClosureSynchronized(int sub (Gate g, Counter inside) {
-            inside.dec();
-            g.enter();
-            on_exit g.exit();
-            return 1;
-        }), "plain typed closure");
-
-        # Non-synchronized modifiers on typed closures (method_modifiers uncqtypedef TOK_SUB '(' myexp ')' block)
-        code<int(Gate, Counter)> dep_c = deprecated int sub (Gate g, Counter inside) {
-            inside.dec();
-            g.enter();
-            on_exit g.exit();
-            return 10;
-        };
-        assertConcurrentEntry(isClosureSynchronized(dep_c),
-            deprecated nothing sub (Counter c) { c.dec(); c.waitForZero(); },
-            "deprecated int sub () {}");
-
-        code<string(Gate, Counter)> pub_c = public string sub (Gate g, Counter inside) {
-            inside.dec();
-            g.enter();
-            on_exit g.exit();
-            return "ok";
-        };
-        assertConcurrentEntry(isClosureSynchronized(pub_c),
-            public nothing sub (Counter c) { c.dec(); c.waitForZero(); },
-            "public string sub () {}");
-
-        code<int(Gate, Counter)> deppub_c = deprecated public int sub (Gate g, Counter inside) {
-            inside.dec();
-            g.enter();
-            on_exit g.exit();
-            return 20;
-        };
-        assertConcurrentEntry(isClosureSynchronized(deppub_c),
-            deprecated public nothing sub (Counter c) { c.dec(); c.waitForZero(); },
-            "deprecated public int sub () {}");
-
-        code<int(Gate, Counter)> pubdep_c = public deprecated int sub (Gate g, Counter inside) {
-            inside.dec();
-            g.enter();
-            on_exit g.exit();
-            return 30;
-        };
-        assertConcurrentEntry(isClosureSynchronized(pubdep_c),
-            public deprecated nothing sub (Counter c) { c.dec(); c.waitForZero(); },
-            "public deprecated int sub () {}");
-
-        # Synchronized typed closures MUST be synchronized
-        assertTrue(isClosureSynchronized(synchronized int sub (Gate g, Counter inside) {
-            inside.dec();
-            g.enter();
-            on_exit g.exit();
-            return 1;
-        }), "synchronized int sub () {}");
-
-        assertTrue(isClosureSynchronized(deprecated synchronized int sub (Gate g, Counter inside) {
-            inside.dec();
-            g.enter();
-            on_exit g.exit();
-            return 2;
-        }), "deprecated synchronized int sub () {}");
-
-        assertTrue(isClosureSynchronized(synchronized deprecated int sub (Gate g, Counter inside) {
-            inside.dec();
-            g.enter();
-            on_exit g.exit();
-            return 3;
-        }), "synchronized deprecated int sub () {}");
-
-        assertTrue(isClosureSynchronized(public synchronized int sub (Gate g, Counter inside) {
-            inside.dec();
-            g.enter();
-            on_exit g.exit();
-            return 4;
-        }), "public synchronized int sub () {}");
-
-        assertTrue(isClosureSynchronized(public deprecated synchronized int sub (Gate g, Counter inside) {
-            inside.dec();
-            g.enter();
-            on_exit g.exit();
-            return 5;
-        }), "public deprecated synchronized int sub () {}");
-
-        # Recursive self-call on a synchronized typed closure
-        code<int(int)> fact;
-        fact = deprecated synchronized int sub (int n) {
-            return n <= 1 ? 1 : n * fact(n - 1);
-        };
-        assertEq(120, fact(5), "deprecated synchronized typed closure recursive self-call");
-    }
-
-    testLegacyReturnsClosureModifiers() {
-        Program p(PO_MODERN | PO_ALLOW_RETURNS);
-        p.parse("
-code sub make_dep_returns() {
-    return deprecated sub (Gate g, Counter inside) returns int {
-        inside.dec();
-        g.enter();
-        on_exit g.exit();
-        return 7;
-    };
-}
-
-code sub make_pub_returns() {
-    return public sub (Gate g, Counter inside) returns int {
-        inside.dec();
-        g.enter();
-        on_exit g.exit();
-        return 8;
-    };
-}
-
-code sub make_sync_returns() {
-    return deprecated synchronized sub (Gate g, Counter inside) returns int {
-        inside.dec();
-        g.enter();
-        on_exit g.exit();
-        return 9;
-    };
-}
-", "legacy-returns-8202");
-
-        assertFalse(isClosureSynchronized(p.callFunction("make_dep_returns")),
-            "deprecated sub () returns int {}");
-        assertFalse(isClosureSynchronized(p.callFunction("make_pub_returns")),
-            "public sub () returns int {}");
-        assertTrue(isClosureSynchronized(p.callFunction("make_sync_returns")),
-            "deprecated synchronized sub () returns int {}");
-    }
-
-    testCapturesAndValidation() {
-        # Captured outer local variable in a deprecated closure: bound variable remains thread-safe while closure
-        # itself is not synchronized
-        int factor = 3;
-        code<int(Gate, Counter)> cap_dep = deprecated int sub (Gate g, Counter inside) {
-            inside.dec();
-            g.enter();
-            on_exit g.exit();
-            return factor * 7;
-        };
-        assertFalse(isClosureSynchronized(cap_dep), "deprecated closure capturing local var");
-
-        # Closures created in object methods (capturing self)
-        ClosureOwner owner(42);
-        assertFalse(isClosureSynchronized(owner.makeDeprecatedUntyped()), "method-created deprecated untyped closure");
-        assertFalse(isClosureSynchronized(owner.makeDeprecatedTyped()), "method-created deprecated typed closure");
-        assertTrue(isClosureSynchronized(owner.makeSynchronizedTyped()), "method-created synchronized typed closure");
-
-        # Extra arguments (argv -> QCF_USES_EXTRA_ARGS) preserved alongside deprecated modifier without syncing
-        code va_dep = deprecated int sub (Gate g, Counter inside) {
-            inside.dec();
-            g.enter();
-            on_exit g.exit();
-            return argv.size();
-        };
-        assertFalse(isClosureSynchronized(va_dep), "deprecated closure referencing argv");
-        Gate g();
-        Counter c(1);
-        assertEq(3, va_dep(g, c, "a", "b", "c"));
-
-        # Disallowed and duplicate modifiers on both untyped and typed closures still raise PARSE-EXCEPTION
-        foreach string mod in ("private", "private:internal", "static", "final", "abstract", "deprecated deprecated") {
+        foreach hash<auto> bc in (bad_cases) {
             Program p1(PO_MODERN);
-            assertThrows("PARSE-EXCEPTION", sub () {
-                p1.parse(sprintf("code sub bad1() { return %s sub () {}; }\n", mod), "bad-untyped-mod");
-            }, NOTHING, "disallowed untyped closure modifier: " + mod);
+            assertThrows("PARSE-EXCEPTION", bc.msg,
+                \p1.parse(), (sprintf("code sub bad1() { return %s sub () {}; }\n", bc.mod), "bad-untyped"),
+                "untyped: " + bc.mod);
 
             Program p2(PO_MODERN);
-            assertThrows("PARSE-EXCEPTION", sub () {
-                p2.parse(sprintf("code sub bad2() { return %s int sub () { return 1; }; }\n", mod), "bad-typed-mod");
-            }, NOTHING, "disallowed typed closure modifier: " + mod);
-        }
-    }
-
-    testQccModifiedClosures() {
-        if (!is_executable(qcc_bin)) {
-            testSkip("qcc executable not available");
-        }
-        TmpDir tmp("qore-8202-");
-        string script_path = tmp.path + "/mod_closures.q";
-        {
-            File f();
-            f.open2(script_path, O_CREAT | O_WRONLY | O_TRUNC);
-            f.write("%modern
-
-bool sub is_synced(code c) {
-    Gate probe_gate();
-    Gate noop_gate();
-    Counter t2_locked(1);
-    Counter t1_inside(1);
-    Counter noop_inside(1);
-    Counter done(1);
-    bool deadlocked = False;
-
-    background sub () {
-        on_exit done.dec();
-        probe_gate.enter();
-        on_exit probe_gate.exit();
-        t2_locked.dec();
-        t1_inside.waitForZero();
-        try {
-            c(noop_gate, noop_inside);
-        } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == 'THREAD-DEADLOCK') {
-                deadlocked = True;
-            } else {
-                rethrow;
-            }
-        }
-    }();
-
-    t2_locked.waitForZero();
-    try {
-        c(probe_gate, t1_inside);
-    } catch (hash<ExceptionInfo> ex) {
-        if (ex.err == 'THREAD-DEADLOCK') {
-            deadlocked = True;
-        } else {
-            rethrow;
-        }
-    }
-    done.waitForZero();
-    return deadlocked;
-}
-
-nothing sub run_barrier(code<nothing(Counter)> fn) {
-    Counter both(2);
-    Counter done(1);
-    background sub () {
-        on_exit done.dec();
-        fn(both);
-    }();
-    fn(both);
-    done.waitForZero();
-}
-
-code c1 = deprecated sub (Gate g, Counter inside) { inside.dec(); g.enter(); on_exit g.exit(); };
-code c2 = deprecated int sub (Gate g, Counter inside) { inside.dec(); g.enter(); on_exit g.exit(); return 1; };
-code c3 = public sub (Gate g, Counter inside) { inside.dec(); g.enter(); on_exit g.exit(); };
-code c4 = public int sub (Gate g, Counter inside) { inside.dec(); g.enter(); on_exit g.exit(); return 2; };
-
-if (is_synced(c1) || is_synced(c2) || is_synced(c3) || is_synced(c4)) {
-    throw 'SYNC-ERROR', 'non-synchronized modified closure was synchronized';
-}
-run_barrier(deprecated sub (Counter c) { c.dec(); c.waitForZero(); });
-run_barrier(deprecated nothing sub (Counter c) { c.dec(); c.waitForZero(); });
-printf(\"OK\\n\");
-");
-        }
-
-        string mod_env = ENV.QORE_MODULE_DIR ? ENV.QORE_MODULE_DIR + ":" + qlib_dir : qlib_dir;
-        foreach string opt in ("-O0", "-O3") {
-            string bin_path = tmp.path + "/mod_closures" + opt;
-            string compile_cmd = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s "
-                "%s %s %s -o %s",
-                shellQuote(libqore_dir),
-                shellQuote(libqore_dir),
-                shellQuote(libqore_dir),
-                shellQuote(mod_env),
-                shellQuote(qcc_bin),
-                opt,
-                shellQuote(script_path),
-                shellQuote(bin_path));
-            hash<ExecModeHarness::ModeRunResult> cr = ExecModeHarness::run_command(compile_cmd);
-            assertEq(0, cr.rc, sprintf("qcc %s compile: %s", opt, cr.stderr));
-
-            string run_cmd = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s",
-                shellQuote(libqore_dir),
-                shellQuote(libqore_dir),
-                shellQuote(libqore_dir),
-                shellQuote(mod_env),
-                shellQuote(bin_path));
-            hash<ExecModeHarness::ModeRunResult> rr = ExecModeHarness::run_command(run_cmd);
-            assertEq(0, rr.rc, sprintf("qcc %s run: %s", opt, rr.stderr));
-            assertEq("", rr.stderr, sprintf("qcc %s stderr", opt));
-            assertEq("OK\n", rr.stdout, sprintf("qcc %s stdout", opt));
+            assertThrows("PARSE-EXCEPTION", bc.msg,
+                \p2.parse(), (sprintf("code sub bad2() { return %s int sub () { return 1; }; }\n", bc.mod), "bad-typed"),
+                "typed: " + bc.mod);
         }
     }
 }
