@@ -195,6 +195,9 @@ our K gk = new K();
 our bool counting = ARGV[0] == \"fast-entries\";
 
 int sub fe() {
+    if (!Option::HAVE_LIBRARY_DEBUGGING) {
+        return 0;
+    }
     return counting ? call_function(\"dbg_get_method_fast_entry_count\") : 0;
 }
 

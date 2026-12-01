@@ -82,14 +82,22 @@ our Queue fe();
 # the counter of the fast entries exists in a Debug build only: the scenarios do not need it
 our bool counting = ARGV[0] == \"fast-entries\";
 
+# the fast entries that this thread has taken (always 0 without library debugging)
+int sub fast_entries() {
+    if (!Option::HAVE_LIBRARY_DEBUGGING) {
+        return 0;
+    }
+    return counting ? call_function(\"dbg_get_method_fast_entry_count\") : 0;
+}
+
 sub run_call() {
-    int b = counting ? call_function(\"dbg_get_method_fast_entry_count\") : 0;
+    int b = fast_entries();
     try {
         res.push(o.m(1));
     } catch (hash<ExceptionInfo> ex) {
         res.push(\"ex:\" + ex.err);
     }
-    fe.push(counting ? call_function(\"dbg_get_method_fast_entry_count\") - b : 0);
+    fe.push(fast_entries() - b);
 }
 
 sub drop_last_reference() {
