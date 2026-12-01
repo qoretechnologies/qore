@@ -6662,9 +6662,7 @@ const QoreListNode* thread_push_single_implicit_arg(QoreValue val, bool canonica
 static constexpr size_t QORE_THREAD_IMPLICIT_LOOP_CTX_POOL = 8;
 
 // documented in qore_thread_intern.h
-// the functions of a loop's implicit-argument context are not inlined into their callers (the IR interpreter's
-// execute(), whose hot loop they made larger, and the native helpers): each is called once per element or loop
-QORE_INTERN_NOINLINE QoreImplicitLoopContext* thread_implicit_loop_alloc() {
+QoreImplicitLoopContext* thread_implicit_loop_alloc() {
     ThreadData* td = thread_data.get();
     if (!td->implicit_loop_ctx_pool.empty()) {
         QoreImplicitLoopContext* ctx = td->implicit_loop_ctx_pool.back();
@@ -6675,7 +6673,7 @@ QORE_INTERN_NOINLINE QoreImplicitLoopContext* thread_implicit_loop_alloc() {
 }
 
 // documented in qore_thread_intern.h
-QORE_INTERN_NOINLINE void thread_implicit_loop_free(QoreImplicitLoopContext* ctx) {
+void thread_implicit_loop_free(QoreImplicitLoopContext* ctx) {
     assert(!ctx->list);
     ThreadData* td = thread_data.get();
     if (td->implicit_loop_ctx_pool.size() < QORE_THREAD_IMPLICIT_LOOP_CTX_POOL) {
@@ -6690,7 +6688,7 @@ QORE_INTERN_NOINLINE void thread_implicit_loop_free(QoreImplicitLoopContext* ctx
 }
 
 // documented in qore_thread_intern.h
-QORE_INTERN_NOINLINE void thread_implicit_loop_begin(QoreImplicitLoopContext& ctx) {
+void thread_implicit_loop_begin(QoreImplicitLoopContext& ctx) {
     ThreadData* td = thread_data.get();
     ctx.old_argv = td->current_implicit_arg;
     // the current arguments are never a list whose free has started (see thread_pop_implicit_args())
@@ -6700,8 +6698,8 @@ QORE_INTERN_NOINLINE void thread_implicit_loop_begin(QoreImplicitLoopContext& ct
 }
 
 // documented in qore_thread_intern.h
-QORE_INTERN_NOINLINE void thread_implicit_loop_set(QoreImplicitLoopContext& ctx, QoreValue val, int64 element,
-        bool canonical, ExceptionSink* xsink) {
+void thread_implicit_loop_set(QoreImplicitLoopContext& ctx, QoreValue val, int64 element, bool canonical,
+        ExceptionSink* xsink) {
     ThreadData* td = thread_data.get();
     // the element is set before the arguments, as PushImplicitElement precedes PushImplicitArg
     save_implicit_element(static_cast<int>(element));
@@ -6727,7 +6725,7 @@ QORE_INTERN_NOINLINE void thread_implicit_loop_set(QoreImplicitLoopContext& ctx,
 }
 
 // documented in qore_thread_intern.h
-QORE_INTERN_NOINLINE void thread_implicit_loop_clear(QoreImplicitLoopContext& ctx, ExceptionSink* xsink) {
+void thread_implicit_loop_clear(QoreImplicitLoopContext& ctx, ExceptionSink* xsink) {
     ThreadData* td = thread_data.get();
     QoreListNode* argv = td->current_implicit_arg;
     // the arguments of the code around the loop are restored before the value is released, as by
@@ -6748,7 +6746,7 @@ QORE_INTERN_NOINLINE void thread_implicit_loop_clear(QoreImplicitLoopContext& ct
 }
 
 // documented in qore_thread_intern.h
-QORE_INTERN_NOINLINE void thread_implicit_loop_end(QoreImplicitLoopContext& ctx) {
+void thread_implicit_loop_end(QoreImplicitLoopContext& ctx) {
     QoreListNode* argv = ctx.list;
     if (!argv) {
         return;
