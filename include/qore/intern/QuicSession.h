@@ -181,6 +181,12 @@ struct QuicStreamInfo {
     bool peer_stop_sending = false;
     //! Application error code accompanying STOP_SENDING/RESET_STREAM from the peer
     uint64_t peer_close_error_code = 0;
+    //! True once the peer has reset its sending side of the stream (RESET_STREAM), with any error code
+    /** A client stream whose peer reset it with H3_NO_ERROR before its FIN (fin_received) has an incomplete
+        response: it ends with an error, as one reset with an error code does (QuicSession::streamCloseCallback(),
+        issue #8105)
+    */
+    bool peer_reset_received = false;
 
     //! Local-side shutdown signal for blocked @ref QuicSession::takeStreamData callers
     /** Set by @ref QuicSession::shutdownStreamReads() when the owning
