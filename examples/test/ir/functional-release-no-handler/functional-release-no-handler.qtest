@@ -22,7 +22,9 @@
     iterators, before the iterator.  The frame's exit now releases them before the iterator.  The cases where the loops
     complete, and the function then raises an exception or returns, check that nothing that a loop held is released
     again, and the cases whose predicate's value is a Phi of the element and a new object that it is released
-    before the element.
+    before the element.  A map-select stage over map stages whose predicate reads its input through a Phi, with an
+    outer map that raises (nh_msel_later), releases the Phi's value, the stage's input, before the value of the stage
+    and the iterator, as the exception cleanup of a pipeline with a handler does (qore#8095).
 
     functional-release-no-handler.q runs each case three times and logs the releases of its objects.  Its output with
     the AST interpreter is checked, and it must be the same in every other execution mode, on the IR tier and as AOT
@@ -43,6 +45,7 @@ class FunctionalReleaseNoHandlerTest inherits QUnit::Test {
             "fused_ok: rel obj pred-i1; rel obj pred-i2; rel it i; value 2",
             "native_phi_raises: rel obj j1; rel obj pred-j2; rel obj j2; rel it j; catch MAP-ERROR \"j2\"",
             "fused_phi_raises: rel obj k1; rel obj pred-k2; rel obj k2; rel it k; catch MAP-ERROR \"k2\"",
+            "nh_msel_later: rel obj l1; rel obj l1x; rel obj l1xx; rel it l; catch BODY \"l1xx\"",
         );
     }
 
