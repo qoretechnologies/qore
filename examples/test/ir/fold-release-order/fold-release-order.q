@@ -839,6 +839,7 @@ sub rx_call_temps() { auto r = foldr g(new H("a" + $2.n).n, new H("b" + $2.n).ra
 sub rx_inner_src() { auto r = foldr g($1.n, (foldl g($1.n, $2.n, "jj2"), new LIt("jj")).n, "none"), ahl("jk"); }
 sub rx_nested() {
     auto r = foldr g(($3 ?? $1).n, (foldr g(($3 ?? $1).n, ($3 ?? $2).n, "jl1"), ahl("jl")).n, "none"), ahl("jm");
+}
 # folds whose expression gives the accumulator or the element through Phis (($3 ?? $1).n), on the normal path: the
 # accumulator and then the element are released when the expression has given the next accumulator (qore#8075)
 sub fn_it() { auto r = foldl g(($3 ?? $1).n, $2.n, "none"), new It("ma"); log += "result " + r.n; }
