@@ -420,6 +420,32 @@ public:
         inheritOpenerImpl(b, from);
     }
 
+    //! Releases a stream slot if one is reserved; for the Qore-level API, which code of any kind can call
+    /** Like HttpClientConnectionBase::releaseStreamReservation(), without its assertion: a script can call the Qore
+        method \c HttpClientConnectionBase::releaseStreamReservation() on a connection with no reservation, which
+        leaves the count at 0 (qore#7309)
+
+        @return true if a reservation was released
+
+        @since %Qore 3.0
+    */
+    DLLLOCAL static bool tryReleaseStreamReservationImpl(HttpClientConnectionBase* b);
+    DLLLOCAL bool tryReleaseStreamReservation() {
+        return tryReleaseStreamReservationImpl(b);
+    }
+
+    //! Releases the pending streaming-send slot of a reservation, and not its stream slot
+    /** Called by a HttpClientConnectionBase::submitRequestStreamingSend() that fails before its pending streaming-send
+        slot became the active streaming-send state (HttpClientConnectionBase::beginStreamingSend()); the stream slot
+        stays reserved for the caller, which releases it after the submit (qore#7309)
+
+        @since %Qore 3.0
+    */
+    DLLLOCAL static void releasePendingStreamingSendImpl(HttpClientConnectionBase* b);
+    DLLLOCAL void releasePendingStreamingSend() {
+        releasePendingStreamingSendImpl(b);
+    }
+
 };
 
 //! The library-internal operations of ParseOptionMap (qore#4380)

@@ -117,11 +117,31 @@ bool HttpClientConnectionBase::tryReserveStream(bool streaming_send) {
 
 void HttpClientConnectionBase::releaseStreamReservation(bool streaming_send) {
     AutoLocker al(reserve_lock);
+    // each reservation is released once, by the code that took it, after its submit (qore#7309): a release without
+    // a reservation would release the reservation of another request of the connection, so it is an error of the
+    // caller; a release build does not let the count go below 0
+    assert(pending_stream_count > 0);
     if (pending_stream_count > 0) {
         --pending_stream_count;
     }
     if (streaming_send && pending_streaming_send_count > 0) {
         --pending_streaming_send_count;
+    }
+}
+
+bool qore_http_client_connection_base_ops::tryReleaseStreamReservationImpl(HttpClientConnectionBase* b) {
+    AutoLocker al(b->reserve_lock);
+    if (b->pending_stream_count > 0) {
+        --b->pending_stream_count;
+        return true;
+    }
+    return false;
+}
+
+void qore_http_client_connection_base_ops::releasePendingStreamingSendImpl(HttpClientConnectionBase* b) {
+    AutoLocker al(b->reserve_lock);
+    if (b->pending_streaming_send_count > 0) {
+        --b->pending_streaming_send_count;
     }
 }
 

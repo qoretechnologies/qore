@@ -21860,6 +21860,9 @@ static void ut_manager_swap_concrete_notified(UnitTestCounters& c) {
     UtNotifiedConnection* concrete = new UtNotifiedConnection(&concrete_destroyed);
     concrete->setManager(*mgr);
     concrete->fireCloseHook();
+    // the swap hands over the stream reservation that the caller's acquire took on the transitional connection
+    // (qore#7309)
+    UT_ASSERT(c, neg->tryReserveStream(), "the caller's stream of the transitional connection is reserved");
     ReferenceHolder<HttpClientConnectionBase> rv(mgr->swap(*neg, concrete, &xsink), &xsink);
     UT_ASSERT(c, !xsink, "the swap raises nothing");
     UT_ASSERT(c, *rv == concrete, "the caller gets the concrete connection");
@@ -21877,6 +21880,7 @@ static void ut_manager_swap_concrete_notified(UnitTestCounters& c) {
     mgr->addPooled(*neg2, "unit-test.invalid:80");
     UtNotifiedConnection* concrete2 = new UtNotifiedConnection();
     concrete2->setManager(*mgr);
+    UT_ASSERT(c, neg2->tryReserveStream(), "the caller's stream of the second transitional connection is reserved");
     ReferenceHolder<HttpClientConnectionBase> rv2(mgr->swap(*neg2, concrete2, &xsink), &xsink);
     UT_ASSERT(c, *rv2 == concrete2, "the caller gets the pooled concrete connection");
     UT_ASSERT_EQ(c, 2, rv2->reference_count(), "the pool and the caller hold the concrete connection");

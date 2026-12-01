@@ -450,6 +450,7 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionCheckedImpl(Ht
     // a connection is returned only without an exception, so that a caller that checks for either does not leak its
     // reference and the stream slot reserved for it (with the streaming-send slot, for a streaming-send acquire)
     if (conn && *xsink) {
+        // the reservation taken for the caller, which gets no connection, is released here, once (qore#7309)
         conn->releaseStreamReservation(streaming_send);
         ExceptionSink rel_xsink;
         conn->deref(&rel_xsink);
@@ -1221,6 +1222,9 @@ HttpClientConnectionBase* qore_http_manager_ops::swapNegotiatedConnectionImpl(Ht
     // Release the stream slot the acquire reserved on the transitional
     // connection.  Its remaining references are the caller's (which the caller
     // drops itself) and, when it was still pooled, the pool's, dropped below.
+    // The caller's reservation is handed over here: it owns the one reserved on
+    // the concrete connection above (with reserve_stream), or none, and does not
+    // release the transitional connection's (qore#7309)
     neg->releaseStreamReservation();
 
     // The transitional connection left the pool here (swapped or neg_evicted): a close notification that it sends
@@ -1682,6 +1686,9 @@ QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManager
     // ref the connection can be freed under us.
     // RAII deref — fires on every return path below.
     ReferenceHolder<HttpClientConnectionBase> conn_holder(conn, xsink);
+    // the stream reservation that the acquire took for this request is released once, after the submit, whatever its
+    // result (qore#7309)
+    HttpStreamReservation reservation(conn);
 #ifdef DEBUG
     // a test holds the request here, with a stream of the connection reserved and nothing submitted (#6165)
     QoreHttpClientDrainDebug::get().holdAfterReserve();
@@ -1689,10 +1696,10 @@ QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManager
 
     ReferenceHolder<QoreHashNode> submit_result(
         conn->submitRequest(method, path, headers, body, body_len, xsink, event_sink), xsink);
+    // a submitted request is counted as an active stream of the connection: its reservation is released, as is the
+    // reservation of a request that the connection refused, before a repeat of the request acquires another one
+    reservation.release();
     if (!submit_result || *xsink) {
-        // submitRequest failed — release the reservation we made via
-        // acquireConnection's tryReserveStream.
-        b->releaseConnection(conn);
         // A connection that refused the request because it is closed must not
         // stay in the pool: the next checkout would find it, fail the same way
         // and report this connection's stored error as that request's failure.
@@ -1726,7 +1733,6 @@ QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManager
         xsink->raiseException("HTTPCLIENT-INTERNAL-ERROR",
             "submitRequest result missing 'future' key");
         b->abandonRequest(conn, stream_id);
-        b->releaseConnection(conn);
         return nullptr;
     }
     QoreObject* future_obj = const_cast<QoreObject*>(future_v.get<const QoreObject>());
@@ -1770,8 +1776,7 @@ QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManager
 
     // A completed request needed no cleanup: the PromiseAction cleared the
     // active stream count inside the poll op when it ran on the I/O thread,
-    // and submitRequest already decremented our pending reservation, so
-    // there is no releaseConnection to do here.
+    // and the reservation was released after the submit.
 
     if (result.getType() != NT_HASH) {
         result.discard(xsink);
@@ -1883,11 +1888,15 @@ int64_t qore_http_manager_ops::requestStreamingOnceImpl(HttpClientConnectionMana
     // a strong reference for the duration of the call, returned by the acquire: evicting the connection below
     // releases the pool's reference, and the I/O thread can release the connection's own at any time
     ReferenceHolder<HttpClientConnectionBase> conn_holder(conn, xsink);
+    // the stream reservation that the acquire took for this request is released once, after the submit, whatever its
+    // result (qore#7309)
+    HttpStreamReservation reservation(conn);
 
     int64_t stream_id = conn->submitRequestStreaming(method, path, headers,
         body, body_len, channel_out, xsink, event_sink);
+    // as in requestOnce(): released before a repeat of the request acquires another reservation
+    reservation.release();
     if (*xsink || stream_id < 0) {
-        b->releaseConnection(conn);
         // As in requestOnce(): a connection that refused the request because it is closed must not stay in the
         // pool.  The protocol poll operation publishes its closed error before its callback marks the pooled
         // connection closed, so a submit in that window fails while the connection still looks reusable; without
@@ -1911,11 +1920,7 @@ int64_t qore_http_manager_ops::requestStreamingOnceImpl(HttpClientConnectionMana
     // treated as a reused connection by the next request
     conn->setServedRequest();
 
-    // Release the stream reservation — submitRequestStreaming internally
-    // calls releaseStreamReservation on success (matching the non-streaming
-    // request() path).  The connection itself stays in the pool; the
-    // active stream count tracks in-flight work independently.
-    b->releaseConnection(conn);
+    // the connection stays in the pool; the active stream count tracks the request in progress
     // the caller abandons the request on the connection if it stops reading the response before it ends
     if (conn_out) {
         conn->ref();

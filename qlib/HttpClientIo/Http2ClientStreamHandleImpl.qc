@@ -205,7 +205,7 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
                 streaming = False;
                 request_body_streaming = False;
                 delete data_channel;
-                releaseReservationIfHeld();
+                releaseReservationIfHeldLocked();
                 throw "HTTPCLIENT-CANCELLED", "stream was cancelled during connection setup";
             }
         }
@@ -286,7 +286,7 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
             AutoLock al(lock);
             if (state != HttpClientStreamState::Open) {
                 streaming = False;
-                releaseReservationIfHeld();
+                releaseReservationIfHeldLocked();
                 throw "HTTPCLIENT-CANCELLED", "stream was cancelled during connection setup";
             }
         }
