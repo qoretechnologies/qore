@@ -829,6 +829,24 @@ public:
     */
     std::vector<std::string> unavailable_try_modules;
 
+    //! a module that a %requires or a successful %try-module directive parsed into the Program loaded
+    struct ParseModuleImport {
+        //! the request as the directive gave it, without its version requirement (a name or a path)
+        std::string spec;
+        //! the name of the module, or of the builtin feature
+        std::string name;
+        //! the path that a request by a relative path (ex: \c "./Other.qm") names, as the module loader resolves it
+        //! (against the script dir of the parse); empty for other requests
+        std::string path;
+        //! true if a directive reexports it (%requires(reexport), %try-reexport-module)
+        bool reexport;
+    };
+    //! the modules that the module directives of the Program's parse loaded, in parse order, without duplicates
+    /** Every directive parsed, also in an included file; a failed %try-module request is not one.  An AOT module or
+        program imports these into its Program and reexports those marked so, as the source does (qore#8195)
+    */
+    std::vector<ParseModuleImport> parse_module_imports;
+
     //! the options that the Program's directives gave each module that they loaded, in the order of the directives
     /** For each module that a %requires or %try-module directive of the Program loaded, the parse options that it
         gave the module to inherit then (not the options that relieve restrictions); recorded once per module, for the
@@ -2335,6 +2353,25 @@ public:
             restricted_requires.insert(spec);
         }
         (module_header_closed ? post_header_requires : pre_header_requires).insert(spec);
+    }
+
+    //! Records a module or builtin feature that a module directive of the Program's parse loaded (qore#8195)
+    /** @param spec the request, without its version requirement
+        @param name the name of the module or feature
+        @param path the path that a request by a relative path names, as the module loader resolves it, else empty
+        @param reexport true if the directive reexports it; a module requested more than once is reexported if any
+        of its directives reexports it
+    */
+    DLLLOCAL void addParseModuleImport(const char* spec, const char* name, std::string path, bool reexport) {
+        for (ParseModuleImport& i : parse_module_imports) {
+            if (i.name == name) {
+                if (reexport) {
+                    i.reexport = true;
+                }
+                return;
+            }
+        }
+        parse_module_imports.push_back(ParseModuleImport{spec, name, std::move(path), reexport});
     }
 
     //! Records the module request of a %try-module directive that failed

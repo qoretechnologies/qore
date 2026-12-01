@@ -1450,11 +1450,11 @@ static bool hasAOTSelfRecursiveCall(const QoreIRFunction* ir_func) {
 }
 
 // Forward declaration
-static std::vector<std::string> extractAllDependencies(const char* source, int source_len,
-    std::vector<std::string>* reexport_deps = nullptr,
-    std::unordered_set<std::string>* local_module_names = nullptr,
-    std::unordered_map<std::string, std::string>* local_module_paths = nullptr,
-    const char* source_label = nullptr);
+static std::vector<std::string> aotProgramModuleImports(const qore_program_private* pp,
+    std::vector<std::string>* reexports = nullptr);
+static void collectLocalModuleRequests(std::unordered_set<std::string>& local_module_names,
+    std::unordered_map<std::string, std::string>& local_module_paths, const qore_program_private* pp,
+    const char* source_label);
 static bool serializeProgramFeatureDependencies(QoreAOTBinaryWriter& writer,
     qore_program_private* pp, const char* cancel_context, const char* skip_feature = nullptr,
     const std::vector<std::string>* explicit_deps = nullptr);
@@ -26517,8 +26517,8 @@ bool QoreAOT::compile(QoreProgram* pgm,
     qore_ns_private* root_ns = qore_ns_private::get(*pp->RootNS);
     std::unordered_set<std::string> local_module_names;
     std::unordered_map<std::string, std::string> local_module_paths;
-    std::vector<std::string> explicit_deps = extractAllDependencies(source_text, source_len, nullptr, &local_module_names,
-        &local_module_paths, label);
+    std::vector<std::string> explicit_deps = aotProgramModuleImports(pp);
+    collectLocalModuleRequests(local_module_names, local_module_paths, pp, label);
     filterLoadableLocalModules(local_module_names, local_module_paths, pp);
     collectEmbeddedUserModules(local_module_names, local_module_paths, pp);
     std::vector<std::pair<std::string, qore_ns_private*>> local_module_roots;
@@ -26933,7 +26933,7 @@ bool QoreAOT::compile(QoreProgram* pgm,
 
         // Serialize dependencies from the parsed program's feature lists.
         // This captures ALL module dependencies including those from %include'd files,
-        // which extractAllDependencies() would miss since it only scans raw source text.
+        // which a scan of the raw source text would miss.
         // Script binaries can also embed relative-path user modules; private functions
         // from those modules may reference successful %try-module loads from the module's
         // own program, so include those feature lists as runtime dependencies too.
@@ -27373,186 +27373,45 @@ static void collectEmbeddedUserModules(std::unordered_set<std::string>& local_mo
     }
 }
 
-//! Extract source-level module directives
-/** This raw source scanner is used for directive metadata that is not available
-    from parsed feature lists, such as (reexport) flags and relative-path module
-    discovery. Hard AOT runtime dependencies must be serialized from the parsed
-    program's feature lists instead, so failed %try-module directives are not
-    promoted to hard dependencies.
+//! Collects the modules that the parse requested by a relative path (ex: \c "%requires ./Other.qm")
+/** These modules cannot be loaded by name at run time, so a program embeds them unless a module dir has them (see
+    filterLoadableLocalModules()); the requests are those of every directive that the parse loaded, also in an
+    included file (qore#8195)
 */
-static std::vector<std::string> extractAllDependencies(const char* source, int source_len,
-        std::vector<std::string>* reexport_deps,
-        std::unordered_set<std::string>* local_module_names,
-        std::unordered_map<std::string, std::string>* local_module_paths,
+static void collectLocalModuleRequests(std::unordered_set<std::string>& local_module_names,
+        std::unordered_map<std::string, std::string>& local_module_paths, const qore_program_private* pp,
         const char* source_label) {
-    std::vector<std::string> deps;
-    const char* p = source;
-    const char* end = source + source_len;
-    bool in_block_comment = false;
-
-    while (p < end) {
-        // Check for block comment start/end
-        if (!in_block_comment && p + 1 < end && p[0] == '/' && p[1] == '*') {
-            in_block_comment = true;
-            p += 2;
+    for (const qore_program_private::ParseModuleImport& i : pp->parse_module_imports) {
+        if (i.path.empty()) {
             continue;
         }
-        if (in_block_comment && p + 1 < end && p[0] == '*' && p[1] == '/') {
-            in_block_comment = false;
-            p += 2;
-            continue;
-        }
-        if (in_block_comment) {
-            ++p;
-            continue;
-        }
+        // the path that the request names, as the module loader resolved it: not the file of the module, which can
+        // be another one (ex: the AOT module that a module dir has for an in-tree qlib source)
+        local_module_names.insert(i.name);
+        local_module_paths.insert_or_assign(i.name, aotCanonicalLocalRequirePath(i.path, source_label));
+    }
+}
 
-        // Skip whitespace at start of line
-        while (p < end && (*p == ' ' || *p == '\t')) {
-            ++p;
-        }
+//! Returns the modules that the module directives of the Program's parse loaded, in parse order
+/** These are the modules that the code requires directly: an AOT module imports them into its Program when it is
+    loaded.  They are taken from the parse, which follows %include and reads every form of the directives, not from
+    the text of the source (qore#8195); a %try-module request that failed loaded nothing, so it does not become a
+    hard dependency, and a directive in a conditional block that was not parsed is not one.
 
-        // Skip line comments (# ...)
-        if (p < end && *p == '#') {
-            while (p < end && *p != '\n') {
-                ++p;
-            }
-            if (p < end) {
-                ++p;
-            }
-            continue;
-        }
-
-        // Check for %requires directive (include reexport)
-        if (p + 9 <= end && strncmp(p, "%requires", 9) == 0) {
-            p += 9;
-            // Skip whitespace after %requires
-            while (p < end && (*p == ' ' || *p == '\t')) {
-                ++p;
-            }
-            // Check for optional (reexport) flag
-            bool is_reexport = false;
-            if (p + 10 <= end && strncmp(p, "(reexport)", 10) == 0) {
-                is_reexport = true;
-                p += 10;
-                while (p < end && (*p == ' ' || *p == '\t')) {
-                    ++p;
-                }
-            }
-            // Now read the module name (stop at whitespace, newline, or version operators)
-            const char* name_start = p;
-            while (p < end && *p != '\n' && *p != ' ' && *p != '\t' &&
-                   *p != '<' && *p != '>' && *p != '=') {
-                ++p;
-            }
-            if (p > name_start) {
-                std::string raw_path(name_start, p - name_start);
-                // Check if this is a local module (relative path starting with ./ or ../)
-                bool is_local = (raw_path.size() >= 2 && raw_path[0] == '.'
-                    && (raw_path[1] == '/' || raw_path[1] == '.'));
-                // Convert file paths (e.g. "../../../../qlib/QUnit.qm") to module names
-                // by extracting the basename and removing the .qm extension
-                std::string dep_name = raw_path;
-                {
-                    size_t slash_pos = dep_name.rfind('/');
-                    if (slash_pos != std::string::npos) {
-                        dep_name = dep_name.substr(slash_pos + 1);
-                    }
-                    // Remove .qm extension if present
-                    if (dep_name.size() > 3 && dep_name.compare(dep_name.size() - 3, 3, ".qm") == 0) {
-                        dep_name = dep_name.substr(0, dep_name.size() - 3);
-                    }
-                }
-                // Skip "qore" as it's always available
-                if (dep_name != "qore") {
-                    // Track local module names (items from these modules are kept in metadata
-                    // since they can't be loaded by name at runtime)
-                    if (is_local && local_module_names) {
-                        local_module_names->insert(dep_name);
-                        if (local_module_paths) {
-                            local_module_paths->insert_or_assign(dep_name,
-                                aotCanonicalLocalRequirePath(raw_path, source_label));
-                        }
-                    }
-                    deps.push_back(dep_name);
-                    if (is_reexport && reexport_deps) {
-                        reexport_deps->push_back(dep_name);
-                    }
-                }
-            }
-        }
-
-        // Check for %try-module directive. Successful optional loads appear in
-        // the parsed program's feature lists and become hard AOT dependencies
-        // there; failed optional loads must remain optional. The raw scanner's
-        // returned dependency list is therefore not used for qmod hard-dep
-        // serialization.
-        // %try-reexport-module is the same request with reexport: a module that it loads is reexported as well
-        // (#7796); the reexports that the scan finds are filtered in the same way (aotLoadedReexports())
-        bool try_reexport = false;
-        if (p + 20 <= end && strncmp(p, "%try-reexport-module", 20) == 0) {
-            try_reexport = true;
-        }
-        if (try_reexport || (p + 11 <= end && strncmp(p, "%try-module", 11) == 0)) {
-            p += try_reexport ? 20 : 11;
-            // Skip whitespace after %try-module
-            while (p < end && (*p == ' ' || *p == '\t')) {
-                ++p;
-            }
-            // skip the optional variable declaration that receives the load error: "(var_decl)"
-            if (p < end && *p == '(') {
-                while (p < end && *p != ')' && *p != '\n') {
-                    ++p;
-                }
-                if (p < end && *p == ')') {
-                    ++p;
-                }
-                while (p < end && (*p == ' ' || *p == '\t')) {
-                    ++p;
-                }
-            }
-            // Now read the module name (stop at whitespace, newline, or version operators)
-            const char* name_start = p;
-            while (p < end && *p != '\n' && *p != ' ' && *p != '\t' &&
-                   *p != '<' && *p != '>' && *p != '=') {
-                ++p;
-            }
-            if (p > name_start) {
-                std::string raw_path(name_start, p - name_start);
-                std::string dep_name = raw_path;
-                {
-                    size_t slash_pos = dep_name.rfind('/');
-                    if (slash_pos != std::string::npos) {
-                        dep_name = dep_name.substr(slash_pos + 1);
-                    }
-                    if (dep_name.size() > 3 && dep_name.compare(dep_name.size() - 3, 3, ".qm") == 0) {
-                        dep_name = dep_name.substr(0, dep_name.size() - 3);
-                    }
-                }
-                if (dep_name != "qore") {
-                    deps.push_back(dep_name);
-                    if (try_reexport && reexport_deps) {
-                        reexport_deps->push_back(dep_name);
-                    }
-                }
-            }
-        }
-
-        // Skip to end of line
-        while (p < end && *p != '\n') {
-            if (p + 1 < end && p[0] == '/' && p[1] == '*') {
-                in_block_comment = true;
-                p += 2;
-                break;
-            }
-            ++p;
-        }
-        if (p < end && *p == '\n') {
-            ++p;
+    @param pp the Program
+    @param reexports if not null, receives the modules that a directive reexports, in the same order
+*/
+static std::vector<std::string> aotProgramModuleImports(const qore_program_private* pp,
+        std::vector<std::string>* reexports) {
+    std::vector<std::string> rv;
+    rv.reserve(pp->parse_module_imports.size());
+    for (const qore_program_private::ParseModuleImport& i : pp->parse_module_imports) {
+        rv.push_back(i.name);
+        if (reexports && i.reexport) {
+            reexports->push_back(i.name);
         }
     }
-
-    return deps;
+    return rv;
 }
 
 //! Parse module metadata from .qm source text
@@ -29686,7 +29545,7 @@ bool QoreAOT::compileModule(const char* source_text, int source_len,
         // runtime before deserializing the namespace tree. Failed %try-module
         // directives must not become hard AOT dependencies.
         std::vector<std::string> reexport_mods;
-        std::vector<std::string> explicit_deps = extractAllDependencies(source_text, source_len, &reexport_mods);
+        std::vector<std::string> explicit_deps = aotProgramModuleImports(pp, &reexport_mods);
         if (!serializeProgramFeatureDependencies(writer, pp,
                 "AOT module dependency serialization", mod_info.name.c_str(), &explicit_deps)) {
             error = "operation cancelled during AOT module dependency serialization";
@@ -30229,8 +30088,7 @@ bool QoreAOT::compileSeparatedModule(const char* dir_path,
             // Serialize successfully-loaded dependencies so failed %try-module
             // directives do not become hard AOT dependencies.
             std::vector<std::string> reexport_mods;
-            std::vector<std::string> explicit_deps = extractAllDependencies(combined_source.c_str(),
-                static_cast<int>(combined_source.size()), &reexport_mods);
+            std::vector<std::string> explicit_deps = aotProgramModuleImports(pp, &reexport_mods);
             if (!serializeProgramFeatureDependencies(writer, pp,
                     "AOT split module dependency serialization", mod_info.name.c_str(), &explicit_deps)) {
                 error = "operation cancelled during AOT split module dependency serialization";
@@ -30682,7 +30540,7 @@ static bool aotProgramHasLoadedDependency(const qore_program_private* pp, const 
         || pp->userFeatureList.find(dep) != pp->userFeatureList.end();
 }
 
-//! Returns the reexports that the directive scan found (extractAllDependencies()) that the Program loaded
+//! Returns the reexports that the Program's parse recorded (aotProgramModuleImports()) that the Program loaded
 /** A reexport whose module the Program did not load (a failed %try-reexport-module request, a directive in a
     conditional block that was not parsed) is not one: the module's namespace initialization would load it when the
     module is applied to a Program, and get_module_hash() reports it (#7796)
@@ -30917,8 +30775,7 @@ static bool emitScriptQoFromParsedProgram(QoreProgram* qpgm,
         // This is conservative but harmless: already-loaded modules are no-ops,
         // and per-fragment partitioning would require tracking which file's
         // parse actually loaded each module.
-        std::vector<std::string> explicit_deps = extractAllDependencies(source_text.c_str(),
-            static_cast<int>(source_text.size()));
+        std::vector<std::string> explicit_deps = aotProgramModuleImports(pp);
         if (!serializeProgramFeatureDependencies(writer, pp,
                 "AOT batch script dependency serialization", nullptr, &explicit_deps)) {
             error = "operation cancelled during AOT script dependency serialization";
@@ -32949,12 +32806,7 @@ bool QoreAOT::compileScriptAggregate(
             serializeAOTUnrunTopLevelCode(writer, unrun);
         }
 
-        std::vector<std::string> explicit_deps;
-        for (const SrcEntry& e : entries) {
-            std::vector<std::string> entry_deps = extractAllDependencies(e.source.c_str(),
-                static_cast<int>(e.source.size()));
-            explicit_deps.insert(explicit_deps.end(), entry_deps.begin(), entry_deps.end());
-        }
+        std::vector<std::string> explicit_deps = aotProgramModuleImports(pp);
         if (!serializeProgramFeatureDependencies(writer, pp,
                 "AOT script aggregate dependency serialization", nullptr, &explicit_deps)) {
             error = "operation cancelled during AOT script aggregate dependency serialization";
@@ -33682,8 +33534,7 @@ bool QoreAOT::compileScriptFile(const char* target_file,
         // This is conservative but harmless: already-loaded modules are no-ops,
         // and per-fragment partitioning would require tracking which file's
         // parse actually loaded each module.
-        std::vector<std::string> explicit_deps = extractAllDependencies(source_text.c_str(),
-            static_cast<int>(source_text.size()));
+        std::vector<std::string> explicit_deps = aotProgramModuleImports(pp);
         if (!serializeProgramFeatureDependencies(writer, pp,
                 "AOT script dependency serialization", nullptr, &explicit_deps)) {
             error = "operation cancelled during AOT script dependency serialization";
@@ -34303,9 +34154,7 @@ bool QoreAOT::compileSeparatedModuleFile(const char* dir_path,
             appendBuildInfoSection(writer, "module-fragment", target_triple, opt_level, include_source);
 
             std::vector<std::string> reexport_mods;
-            std::vector<std::string> explicit_deps = extractAllDependencies(combined_source.c_str(),
-                (int)combined_source.size(),
-                &reexport_mods);
+            std::vector<std::string> explicit_deps = aotProgramModuleImports(pp, &reexport_mods);
             if (!serializeProgramFeatureDependencies(writer, pp,
                     "AOT module-fragment dependency serialization", mod_info.name.c_str(), &explicit_deps)) {
                 error = "operation cancelled during AOT module-fragment dependency serialization";
@@ -34852,9 +34701,7 @@ bool QoreAOT::compileModuleFromObjects(const char* dir_path,
             appendBuildInfoSection(writer, "aggregated-module", target_triple, opt_level, include_source);
 
             std::vector<std::string> reexport_mods;
-            std::vector<std::string> explicit_deps = extractAllDependencies(combined_source.c_str(),
-                (int)combined_source.size(),
-                &reexport_mods);
+            std::vector<std::string> explicit_deps = aotProgramModuleImports(pp, &reexport_mods);
             if (!serializeProgramFeatureDependencies(writer, pp,
                     "AOT aggregated-module dependency serialization", mod_info.name.c_str(), &explicit_deps)) {
                 error = "operation cancelled during AOT aggregated-module dependency serialization";
@@ -35431,9 +35278,7 @@ bool QoreAOT::archiveModuleFromObjects(const char* dir_path,
             appendBuildInfoSection(writer, "archive", target_triple, opt_level, include_source);
 
             std::vector<std::string> reexport_mods;
-            std::vector<std::string> explicit_deps = extractAllDependencies(combined_source.c_str(),
-                (int)combined_source.size(),
-                &reexport_mods);
+            std::vector<std::string> explicit_deps = aotProgramModuleImports(pp, &reexport_mods);
             if (!serializeProgramFeatureDependencies(writer, pp,
                     "AOT archive dependency serialization", mod_info.name.c_str(), &explicit_deps)) {
                 error = "operation cancelled during AOT archive dependency serialization";

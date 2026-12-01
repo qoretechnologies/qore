@@ -73,11 +73,6 @@ class AOTModuleHeaderRequestsTest inherits QUnit::Test {
             "%requires ThreadDep\n"
             "public namespace MidDep { public int sub run() { return ThreadDep::run(); } }\n";
 
-        #! the forms whose AOT modules do not import the dependency (qore#8195: a request in an included file, and a
-        #! CRLF source): only their source modules are checked until it is fixed; before qore#6874 their AOT modules
-        #! and their sources were both refused the dependency, which hid the defect
-        const AotImportDefect = ("IncludeBefore", "IncludeTryBefore", "PlainBeforeCrlf", "ReexportBeforeTryAfterCrlf");
-
         #! the execution modes
         const Modes = ("ast", "ir", "jit", "tiered");
     }
@@ -217,16 +212,6 @@ class AOTModuleHeaderRequestsTest inherits QUnit::Test {
                 # the dependency is library code with its own options (qore#6874)
                 string expected = load(mod, src_dir + ":" + dep_dir, "ast");
                 assertEq("value 42", expected, label + ": source");
-                if (inlist(mod, AotImportDefect)) {
-                    # the AOT module does not resolve the dependency that it did not import (qore#8195): the checks
-                    # of these forms are to compare with the source again when it is fixed
-                    foreach *string mode in (Modes + (NOTHING,)) {
-                        string actual = load(mod, aot_dir + ":" + dep_dir, mode);
-                        assertRegex("^error AOT-CONTEXT-ERROR", actual, sprintf("%s: AOT module (%s), qore#8195", label,
-                            mode ?? "qcc executable"));
-                    }
-                    continue;
-                }
                 foreach *string mode in (Modes + (NOTHING,)) {
                     string actual = load(mod, aot_dir + ":" + dep_dir, mode);
                     if (actual != expected) {
