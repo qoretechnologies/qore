@@ -952,16 +952,7 @@ public class HttpAsyncSocketIoController {
         if (!server_draining) {
             return False;
         }
-        # the HTTP/1.1 requests in handlers are counted by their listeners (qore#7692)
-        list<Counter> dispatches = (dispatch_count,);
-        {
-            AutoReadLock al(m);
-            foreach HttpListenerDrainState lds in (listener_states.iterator()) {
-                if (lds.dispatch_count !== dispatch_count) {
-                    push dispatches, lds.dispatch_count;
-                }
-            }
-        }
+        list<Counter> dispatches = getDispatchCounters();
         # a drain that waits in the thread of an HTTP/1.1 request that the controller dispatched (the stop of a server
         # that the request stops or releases) does not wait for that request, which ends only when this wait has
         # returned: its dispatch ends here (qore#6508)
@@ -970,6 +961,20 @@ public class HttpAsyncSocketIoController {
         # dispatch ends, which gives it one
         return waitCounters(dispatches + (drain_conns,),
             timeout_ms > 0 ? clock_get_monotonic_us() + timeout_ms * 1000 : 0);
+    }
+
+    #! Returns the Counters of the HTTP/1.1 dispatches of this controller: its own and those of its listeners
+    /** The HTTP/1.1 requests in handlers are counted by their listeners (qore#7692)
+    */
+    private list<Counter> getDispatchCounters() {
+        list<Counter> dispatches = (dispatch_count,);
+        AutoReadLock al(m);
+        foreach HttpListenerDrainState lds in (listener_states.iterator()) {
+            if (lds.dispatch_count !== dispatch_count) {
+                push dispatches, lds.dispatch_count;
+            }
+        }
+        return dispatches;
     }
 
     #! Ends the count of the HTTP/1.1 dispatch that the current thread runs if one of the given Counters counts it
@@ -1397,9 +1402,9 @@ public class HttpAsyncSocketIoController {
         registered as a task that waits for a stop: the stop that runs, or that starts while the task waits, does not
         wait for the task's worker (see waitPoolStop()).  Raises no exception that it does not catch
 
-        @param end_dispatch if @ref True, the HTTP/1.1 dispatch that the task runs, if any, ends too, as for a drain in
-        the thread of the dispatch (see waitDrain()): for a wait for the stop of a server, which waits for the
-        dispatches of its listeners
+        @param end_dispatch if @ref True, the HTTP/1.1 dispatch of this controller that the task runs, if any, ends too,
+        as for a drain in the thread of the dispatch (see waitDrain()): for a wait for the stop of a server, which
+        waits for the dispatches of its listeners
 
         @return @ref TaskNone if the caller is not a task of the handler pool, @ref TaskWaits if it is and is
         registered, @ref TaskCannotWait if it is and the stop that runs stops the pool in its own thread (see
@@ -1427,11 +1432,10 @@ public class HttpAsyncSocketIoController {
             Priv::handler_task_count = NOTHING;
             count.dec();
         }
+        # only a dispatch of this controller: the thread's dispatch can be one of another server's request that deletes
+        # this server
         if (end_dispatch) {
-            if (*Counter own = Priv::running_dispatch) {
-                Priv::running_dispatch = NOTHING;
-                own.dec();
-            }
+            endOwnDispatch(getDispatchCounters());
         }
         return TaskWaits;
     }
