@@ -3226,6 +3226,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - a read of <tt>self.</tt><em>member</em> in a method of a deleted object raises \c OBJECT-ALREADY-DELETED, as a
+      read of the member by its name does, instead of giving no value after running the class's member gate on the
+      deleted object (@ref deleted_object_member_reads;
+      <a href="https://github.com/qoretechnologies/qore/issues/1223">issue 1223</a>)
     - a @ref Qore::Program "Program" created while restricted code is on the call stack takes and locks the
       functional-domain restrictions of that code whatever code creates it, and no code is parsed for that code in a
       Program with fewer restrictions (@ref program_creator_restrictions;
