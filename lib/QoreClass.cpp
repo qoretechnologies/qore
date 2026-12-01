@@ -1760,6 +1760,47 @@ extern "C" DLLEXPORT void qore_dbg_abstract_resolve_counters(int64* inside, int6
 }
 #endif
 
+#ifdef DEBUG
+namespace {
+//! the fault point of the resolution of the abstract methods of a class that fails (with std::bad_alloc) in the current
+//! thread, or 0 (qore#7993); see qore_dbg_set_abstract_resolve_fault()
+thread_local int abstract_resolve_fault_step = 0;
+//! the number of fault points of the resolutions reached in the current thread since the fault was armed
+thread_local int abstract_resolve_fault_count = 0;
+
+void qore_class_abstract_resolve_fault_point() {
+    if (abstract_resolve_fault_step && ++abstract_resolve_fault_count == abstract_resolve_fault_step) {
+        throw std::bad_alloc();
+    }
+}
+}
+
+//! arms the fault point \a step (1 for the first one, 0 to disarm) of the resolutions of the abstract methods of
+//! classes in the current thread (qore#7993); returns the number of fault points reached since it was last armed;
+//! debug builds only, looked up by test modules with dlsym()
+extern "C" DLLEXPORT int qore_dbg_set_abstract_resolve_fault(int step) {
+    int rv = abstract_resolve_fault_count;
+    abstract_resolve_fault_step = step;
+    abstract_resolve_fault_count = 0;
+    return rv;
+}
+#define ABSTRACT_RESOLVE_FAULT_POINT() qore_class_abstract_resolve_fault_point()
+#else
+#define ABSTRACT_RESOLVE_FAULT_POINT()
+#endif
+
+//! returns a new method of the class \a qc, not added to it, for the abstract variants of the name that the resolution
+//! of its abstract methods implements with the variants of its parent classes (issue #6161)
+static QoreMethod* new_resolution_method(qore_class_private& qc, const char* name) {
+    MethodFunctionBase* f = new NormalUserMethod(qc.cls, name);
+    try {
+        return new QoreMethod(qc.cls, f, false);
+    } catch (...) {
+        f->deref();
+        throw;
+    }
+}
+
 // runtime version of parseInit() for classes created dynamically (e.g., JNI classes)
 // issue #5056: allows abstract method resolution for classes created at runtime
 unsigned AbstractMethodMap::runtimeInit(qore_class_private& qc, BCList* scl) {
@@ -1769,8 +1810,8 @@ unsigned AbstractMethodMap::runtimeInit(qore_class_private& qc, BCList* scl) {
     // class's methods (qore#7307); setting abstract_method_created changes the resolutions of the subclasses, which
     // check it in all their ancestors (qore#7993)
     qc.runtimeUpdateAbstractAncestors();
-    // a resolved variant increments the generation of the class at once (once), so that the subclasses are resolved
-    // again also if the resolution fails afterwards
+    // the first variant resolved increments the generation of the class (once), after it is replaced: the subclasses
+    // are resolved again with the change
     unsigned bumps = 0;
     bool resolved_variant = false;
     // the access of the ancestors is computed once for the methods created (qore#7410)
@@ -1802,26 +1843,43 @@ unsigned AbstractMethodMap::runtimeInit(qore_class_private& qc, BCList* scl) {
                 // as in parseInit() (qore#7277)
                 abstract_variant_restrict_access(va, v, vi->second, qc, i->first.c_str());
                 const char* sig = vi->second->getAbstractSignature();
-                // the abstract variant is removed from the list of pending variants last, after the steps that can
-                // fail (std::bad_alloc), so that a resolution made again after a failure finds it again; recording it
-                // as resolved (a map keyed by its signature) can be done again
-                i->second->pending_save.insert(vmap_t::value_type(sig, vi->second));
+                // a failure (std::bad_alloc) leaves the abstract variant pending, so that a resolution made again
+                // finds it again, and leaves no reference unbalanced: the variant is recorded as resolved first, with
+                // a reference of its own (the map is keyed by its signature: a resolution made again finds it
+                // there), and removed from the list of pending variants last, with the reference of that list
+                std::pair<vmap_t::iterator, bool> saved
+                    = i->second->pending_save.insert(vmap_t::value_type(sig, vi->second));
+                if (saved.second) {
+                    vi->second->ref();
+                }
+                ABSTRACT_RESOLVE_FAULT_POINT();
 #ifdef DEBUG
                 qore_class_abstract_resolve_write();
 #endif
                 // replace abstract variant - create local method if needed
                 QoreMethod* m = qc.findLocalCommittedMethod(i->first.c_str());
                 if (!m) {
-                    m = new QoreMethod(qc.cls, new NormalUserMethod(qc.cls, i->first.c_str()), false);
-                    qc.hm[m->getName()] = m;
+                    // the method is built completely before it is added to the class: a failure leaves nothing in the
+                    // class and frees the method
+                    std::unique_ptr<QoreMethod> nm(new_resolution_method(qc, i->first.c_str()));
+                    ABSTRACT_RESOLVE_FAULT_POINT();
                     // the method of the class also has the variants that the parent classes define: the concrete
                     // variants of the class that declares the abstract variant are found through it (issue #6161)
-                    scl->addAncestors(m, &ancestor_access);
+                    scl->addAncestors(nm.get(), &ancestor_access);
+                    ABSTRACT_RESOLVE_FAULT_POINT();
+                    qore_method_private::get(*nm)->getFunction()->replaceAbstractVariant(v, va);
+                    ABSTRACT_RESOLVE_FAULT_POINT();
+                    qc.hm[nm->getName()] = nm.get();
+                    m = nm.release();
                     // as in parseInit() (qore#7307)
                     qc.abstract_method_created = true;
+                } else {
+                    qore_method_private::get(*m)->getFunction()->replaceAbstractVariant(v, va);
                 }
-                qore_method_private::get(*m)->getFunction()->replaceAbstractVariant(v, va);
+                ABSTRACT_RESOLVE_FAULT_POINT();
+                // no allocation from here on
                 vmap_t::iterator ti = vi++;
+                ti->second->deref();
                 i->second->vlist.erase(ti);
                 if (!resolved_variant) {
                     resolved_variant = true;
@@ -14561,11 +14619,12 @@ void QoreClass::runtimeResolveAbstractMethods() {
     AbstractResolveInsideHelper inside;
 #endif
     // a resolution that fails (std::bad_alloc) leaves the recorded generations as they were: the next call resolves
-    // again; AbstractMethodMap::runtimeInit() keeps an abstract variant pending until it is replaced, but a failure
-    // inside MethodFunctionBase::replaceAbstractVariant(), which is not transactional, can leave its replacement
-    // partial.  The generation of the class is incremented by the resolution itself when it resolves a variant (and
-    // possibly creates a method), which its subclasses' resolutions read: the class itself is resolved with its own
-    // change
+    // again; AbstractMethodMap::runtimeInit() keeps an abstract variant pending until it is replaced, adds a method
+    // that it creates only once it is complete, and leaves the references balanced, but a failure inside
+    // MethodFunctionBase::replaceAbstractVariant() on a method of the class, which is not transactional, can leave
+    // its replacement partial.  The generation of the class is incremented by the resolution itself when it resolves
+    // a variant (and possibly creates a method), which its subclasses' resolutions read: the class itself is resolved
+    // with its own change
     if (priv->scl) {
         gen += priv->ahm.runtimeInit(*priv, priv->scl);
     }

@@ -106,6 +106,9 @@
       <tt>AncestryProbe::abstractResolveRelaxed(Program pgm)</tt>: a class is resolved again once an
       ancestor created a method (chains of three and four levels and a diamond, by one copy of each class, the lowest
       first), once a base class is added to an ancestor, and once its relaxed matching is set (qore#7993)
+    - <tt>AncestryProbe::abstractResolveFault(int step, bool own, bool retry)</tt>: a resolution that fails at a fault
+      point leaves the abstract variant pending, no method half added, and the references balanced, for a class
+      resolved again or destroyed (qore#7993)
 
     Qore Programming Language
 
@@ -3654,6 +3657,70 @@ QoreValue f_abstract_resolve_relaxed(const QoreListNode* args, RuntimeConfig&, E
     }
     return rv.release();
 }
+
+typedef int (*abstract_resolve_fault_t)(int);
+
+//! AncestryProbe::abstractResolveFault(int step, bool own, bool retry): \c P inherits \c C (with \c m()) and \c I (with
+//! the abstract method \c m()); with \a own, \c P has an \c m(string) of its own, in which its resolution replaces the
+//! abstract variant, otherwise its resolution creates \c P::m();
+//! the resolution of \c P fails (std::bad_alloc) at its fault point \a step (libqore debug function
+//! \c qore_dbg_set_abstract_resolve_fault()); with \a retry, \c P is then resolved again and registered, otherwise it
+//! is destroyed (qore#7993); returns whether the fault point was reached, whether the resolution failed, and, with
+//! \a retry, the state of \c P and the value of \c m() for an object of \c P; nothing in a release build
+QoreValue f_abstract_resolve_fault(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    abstract_resolve_fault_t set_fault = reinterpret_cast<abstract_resolve_fault_t>(dlsym(RTLD_DEFAULT,
+        "qore_dbg_set_abstract_resolve_fault"));
+    if (!set_fault) {
+        return QoreValue();
+    }
+    int step = static_cast<int>(HARD_QORE_VALUE_INT(args, 0));
+    bool own = HARD_QORE_VALUE_BOOL(args, 1);
+    bool retry = HARD_QORE_VALUE_BOOL(args, 2);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    Scenario s;
+    QoreClass* i = s.create("I");
+    i->initializeBuiltin();
+    i->addAbstractMethod("m", Public, QCF_NO_FLAGS, bigIntTypeInfo, 0);
+    s.add(i);
+    QoreClass* c = s.create("C");
+    c->initializeBuiltin();
+    c->addConstructor(nullptr, late_constructor);
+    c->setDestructor(recipe_destructor);
+    c->addMethod("m", late_value, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
+    s.add(c);
+    QoreClassHolder p(s.create("P"));
+    QoreClass* pc = p;
+    pc->addBaseClass(c, false);
+    pc->addBaseClass(i, false);
+    pc->initializeBuiltin();
+    if (own) {
+        // a method of its own that does not implement the abstract variant: the resolution replaces it in that
+        // method with the variant of C
+        pc->addMethod("m", own_value, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo, 1, stringTypeInfo,
+            QORE_PARAM_NO_ARG, "s");
+    }
+    bool faulted = false;
+    set_fault(step);
+    try {
+        pc->runtimeResolveAbstractMethods();
+    } catch (std::bad_alloc&) {
+        faulted = true;
+    }
+    int reached = set_fault(0);
+    rv->setKeyValue("reached", reached >= step, xsink);
+    rv->setKeyValue("faulted", faulted, xsink);
+    if (!retry) {
+        // destroyed with the state that the failure left
+        return rv.release();
+    }
+    pc->runtimeResolveAbstractMethods();
+    s.add(p.release());
+    rv->setKeyValue("p_abstract", pc->isAbstract(), xsink);
+    if (!pc->isAbstract()) {
+        rv->setKeyValue("p_m", call_on_new_object(pc, "m", nullptr), xsink);
+    }
+    return rv.release();
+}
 }
 
 static void ancestryprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
@@ -3747,6 +3814,9 @@ static void ancestryprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink&
         QDOM_DEFAULT, autoHashTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "pgm");
     module_ns->addBuiltinVariant("abstractResolveRelaxed", f_abstract_resolve_relaxed, QCF_NO_FLAGS,
         QDOM_DEFAULT, autoHashTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "pgm");
+    module_ns->addBuiltinVariant("abstractResolveFault", f_abstract_resolve_fault, QCF_NO_FLAGS, QDOM_DEFAULT,
+        autoHashOrNothingTypeInfo, 3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "step", boolTypeInfo, QORE_PARAM_NO_ARG,
+        "own", boolTypeInfo, QORE_PARAM_NO_ARG, "retry");
     module_ns->addBuiltinVariant("abstractResolveAddSystemWait", f_abstract_resolve_add_system_wait, QCF_NO_FLAGS,
         QDOM_DEFAULT, autoHashOrNothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "p1", objectTypeInfo,
         QORE_PARAM_NO_ARG, "p2");

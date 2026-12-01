@@ -48,6 +48,7 @@ class AbstractResolveOnceTest inherits QUnit::Test {
             sub () { chainTest("diamond", 3); });
         addTestCase("a class resolved again once a base class is added to an ancestor", \baseLaterTest());
         addTestCase("a class resolved again once its relaxed matching is set", \relaxedTest());
+        addTestCase("a resolution that fails, resolved again or destroyed", \faultTest());
         addTestCase("a copy added to a Program while another copy is resolved", \addSystemWaitTest());
         addTestCase("threads that add copies of a class to their Programs at the same time",
             \addSystemConcurrentTest());
@@ -215,6 +216,38 @@ class AbstractResolveOnceTest inherits QUnit::Test {
         assertEq(42, h.x_m);
         if (exists h.copy_resolutions) {
             assertEq(1, h.copy_resolutions);
+        }
+    }
+
+    faultTest() {
+        # the class's resolution creates P::m() (own: False) or replaces the abstract variant in P's own m(string)
+        # (own: True); each fault point in turn, until one is not reached
+        foreach bool own in ((False, True)) {
+            int steps = 0;
+            for (int step = 1; step < 20; ++step) {
+                string label = sprintf("own: %y step %d", own, step);
+                *hash<auto> h = AncestryProbe::abstractResolveFault(step, own, True);
+                if (!h) {
+                    testSkip("the libqore fault points are only available in debug builds");
+                }
+                if (!h.reached) {
+                    assertFalse(h.faulted, label);
+                    break;
+                }
+                ++steps;
+                assertTrue(h.faulted, label);
+                # resolved again: complete, as without the failure
+                assertFalse(h.p_abstract, label);
+                assertEq(42, h.p_m, label);
+                # destroyed without another resolution: the references of the variant are balanced (a debug build
+                # asserts on a reference count that drops below zero; valgrind reports the double free)
+                h = AncestryProbe::abstractResolveFault(step, own, False);
+                assertTrue(h.faulted, label);
+            }
+            # the method created: after the variant is recorded, after the method, after its inheritance list, after
+            # the replacement, after it is added; with its own method: after the variant is recorded, after the
+            # replacement
+            assertEq(own ? 2 : 5, steps, sprintf("own: %y", own));
         }
     }
 }
