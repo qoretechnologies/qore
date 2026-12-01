@@ -491,7 +491,16 @@ bool <date>::strp() [const;flags=CONSTANT] {
 }
 
 //! Returns midnight on the given date (strips the time component on the new value)
-/**
+/** For an @ref absolute_dates "absolute date", the result is the first instant of the day that holds the date in the
+    local time of its @ref time_zones "time zone", with the same time zone; it is the same as
+    <tt>truncate(DateUnit::Day)</tt>.  In a time zone whose clock is changed at midnight, a day whose midnight occurs
+    twice (when the clock is set back to midnight) starts with the first midnight, and a day whose midnight is skipped
+    (when the clock is set forward over midnight) starts with the first instant after the gap (ex: <tt>01:00 CDT</tt>
+    in \c America/Havana); see @ref date_truncation_and_rounding.
+
+    For a @ref relative_dates "relative date", the hours, minutes, seconds and microseconds are removed, and the years,
+    months and days are kept.
+
     @return midnight on the given date (strips the time component on the new value)
 
     @par Example:
@@ -499,14 +508,21 @@ bool <date>::strp() [const;flags=CONSTANT] {
 date midnight = dt.midnight();
     @endcode
 
-    @note equivalent to get_midnight()
+    @note
+    - equivalent to get_midnight()
+    - unlike <tt>truncate(DateUnit::Day)</tt>, raises no exception: when the local day of a date at the start of the
+      @ref date_time_arithmetic_range "range of absolute dates" starts before the range, its local midnight, which is
+      before the range, is returned (as before %Qore 3.0)
 
-    @since %Qore 0.8.5
+    @since %Qore 0.8.5; since %Qore 3.0 the first instant of the day in a time zone whose clock is changed at
+    midnight (before, the result was on the previous day when the clock was set forward over midnight, and the second
+    midnight when the clock was set back to midnight)
 */
 date <date>::midnight() [const;flags=CONSTANT] {
-   DateTimeNode* rv = new DateTimeNode(*dt);
-   rv->setTime(0, 0, 0);
-   return rv;
+    DateTimeNode* rv = new DateTimeNode(*dt);
+    // the same implementation as truncate(DateUnit::Day) (qore#8165)
+    qore_date_time_ops(rv).setMidnight();
+    return rv;
 }
 
 //! Returns the date truncated to the start of the given unit, in the date's own time zone
@@ -536,9 +552,8 @@ foreach hash<auto> order in (orders) {
     @ref date_time_arithmetic_range "range of absolute dates", or a component of a @ref relative_dates "relative"
     result does not fit
 
-    @note <tt>truncate(DateUnit::Day)</tt> gives the same result as midnight() except in a time zone whose clock is
-    changed at midnight: it gives the first instant of the day, while midnight() gives a time on the day before when
-    the clock is set forward over midnight, and the second midnight when the clock is set back to it
+    @note <tt>truncate(DateUnit::Day)</tt> gives the same result as midnight(), which raises no exception for a date
+    whose local day starts before the range of absolute dates
 
     @see
     - round()

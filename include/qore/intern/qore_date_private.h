@@ -774,6 +774,17 @@ public:
     */
     DLLLOCAL int round(qore_date_unit_e unit);
 
+    //! sets the value to the first instant of its local day, with the implementation of truncate(QDU_DAY)
+    //! (qore#8165)
+    /** A day whose midnight occurs twice (when the clock is set back to midnight) starts with the first midnight; a
+        day whose midnight is skipped (when the clock is set forward over midnight) starts with the first instant after
+        the gap.  When the local day starts before the range of an absolute date, where truncate() fails, the value is
+        set to local midnight by setTime(), so that no exception is needed (there is no transition at those dates).
+    */
+    DLLLOCAL void setMidnight();
+
+    //! sets the local time of the value on its local day; a local time in a gap or an overlap of a transition is
+    //! resolved by setLocalIntern()
     DLLLOCAL void setTime(int h, int m, int s, int usecs) {
         qore_simple_tm2 tm(epoch + AbstractQoreZoneInfo::getUTCOffset(zone, epoch), us);
         //printd(5, "qore_absolute_time::setTime(h: %d, m: %d, s: %d, usecs: %d) %04d-%02d-%02d\n", h, m, s, usecs,
@@ -1838,6 +1849,21 @@ public:
             d.rel.setTime(h, m, s, us);
         else
             d.abs.setTime(h, m, s, us);
+    }
+
+    //! sets the value to the start of its day, as truncation to QDU_DAY does: <date>::midnight() and get_midnight()
+    //! (qore#8165)
+    /** A relative date keeps its years, months and days, and its time is removed; an absolute date is set to the
+        first instant of its local day (see qore_absolute_time::setMidnight())
+    */
+    DLLLOCAL void setMidnight() {
+        if (relative) {
+            int code = d.rel.truncate(QDU_DAY);
+            assert(code == QDO_NONE);
+            (void)code;
+        } else {
+            d.abs.setMidnight();
+        }
     }
 
     DLLLOCAL void setDate(const AbstractQoreZoneInfo* n_zone, int year, int month, int day, int hour, int minute,

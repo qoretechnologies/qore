@@ -136,6 +136,10 @@ date period_end = period_start + 1M;
       the first instant after the gap: in \c America/Havana, where the clock is set forward from \c 00:00 to \c 01:00,
       the day starts at <tt>01:00 CDT</tt>
 
+    @ref <date>::midnight() "<date>::midnight()" and @ref Qore::get_midnight() "get_midnight()" give the start of the
+    day in the same way as \c DateUnit::Day (without an exception for a day that starts before the
+    @ref date_time_arithmetic_range "range of absolute dates").
+
     Rounding compares the elapsed time from the start of the unit and to the first start of a unit after the date, so
     that a day of 23 hours (when the clock is set forward) is rounded up from <tt>12:30</tt> local time and a day of 25
     hours (when the clock is set back) from <tt>11:30</tt> local time, and that in \c Europe/Prague <tt>02:45 CEST</tt>

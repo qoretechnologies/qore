@@ -367,6 +367,10 @@ public:
     */
     DLLLOCAL int roundTo(const QoreValue unit, bool round, ExceptionSink* xsink);
 
+    //! sets the value in place to the start of its day, as truncation to DateUnit::Day does: <date>::midnight()
+    //! and get_midnight() (qore#8165)
+    DLLLOCAL void setMidnight();
+
 };
 
 //! The library-internal operations of HttpClientConnectionBase (qore#4380)

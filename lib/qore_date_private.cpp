@@ -1853,6 +1853,15 @@ int qore_absolute_time::round(qore_date_unit_e unit) {
     return qore_date_set_result(t, qore_date_round_us(zone, t, unit), epoch, us);
 }
 
+void qore_absolute_time::setMidnight() {
+    if (truncate(QDU_DAY) != QDO_NONE) {
+        // the local day starts before the range of an absolute date (ex: the first day of the range in a zone with a
+        // UTC offset); the value is unchanged, and its local midnight is set as before qore#8165, without an exception
+        assert(epoch < QORE_DATE_MIN_EPOCH + 2 * SECS_PER_DAY);
+        setTime(0, 0, 0, 0);
+    }
+}
+
 //! returns the hours, minutes, seconds and microseconds of a relative date as one duration in microseconds
 static int64 qore_rel_time_us(int hour, int minute, int second, int us) {
     // fits an int64: 2^31 hours are less than 2^63 microseconds, with the other components of any int value
