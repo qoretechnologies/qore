@@ -15799,12 +15799,14 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v3(
         inherited_po = qore_get_masked_module_parse_options(loader_pgm, PO_REQUIRE_TYPES | PO_NO_GLOBAL_VARS,
             QMM.getLoadParseOptionMask(), mod_name) & ~QoreParseOptions(PO_ENABLE_DEBUG);
     }
-    // a module that is not library code that code with restrictions loads gets none of the capabilities of the
-    // Program that loads it that that code lacks, and its own options give it none, as for its source module, whose
-    // capability directives are refused (qore#8119, qore#7860; see q_module_strip_caller_capabilities() in
-    // ModuleManager.cpp); fails closed if the restrictions of the calling code cannot be resolved
+    // a module that is not library code that code with restrictions loads has the restrictions of that code, which
+    // its code is checked against and runs with, as its source module does (qore#8122), and gets none of the
+    // capabilities of the Program that loads it that that code lacks, and its own options give it none, as for its
+    // source module, whose capability directives are refused (qore#8119, qore#7860; see
+    // q_module_caller_restrictions() and q_module_strip_caller_capabilities() in ModuleManager.cpp); fails closed if
+    // the restrictions of the calling code cannot be resolved
+    QoreParseOptions caller_restrictions;
     if (!library_load) {
-        QoreParseOptions caller_restrictions;
         QoreParseOptions caller_positive;
         bool caller_lock;
         if (qore_caller_program_creation_restrictions(caller_restrictions, caller_lock, caller_positive)) {
@@ -15830,6 +15832,7 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v3(
                 return err;
             }
             inherited_po &= ~(capabilities & ~caller_positive);
+            inherited_po |= caller_restrictions;
         }
     }
     parse_options |= inherited_po;
@@ -15848,6 +15851,9 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v3(
         }
     }
     QoreProgram* local_pgm = new QoreProgram(parse_options);
+    // the restrictions of the code that loads a module that is not library code are locked as in the Program of its
+    // source module: the module's own code keeps the positive options that change only its syntax (qore#8122)
+    qore_program_private::lockModuleCallerRestrictions(*local_pgm, caller_restrictions, false);
     // the module's Program from now on, also while it is initialized (qore#7077)
     qore_program_private::get(*local_pgm)->module_program.store(true, std::memory_order_release);
     qore_program_private::setAOTInheritedParseOptions(*local_pgm, inherited_po);

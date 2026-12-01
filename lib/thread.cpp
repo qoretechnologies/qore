@@ -10788,7 +10788,9 @@ static bool qore_dbg_fail_program_creation_restriction(bool lock_state) {
     Program whose calls of module code pass its restrictions on count also if it may lift the restrictions of its
     children
     @param positive if not nullptr, set to the positive options that every Program whose restrictions count has (all
-    of them if none counts); a restriction that comes from code that is not one Program (a record, the provenance of
+    of them if none counts); a Program on the call stack without restrictions, or whose restrictions do not count
+    (an exempt one), does not take part, as restrictForCreator() looks only at the options of the restricted code
+    that creates a Program; a restriction that comes from code that is not one Program (a record, the provenance of
     an object or call reference, a caller that a parse hid, the restrictions that module code runs with) gives none,
     as the positive options of its code are not known (fails closed; qore#8119)
 */
