@@ -2988,11 +2988,12 @@ private:
         the fast entry only if the method is a user method (not static, not copy()) of a batch callee with a fast entry
         whose arguments need no binding (qore_ir_fast_entry_operands_need_no_binding(): unwidened, as for a function) and
         need no check for NOTHING.  The class of the receiver is checked when the call runs
-        (emitJitMethodFastEntryOrFallback()).
+        (emitJitMethodFastEntryOrFallback()).  A call of a method of the current object (a CallMethodDirect or an
+        InvokeMethodDirect, qore#8168) has no receiver operand: its arguments are the operands from \a arg_start 0.
     */
     const BatchCalleeInfo* jitMethodFastEntry(const QoreIRInstruction* inst, int nargs, const QoreMethod* method,
             const QoreClass* qc, const AbstractQoreFunctionVariant* variant, const QoreValue& expr,
-            bool call_gives_args) const;
+            bool call_gives_args, int arg_start = 1) const;
 
     //! Emits the call of the fast entry of a method of an object on a receiver of exactly the class of the call, with
     //! the runtime call as the fallback (qore#8154)
@@ -3000,7 +3001,8 @@ private:
         refuses (an override or a subclass, a weak reference, an object being destroyed or deleted, a Program that is
         sandboxed or has a thread entry handler pending, a parameterized class) takes the fallback, which the caller
         emits with \a emit_fallback after the arguments that the fast entry took without boxing are stored in the array
-        of the call.  The result has the return kind of the fast entry.
+        of the call.  The result has the return kind of the fast entry.  \a receiver is nullptr for a call of a method of
+        the current object (qore#8168), which enters it with qore_rt_try_enter_native_method_self_jit_v1().
     */
     llvm::Value* emitJitMethodFastEntryOrFallback(llvm::Module& module, llvm::Function* llvm_func,
             const BatchCalleeInfo& callee_info, const AbstractQoreFunctionVariant* variant, const QoreClass* qc,

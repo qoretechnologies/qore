@@ -24,7 +24,7 @@ BASE=$2
 STANDARD="bench.q:fs bench-func.q:fc bench-func.q:sc bench-method.q:m bench-map.q:mp bench-map.q:mm"
 ALL="$STANDARD bench-method.q:mse bench-map.q:mmse bench-pseudo.q:pv bench-pseudo.q:pl bench-pseudo.q:pt \
 bench-member.q:mr bench-member.q:mw bench-member.q:pr bench-member.q:pi bench-cf.q:cf bench-cf.q:cfa \
-bench-implicit.q:mi bench-implicit.q:ms bench-implicit.q:si"
+bench-implicit.q:mi bench-implicit.q:ms bench-implicit.q:si bench.q:fp bench.q:ff"
 case ${ROWS:-standard} in
     standard) ROWS=$STANDARD ;;
     all) ROWS=$ALL ;;

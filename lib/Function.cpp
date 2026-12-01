@@ -9686,6 +9686,34 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                         static_method = true;
                         instance_method = true;
                     }
+                } else if (inst->opcode == QoreIROpcode::CallMethodDirect
+                        || inst->opcode == QoreIROpcode::InvokeMethodDirect) {
+                    // a method of the current object whose target cannot be overridden (qore#8168)
+                    const QoreMethod* self_method = nullptr;
+                    const QoreClass* self_qc = nullptr;
+                    const AbstractQoreFunctionVariant* self_variant = nullptr;
+                    if (inst->opcode == QoreIROpcode::CallMethodDirect) {
+                        const auto* call = static_cast<const QoreIRCallMethodDirectInstruction*>(inst.get());
+                        self_method = call->method;
+                        self_qc = call->qc;
+                        self_variant = call->variant;
+                    } else {
+                        const auto* call = static_cast<const QoreIRInvokeMethodDirectInstruction*>(inst.get());
+                        self_method = call->method;
+                        self_qc = call->qc;
+                        self_variant = call->variant;
+                    }
+                    // the method can be one of a base class of the class of the call
+                    if (self_method && self_qc && self_variant && !self_method->isStatic()
+                            && self_method->getNameStr() != "copy") {
+                        if (!callee_pgms.holdVariant(self_variant)) {
+                            continue;
+                        }
+                        variant = self_variant;
+                        callee_name = self_method->getName();
+                        static_method = true;
+                        instance_method = true;
+                    }
                 } else if (inst->opcode == QoreIROpcode::InvokeDotEvalMethodDirect) {
                     // the form of the call inside a try block (qore#8154)
                     const auto* dot = static_cast<const QoreIRInvokeDotEvalMethodDirectInstruction*>(inst.get());

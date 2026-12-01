@@ -741,6 +741,8 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
         reinterpret_cast<void*>(&qore_rt_push_native_function_context_v1) },
     { "qore_rt_try_enter_native_method_jit_v1",
         reinterpret_cast<void*>(&qore_rt_try_enter_native_method_jit_v1) },
+    { "qore_rt_try_enter_native_method_self_jit_v1",
+        reinterpret_cast<void*>(&qore_rt_try_enter_native_method_self_jit_v1) },
     { "qore_rt_leave_native_method_v1", reinterpret_cast<void*>(&qore_rt_leave_native_method_v1) },
     { "qore_rt_push_native_static_method_context_v1",
         reinterpret_cast<void*>(&qore_rt_push_native_static_method_context_v1) },
@@ -7396,6 +7398,17 @@ static thread_local int64 method_runtime_calls = 0;
 //! helper instead of the fast entry of the method; for the tests that check that native code called the fast entry
 int64 qore_rt_dbg_method_runtime_call_count() {
     return method_runtime_calls;
+}
+
+//! Debug-only: the number of implicit-self method calls (m() in a method of the same object) that this thread made
+//! through the runtime call helper (qore_rt_call_method_fast()), which builds the call context on every call
+//! (qore#8168)
+static thread_local int64 self_method_runtime_calls = 0;
+
+//! Debug-only: returns the number of implicit-self method calls that this thread made through the runtime call
+//! helper instead of the fast entry of the method; for the tests that check that native code called the fast entry
+int64 qore_rt_dbg_self_method_runtime_call_count() {
+    return self_method_runtime_calls;
 }
 #endif
 
@@ -16066,25 +16079,29 @@ int64 qore_rt_dbg_method_fast_entry_count() {
     takes the arguments that need binding.  The object is entered as the helper paths enter it, reading its status once
     (qore_object_private::checkFastCallEntry()): the caller holds a reference to the receiver for the call.
 
-    @param receiver the NaN-boxed receiver of the call
-    @param qc the class of the call: the receiver must be an object of exactly this class
+    This is the check that both entries share (qore_rt_try_enter_native_method_jit_v1() and
+    qore_rt_try_enter_native_method_self_jit_v1()); it is inlined into each, so that the call of the first entry costs
+    no more than it did before the second one existed.
+
+    @param obj the object whose method is called: the receiver of an object's method call (qore#8154), or the current
+    object (qore#8168); nullptr is refused
+    @param qc the class of the call
+    @param exact_class true if the object must be of exactly the class \a qc (a call on a receiver: an override or a
+    subclass takes the dispatch of the runtime); false for a call of a method of the current object, whose target cannot
+    be overridden, so that an object of any class is called
     @return 1 if the context was entered, which qore_rt_leave_native_method_v1() restores; 0 otherwise
 */
-extern "C" DLLEXPORT int qore_rt_try_enter_native_method_jit_v1(void* storage, uint64_t receiver,
-        const QoreClass* qc, const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink) {
+static QORE_INTERN_ALWAYS_INLINE int qore_rt_try_enter_native_method_object_jit(void* storage, QoreObject* obj,
+        const QoreClass* qc,
+        const AbstractQoreFunctionVariant* variant, bool exact_class, ExceptionSink* xsink) {
     const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
     const MethodVariantBase* method = variant ? variant->getMethodVariantBase() : nullptr;
-    if (!method || !uvb || !qc || method->method()->isStatic() || !method->isStaticallyFastMethodCallEligible()
+    if (!obj || !method || !uvb || !qc || method->method()->isStatic() || !method->isStaticallyFastMethodCallEligible()
             || qore_rt_debugger_attached(uvb)) {
         return 0;
     }
-    QoreValue value = fromBits(receiver);
-    if (value.getType() != NT_OBJECT) {
-        return 0;
-    }
-    QoreObject* obj = value.get<QoreObject>();
     // an override or a subclass takes the dispatch of the runtime; a copy() makes an object
-    if (obj->getClass() != qc || method->method()->getNameStr() == "copy") {
+    if ((exact_class && obj->getClass() != qc) || method->method()->getNameStr() == "copy") {
         return 0;
     }
     // an object that is deleted or being destroyed by another thread, or that has a sandbox provenance
@@ -16110,6 +16127,33 @@ extern "C" DLLEXPORT int qore_rt_try_enter_native_method_jit_v1(void* storage, u
     ++method_fast_entries;
 #endif
     return 1;
+}
+
+extern "C" DLLEXPORT int qore_rt_try_enter_native_method_jit_v1(void* storage, uint64_t receiver,
+        const QoreClass* qc, const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink) {
+    QoreValue value = fromBits(receiver);
+    if (value.getType() != NT_OBJECT) {
+        return 0;
+    }
+    return qore_rt_try_enter_native_method_object_jit(storage, value.get<QoreObject>(), qc, variant, true, xsink);
+}
+
+//! JIT: enters the object and class context of a method of the current object whose fast entry JIT code calls
+//! (qore#8168)
+/** As qore_rt_try_enter_native_method_jit_v1(), for a call of a method of the object that the calling code runs on
+    (m() in a method of the same object), whose target cannot be overridden: the receiver is the current object (the
+    object of the calling method's context, as qore_rt_call_method_fast() takes it), of any class, so that the class of
+    the object is not compared with \a qc.  The class context of the call is that of the method called (the class of
+    its variant), as for the call through the runtime helper, which a method of a base class called from a method of a
+    derived class needs.  A refusal (0) leaves the caller intact: the call is then made through the runtime helper.
+
+    @param qc the class of the method called
+    @return 1 if the context was entered, which qore_rt_leave_native_method_v1() restores; 0 otherwise
+*/
+extern "C" DLLEXPORT int qore_rt_try_enter_native_method_self_jit_v1(void* storage, const QoreClass* qc,
+        const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink) {
+    return qore_rt_try_enter_native_method_object_jit(storage, runtime_get_stack_object(), qc, variant, false,
+        xsink);
 }
 
 extern "C" DLLEXPORT void qore_rt_leave_native_method_v1(void* storage) {
@@ -18536,6 +18580,9 @@ DLLLOCAL uint64_t qore_rt_call_method_fast_consume_impl(const QoreMethod* method
 static uint64_t qore_rt_call_method_fast_impl(const QoreMethod* method,
         const AbstractQoreFunctionVariant* variant, uint64_t* args, uint64_t** arg_cleanups,
         int nargs, ExceptionSink* xsink) {
+#ifdef DEBUG
+    ++self_method_runtime_calls;
+#endif
     // a call that gives the references of its temporary arguments releases them in the callee's frame (issue
     // #5882)
     if (arg_cleanups) {

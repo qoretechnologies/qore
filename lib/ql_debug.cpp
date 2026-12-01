@@ -30560,6 +30560,20 @@ static QoreValue f_dbg_get_method_runtime_call_count(const QoreListNode* params,
 }
 
 // defined in JITRuntime.cpp
+DLLLOCAL int64 qore_rt_dbg_self_method_runtime_call_count();
+
+//! Debug-only: returns the number of implicit-self method calls (m() in a method of the same object) that the current
+//! thread made through the runtime call helper, which builds the call context on every call, instead of the fast
+//! entry of the method (qore#8168)
+/** A test uses it to check that native code called the fast entry of a method of the current object, and that a call
+    that must keep the checks of the runtime path did not
+*/
+static QoreValue f_dbg_get_self_method_runtime_call_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_rt_dbg_self_method_runtime_call_count();
+}
+
+// defined in JITRuntime.cpp
 DLLLOCAL int64 qore_rt_dbg_method_fast_entry_count();
 
 //! Debug-only: returns the number of methods of objects (obj.m()) that the current thread entered through their fast
@@ -41798,6 +41812,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_get_method_runtime_call_count",
         f_dbg_get_method_runtime_call_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_get_self_method_runtime_call_count",
+        f_dbg_get_self_method_runtime_call_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_get_method_fast_entry_count",
         f_dbg_get_method_fast_entry_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_get_static_method_runtime_call_count",

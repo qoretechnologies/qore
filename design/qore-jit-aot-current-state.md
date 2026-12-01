@@ -132,15 +132,44 @@ debugging `dbg_get_method_runtime_call_count()` counts the calls made through th
 and `dbg_get_method_fast_entry_count()` the entries made in the current thread.  A
 recursion through such calls reaches a greater depth than through the helper before
 `STACK-LIMIT-EXCEEDED`, as for functions and static methods, and ends with the same
-error in every execution mode.  Not covered: calls of a method of the object itself
-(`CallMethodDirect`, qore#8168) and arguments of a type known only at run time, as the
-`$1` of a `map` (qore#8169).  `JitMethodFastEntry.qtest` checks that the calls take the
+error in every execution mode.  Not covered: arguments of a type known only at run time,
+as the `$1` of a `map` (qore#8169).  `JitMethodFastEntry.qtest` checks that the calls take the
 entry, `JitMethodFastEntrySemantics.qtest` the results, errors, call stacks and the
 entries taken or refused for each shape (override, subclass, abstract method, deleted
 receiver, narrowed container, synchronized, self, closures, copy, generic class,
 recursion), and `JitMethodFastEntryLifetime.qtest` that dropping the last reference or
 deleting the object while the method runs gives the same outcome in every execution mode
 and in AOT code.  The call is disabled with `QORE_DISABLE_JIT_METHOD_FAST_ENTRY`.
+
+A call of a method of the object that the calling method runs on (`m()` or `self.m()` in a
+method of the same object) whose target cannot be overridden (a method of a final class or
+a final method: a `CallMethodDirect` or an `InvokeMethodDirect`, which the lowering emits
+only for such a target, after its self call target check) takes the fast entry of the
+method in the same way (qore#8168).  `collectBatchCallees()` collects the target under the
+rules above, and the method may be one of a base class of the class of the call (the class
+of the call is the class that the lookup starts in); `jitMethodFastEntry()` takes the index
+of the first argument (0: there is no receiver operand).  The entry is
+`qore_rt_try_enter_native_method_self_jit_v1()`: it enters the *current object*
+(`runtime_get_stack_object()`, as `qore_rt_call_method_fast()` takes it) with the checks of
+the entry above except the exact class (the target is final, so an object of any class is
+called), in the class scope of the variant called (`QoreNativeMethodContext`: a final method
+of a base class that reads its private members runs in the scope of the base class, also
+when a method of a derived class calls it); any refusal takes the runtime helper
+(`qore_rt_call_method_fast()`), which raises as the AST interpreter does.  A call of a
+method of a class that is not final and has no final method (`CallMethod`, a virtual call)
+and a recursion into the method that is being compiled as the root of the batch still go
+through the helper; within a batch a recursive method calls itself through its fast entry as
+a function does.  Both entries share one check, forced inline
+(`qore_rt_try_enter_native_method_object_jit()`): as its own function it made each call of
+the first entry 42 instructions dearer.  With library debugging
+`dbg_get_self_method_runtime_call_count()` counts the calls made through the helper.
+`JitSelfMethodFastEntry.qtest` checks that the calls make none,
+`JitSelfMethodFastEntrySemantics.qtest` the results, errors, call stacks and the entries
+taken or refused (a base method that reads a private member, narrowed containers,
+synchronized, self, closures, a call after the object deleted itself, a recursion and its
+runaway), and `JitSelfMethodFastEntryLifetime.qtest` the outcome of dropping the last
+reference or deleting the object while the called method runs, in every execution mode and
+in AOT code.  The call is disabled with `QORE_DISABLE_JIT_METHOD_FAST_ENTRY` as well.
 
 `JITStaticMethodDirectCalls.qtest`, `AOTPlainFunctionClassContext.qtest` and
 `PlainFunctionCallerContexts.qtest` (constructors, destructors, copy methods, closures,

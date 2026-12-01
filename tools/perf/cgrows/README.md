@@ -135,7 +135,7 @@ When a delta of a row in one mode decides something, check its per-layout values
 
 |Variable|Default|Meaning|
 |---|---|---|
-|`ROWS`|`standard`|the rows as `<script>:<row>` words, or `standard` (the standard rows) or `all` (the standard rows and those of the batch rows: `mse mmse pv pl pt mr mw pr pi`, `bench-cf.q`'s `cf cfa` and `bench-implicit.q`'s `mi ms si`)|
+|`ROWS`|`standard`|the rows as `<script>:<row>` words, or `standard` (the standard rows) or `all` (the standard rows and those of the batch rows: `mse mmse pv pl pt mr mw pr pi`, `bench-cf.q`'s `cf cfa`, `bench-implicit.q`'s `mi ms si` and `bench.q`'s `fp ff`)|
 |`MODES`|`ast ir jit`|the modes|
 |`P`|4|the number of cells run at a time|
 |`CGROW_WRAP`|unset|a command prefix for each `cgmin.sh` run, ex: `qbuild --count --`|
