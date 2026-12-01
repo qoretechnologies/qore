@@ -992,11 +992,13 @@ private:
     //! sets up the Program of the reference; \a creator is the Program of the code that creates it
     DLLLOCAL void init(QoreProgram* creator);
 
-    //! makes a call of the reference with PGM_LENT_CTX set with \a f, given the Program of the call (qore#8007)
-    /** Out of line and cold, so that the usual call keeps its code as before
+    //! makes a call of a reference with flags in \c pgm_ref with \a f, given the Program of the call: one created
+    //! for a builtin method of an object of another Program (PGM_CREATOR), or by code with a class context
+    //! (PGM_LENT_CTX, qore#8007), which is made in the creator's class context once a lent-domain gate can be set
+    /** Out of line, so that the call of a reference without flags keeps its code as before
     */
     template <typename F>
-    DLLLOCAL QoreValue evalLentCtx(RuntimeConfig& rc, F f) const;
+    DLLLOCAL QoreValue evalFlagged(RuntimeConfig& rc, F f) const;
 
     DLLLOCAL virtual ~RunTimeResolvedMethodReferenceNode();
 };

@@ -1132,15 +1132,18 @@ void RunTimeResolvedMethodReferenceNode::init(QoreProgram* creator) {
 }
 
 template <typename F>
-QORE_INTERN_NOINLINE QORE_INTERN_COLD QoreValue RunTimeResolvedMethodReferenceNode::evalLentCtx(RuntimeConfig& rc,
-        F f) const {
+QORE_INTERN_NOINLINE QoreValue RunTimeResolvedMethodReferenceNode::evalFlagged(RuntimeConfig& rc, F f) const {
     QoreProgram* pgm_ctx = reinterpret_cast<QoreProgram*>(pgm_ref & ~PGM_FLAGS);
     if ((pgm_ref & PGM_CREATOR) && pgm_ctx == rc_get_current_program(rc)) {
         pgm_ctx = nullptr;
     }
-    return qore_call_ref_eval_as_creator(qc, [&] () {
-        return f(pgm_ctx);
-    });
+    // the call is the creator's (qore#8007) once a class whose source Program restricted a lent domain exists
+    if ((pgm_ref & PGM_LENT_CTX) && __builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0)) {
+        return qore_call_ref_eval_as_creator(qc, [&] () {
+            return f(pgm_ctx);
+        });
+    }
+    return f(pgm_ctx);
 }
 
 RunTimeResolvedMethodReferenceNode::~RunTimeResolvedMethodReferenceNode() {
@@ -1176,21 +1179,14 @@ QoreValue RunTimeResolvedMethodReferenceNode::dispatchValue(const QoreListNode* 
     // a Program, so it runs as a direct call there does, with the runtime parse options in effect; called from
     // another Program, it runs in the creating Program with its parse options, as a static method call reference
     // does (StaticMethodCallReferenceNode)
-    QoreProgram* pgm_ctx = reinterpret_cast<QoreProgram*>(pgm_ref);
-    // the flags are tested in the value loaded for the Program: a reference without them pays nothing more
-    if (pgm_ref & PGM_FLAGS) {
-        // the call is the creator's (qore#8007) once a class whose source Program restricted a lent domain exists
-        if ((pgm_ref & PGM_LENT_CTX)
-                && __builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0)) {
-            return evalLentCtx(rc, [this, xsink, &rc, args] (QoreProgram* pc) {
-                return qore_method_private::eval(*method, xsink, rc, obj, args, qc, pc);
-            });
-        }
-        pgm_ctx = reinterpret_cast<QoreProgram*>(pgm_ref & ~PGM_FLAGS);
-        if ((pgm_ref & PGM_CREATOR) && pgm_ctx == rc_get_current_program(rc)) {
-            pgm_ctx = nullptr;
-        }
+    // the flags are tested in the value loaded for the Program: a reference without them pays nothing more; the
+    // others are called out of line (evalFlagged())
+    if (pgm_ref & PGM_FLAGS) [[unlikely]] {
+        return evalFlagged(rc, [this, xsink, &rc, args] (QoreProgram* pc) {
+            return qore_method_private::eval(*method, xsink, rc, obj, args, qc, pc);
+        });
     }
+    QoreProgram* pgm_ctx = reinterpret_cast<QoreProgram*>(pgm_ref);
     return qore_method_private::eval(*method, xsink, rc, obj, args, qc, pgm_ctx);
 }
 
@@ -1205,21 +1201,14 @@ QoreValue RunTimeResolvedMethodReferenceNode::execValueTmpArgs(QoreListNode* arg
     if (checkObject(xsink)) {
         return QoreValue();
     }
-    QoreProgram* pgm_ctx = reinterpret_cast<QoreProgram*>(pgm_ref);
-    // the flags are tested in the value loaded for the Program: a reference without them pays nothing more
-    if (pgm_ref & PGM_FLAGS) {
-        // the call is the creator's (qore#8007) once a class whose source Program restricted a lent domain exists
-        if ((pgm_ref & PGM_LENT_CTX)
-                && __builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0)) {
-            return evalLentCtx(rc, [this, xsink, &rc, args] (QoreProgram* pc) {
-                return qore_method_private::evalGivenArgs(*method, xsink, rc, obj, args, qc, pc);
-            });
-        }
-        pgm_ctx = reinterpret_cast<QoreProgram*>(pgm_ref & ~PGM_FLAGS);
-        if ((pgm_ref & PGM_CREATOR) && pgm_ctx == rc_get_current_program(rc)) {
-            pgm_ctx = nullptr;
-        }
+    // the flags are tested in the value loaded for the Program: a reference without them pays nothing more; the
+    // others are called out of line (evalFlagged())
+    if (pgm_ref & PGM_FLAGS) [[unlikely]] {
+        return evalFlagged(rc, [this, xsink, &rc, args] (QoreProgram* pc) {
+            return qore_method_private::evalGivenArgs(*method, xsink, rc, obj, args, qc, pc);
+        });
     }
+    QoreProgram* pgm_ctx = reinterpret_cast<QoreProgram*>(pgm_ref);
     return qore_method_private::evalGivenArgs(*method, xsink, rc, obj, args, qc, pgm_ctx);
 }
 
@@ -1236,22 +1225,15 @@ QoreValue RunTimeResolvedMethodReferenceNode::dispatchNamed(const QoreListNode* 
         return QoreValue();
     }
     // the Program of the call as for a call with positional arguments (see dispatchValue())
-    QoreProgram* pgm_ctx = reinterpret_cast<QoreProgram*>(pgm_ref);
-    // the flags are tested in the value loaded for the Program: a reference without them pays nothing more
-    if (pgm_ref & PGM_FLAGS) {
-        // the call is the creator's (qore#8007) once a class whose source Program restricted a lent domain exists
-        if ((pgm_ref & PGM_LENT_CTX)
-                && __builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0)) {
-            return evalLentCtx(rc, [this, xsink, &rc, args, policy, &arg_names] (QoreProgram* pc) {
-                return qore_method_private::evalNamed(*method, xsink, rc, obj, args, false, qc, nullptr, nullptr,
-                    arg_names, policy, pc);
-            });
-        }
-        pgm_ctx = reinterpret_cast<QoreProgram*>(pgm_ref & ~PGM_FLAGS);
-        if ((pgm_ref & PGM_CREATOR) && pgm_ctx == rc_get_current_program(rc)) {
-            pgm_ctx = nullptr;
-        }
+    // the flags are tested in the value loaded for the Program: a reference without them pays nothing more; the
+    // others are called out of line (evalFlagged())
+    if (pgm_ref & PGM_FLAGS) [[unlikely]] {
+        return evalFlagged(rc, [this, xsink, &rc, args, policy, &arg_names] (QoreProgram* pc) {
+            return qore_method_private::evalNamed(*method, xsink, rc, obj, args, false, qc, nullptr, nullptr,
+                arg_names, policy, pc);
+        });
     }
+    QoreProgram* pgm_ctx = reinterpret_cast<QoreProgram*>(pgm_ref);
     return qore_method_private::evalNamed(*method, xsink, rc, obj, args, false, qc, nullptr, nullptr, arg_names,
         policy, pgm_ctx);
 }
@@ -1277,21 +1259,14 @@ QoreValue RunTimeResolvedMethodReferenceNode::dispatchLexicalValue(const QoreLis
     // a Program, so it runs as a direct call there does, with the runtime parse options in effect; called from
     // another Program, it runs in the creating Program with its parse options, as a static method call reference
     // does (StaticMethodCallReferenceNode)
-    QoreProgram* pgm_ctx = reinterpret_cast<QoreProgram*>(pgm_ref);
-    // the flags are tested in the value loaded for the Program: a reference without them pays nothing more
-    if (pgm_ref & PGM_FLAGS) {
-        // the call is the creator's (qore#8007) once a class whose source Program restricted a lent domain exists
-        if ((pgm_ref & PGM_LENT_CTX)
-                && __builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0)) {
-            return evalLentCtx(rc, [this, xsink, &rc, args, policy] (QoreProgram* pc) {
-                return qore_method_private::eval(policy, *method, xsink, rc, obj, args, qc, pc);
-            });
-        }
-        pgm_ctx = reinterpret_cast<QoreProgram*>(pgm_ref & ~PGM_FLAGS);
-        if ((pgm_ref & PGM_CREATOR) && pgm_ctx == rc_get_current_program(rc)) {
-            pgm_ctx = nullptr;
-        }
+    // the flags are tested in the value loaded for the Program: a reference without them pays nothing more; the
+    // others are called out of line (evalFlagged())
+    if (pgm_ref & PGM_FLAGS) [[unlikely]] {
+        return evalFlagged(rc, [this, xsink, &rc, args, policy] (QoreProgram* pc) {
+            return qore_method_private::eval(policy, *method, xsink, rc, obj, args, qc, pc);
+        });
     }
+    QoreProgram* pgm_ctx = reinterpret_cast<QoreProgram*>(pgm_ref);
     return qore_method_private::eval(policy, *method, xsink, rc, obj, args, qc, pgm_ctx);
 }
 
