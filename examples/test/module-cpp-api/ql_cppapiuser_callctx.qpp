@@ -134,7 +134,7 @@ static QoreValue cc_on_foreign_thread(F f, ExceptionSink* xsink) {
                 thread_xsink.assimilate(txsink);
             }
             });
-    } catch (const std::system_error& e) {
+    } catch (const std::exception& e) {
         xsink->raiseException("CC-TEST-ERROR", "the thread could not be started: %s", e.what());
         return QoreValue();
     }
@@ -253,7 +253,7 @@ int cc_capture_unregistered() {
             ctx.emplace();
         });
         t.join();
-    } catch (const std::system_error& e) {
+    } catch (const std::exception& e) {
         return xsink->raiseException("CC-TEST-ERROR", "the thread could not be started: %s", e.what());
     }
     return cc_add(std::move(*ctx));
@@ -403,6 +403,36 @@ hash<auto> cc_worker_helper_probe(int h, *string path) {
     }, xsink);
 }
 
+//! Applies a context with a helper whose ExceptionSink already holds an exception, on a foreign thread
+/** @return a hash: \c applied (the helper's bool operator), \c pgm (the Program in the context), \c err (the error
+    of the first exception in the sink afterwards) and \c more (true if the sink holds another one)
+*/
+hash<auto> cc_helper_stale_sink(int h) {
+    QoreCallContext ctx(nullptr);
+    if (!cc_get(h, ctx, xsink)) {
+        return QoreValue();
+    }
+    return cc_on_foreign_thread([&ctx] (ExceptionSink* txsink) -> QoreValue {
+        ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), txsink);
+        ExceptionSink work_xsink;
+        work_xsink.raiseException("STALE-ERROR", "an exception of the caller");
+        {
+            QoreCallContextHelper cch(ctx, &work_xsink);
+            rv->setKeyValue("applied", static_cast<bool>(cch), txsink);
+            QoreProgram* pgm = getProgram();
+            rv->setKeyValue("pgm", QoreValue(pgm ? static_cast<int64>(pgm->getProgramId()) : static_cast<int64>(0)),
+                txsink);
+        }
+        QoreValue err = work_xsink.getExceptionErr();
+        rv->setKeyValue("err", err.refSelf(), txsink);
+        // the first exception is consumed: any other is one that the helper raised
+        ReferenceHolder<QoreHashNode> info(work_xsink.getExceptionInfo(), txsink);
+        rv->setKeyValue("more", static_cast<bool>(work_xsink), txsink);
+        work_xsink.clear();
+        return rv.release();
+    }, xsink);
+}
+
 //! Applies a context on a thread that is not known to %Qore, with the helper and with run()
 /** @return \c "refused" if neither applied the context nor raised an exception there, else what happened
 */
@@ -434,7 +464,7 @@ string cc_apply_unregistered(int h, code c) {
                 rv = "refused";
             }
             });
-    } catch (const std::system_error& e) {
+    } catch (const std::exception& e) {
         return xsink->raiseException("CC-TEST-ERROR", "the thread could not be started: %s", e.what());
     }
     t.join();
@@ -597,7 +627,7 @@ list<string> cc_concurrent(int h, int threads, int rounds, string path) {
                     }
                 }
             });
-        } catch (const std::system_error& e) {
+        } catch (const std::exception& e) {
             add_error(std::string("a thread could not be started: ") + e.what());
             break;
         }

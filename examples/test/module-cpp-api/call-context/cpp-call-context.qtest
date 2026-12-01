@@ -141,6 +141,7 @@ bool sub cancel_timer(int id) {
         addTestCase("a restricted caller with the same sandbox in another Program", \sharedSandboxTest());
         addTestCase("a context captured in no Program", \noProgramTest());
         addTestCase("a failed entry into the Program of the context", \entryFailureTest());
+        addTestCase("an exception already in the sink does not refuse the entry", \staleSinkTest());
         CppCtxLib::Lib::startWorker();
         on_exit CppCtxLib::Lib::stopWorker();
         set_return_value(main());
@@ -600,5 +601,15 @@ bool sub cancel_timer(int id) {
         assertEq(r.outer, r.outer_after, "the outer context is unchanged");
         assertEq(r.before, r.after);
         assertFalse(r.outer_after.locale, "the options of the refused context are not left installed");
+    }
+
+    #! the entry into the Program of the context is judged by the entry, not by an exception that the caller's sink
+    #! already holds
+    staleSinkTest() {
+        Program a = getTenant();
+        int h = a.callFunction("capture_direct");
+        handles += h;
+        assertEq({"applied": True, "pgm": a.getProgramId(), "err": "STALE-ERROR", "more": False},
+            cc_helper_stale_sink(h));
     }
 }
