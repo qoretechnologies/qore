@@ -186,8 +186,8 @@ class DeletingTarget inherits HttpAsyncTarget {
         DeletingController ctrl;
         #! set when the next dispatch context to save deletes the target
         bool delete_in_save;
-        #! set when the next dispatch context to save deletes the target and raises an exception
-        bool raise_in_save;
+        #! set when the next dispatch context to save deletes the target and raises an exception: its error code
+        *string raise_in_save;
     }
 
     constructor(HttpAsyncTarget d, DeletingController ctrl) {
@@ -245,7 +245,13 @@ class DeletingTarget inherits HttpAsyncTarget {
             case "/saveraise":
                 # the target is deleted in its task before its dispatch context is saved, so that the save raises an
                 # exception, as the call of the target does when another thread deleted it (qore#8116)
-                raise_in_save = True;
+                raise_in_save = "TEST-SAVE-ERROR";
+                break;
+            case "/saveraisedel":
+                # as /saveraise, with the exception that the call of the target raises when another thread deleted it
+                # (qore#8116): an HTTP/2 or HTTP/3 task that raises it is not taken for one that could not call its
+                # deleted controller (qore#8088)
+                raise_in_save = "OBJECT-ALREADY-DELETED";
                 break;
         }
         return d.prepareHttpRequest(info);
@@ -278,11 +284,11 @@ class DeletingTarget inherits HttpAsyncTarget {
     }
 
     auto saveDispatchContext() {
-        if (remove raise_in_save) {
+        if (*string err = remove raise_in_save) {
             Queue q = deleted;
             delete self;
-            q.push("/saveraise");
-            throw "TEST-SAVE-ERROR", "the target was deleted before its dispatch context was saved";
+            q.push(err == "TEST-SAVE-ERROR" ? "/saveraise" : "/saveraisedel");
+            throw err, "the target was deleted before its dispatch context was saved";
         }
         if (remove delete_in_save) {
             # the context is saved, then the target is deleted: the request's handler would run with the deleted
@@ -377,6 +383,13 @@ class HttpServerDeletedTargetRequestsTest inherits QUnit::Test {
             ("h2", "saveraise", NOTHING, "next"));
         addTestCase("h3: the target is deleted before the request's dispatch context is saved, which raises an "
             "exception; the request is refused", \deletedTargetTest(), ("h3", "saveraise"));
+        # the save raises OBJECT-ALREADY-DELETED, as when another thread deleted the target: the task's runner raises
+        # it again for the pool's task error callback (qore#8088, qore#8116)
+        addTestCase("h2: the target is deleted before the request's dispatch context is saved, which raises "
+            "OBJECT-ALREADY-DELETED; the request is refused, and the connection answers the next request",
+            \deletedTargetTest(), ("h2", "saveraisedel", NOTHING, "next"));
+        addTestCase("h3: the target is deleted before the request's dispatch context is saved, which raises "
+            "OBJECT-ALREADY-DELETED; the request is refused", \deletedTargetTest(), ("h3", "saveraisedel"));
         foreach string proto in (("h1", "h2", "h3")) {
             addTestCase(proto + ": the target is deleted between two requests of a connection; the second one is "
                 "refused", \deletedBetweenRequestsTest(), (proto, "between"));
@@ -483,8 +496,8 @@ class HttpServerDeletedTargetRequestsTest inherits QUnit::Test {
 
     #! A request whose target is deleted before its response is refused (qore#8091)
     /** @param proto \c "h1", \c "h2" or \c "h3"
-        @param point where the target is deleted: \c "prepare", \c "queued" or \c "save" (see the paths of
-        DeletingTarget::prepareHttpRequest())
+        @param point where the target is deleted: \c "prepare", \c "queued", \c "save", \c "saveraise" or
+        \c "saveraisedel" (see the paths of DeletingTarget::prepareHttpRequest())
         @param with_body an HTTP/1.1 request with a body, which the controller reads before the preparation
         @param kind for HTTP/2: \c "connect" for an extended CONNECT request, \c "body" for a request whose body is
         read by its handler, followed by another request on the same connection, or \c "next" for a request without
