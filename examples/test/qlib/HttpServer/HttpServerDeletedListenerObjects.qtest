@@ -44,6 +44,12 @@
     before the async I/O thread registered the wait, made the registration raise OBJECT-ALREADY-DELETED, which the
     controller logged as an exception left pending, and the accept never completed; the accepts now end by themselves.
 
+    qore#8199: an accept that completed after its listener was removed rebuilt the listener's info from the listening
+    socket and the target, which raised RUNTIME-TYPE-ERROR when either had been deleted, and registered the accepted
+    connection when both were live; the accepted socket is now closed.  The TLS setup of an accepted connection
+    called the deleted listening socket of its listener and raised OBJECT-ALREADY-DELETED; the listener now stops
+    accepting, which is logged once, and the connection is closed.
+
     The tests synchronize on the target's calls and on the log messages of the server, never on time; timeouts only
     bound a failing run.
 */
@@ -301,6 +307,18 @@ class DeletingMessageLog inherits MessageLog {
     }
 }
 
+#! The test delivers the completed accept itself. No worker polls the registered listener.
+class ManualAcceptController inherits HttpAsyncSocketIoController {
+    constructor(LoggerInterface logger) : HttpAsyncSocketIoController(AsyncSocketIo::getGlobalAsyncIoController(),
+            logger) {
+    }
+
+    private submitAcceptOp(*Socket listener, *HttpAsyncTarget target, bool ssl,
+            *union<SSLCertificate, string, binary> cert, *union<SSLPrivateKey, string, binary> key,
+            string http_version, string owner) {
+    }
+}
+
 #! A server whose async target is a DeletingTarget
 class TestServer inherits HttpServer {
     public {
@@ -354,7 +372,64 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
             "listener stops accepting", \deletedAtDelayedAcceptTest(), "socket-after");
         addTestCase("controller: the target is deleted after an accept error in a row was tested; the listener "
             "stops accepting", \deletedAtDelayedAcceptTest(), "target");
+        addTestCase("a removed listener closes a late accept with its socket deleted", \lateAcceptTest(), "socket");
+        addTestCase("a removed listener closes a late accept with its target deleted", \lateAcceptTest(), "target");
+        addTestCase("a removed listener closes a late accept while its objects are live", \lateAcceptTest(), "live");
+        addTestCase("TLS setup closes a connection whose listening socket was deleted", \lateAcceptTest(), "tls");
         set_return_value(main());
+    }
+
+    #! Delivers a completed accept after removal, or deletes the listening socket of the registered TLS listener
+    #! during handshake setup (qore#8199)
+    lateAcceptTest(string scenario) {
+        bool tls = scenario == "tls";
+        DeletingMessageLog mlog("unused");
+        Logger logger("late-accept", LoggerLevel::getLevelDebug());
+        logger.addAppender(mlog);
+        ManualAcceptController ctrl(logger);
+        ctrl.start();
+        on_exit ctrl.stop();
+        OkTarget target();
+        Socket ls();
+        ls.bind("127.0.0.1:0");
+        ls.listen();
+        string owner = ls.uniqueHash();
+        ctrl.addListener(ls, target, tls, TestCertificates::CertPem, TestCertificates::KeyPem, "1.1");
+
+        # Complete just the accept on this thread. Keep its result until the listener changes state.
+        HttpAcceptPollOperation op(ls, tls, TestCertificates::CertPem, TestCertificates::KeyPem, SSL_VERIFY_NONE,
+            True, "1.1", False);
+        Socket client();
+        client.connect("127.0.0.1:" + ls.getSocketInfo().port);
+        op.continuePoll();
+        assertTrue(op.goalReached(), "the local connection was accepted");
+        Socket accepted = op.getOutput().sock;
+
+        if (tls) {
+            mlog.deleteAt("^Accept complete:", ls);
+        } else {
+            ctrl.removeListener(owner);
+            if (scenario != "live") {
+                mlog.deleteAt("^NOT REPLENISHING", scenario == "socket" ? ls : target);
+            }
+        }
+        ctrl.handleAcceptResult(<SocketPollResultInfo>{"spop": op, "sock": ls}, ls, target, tls,
+            TestCertificates::CertPem, TestCertificates::KeyPem, "1.1", owner);
+        assertFalse(accepted.isOpen(), "the accepted socket is closed before the completion returns");
+        assertEq(0, ctrl.getStats().connections, "no connection remains registered");
+        if (tls) {
+            assertTrue(!ls, "the listening socket was deleted during TLS setup");
+            assertEq(1, mlog.matching("^the listening socket .* was deleted:").size(),
+                "the registered listener stops accepting once");
+            ctrl.removeListener(owner);
+        } else {
+            if (scenario != "live") {
+                assertTrue(!(scenario == "socket" ? ls : target),
+                    "the " + scenario + " was deleted after the removal of the listener was tested");
+            }
+            assertEq(0, ctrl.getStats().listeners, "the removed listener stays removed");
+        }
+        assertEq((), mlog.matching(DeletedObjectErrors), "no deleted object is used");
     }
 
     #! Stops the server in a thread of its own; returns the exception of the stop, if any
