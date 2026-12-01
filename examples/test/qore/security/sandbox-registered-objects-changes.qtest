@@ -5,6 +5,7 @@
 %modern
 %no-child-restrictions
 %allow-weak-references
+%allow-weak-references
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
@@ -335,6 +336,26 @@ string sub merge_move(string key) {
     return run_desc(sub () { auto x = kept{key}.v; kept{key} += {'v': 1, 'w': x}; return 'changed'; });
 }
 
+#! the tenant writes element 0 of the list that member w refers to weakly
+string sub weak_elem(string key) {
+    return run_desc(sub () { kept{key}.w[0] = 1; return 'changed'; });
+}
+
+#! the tenant pushes a value to the list that member w refers to weakly
+string sub weak_push(string key) {
+    return run_desc(sub () { push kept{key}.w, 3; return 'changed'; });
+}
+
+#! the tenant deletes element 0 of the list that member w refers to weakly
+string sub weak_delete(string key) {
+    return run_desc(sub () { delete kept{key}.w[0]; return 'changed'; });
+}
+
+#! the tenant writes key a of the hash that member hw refers to weakly
+string sub weak_hash(string key) {
+    return run_desc(sub () { kept{key}.hw.a = 1; return 'changed'; });
+}
+
 #! the tenant merges the values that the members m0 .. m<n - 1> hold already
 string sub remerge(string key, int n) {
     return run_desc(sub () { hash h; map h{'m' + $1} = kept{key}{'m' + $1}, xrange(n); kept{key} += h; return 'changed'; });
@@ -663,6 +684,7 @@ public namespace %s {
         addTestCase("a governed merge is bounded in one check", \mergeBudgetTest());
         addTestCase("a governed merge is checked once and stops at a checkpoint", \mergeLimitTest());
         addTestCase("a governed merge that fails partway drops no object", \partialMergeTest());
+        addTestCase("a governed write through a weak container reference of a member", \weakContainerWriteTest());
         addTestCase("a governed merge of members that share a list, and of a member near the bound",
             \mergeSharedBoundTest());
         addTestCase("the drop rule of a governed merge stops at a checkpoint", \mergeDropStopTest());
@@ -1065,6 +1087,34 @@ public namespace %s {
         assertRegex("^error: SANDBOX-REGISTRATION-ERROR: .*drops an object or code that the member held",
             p.callFunction("merge_in", k, {"x": 1}));
         assertTrue(h.getInternal() == b, "the internal member still holds the object");
+    }
+
+    weakContainerWriteTest() {
+        Program p = tenant();
+        string k = key("weak-container-write");
+        registerIn(p, k, "host_dyn");
+        object h = get_app_registry(k);
+        HostBox b();
+        h.v = (b, 2);
+        h.w := h.v;
+        h.hv = {"a": b};
+        h.hw := h.hv;
+        # a governed write through a weak container reference that a member holds would change the target in place
+        # before the change is checked: refused before anything is written
+        string re = "^error: SANDBOX-REGISTRATION-ERROR: .*a weak list or hash reference";
+        assertRegex(re, p.callFunction("weak_elem", k), "element");
+        assertRegex(re, p.callFunction("weak_push", k), "push");
+        assertRegex(re, p.callFunction("weak_delete", k), "delete");
+        assertRegex(re, p.callFunction("weak_hash", k), "hash key");
+        assertEq(2, h.v.size());
+        assertTrue(h.v[0] == b, "the list still holds the object");
+        assertEq(2, h.v[1]);
+        assertTrue(h.hv.a == b, "the hash still holds the object");
+        # host code writes through the weak reference as before
+        h.w[1] = 5;
+        assertEq(5, h.v[1]);
+        h.hw.c = 3;
+        assertEq(3, h.hv.c);
     }
 
     partialMergeTest() {

@@ -2468,7 +2468,25 @@ void LValueHelper::keepCreatedNode(QoreValue rv) const {
     }
 }
 
+int LValueHelper::refuseRegisteredWeakWrite() {
+    // a weak list or hash reference that a member of a registered object holds leads to a container that the change
+    // would write in place, before the check of the member's new value runs: trusted (governed) code is refused before
+    // anything is written, as for a reference (qore#7882); code that no sandbox governs is not affected
+    if ((cold_flags & ColdRegisteredWrite) && registered_write->slot && registered_write->governed
+            && robj == static_cast<RObject*>(registered_write->obj)) [[unlikely]] {
+        std::string what = "write through a weak reference in member '" + registered_write->member + "' of";
+        registered_write->obj->raiseRegisteredChangeError(what.c_str(), "a weak list or hash reference", vl.xsink);
+        // the member keeps its value
+        registered_write->governed_raised = true;
+        return -1;
+    }
+    return 0;
+}
+
 QoreListNode* LValueHelper::lockWeakList() {
+    if (refuseRegisteredWeakWrite()) {
+        return nullptr;
+    }
     QoreListNode* l = getValue().get<WeakListReferenceNode>()->lock();
     holdWeakLock(l);
     return l;
@@ -2484,6 +2502,9 @@ int LValueHelper::viewWeakContainer() {
         // gate or an accessor is written back
         ensureUnique();
         QoreListNode* l = lockWeakList();
+        if (!l) {
+            return -1;
+        }
         // the lvalue keeps the weak reference; its storage can be an entry of the list
         leaveUnchangedLValue();
         qore_list_private* lp = qore_list_private::get(*l);
@@ -2500,6 +2521,9 @@ int LValueHelper::viewWeakContainer() {
     } else if (t == NT_WEAKREF_HASH) [[unlikely]] {
         ensureUnique();
         QoreHashNode* h = lockWeakHash();
+        if (!h) {
+            return -1;
+        }
         leaveUnchangedLValue();
         qore_hash_private* hp = qore_hash_private::get(*h);
         if (hp->checkValid(vl.xsink)) {
@@ -2541,6 +2565,9 @@ QoreHashNode* LValueHelper::getHashForChange() {
 }
 
 QoreHashNode* LValueHelper::lockWeakHash() {
+    if (refuseRegisteredWeakWrite()) {
+        return nullptr;
+    }
     QoreHashNode* h = getValue().get<WeakHashReferenceNode>()->lock();
     holdWeakLock(h);
     return h;
@@ -2599,6 +2626,9 @@ QoreListNode* LValueHelper::getWeakRemovalList() {
     ensureUnique();
     // held by the helper while the change through the weak reference is made (qore#7198)
     QoreListNode* l = lockWeakList();
+    if (!l) {
+        return nullptr;
+    }
     // the lvalue keeps the weak reference, and its storage can be an entry of the list, which the removal frees or
     // moves: it is not read again (qore#7402)
     leaveUnchangedLValue();
@@ -2613,6 +2643,9 @@ QoreHashNode* LValueHelper::getWeakRemovalHash() {
     assert(getType() == NT_WEAKREF_HASH);
     ensureUnique();
     QoreHashNode* h = lockWeakHash();
+    if (!h) {
+        return nullptr;
+    }
     // as for a list: the lvalue's storage can be a key of the hash (qore#7402)
     leaveUnchangedLValue();
     if (qore_hash_private::get(*h)->checkValid(vl.xsink)) {
@@ -2874,6 +2907,9 @@ int LValueHelper::doListLValueImpl(const QoreSquareBracketsOperatorNode* op, boo
         shared = true;
         // held by the helper while the change through the weak reference is made (qore#7198)
         l = lockWeakList();
+        if (!l) {
+            return -1;
+        }
         if (negative_offsets && ind < 0) {
             ind += static_cast<int64>(l->size());
         }
@@ -3050,6 +3086,9 @@ int LValueHelper::doListLValueImpl(const QoreSquareBracketsOperatorNode* op, Run
         shared = true;
         // held by the helper while the change through the weak reference is made (qore#7198)
         l = lockWeakList();
+        if (!l) {
+            return -1;
+        }
         if (negative_offsets && ind < 0) {
             ind += static_cast<int64>(l->size());
         }
@@ -3240,6 +3279,9 @@ int LValueHelper::doHashLValue(qore_type_t t, const char* mem, bool for_remove) 
         ensureUnique();
         // held by the helper while the change through the weak reference is made (qore#7198)
         h = lockWeakHash();
+        if (!h) {
+            return -1;
+        }
     } else {
         if (for_remove)
             return -1;
@@ -4632,6 +4674,9 @@ int LValueHelper::navigatePath(const LVPathStep* steps, uint32_t num_steps, bool
                         // held by the helper while the change through the weak reference is made (qore#7198); not in
                         // the expression above, which keeps the code of the path of a hash as it is
                         h = lockWeakHash();
+                        if (!h) {
+                            return -1;
+                        }
                     }
                     pushPathContainer(h, t == NT_WEAKREF_HASH, for_remove);
                     // a dynamic index keeps the value it was given
@@ -4658,6 +4703,9 @@ int LValueHelper::navigatePath(const LVPathStep* steps, uint32_t num_steps, bool
                         // held by the helper while the change through the weak reference is made (qore#7198); see
                         // above
                         l = lockWeakList();
+                        if (!l) {
+                            return -1;
+                        }
                     }
                     if (negative_offsets && idx < 0) {
                         idx += static_cast<int64_t>(l->size());

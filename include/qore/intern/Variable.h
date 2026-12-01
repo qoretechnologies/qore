@@ -1988,14 +1988,20 @@ public:
 
     DLLLOCAL void saveTemp(QoreValue n);
 
+    //! Raises SANDBOX-REGISTRATION-ERROR and returns -1 if the lvalue is a governed write of a member of a registered
+    //! object whose path would write through a weak container reference (qore#7882)
+    DLLLOCAL __attribute__((cold)) int refuseRegisteredWeakWrite();
+
     //! Returns the list of the weak reference that the lvalue holds, with a reference that the helper holds until it
-    //! is destroyed, or a new empty list that cannot be changed if the list was freed (qore#7198)
+    //! is destroyed, or a new empty list that cannot be changed if the list was freed (qore#7198), or nullptr if the
+    //! write is refused (refuseRegisteredWeakWrite(); an exception was raised)
     DLLLOCAL __attribute__((cold)) QoreListNode* lockWeakList();
 
     //! keeps the reference \a n that lockWeakList() or lockWeakHash() took until the helper releases its temporaries
     DLLLOCAL void holdWeakLock(AbstractQoreNode* n);
 
-    //! Returns the hash of the weak reference that the lvalue holds, as lockWeakList() returns a list
+    //! Returns the hash of the weak reference that the lvalue holds, as lockWeakList() returns a list (nullptr if the
+    //! write is refused)
     DLLLOCAL __attribute__((cold)) QoreHashNode* lockWeakHash();
 
     //! Marks the lvalue's storage as unchanged by the operation (qore#7297, qore#7402)

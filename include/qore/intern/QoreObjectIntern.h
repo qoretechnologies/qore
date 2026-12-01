@@ -770,12 +770,17 @@ public:
     /** \a may_walk: no lock of an lvalue is held, so that the contents of an object that are still to be read can be
         read first (completePendingForGoverned())
     */
+    DLLLOCAL QORE_INTERN_NOINLINE int checkSharedMergeChange(const QoreHashNode* h, ExceptionSink* xsink,
+            bool may_walk = false) const;
+
     //! Checks the values of \a h as a governed merge against the members that they replace, with the object's lock
-    //! held (qore#7882): returns 0 if they pass, -1 if not (\a desc says why), -2 if a limit of the caller's sandbox
-    //! or a cancellation stopped the check (its exception was raised in \a xsink)
-    /** the old value of each member is taken from the storage that the merge writes it to, as mergeInternImpl()
+    //! held (qore#7882)
+    /** The old value of each member is taken from the storage that the merge writes it to, as mergeInternImpl()
         decides it with \a class_ctx and \a sandbox_write (the internal data of a class for its private:internal
-        member)
+        member).
+
+        @return 0 if they pass, -1 if not (\a desc says why), -2 if a limit of the caller's sandbox or a cancellation
+        stopped the check (its exception was raised in \a xsink)
     */
     DLLLOCAL int registeredMergeValuesCheck(const QoreHashNode* h, std::string& desc, ExceptionSink* xsink,
             const qore_class_private* class_ctx, SandboxWrite sandbox_write) const;
@@ -783,8 +788,6 @@ public:
     DLLLOCAL int registeredMergeValuesCheckIntern(const QoreHashNode* h, std::string& desc, ExceptionSink* xsink,
             const qore_class_private* class_ctx, SandboxWrite sandbox_write) const;
 
-    DLLLOCAL QORE_INTERN_NOINLINE int checkSharedMergeChange(const QoreHashNode* h, ExceptionSink* xsink,
-            bool may_walk = false) const;
     //! Returns 0 if the calling code can merge the members of another object into the object, 1 if it can and is code
     //! that no sandbox governs merging into a registered object (see mergeImpl()), or raises an exception and returns
     //! -1 (qore#6843, qore#7882)

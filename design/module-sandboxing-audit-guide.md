@@ -610,8 +610,9 @@ Further rules of the generic path:
 - a change that drops an object or code that the member held (overwriting it with plain data or NOTHING, `-=`,
   `extract`, `splice`, a container element) is an attach-class change: refused to governed code unless the new value
   is itself a registered object; plain data to plain data is a data change.  The values of one change (all the
-  members of a merge, all the values of a builtin mutator) are checked in one check that visits each list and hash
-  once, is bounded as the value of a registration is (one bound for all of them), and stops at the caller's limits
+  members of a merge, all the values of a builtin mutator) are checked as data in one check that visits each list
+  and hash once, is bounded as the value of a registration is (one bound for all the new values), and stops at the
+  caller's limits
   and at a cancellation of the thread, which then raise their own error; a merge is checked once, with the object's
   write lock under which it is made, reading each member's old value from the storage that the merge writes it to
   (the internal data of a class for its private:internal member).  The drop rule compares each member's old value
@@ -620,7 +621,9 @@ Further rules of the generic path:
   value is unchanged; the old values and the new values are each bounded as the value of a registration is (a list
   that the old values of several changed members share is counted for each of them, which fails closed beyond the
   bound); only strong references count as holding an object: a change that replaces a strong reference with a weak
-  one drops it
+  one drops it.  A governed write whose path goes from a member of a registered object through a weak list or hash
+  reference (which would change the target container in place, before the check) is refused before anything is
+  written, as a write through a reference is
 - a registered object is accepted as a value only if it also passes the registration check's tests of the object
   itself (no sandbox provenance, no code of a sandboxed Program): the graph of a host registration can hold an object
   that governed code created
