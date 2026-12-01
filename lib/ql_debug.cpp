@@ -30546,6 +30546,33 @@ static QoreValue f_dbg_get_missing_method_eval_count(const QoreListNode* params,
 }
 
 // defined in JITRuntime.cpp
+DLLLOCAL int64 qore_rt_dbg_method_runtime_call_count();
+
+//! Debug-only: returns the number of calls of a method of an object (obj.m()) that the current thread made through the
+//! runtime call helper, which finds the method and builds the call context on every call, instead of the fast entry of
+//! the method (qore#8154)
+/** A test uses it to check that native code called the fast entry of a method, and that a call that must keep the
+    checks of the runtime path (a receiver of another class, arguments that need binding) did not
+*/
+static QoreValue f_dbg_get_method_runtime_call_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_rt_dbg_method_runtime_call_count();
+}
+
+// defined in JITRuntime.cpp
+DLLLOCAL int64 qore_rt_dbg_method_fast_entry_count();
+
+//! Debug-only: returns the number of methods of objects (obj.m()) that the current thread entered through their fast
+//! entries from native code (qore#8154)
+/** A test uses it to check that a call took the fast entry, and that a call that must keep the checks of the runtime
+    path did not
+*/
+static QoreValue f_dbg_get_method_fast_entry_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_rt_dbg_method_fast_entry_count();
+}
+
+// defined in JITRuntime.cpp
 DLLLOCAL int64 qore_rt_dbg_static_method_runtime_call_count();
 
 //! Debug-only: returns the number of static method calls that the current thread made through the runtime call
@@ -34622,6 +34649,24 @@ DLLLOCAL extern std::atomic<int64_t> qore_dbg_function_reference_native_calls;
 static QoreValue f_dbg_function_reference_fast_calls(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     return qore_dbg_function_reference_fast_calls.load(std::memory_order_relaxed);
+}
+
+// defined in JITRuntime.cpp
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_static_method_reference_fast_calls;
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_method_reference_fast_calls;
+
+//! returns the number of calls through references to static user methods that the runtime made without the generic
+//! call path (qore#5725; see qore_rt_try_call_method_reference_t())
+static QoreValue f_dbg_static_method_reference_fast_calls(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_static_method_reference_fast_calls.load(std::memory_order_relaxed);
+}
+
+//! returns the number of calls through references bound to an object and its user method (\\o.m()) that the
+//! runtime made without the generic call path (qore#5725; see qore_rt_try_call_method_reference_t())
+static QoreValue f_dbg_method_reference_fast_calls(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_method_reference_fast_calls.load(std::memory_order_relaxed);
 }
 
 //! returns the number of calls through references to AOT functions that AOT code made through the functions'
@@ -41751,6 +41796,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "target");
     qns.addBuiltinVariant("dbg_aot_dispatch_reclaim_stats", f_dbg_aot_dispatch_reclaim_stats, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_get_method_runtime_call_count",
+        f_dbg_get_method_runtime_call_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_get_method_fast_entry_count",
+        f_dbg_get_method_fast_entry_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_get_static_method_runtime_call_count",
         f_dbg_get_static_method_runtime_call_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_get_missing_return_coercion_error_count",
@@ -42299,6 +42348,10 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_function_reference_fast_calls", f_dbg_function_reference_fast_calls,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_function_reference_native_calls", f_dbg_function_reference_native_calls,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_static_method_reference_fast_calls", f_dbg_static_method_reference_fast_calls,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_method_reference_fast_calls", f_dbg_method_reference_fast_calls,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_program_registered_with_id", f_dbg_program_registered_with_id, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm",
