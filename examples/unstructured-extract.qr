@@ -33,6 +33,7 @@ class UnstructuredExtractExample {
         const Opts = {
             "apikey": "k,apikey=s",
             "conn": "c,connection=s",
+            "url": "u,url=s",
             "schema": "s,schema=s",
             "prompt": "p,prompt=s",
             "profile": "r,profile=s",
@@ -64,9 +65,10 @@ class UnstructuredExtractExample {
         # the extract action is a child of the root data provider of the Unstructured connection
         AbstractDataProvider dp = opt.conn
             ? get_connection(opt.conn).getDataProvider().getChildProviderEx("extract")
-            : new UnstructuredExtractDataProvider({"apikey": opt.apikey});
+            : new UnstructuredExtractDataProvider({"apikey": opt.apikey} + (opt.url ? {"url": opt.url} : {}));
 
-        hash<auto> req = {
+        # values of other types are added below, so the hash is not narrowed to the types of its first values
+        hash<auto!> req = {
             "file_path": path,
             "schema": opt.schema ? ReadOnlyFile::readTextFile(opt.schema) : InvoiceSchema,
         };
@@ -121,6 +123,7 @@ class UnstructuredExtractExample {
         printf("usage: %s [options] <document>
  -c,--connection=ARG  the name of an Unstructured connection
  -k,--apikey=ARG      an Unstructured API key (instead of a connection)
+ -u,--url=ARG         the Unstructured API URL to use with --apikey (default: the hosted service)
  -s,--schema=ARG      a file with the JSON Schema of the data to extract (default: invoice fields)
  -p,--prompt=ARG      instructions for the extraction
  -r,--profile=ARG     the extraction profile: balanced (default) or best

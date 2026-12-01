@@ -1102,7 +1102,8 @@ public class UnstructuredExtractDataProvider inherits UnstructuredDataProviderCo
             throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("give exactly one of 'file_data', 'file_path' and "
                 "'parse_id'; %d given", sources);
         }
-        hash<auto> request = req{"schema", "file_data", "filename", "parse_id", "prompt", "profile"};
+        # values of other types are added below, so the hash is not narrowed to the types of its first values
+        hash<auto!> request = req{"schema", "file_data", "filename", "parse_id", "prompt", "profile"};
         if (req.file_path.val()) {
             # the path is the caller's input: refused before it is read or anything is sent (qore#7806)
             check_caller_file_access("the 'file_path' field of the extract request");
@@ -1121,7 +1122,7 @@ public class UnstructuredExtractDataProvider inherits UnstructuredDataProviderCo
                 request.filename = basename(req.file_path);
             }
         }
-        hash<auto> options;
+        hash<auto!> options;
         if (exists req.max_wait) {
             options.max_wait = UnstructuredExtractDataProvider::getTimeout("max_wait", req.max_wait);
         }
@@ -1140,7 +1141,7 @@ public class UnstructuredExtractDataProvider inherits UnstructuredDataProviderCo
     static hash<auto> getResponse(hash<auto> result) {
         list<hash<auto>> documents = map ("data": $1.data, "field_metadata": $1.field_metadata),
             result.extracted_data ?? (), $1.typeCode() == NT_HASH;
-        hash<auto> rv = {
+        hash<auto!> rv = {
             "status": result.status ?? "completed",
             "documents": documents,
         };
