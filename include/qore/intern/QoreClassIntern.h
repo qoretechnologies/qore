@@ -177,15 +177,21 @@ DLLLOCAL extern std::atomic<bool> qore_sandbox_seen_flag;
 //! Returns true once a sandbox manager has been created or a Program has been marked sandboxed (qore#7374)
 /** An acquire load: a thread that finds a sandbox manager or a sandboxed Program (through any synchronization) finds
     the flag set in its later reads; a thread that finds the flag not set gets the answers of the checks as they were
-    when no sandbox existed (see qore_sandbox_seen_flag)
+    when no sandbox existed (see qore_sandbox_seen_flag).  The layout favors the fast path, which is what the flag is
+    for: a process with a sandbox takes the branch
 */
 static inline bool qore_sandbox_seen() {
-    return __builtin_expect(qore_sandbox_seen_flag.load(std::memory_order_acquire), 1);
+    return __builtin_expect(qore_sandbox_seen_flag.load(std::memory_order_acquire), 0);
 }
 
 //! Sets qore_sandbox_seen_flag (release); called by the constructor of QoreSandboxManager and by
 //! qore_program_private::setSandboxedFlag() (qore#7374)
 DLLLOCAL void qore_note_sandbox_seen();
+
+#ifdef DEBUG
+//! Counts a call of qore_program_private::setSandboxedFlag() (debug builds, tests; qore#7374)
+DLLLOCAL void qore_dbg_sandbox_mark_counted();
+#endif
 
 //! Process-wide epoch incremented whenever a callable method table changes or a class or hashdecl is destroyed
 /** A dispatch cache keyed by class, hashdecl or type pointers matches only entries made in the current epoch: the

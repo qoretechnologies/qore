@@ -51,6 +51,8 @@ In a debug build of the library (tests: examples/test/qore/security/sandbox-trus
 `dbg_sandbox_seen()` reads the flag, `dbg_sandbox_force_full_checks()` disables the fast paths,
 `dbg_sandbox_check_counts()` counts the answers of the fast path and the walks, `dbg_sandbox_fast_path_arm()`,
 `dbg_sandbox_fast_path_wait_paused()` and `dbg_sandbox_fast_path_resume()` hold a thread in an answer of the fast
-path, and `dbg_sandbox_seen_clear()` clears the flag so that a test can check that a way of sandboxing a Program
-sets it again.  With `dbg_sandbox_fail_next_resolutions()` armed, the fast path is not taken, so that the walk makes
+path (at most 60 seconds), `dbg_sandbox_seen_clear()` clears the flag so that a test can check that a way of
+sandboxing a Program sets it again (it also forces the full checks, so that the sandboxes that exist still govern
+their code while the flag is clear), and `dbg_sandbox_setter_counts()` counts the managers created and the calls of
+`setSandboxedFlag()`.  With `dbg_sandbox_fail_next_resolutions()` armed, the fast path is not taken, so that the walk makes
 the failure as before.

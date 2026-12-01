@@ -67,6 +67,10 @@ printf("seen at start: %y\n", call_function("dbg_sandbox_seen"));
 
 Counter done();
 Queue held();
+# a failure before the resume below does not leave the held thread blocked (the resume is idempotent)
+on_exit if (mode == "transition") {
+    call_function("dbg_sandbox_fast_path_resume");
+}
 if (mode == "transition") {
     done.inc();
     background sub () {

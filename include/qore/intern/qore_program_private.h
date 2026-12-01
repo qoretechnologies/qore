@@ -1631,6 +1631,9 @@ public:
         // before the Program's flag: a reader that finds the Program sandboxed (acquire) finds both process-wide
         // flags set (qore#6842, qore#7374)
         qore_note_sandbox_seen();
+#ifdef DEBUG
+        qore_dbg_sandbox_mark_counted();
+#endif
         qore_sandboxed_code_present.store(true, std::memory_order_release);
         sandboxed.store(true, std::memory_order_release);
     }

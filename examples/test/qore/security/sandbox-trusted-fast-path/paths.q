@@ -4,9 +4,10 @@
 
 # Worker of sandbox-trusted-fast-path.qtest (qore#7374): each way of creating a sandbox manager, and each way of
 # sandboxing a Program, sets the flag that disables the trusted-only fast path; the ways that need a sandbox first are
-# checked after the flag is cleared (a debug hook for tests only).  Argument: the way, or "cleared" for all of
+# checked after the flag is cleared (a debug hook for tests only, which also forces the full checks), and debug
+# counters show whether the way created a manager or marked a Program sandboxed with setSandboxedFlag() itself.  Argument: the way, or "cleared" for all of
 # those; the directory of the user module FastPathUserMod.qm as the second argument.  Prints
-# "<way>: <flag before> -> <flag after>"
+# "<way>: <flag before> -> <flag after> (manager created: yes|no, Program marked: yes|no)"
 
 %modern
 %no-child-restrictions
@@ -46,7 +47,8 @@ hash<string, code> fresh = {
 #! the ways that need a sandbox first: each is checked after the flag is cleared; each returns the code that sandboxes
 #! the Program, which runs after the clear
 hash<string, code> after_clear = {
-    "copy": code sub () {
+    # the copy of a manager is a new manager: the constructor again
+    "copy (a new manager)": code sub () {
         SandboxManager sm();
         return sub () { sm.copy(); };
     },
@@ -70,25 +72,33 @@ hash<string, code> after_clear = {
     },
 };
 
+#! returns what set the flag while the code ran: a manager created, a Program marked sandboxed by
+#! qore_program_private::setSandboxedFlag() (debug counters)
+string sub setters(code c) {
+    hash<auto> before = call_function("dbg_sandbox_setter_counts");
+    try {
+        c();
+    } catch (hash<ExceptionInfo> ex) {
+        printf("EXCEPTION: %s: %s\n", ex.err, ex.desc);
+    }
+    hash<auto> after = call_function("dbg_sandbox_setter_counts");
+    return sprintf("manager created: %s, Program marked: %s", after.managers > before.managers ? "yes" : "no",
+        after.marks > before.marks ? "yes" : "no");
+}
+
 list<string> ways = way == "cleared" ? keys after_clear : (way,);
 foreach string w in (ways) {
     if (fresh{w}) {
         bool before = seen();
-        fresh{w}();
-        printf("%s: %y -> %y\n", w, before, seen());
+        string set = setters(fresh{w});
+        printf("%s: %y -> %y (%s)\n", w, before, seen(), set);
         continue;
     }
     code sandbox = after_clear{w}();
-    # with the flag cleared, the fast path would answer for trusted code also for the sandboxed code that exists: the
-    # checks run in full while the way runs, as they do whenever the flag is set
+    # the clear also makes the checks run in full from now on, so that the sandboxed code that exists is still
+    # classified as such while the flag is clear, as it is whenever the flag is set
     call_function("dbg_sandbox_seen_clear");
-    call_function("dbg_sandbox_force_full_checks", True);
     bool before = seen();
-    try {
-        sandbox();
-        printf("%s: %y -> %y\n", w, before, seen());
-    } catch (hash<ExceptionInfo> ex) {
-        printf("%s: %y -> %y (%s: %s)\n", w, before, seen(), ex.err, ex.desc);
-    }
-    call_function("dbg_sandbox_force_full_checks", False);
+    string set = setters(sandbox);
+    printf("%s: %y -> %y (%s)\n", w, before, seen(), set);
 }

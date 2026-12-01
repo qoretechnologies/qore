@@ -3657,8 +3657,13 @@ DLLLOCAL bool qore_dbg_sandbox_fast_path_wait_paused(int64 timeout_ms);
 //! Lets a paused answer of the fast path go on, and disarms the pause
 DLLLOCAL void qore_dbg_sandbox_fast_path_resume();
 //! Clears qore_sandbox_seen_flag, which nothing else ever clears, so that a test can check that a way of sandboxing a
-//! Program sets it again (tests only: the checks then answer for trusted code, also for the sandboxes that exist)
+//! Program sets it again (tests only); also forces the full checks (qore_dbg_sandbox_force_full_checks()), so that
+//! the sandboxes that exist still govern their code (fails closed)
 DLLLOCAL void qore_dbg_sandbox_seen_clear();
+//! Counts a creation of a QoreSandboxManager
+DLLLOCAL void qore_dbg_sandbox_manager_counted();
+//! Gives the number of QoreSandboxManager objects created and of calls of qore_program_private::setSandboxedFlag()
+DLLLOCAL void qore_dbg_sandbox_setter_counts(int64& managers, int64& marks);
 
 //! Makes the next \a count resolutions of qore_caller_program_creation_restrictions() fail as if no memory could be
 //! allocated (debug builds, for tests)

@@ -27,7 +27,13 @@
     - transition.q: the first sandbox of the process is created while trusted code in another thread is held in an
       answer of the fast path; the sandboxed code's checks and changes are refused and attributed as in a process
       without the fast path (the control run), and the held trusted code gets the answer for trusted code
-    - paths.q: every way of creating a sandbox manager, and every way of sandboxing a Program, sets the flag
+    - governed.q: the thread that is held in an answer of the fast path runs the code of a Program that the main
+      thread then sandboxes with the first manager of the process: the held answer is the one for trusted code (it
+      was made before), the thread's next checks find its code sandboxed and restricted, and an answer that it kept
+      with the restriction epoch before the hold can no longer be kept
+    - paths.q: every way of creating a sandbox manager, and every way of sandboxing a Program, sets the flag, and a
+      way of sandboxing a Program does so itself (qore_program_private::setSandboxedFlag(), counted), without a new
+      manager
 
     The fast path and its hooks exist in every build; the hooks that the cases need exist in a debug build of the
     library only, so the cases are skipped with a release build.
@@ -137,9 +143,34 @@ shared type fields: [\"a\", \"c\"]
         #! the ways that create the first sandbox manager of a process, each in a process of its own (paths.q)
         const FreshWays = ("constructor", "createLockdown", "createWebSafe", "filesystem confinement");
 
-        #! the ways that sandbox a Program, checked in one process after the flag is cleared (paths.q)
-        const ClearedWays = ("copy", "setSandboxManager", "Program created by sandboxed code",
-            "parse by sandboxed code", "user module loaded by a sandboxed Program");
+        #! the ways checked in one process after the flag is cleared (paths.q): way -> True if it creates a manager,
+        #! False if it marks a Program sandboxed itself
+        const ClearedWays = {
+            "copy (a new manager)": True,
+            "setSandboxManager": False,
+            "Program created by sandboxed code": False,
+            "parse by sandboxed code": False,
+            "user module loaded by a sandboxed Program": False,
+        };
+
+        #! the output of governed.q
+        const GovernedOutput = "seen at start: False
+trusted check held: True
+seen while held: False
+seen with P sandboxed: True
+before: isFromRestrictedProgram: False
+before: epoch kept: True
+before: isProcessWideRegistrationAllowed: True
+held: isProcessWideRegistrationAllowed: True
+after: isProcessWideRegistrationAllowed: False
+after: createsSharedObjects: False
+after: isSandboxed: True
+after: isRestricted: True
+after: checkProcessWideRegistration: \"SANDBOX-REGISTRATION-ERROR\"
+after: kept epoch still current: False
+after: isFromRestrictedProgram: True
+after: answer kept: False
+";
     }
 
     private {
@@ -156,12 +187,15 @@ shared type fields: [\"a\", \"c\"]
             string m = mode;
             addTestCase("equivalence " + m, sub () { equivalenceTest(sprintf("--exec-mode=%s", m)); });
             addTestCase("transition " + m, sub () { transitionTest(sprintf("--exec-mode=%s", m)); });
+            addTestCase("governed held thread " + m, sub () { governedTest(sprintf("--exec-mode=%s", m)); });
             addTestCase("sandboxing paths " + m, sub () { pathsTest(m); });
         }
         addTestCase("equivalence qcc -O0", sub () { qccTest("equivalence", 0); });
         addTestCase("equivalence qcc -O3", sub () { qccTest("equivalence", 3); });
         addTestCase("transition qcc -O0", sub () { qccTest("transition", 0); });
         addTestCase("transition qcc -O3", sub () { qccTest("transition", 3); });
+        addTestCase("governed held thread qcc -O0", sub () { qccTest("governed", 0); });
+        addTestCase("governed held thread qcc -O3", sub () { qccTest("governed", 3); });
         set_return_value(main());
     }
 
@@ -191,6 +225,13 @@ shared type fields: [\"a\", \"c\"]
         checkTransition(ExecModeHarness::run_stdout(cmd + " control"), False);
     }
 
+    #! the thread held in the fast path runs the code of a Program that is sandboxed meanwhile
+    governedTest(string opt) {
+        checkDebug();
+        assertEq(GovernedOutput, ExecModeHarness::run_stdout(sprintf("%s %s -b --enable-debug %s %s", libEnv(),
+            shellQuote(qore_bin), opt, shellQuote(dir + "/governed.q"))));
+    }
+
     #! every way of creating a sandbox manager or sandboxing a Program sets the flag
     pathsTest(string mode) {
         checkDebug();
@@ -199,12 +240,13 @@ shared type fields: [\"a\", \"c\"]
         string expected;
         string actual;
         foreach string way in (FreshWays) {
-            expected += sprintf("%s: False -> True\n", way);
+            expected += sprintf("%s: False -> True (manager created: yes, Program marked: no)\n", way);
             actual += ExecModeHarness::run_stdout(sprintf("%s %s", cmd, shellQuote(way)),
                 ExecModeHarness::NativeCheck::None);
         }
-        foreach string way in (ClearedWays) {
-            expected += sprintf("%s: False -> True\n", way);
+        foreach hash<auto> i in (ClearedWays.pairIterator()) {
+            expected += sprintf("%s: False -> True (manager created: %s, Program marked: %s)\n", i.key,
+                i.value ? "yes" : "no", i.value ? "no" : "yes");
         }
         actual += ExecModeHarness::run_stdout(sprintf("%s cleared %s", cmd, shellQuote(mod_dir)),
             ExecModeHarness::NativeCheck::None);
@@ -225,6 +267,8 @@ shared type fields: [\"a\", \"c\"]
         string env = sprintf("%s FP_CHECKS=%s", libEnv(), shellQuote(dir + "/checks.ql"));
         if (worker == "equivalence") {
             checkEquivalence(runCompiled(sprintf("%s %s", env, shellQuote(bin))));
+        } else if (worker == "governed") {
+            assertEq(GovernedOutput, runCompiled(sprintf("%s %s", env, shellQuote(bin))));
         } else {
             checkTransition(runCompiled(sprintf("%s %s transition", env, shellQuote(bin))), True);
             checkTransition(runCompiled(sprintf("%s %s control", env, shellQuote(bin))), False);

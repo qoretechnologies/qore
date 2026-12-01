@@ -1456,6 +1456,9 @@ QoreSandboxManager::QoreSandboxManager()
     // a sandbox can govern code from now on: the checks of the calling code no longer answer at once for trusted code
     // (qore#7374); set before the constructor returns, so before the manager can be published anywhere
     qore_note_sandbox_seen();
+#ifdef DEBUG
+    qore_dbg_sandbox_manager_counted();
+#endif
 }
 
 // the only constructor: every manager, also a composition, a copy, and one that a binary module or the embedding
@@ -2077,6 +2080,24 @@ int dbg_sandbox_fast_state = 0;
 int dbg_sandbox_fast_tid = 0;
 // a cheap test of dbg_sandbox_fast_state != 0 without the lock
 std::atomic<bool> dbg_sandbox_fast_armed{false};
+// the longest hold of an answer: a test that fails before it resumes the answer does not leave the thread blocked
+constexpr std::chrono::seconds dbg_sandbox_fast_max_hold{60};
+// the managers created and the calls of qore_program_private::setSandboxedFlag()
+std::atomic<int64> dbg_sandbox_managers{0};
+std::atomic<int64> dbg_sandbox_marks{0};
+}
+
+void qore_dbg_sandbox_manager_counted() {
+    dbg_sandbox_managers.fetch_add(1, std::memory_order_relaxed);
+}
+
+void qore_dbg_sandbox_mark_counted() {
+    dbg_sandbox_marks.fetch_add(1, std::memory_order_relaxed);
+}
+
+void qore_dbg_sandbox_setter_counts(int64& managers, int64& marks) {
+    managers = dbg_sandbox_managers.load(std::memory_order_relaxed);
+    marks = dbg_sandbox_marks.load(std::memory_order_relaxed);
 }
 
 bool qore_dbg_sandbox_fast_path_allowed() {
@@ -2094,7 +2115,13 @@ void qore_dbg_sandbox_fast_path_taken() {
     }
     dbg_sandbox_fast_state = 2;
     dbg_sandbox_fast_cond.notify_all();
-    dbg_sandbox_fast_cond.wait(lck, [] () { return dbg_sandbox_fast_state != 2; });
+    // bounded: the answer goes on if no resume comes in time (a test that failed before it resumed)
+    if (!dbg_sandbox_fast_cond.wait_for(lck, dbg_sandbox_fast_max_hold,
+            [] () { return dbg_sandbox_fast_state != 2; })) {
+        dbg_sandbox_fast_state = 0;
+        dbg_sandbox_fast_armed.store(false, std::memory_order_release);
+        dbg_sandbox_fast_cond.notify_all();
+    }
 }
 
 void qore_dbg_sandbox_full_check_taken() {
@@ -2131,6 +2158,9 @@ void qore_dbg_sandbox_fast_path_resume() {
 }
 
 void qore_dbg_sandbox_seen_clear() {
+    // fails closed: the checks run in full from now on, so that the sandboxes that exist still govern their code
+    // while the flag is clear; only dbg_sandbox_force_full_checks(False) lets the fast path answer again
+    dbg_sandbox_force_full.store(true, std::memory_order_relaxed);
     qore_sandbox_seen_flag.store(false, std::memory_order_release);
 }
 #endif
