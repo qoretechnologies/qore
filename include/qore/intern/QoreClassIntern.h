@@ -53,6 +53,7 @@
 #include <unordered_map>
 #include <algorithm>
 #include <atomic>
+#include <optional>
 #include <cstring>
 #include <deque>
 #include <list>
@@ -3950,6 +3951,41 @@ struct QoreSandboxSuperCallPending {
     QoreSandboxSuperCall sc;
 };
 
+//! Keeps the Program that owns the namespace of a class entered, without switching to it, while the namespace is used
+//! (qore_class_private::enterNamespace(), qore#8155)
+/** Nothing is entered unless the thread is outside that Program: the destructor of an unused entry tests one pointer.
+    Declared before the code that uses the namespace; it can hold the last reference to the Program, which is then
+    deleted when the entry goes out of scope
+*/
+class QoreNamespaceEntry {
+public:
+    DLLLOCAL QoreNamespaceEntry() = default;
+
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE ~QoreNamespaceEntry() {
+        if (pgm) {
+            leave();
+        }
+    }
+
+    QoreNamespaceEntry(const QoreNamespaceEntry&) = delete;
+    QoreNamespaceEntry& operator=(const QoreNamespaceEntry&) = delete;
+
+private:
+    //! the Program entered and referenced, if any
+    QoreProgram* pgm = nullptr;
+    //! the thread's TID, set with pgm
+    int tid;
+
+    //! takes over a reference to \a p and enters it without switching to it; returns 0 for OK, -1 if the Program
+    //! cannot be entered (its teardown has started), in which case the reference is released
+    DLLLOCAL int enterReferenced(QoreProgram* p);
+
+    //! leaves the Program and releases the reference
+    DLLLOCAL QORE_INTERN_NOINLINE void leave();
+
+    friend class qore_class_private;
+};
+
 class qore_class_private {
     template <class> friend class QoreTypeOwnerOf;
 public:
@@ -3976,6 +4012,22 @@ public:
     std::string name;               // the name of the class
     std::string path;               // the full namespace path for the class
     QoreClass* cls = nullptr;       // parent class
+private:
+    //! parent namespace: the namespace that declared the class; cleared by namespaceDeleted() when that namespace is
+    //! destroyed
+    /** A class can outlive its namespace: the namespace tree is destroyed with the owning
+        Program's data (qore_program_private::del()), while an object of the class keeps only a
+        dependency reference to the Program, so the class itself stays alive afterwards.  The copies of the class share
+        this private data, so threads in other Programs read the pointer while the namespace is destroyed: it is
+        written under dataLock() (setNamespace(), namespaceDeleted()) and read with one acquire load.  At run time it
+        is dereferenced only through enterNamespace(), which keeps the namespace from being destroyed while it is used,
+        and getNamespaceProgram() returns the Program that owns it without dereferencing it; getDeclaringNamespace()
+        is for the code that keeps the namespace alive itself, such as the parser (qore#8155).  It is private, so that
+        code outside the class cannot read it without these accessors; declared here, so that the layout of the
+        class is unchanged.
+    */
+    std::atomic<qore_ns_private*> decl_ns{nullptr};
+public:
     BCList* scl = nullptr;          // base class list
     //! whether a base class of the class, at any level, is a builtin class: -1 not known yet, 0 no, 1 yes; known once
     //! the class is committed, when its hierarchy no longer changes (see hasBuiltinAncestor(); qore#7039)
@@ -5123,10 +5175,19 @@ public:
     /** The namespace is not dereferenced, as it can be destroyed in another thread meanwhile (see getNamespaceOwner());
         the Program is not referenced
     */
-    DLLLOCAL QoreProgram* getNamespaceProgram() const {
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreProgram* getNamespaceProgram() const {
+        // the cached state is reset before the namespace is cleared or replaced: a cached owner is that of the
+        // namespace of the class, or of the namespace that it had when it was read
+        unsigned char st = ns_owner_state.load(std::memory_order_acquire);
+        if (st == NSO_PROGRAM) {
+            return ns_pgm.load(std::memory_order_relaxed);
+        }
+        if (st == NSO_UNOWNED || !decl_ns.load(std::memory_order_acquire)) {
+            return nullptr;
+        }
         QoreProgram* p;
         qore_program_id_t id;
-        return decl_ns.load(std::memory_order_acquire) && getNamespaceOwner(p, id) ? p : nullptr;
+        return getNamespaceOwnerSlow(p, id) ? p : nullptr;
     }
 
     //! Returns the namespace that declared the class, which the caller can dereference while \a h is in scope, or
@@ -5136,10 +5197,11 @@ public:
         Program is not entered if it is \a entered, which the caller is in already, or the current Program, or if it
         has module lifetime; a namespace that no Program owns is not destroyed by the teardown of a Program (qore#8155).
 
-        \a h can hold the last reference to the Program, which is then deleted when \a h goes out of scope: the caller
-        holds no lock then (the code that only needs the namespace's path or wrapper uses withNamespaceLocked())
+        \a h enters the Program only when needed (a call within the Program, the usual case, enters nothing); it can
+        hold the last reference to the Program, which is then deleted when \a h goes out of scope: the caller holds no
+        lock then (the code that only needs the namespace's path or wrapper uses withNamespaceLocked())
     */
-    DLLLOCAL QORE_INTERN_ALWAYS_INLINE qore_ns_private* enterNamespace(QoreDeclaringProgramHelper& h,
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE qore_ns_private* enterNamespace(QoreNamespaceEntry& h,
             const QoreProgram* entered = nullptr) const {
         qore_ns_private* n = decl_ns.load(std::memory_order_acquire);
         if (!n) {
@@ -5147,14 +5209,16 @@ public:
         }
         // the state is read after the namespace: it is the state of that namespace or of a later one, as the state is
         // reset before the namespace is changed; the namespace is read again to tell which
+        // a Program that the caller is in does not destroy its namespaces, and a namespace that no Program owns is not
+        // destroyed by the teardown of a Program
         unsigned char st = ns_owner_state.load(std::memory_order_acquire);
-        if (st == NSO_UNOWNED || (st == NSO_PROGRAM && isEnteredProgram(ns_pgm.load(std::memory_order_relaxed),
-                entered))) {
-            // a namespace that no Program owns is not destroyed by the teardown of a Program, and a Program that the
-            // caller is in does not destroy its namespaces
-            if (decl_ns.load(std::memory_order_acquire) == n) {
+        if (__builtin_expect(st == NSO_PROGRAM, 1)) {
+            if (isEnteredProgram(ns_pgm.load(std::memory_order_relaxed), entered)
+                    && decl_ns.load(std::memory_order_acquire) == n) {
                 return n;
             }
+        } else if (st == NSO_UNOWNED && decl_ns.load(std::memory_order_acquire) == n) {
+            return n;
         }
         return enterNamespaceSlow(h, n);
     }
@@ -8441,19 +8505,6 @@ private:
     //! does not move the others
     const uint64_t allocation_id = qore_class_next_allocation_id();
 
-    //! parent namespace: the namespace that declared the class; cleared by namespaceDeleted() when that namespace is
-    //! destroyed
-    /** A class can outlive its namespace: the namespace tree is destroyed with the owning
-        Program's data (qore_program_private::del()), while an object of the class keeps only a
-        dependency reference to the Program, so the class itself stays alive afterwards.  The copies of the class share
-        this private data, so threads in other Programs read the pointer while the namespace is destroyed: it is
-        written under dataLock() (setNamespace(), namespaceDeleted()) and read with one acquire load.  At run time it
-        is dereferenced only through enterNamespace(), which keeps the namespace from being destroyed while it is used,
-        and getNamespaceProgram() returns the Program that owns it without dereferencing it; getDeclaringNamespace()
-        is for the code that keeps the namespace alive itself, such as the parser (qore#8155).  It is private, so that
-        code outside the class cannot read it without these accessors.
-    */
-    std::atomic<qore_ns_private*> decl_ns{nullptr};
 
     //! the states of ns_owner_state
     enum : unsigned char {
@@ -8507,7 +8558,7 @@ private:
 
     //! the part of enterNamespace() that enters the Program that owns the namespace \a n0 read by the caller, if
     //! needed
-    DLLLOCAL QORE_INTERN_NOINLINE qore_ns_private* enterNamespaceSlow(QoreDeclaringProgramHelper& h,
+    DLLLOCAL QORE_INTERN_NOINLINE qore_ns_private* enterNamespaceSlow(QoreNamespaceEntry& h,
             qore_ns_private* n0) const;
 
     friend class QoreSourceProgramHolder;

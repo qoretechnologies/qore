@@ -1919,7 +1919,7 @@ QoreClass* qore_ns_private::runtimeImportClass(ExceptionSink* xsink, const QoreC
             if (opriv->getNamespaceOwner(op, oid)) {
                 other_root = true;
             } else {
-                QoreDeclaringProgramHelper ns_pgm_helper;
+                QoreNamespaceEntry ns_pgm_helper;
                 const qore_ns_private* ons = opriv->enterNamespace(ns_pgm_helper);
                 other_root = !ons || ons->getRoot() != rns;
             }
