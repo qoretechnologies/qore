@@ -9991,7 +9991,8 @@ const QoreMethod* qore_class_private::runtimeFindCommittedMethodForEval(const ch
 }
 
 const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProgram* pgm,
-        const qore_class_private* class_ctx, ExceptionSink* xsink) const {
+        const qore_class_private* class_ctx, ExceptionSink* xsink,
+        QoreMethodDispatchEntry* dispatch_entry, QoreProgram* explicit_pgm_ctx) const {
     if (!initialized) {
         return nullptr;
     }
@@ -10006,6 +10007,11 @@ const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProg
 
     //printd(5, "qore_class_private::getMethodForEval() %s::%s() class_ctx: %p %s\n", name.c_str(), nme, class_ctx, class_ctx ? class_ctx->name.c_str() : "n/a");
 
+    // If the caller supplied a dispatch_entry, use its holder and Program entry so the immediately following method
+    // call can adopt the entry instead of entering the target Program a second time (qore#8207).
+    QoreMethodDispatchEntry local_entry(xsink);
+    QoreMethodDispatchEntry& entry = dispatch_entry ? *dispatch_entry : local_entry;
+
     {
         // The namespace that declared this class is destroyed with the owning Program's namespace
         // tree, while the class itself survives as long as anything still references it (an object
@@ -10013,35 +10019,37 @@ const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProg
         // into and the class data has already been cleared, so fail deterministically here rather
         // than running the method against a stale context.  The holder keeps the source Program until the thread
         // has left it (see QoreSourceProgramHolder); it is declared before the helper that enters the Program.
-        QoreSourceProgramHolder source_pgm_holder(this, xsink);
-        QoreProgram* source_pgm = source_pgm_holder.get();
+        entry.source_pgm_holder.set(this);
+        QoreProgram* source_pgm = entry.source_pgm_holder.get();
         // once the source Program has released the class (see deleteClassData()), its namespace is destroyed with
         // it, possibly in another thread, so it is not used: the method can only be called by that Program itself
         const qore_program_id_t released = source_pgm ? 0 : released_spgm_id.load();
         QoreProgram* current_pgm = released ? getProgram() : nullptr;
         // a source Program being deleted (see QoreSourceProgramHolder::sourceDeleted()) cannot run the method either
-        if (source_pgm_holder.sourceDeleted()
+        if (entry.source_pgm_holder.sourceDeleted()
                 || (released ? (!current_pgm || released != current_pgm->getProgramId())
                     : (!source_pgm && !ns && ns_deleted))) {
+            entry.release();
             xsink->raiseException("PROGRAM-ERROR", "cannot call method '%s::%s()'; the Program object "
                 "that owns class '%s' has already been deleted and therefore cannot be accessed at "
                 "runtime", name.c_str(), nme, name.c_str());
             return nullptr;
         }
         QoreProgram* lookup_pgm = source_pgm ? source_pgm : (released ? pgm : (ns ? ns->getProgram() : pgm));
-        // Keep the owning Program alive and select its context without claiming parse ownership.
-        // A module loader can own parsing while waiting for an initializer in this thread, so
-        // runtime readers must only take the committed namespace's read lock, never its parse lock.
-        // The lookup runs none of the Program's code: a Program that refuses runtime entry while code is parsed in
-        // it is entered without its context (qore#6752)
-        ProgramRuntimeParseAccessHelper pch(xsink, lookup_pgm ? lookup_pgm : getProgram(), true);
-        if (*xsink) {
+        // Keep the owning Program alive without claiming parse ownership or switching the thread's Program context
+        // (lookup runs none of the Program's code).  A module loader can own parsing while waiting for an initializer
+        // in this thread, so runtime readers must only take the committed namespace's read lock, never its parse lock.
+        // A Program that refuses runtime entry while code is parsed in it is entered without runtime context
+        // (qore#6752), and is not handed off to the call.
+        if (entry.pgm_entry.enter(lookup_pgm ? lookup_pgm : getProgram(), source_pgm)) {
+            entry.release();
             return nullptr;
         }
         qore_root_ns_private::RuntimeNamespaceReadLocker rnl(ns ? ns->getRoot() : nullptr);
 
         if (!(w = runtimeFindCommittedMethodForEval(nme, access, class_ctx))
             && !(w = runtimeFindCommittedStaticMethod(nme, access, class_ctx))) {
+            entry.release();
             return nullptr;
         }
         // the access of the method found includes its own: a private method has it as well (it is private when all
@@ -10073,7 +10081,7 @@ const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProg
                 // class that trusted code declared
                 if (class_ctx->sandbox_ctx && access > Public && w->getAccess() == Public
                         && sandboxPathAccess(*get(*w->getClass()), false) == 1) {
-                    return raiseInaccessibleMethodError(nme, w, xsink);
+                    inaccessible = true;
                 }
             }
         } else {
@@ -10084,6 +10092,7 @@ const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProg
     }
 
     if (inaccessible) {
+        entry.release();
         return raiseInaccessibleMethodError(nme, w, xsink);
     }
 
@@ -10092,8 +10101,40 @@ const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProg
     // check for illegal explicit call: the constructor or destructor of the class that declares the method, which
     // can be a base class of this class, as for a destructor that only a base class declares (qore#6783)
     if (qore_class_private::isConstructorOrDestructor(*w)) {
+        entry.release();
         xsink->raiseException("ILLEGAL-EXPLICIT-METHOD-CALL", "explicit calls to ::%s() methods are not allowed", nme);
         return nullptr;
+    }
+
+    if (dispatch_entry && entry.pgm_entry.isEntered()) {
+        // Keep the entry for the immediately following call only when qore_get_method_pgm_context() will return the
+        // exact same Program that lookup entered and that Program allowed runtime entry; otherwise release it now so
+        // we never leave pending_program_entry active or an unrelated Program entered across the call.
+        bool keep = entry.pgm_entry.hasContext();
+        if (keep) {
+            QoreProgram* entered = entry.pgm_entry.getProgram();
+            if (!qore_check_pgm_context(entered)) {
+                keep = false;
+            } else {
+                const qore_class_private* method_cls = get(*w->getClass());
+                QoreProgram* m_spgm = method_cls->spgm.load();
+                if (m_spgm) {
+                    keep = (m_spgm == entered);
+                } else if (explicit_pgm_ctx) {
+                    keep = (explicit_pgm_ctx == entered);
+                } else if (method_cls->released_spgm_id.load()) {
+                    keep = false;
+                } else {
+                    QoreProgram* m_nspgm = method_cls->ns ? method_cls->ns->getProgram() : nullptr;
+                    keep = (m_nspgm == entered);
+                }
+            }
+        }
+        if (keep) {
+            entry.pgm_entry.activate();
+        } else {
+            entry.release();
+        }
     }
 
     return w;
@@ -10664,7 +10705,8 @@ QoreValue qore_class_private::evalMethodGivenArgs(QoreObject* self, const char* 
     assert(self);
     qore_object_private* self_priv = qore_object_private::get(*self);
     if (self_priv->status != OS_DELETED && strcmp(nme, "copy")) {
-        const QoreMethod* w = getMethodForEval(nme, self_priv->pgm, class_ctx, xsink);
+        QoreMethodDispatchEntry dispatch_entry(xsink);
+        const QoreMethod* w = getMethodForEval(nme, self_priv->pgm, class_ctx, xsink, &dispatch_entry, pgm_ctx);
         if (*xsink) {
             return QoreValue();
         }
@@ -10850,7 +10892,10 @@ QORE_INTERN_ALWAYS_INLINE QoreValue qore_class_private::evalMethodImpl(LexicalSe
         else return execCopy(self, xsink);
     }
 
-    const QoreMethod* w = getMethodForEval(nme, self_priv->pgm, class_ctx, xsink);
+    const bool share_entry = !args || !args->needs_eval();
+    QoreMethodDispatchEntry dispatch_entry(xsink);
+    const QoreMethod* w = getMethodForEval(nme, self_priv->pgm, class_ctx, xsink,
+        share_entry ? &dispatch_entry : nullptr, pgm_ctx);
     if (*xsink) {
         return QoreValue();
     }
@@ -10895,7 +10940,10 @@ QoreValue qore_class_private::evalMethodFromCallerImpl(LexicalSemanticPolicy pol
     // a privately inherited (private, not private:internal) parent class declares raises BASE-CLASS-IS-PRIVATE here,
     // as that edge is also visible to the code of the base classes of the object's class, whose dispatchers can take
     // a method name from their input
-    const QoreMethod* w = getMethodForEval(nme, self_priv->pgm, nullptr, xsink);
+    const bool share_entry = !args || !args->needs_eval();
+    QoreMethodDispatchEntry dispatch_entry(xsink);
+    const QoreMethod* w = getMethodForEval(nme, self_priv->pgm, nullptr, xsink,
+        share_entry ? &dispatch_entry : nullptr);
     if (*xsink) {
         return QoreValue();
     }
@@ -10903,12 +10951,13 @@ QoreValue qore_class_private::evalMethodFromCallerImpl(LexicalSemanticPolicy pol
         // a public method that the class context reaches through a private:internal parent class of its own, which
         // a lookup without a class context does not follow and which only the code of the class context can follow
         // (qore#6859); a method that is not public is not called
-        w = getMethodForEval(nme, self_priv->pgm, caller_ctx, xsink);
+        w = getMethodForEval(nme, self_priv->pgm, caller_ctx, xsink, share_entry ? &dispatch_entry : nullptr);
         if (*xsink) {
             return QoreValue();
         }
         if (w && w->getAccess() != Public) {
             w = nullptr;
+            dispatch_entry.release();
         }
     }
     if (w) {

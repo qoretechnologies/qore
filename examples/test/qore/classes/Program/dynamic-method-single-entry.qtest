@@ -1,0 +1,292 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%allow-debugger
+%no-child-restrictions
+
+%requires ../../../../../qlib/QUnit.qm
+
+%exec-class DynamicMethodSingleEntryTest
+
+public class DynamicMethodSingleEntryTest inherits QUnit::Test {
+    constructor() : Test("DynamicMethodSingleEntryTest", "1.0") {
+        addTestCase("dynamic cross-Program method call enters target Program once", \singleEntryTest());
+        addTestCase("dynamic cross-Program call with args, static, inherited, missing, private", \dispatchVariantsTest());
+        addTestCase("dynamic cross-Program call respects parse-locked and deleted Program", \parseLockedAndDeletedTest());
+        addTestCase("dynamic cross-Program call preserves sandbox and lent-object capabilities", \sandboxCapabilityTest());
+        set_return_value(main());
+    }
+
+    private int getEntryCount(Program p) {
+%ifdef QoreDebug
+        return dbg_get_program_entry_count(ProgramControl::resolveProgramId(p.getProgramId()));
+%else
+        return -1;
+%endif
+    }
+
+    private auto callGet(auto o) {
+        return o.get();
+    }
+
+    private auto callAddLiteral(auto o) {
+        return o.add(5);
+    }
+
+    private auto callAddVar(auto o, int d) {
+        return o.add(d);
+    }
+
+    private auto callSmLiteral(auto o) {
+        return o.sm(9);
+    }
+
+    private auto callOwnLiteral(auto o) {
+        return o.ownMethod(11);
+    }
+
+    private auto callBaseLiteral(auto o) {
+        return o.baseMethod(6);
+    }
+
+    private int runPolymorphicLoop(list<auto> objs, int iters) {
+        int sum = 0;
+        for (int i = 0; i < iters; ++i) {
+            auto o = objs[i % 2];
+            sum += o.get();
+        }
+        return sum;
+    }
+
+    singleEntryTest() {
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        p.parse("
+            public class Target {
+                private {
+                    int v;
+                }
+                constructor(int x) {
+                    v = x;
+                }
+                int get() {
+                    return v;
+                }
+                int add(int d) {
+                    return v + d;
+                }
+                static int sm(int x) {
+                    return x * 2;
+                }
+                private int priv() {
+                    return 99;
+                }
+            }
+            public Target sub make_target(int x) {
+                return new Target(x);
+            }
+        ", "target");
+
+        auto obj = p.callFunction("make_target", 40);
+        # Warm up (so JIT/IR caches and first-entry thread init are settled)
+        assertEq(40, callGet(obj));
+        assertEq(45, callAddLiteral(obj));
+        assertEq(42, callAddVar(obj, 2));
+        assertEq(18, callSmLiteral(obj));
+
+%ifdef QoreDebug
+        bool is_ast = (new Program(PO_MODERN).getExecMode() == EM_AST);
+        int expected_with_arg = is_ast ? 2 : 1;
+
+        # 1. Dynamic 0-arg method call on untyped object
+        int before = getEntryCount(p);
+        assertEq(40, callGet(obj));
+        int delta = getEntryCount(p) - before;
+        assertEq(1, delta, "untyped 0-arg dynamic cross-Program method call enters target Program once");
+
+        # 2. Dynamic method call with literal argument
+        before = getEntryCount(p);
+        assertEq(45, callAddLiteral(obj));
+        delta = getEntryCount(p) - before;
+        assertEq(expected_with_arg, delta, "untyped dynamic cross-Program method call with literal arg");
+
+        # 3. Dynamic method call with variable argument
+        before = getEntryCount(p);
+        assertEq(47, callAddVar(obj, 7));
+        delta = getEntryCount(p) - before;
+        assertEq(expected_with_arg, delta, "untyped dynamic cross-Program method call with var arg");
+
+        # 4. Dynamic static method call on untyped object
+        before = getEntryCount(p);
+        assertEq(18, callSmLiteral(obj));
+        delta = getEntryCount(p) - before;
+        assertEq(expected_with_arg, delta, "untyped dynamic cross-Program static method call");
+
+        # 5. Polymorphic loop (defeats monomorphic inline cache so lookup runs every iteration)
+        Program p2(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        p2.parse("
+            public class Target2 {
+                int get() { return 100; }
+            }
+            public Target2 sub make_target2() { return new Target2(); }
+        ", "target2");
+        auto obj2 = p2.callFunction("make_target2");
+        list<auto> objs = (obj, obj2);
+        # Warm up the polymorphic call site
+        assertEq(140, runPolymorphicLoop(objs, 2));
+
+        int b1 = getEntryCount(p);
+        int b2 = getEntryCount(p2);
+        assertEq(1400, runPolymorphicLoop(objs, 20));
+        assertEq(10, getEntryCount(p) - b1, "polymorphic dynamic calls enter Program 1 once per call");
+        assertEq(10, getEntryCount(p2) - b2, "polymorphic dynamic calls enter Program 2 once per call");
+
+        # 6. Call via call_object_method()
+        before = getEntryCount(p);
+        assertEq(43, call_object_method(obj, "add", 3));
+        delta = getEntryCount(p) - before;
+        assertEq(1, delta, "call_object_method() enters target Program once");
+%endif
+    }
+
+    dispatchVariantsTest() {
+        # Base class in p_base, derived class in p_sub inheriting from p_base
+        Program p_base(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        p_base.parse("
+            public class Base {
+                public int baseMethod(int x) {
+                    return x + 10;
+                }
+                public int overridden() {
+                    return 1;
+                }
+            }
+            public hash<auto> sub make_sub_pgm() {
+                Program p_sub(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_INHERIT_USER_CLASSES);
+                p_sub.importClass('Base');
+                p_sub.parse('
+                    public class Sub inherits Base {
+                        private {
+                            code cb = int sub(int x) { return x * 3; };
+                        }
+                        constructor() {
+                        }
+                        public int overridden() {
+                            return 2;
+                        }
+                        public int ownMethod(int x) {
+                            return x + 1;
+                        }
+                        private int secret() {
+                            return 7;
+                        }
+                        public code getCb() {
+                            return cb;
+                        }
+                        public int methodGate(string m, ...) {
+                            return m.size();
+                        }
+                    }
+                    public Sub sub make_sub() {
+                        return new Sub();
+                    }
+                ', 'sub');
+                return {
+                    'pgm': p_sub,
+                    'obj': p_sub.callFunction('make_sub'),
+                };
+            }
+        ", "base");
+
+        hash<auto> res = p_base.callFunction("make_sub_pgm");
+        Program p_sub = res.pgm;
+        auto sub_obj = res.obj;
+        assertEq(15, sub_obj.baseMethod(5));
+        assertEq(2, sub_obj.overridden());
+        assertEq(11, sub_obj.ownMethod(10));
+        # Pseudo-method fallback on cross-Program object
+        assertEq("Sub", sub_obj.className());
+        # methodGate fallback on cross-Program object
+        assertEq(5, sub_obj.hello());
+        # Private method raises METHOD-IS-PRIVATE
+        assertThrows("METHOD-IS-PRIVATE", sub() { sub_obj.secret(); });
+        # Explicit constructor/destructor call raises ILLEGAL-EXPLICIT-METHOD-CALL
+        assertThrows("ILLEGAL-EXPLICIT-METHOD-CALL", sub() { sub_obj.constructor(); });
+
+        # AST expression argument that makes a nested call into the same Program
+        auto arg_fn = int sub() { return sub_obj.ownMethod(4); };
+        assertEq(6, sub_obj.ownMethod(arg_fn()));
+
+%ifdef QoreDebug
+        bool is_ast = (new Program(PO_MODERN).getExecMode() == EM_AST);
+        # Warm up call sites so one-time call-target check / inline-cache eligibility checks are settled
+        assertEq(12, callOwnLiteral(sub_obj));
+        assertEq(16, callBaseLiteral(sub_obj));
+
+        int b_sub = getEntryCount(p_sub);
+        assertEq(12, callOwnLiteral(sub_obj));
+        assertEq(is_ast ? 2 : 1, getEntryCount(p_sub) - b_sub, "own method enters p_sub once");
+
+        int b_base = getEntryCount(p_base);
+        b_sub = getEntryCount(p_sub);
+        assertEq(16, callBaseLiteral(sub_obj));
+        # Lookup enters p_sub once; call enters p_base once (different Program)
+        assertEq(1, getEntryCount(p_sub) - b_sub, "inherited method lookup enters p_sub once");
+        assertEq(1, getEntryCount(p_base) - b_base, "inherited method call enters p_base once");
+%endif
+    }
+
+    parseLockedAndDeletedTest() {
+        # 1. Deleted Program must still fail deterministically with PROGRAM-ERROR
+        Program p_del(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        p_del.parse("
+            public class Ephemeral {
+                int ping() { return 1; }
+            }
+            public Ephemeral sub make_ephemeral() { return new Ephemeral(); }
+        ", "ephemeral");
+        auto e = p_del.callFunction("make_ephemeral");
+        assertEq(1, e.ping());
+        delete p_del;
+        assertThrows("PROGRAM-ERROR", sub() { e.ping(); });
+
+        # 2. Parse-pending Program must still refuse runtime method execution with PROGRAM-ERROR
+        Program p_parse(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_ALLOW_REPARSE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p_parse.parse("
+            public class Live {
+                int val() { return 7; }
+            }
+            public Live sub make_live() { return new Live(); }
+        ", "live");
+        auto lv = p_parse.callFunction("make_live");
+        assertEq(7, lv.val());
+        p_parse.parsePending("int sub extra() { return 1; }", "pending");
+        on_exit p_parse.parseRollback();
+        assertThrows("PROGRAM-ERROR", sub() { lv.val(); });
+    }
+
+    sandboxCapabilityTest() {
+        # Trusted host creates an object with a method that uses a restricted domain (PROCESS/FILESYSTEM)
+        # and lends it to a sandboxed Program; dynamic method call on untyped lent object must preserve capability.
+        Program host(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        host.parse("
+            public class Capability {
+                public int getPid() {
+                    return getpid();
+                }
+            }
+            public Capability sub make_cap() {
+                return new Capability();
+            }
+        ", "host");
+        auto cap = host.callFunction("make_cap");
+
+        Program sandbox(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_PROCESS_CONTROL);
+        sandbox.parse("
+            public int sub run_cap(auto c) {
+                return c.getPid();
+            }
+        ", "sandbox");
+        assertEq(getpid(), sandbox.callFunction("run_cap", cap));
+    }
+}

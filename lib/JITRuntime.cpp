@@ -18578,7 +18578,8 @@ static QoreValue qore_rt_eval_self_method_by_name(QoreObject* self, const char* 
         return QoreValue();
     }
     const qore_class_private* priv = qore_class_private::get(*self->getClass());
-    const QoreMethod* m = priv->getMethodForEval(name, self->getProgram(), class_ctx, xsink);
+    QoreMethodDispatchEntry dispatch_entry(xsink);
+    const QoreMethod* m = priv->getMethodForEval(name, self->getProgram(), class_ctx, xsink, &dispatch_entry);
     if (*xsink) {
         return QoreValue();
     }
@@ -27421,8 +27422,9 @@ static uint64_t qore_rt_dispatch_aot_object_method_by_name(
             class_ctx, rc_get_current_ref(), xsink,
             explicit_type_param_instantiation));
     }
+    QoreMethodDispatchEntry dispatch_entry(xsink);
     const QoreMethod* method = object_class->getMethodForEval(method_name,
-        object->getProgram(), class_ctx, xsink);
+        object->getProgram(), class_ctx, xsink, &dispatch_entry);
     if (*xsink) {
         return toBits(QoreValue());
     }

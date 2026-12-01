@@ -1337,6 +1337,17 @@ public:
             hook(site, pp, tid);
         }
     }
+
+    //! counts runtime entries into this Program (thread-count and module-uncounted) for regression tests (qore#8207)
+    std::atomic<int64_t> dbg_entry_count{0};
+
+    DLLLOCAL void dbgNoteEntry() {
+        dbg_entry_count.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    DLLLOCAL int64_t dbgGetEntryCount() const {
+        return dbg_entry_count.load(std::memory_order_relaxed);
+    }
 #endif
 
     struct PluginFallbackSiteInfo {
@@ -3489,6 +3500,9 @@ public:
         if (!thread_count++) {
             activityTransitionIntern(activity, false);
         }
+#ifdef DEBUG
+        dbgNoteEntry();
+#endif
         return 0;
     }
 
@@ -3787,6 +3801,9 @@ public:
         if (!thread_count++) {
             activityTransitionIntern(activity, false);
         }
+#ifdef DEBUG
+        dbgNoteEntry();
+#endif
         return 0;
     }
 

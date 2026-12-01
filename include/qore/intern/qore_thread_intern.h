@@ -5743,6 +5743,67 @@ protected:
     bool restore;
 };
 
+//! Holds a read-only Program entry acquired during dynamic method lookup so the immediately following method call
+//! can adopt the same entry instead of entering the target Program a second time (qore#8207)
+class QoreProgramLookupEntry {
+public:
+    DLLLOCAL QoreProgramLookupEntry(ExceptionSink* xsink) : xsink(xsink) {
+    }
+    DLLLOCAL ~QoreProgramLookupEntry() {
+        if (entered_pgm || active) {
+            release();
+        }
+    }
+
+    QoreProgramLookupEntry(const QoreProgramLookupEntry&) = delete;
+    QoreProgramLookupEntry& operator=(const QoreProgramLookupEntry&) = delete;
+
+    //! Enters \a pgm for read-only metadata lookup without switching the thread's Program context.
+    //! Returns 0 on success (including when \a pgm is already the current Program), -1 if an exception was raised.
+    DLLLOCAL int enter(QoreProgram* pgm, QoreProgram* held_source_pgm = nullptr);
+
+    //! Publishes this entry on the current thread so ProgramThreadCountContextHelper::set() can adopt it.
+    DLLLOCAL void activate();
+
+    //! Releases any unadopted Program entry and unlinks from ThreadData::pending_program_entry.
+    DLLLOCAL void release();
+
+    //! Adopts the held entry into ProgramThreadCountContextHelper if it matches \a pgm.
+    DLLLOCAL bool adopt(QoreProgram* pgm, QoreProgram*& out_count_pgm, int& out_count_tid,
+        bool& out_thread_count_incremented, bool& out_module_uncounted);
+
+    DLLLOCAL QoreProgram* getProgram() const {
+        return entered_pgm;
+    }
+
+    DLLLOCAL QoreProgram* getHeldSourceProgram() const {
+        return source_pgm;
+    }
+
+    DLLLOCAL bool hasContext() const {
+        return with_context;
+    }
+
+    DLLLOCAL bool isEntered() const {
+        return entered_pgm != nullptr;
+    }
+
+private:
+    ThreadData* td = nullptr;
+    QoreProgram* entered_pgm = nullptr;
+    QoreProgram* source_pgm = nullptr;
+    ExceptionSink* xsink = nullptr;
+    QoreProgramLookupEntry* prev = nullptr;
+    int entered_tid = 0;
+    bool module_uncounted = false;
+    bool with_context = false;
+    bool active = false;
+};
+
+//! Returns \a spgm if the current thread's active QoreProgramLookupEntry already holds a source-Program reference
+//! to \a spgm on the caller's stack above CodeEvaluationHelper, else nullptr (qore#8207)
+DLLLOCAL QoreProgram* qore_get_pending_source_program(const QoreProgram* spgm);
+
 //! Enters the Program of the class of a native destructor without its context if the Program refuses runtime entry
 /** A destructor implemented in C++ (a builtin or external destructor) runs none of the Qore code of the Program of its
     class; it only releases the object's private data, as the core does without entering the Program for a builtin
