@@ -35,6 +35,8 @@
 #include "qore/intern/qore_program_private.h"
 #include <qore/QoreCallContext.h>
 
+#include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <utility>
 
@@ -108,22 +110,30 @@ QoreValue qore_call_context_private::run(const ResolvedCallReferenceNode* code, 
     return code->invoke(args, xsink);
 }
 
+// the number of call context scopes on the current thread (QoreCallContextScope::depth)
+static thread_local unsigned call_context_scope_depth = 0;
+
 QoreCallContextScope::QoreCallContextScope(const qore_call_context_private& c, Mode mode, ExceptionSink* xsink)
-        : ctx(const_cast<qore_call_context_private*>(&c)), app(xsink), ctx_pgm(xsink)
-#ifdef DEBUG
-        , tid(q_gettid())
-#endif
-        {
+        : ctx(const_cast<qore_call_context_private*>(&c)), app(xsink), ctx_pgm(xsink), tid(q_gettid()),
+        depth(++call_context_scope_depth) {
     assert(xsink);
     c.ref();
     is_active = !apply(mode, xsink);
 }
 
 QoreCallContextScope::~QoreCallContextScope() {
+    // a scope destroyed on another thread or out of order would restore the state of another thread or one that a
+    // later scope still uses: the process is ended instead (a misuse of QoreCallContextHelper by native code)
+    if (tid != q_gettid() || depth != call_context_scope_depth) {
+        fprintf(stderr, "qore: QoreCallContextHelper destroyed %s; the process is ended, as restoring the context "
+            "would corrupt the state of a thread\n", tid != q_gettid() ? "on another thread than the one that created "
+            "it" : "out of order (helpers must be destroyed in the reverse order of their construction)");
+        abort();
+    }
+    --call_context_scope_depth;
     // restored in the reverse order of the installation (the members after this one are destroyed in the reverse
     // order of their declaration): the caller Program, the sandbox, the Program entry, the run-time parse options;
     // then the references to the Programs are released, and the context last
-    assert(tid == q_gettid());
 }
 
 int QoreCallContextScope::apply(Mode mode, ExceptionSink* xsink) {
@@ -241,8 +251,14 @@ QoreCallContext::QoreCallContext(QoreCallContext&& old) noexcept : priv(old.priv
 
 QoreCallContext::~QoreCallContext() {
     if (priv) {
-        // the last copy is released on a thread that Qore knows: it can release the last references to Programs
-        assert(priv->reference_count() > 1 || is_valid_qore_thread());
+        // the last copy must be released on a thread that Qore knows: it can release the last references to Programs,
+        // which needs the thread's data; a count of 1 means that no other copy exists, so the check never fails for a
+        // copy that is not the last one (two copies released at the same time can both see 2, which is not caught)
+        if (priv->reference_count() == 1 && !is_valid_qore_thread()) {
+            fputs("qore: the last copy of a QoreCallContext was released on a thread that is not known to Qore; the "
+                "process is ended, as the release needs the thread's data\n", stderr);
+            abort();
+        }
         // the capture holds dependency references only, whose release raises no exception
         priv->deref();
     }

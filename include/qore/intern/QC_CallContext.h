@@ -117,7 +117,9 @@ private:
     the C++ API in EnterProgram mode.  See design/call-context.md.
 
     It holds a reference to the context, and restores everything that it installed in the reverse order when it is
-    destroyed, which must be on the thread that created it, in the reverse order of creation of nested scopes.
+    destroyed, which must be on the thread that created it, in the reverse order of creation of nested scopes: both
+    are checked, also in release builds, and a violation (by the code of a binary module that uses
+    QoreCallContextHelper) ends the process with a message, as restoring then would corrupt the state of a thread.
 */
 class QoreCallContextScope {
 public:
@@ -163,10 +165,10 @@ private:
     ProgramThreadCountContextHelper pch;
     std::optional<QoreSandboxCaptureHelper> sandbox_helper;
     std::optional<QoreCallerProgramScope> caller_scope;
-#ifdef DEBUG
-    //! the thread that created the scope
-    int tid;
-#endif
+    //! the thread that created the scope; checked in the destructor, also in release builds
+    const int tid;
+    //! the nesting level of the scope on its thread; checked in the destructor, also in release builds
+    const unsigned depth;
     //! true if the context was applied
     bool is_active = false;
 

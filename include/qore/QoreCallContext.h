@@ -76,7 +76,8 @@ class QoreCallContextScope;
     %Qore (QoreForeignThreadHelper): on any other thread the capture is empty, and a context is not applied, without an
     exception, as an exception cannot be raised there (QoreCallContextHelper::operator bool() returns false, and run()
     runs nothing and returns no value).  The last copy of a capture must be released on a thread that %Qore knows, as
-    releasing it can release the last references to Programs.
+    releasing it can release the last references to Programs: the library ends the process with a message if it
+    finds the last copy released on another thread.
 
     Capturing grants nothing; it can be done in any call, also in a call of restricted code.
 
@@ -183,15 +184,15 @@ public:
         @param args the arguments of the callback, or nullptr for none
         @param xsink for the exceptions of the checks and of the callback
 
-        @return the value that the callback returns, or no value if the context was refused or the callback raised an
-        exception
+        @return the value that the callback returns, which the caller owns (release it with QoreValue::discard()), or
+        no value if the context was refused or the callback raised an exception
 
         @throw CALL-CONTEXT-ERROR the object is empty, or \a code is null, or see QoreCallContextHelper
         @throw PERMISSION-DENIED see QoreCallContextHelper
         @throw INVALID-FUNCTION-ACCESS (or another exception of the checks of the callback) if the callback may not run
         in the context
     */
-    DLLEXPORT QoreValue run(const ResolvedCallReferenceNode* code, const QoreListNode* args,
+    [[nodiscard]] DLLEXPORT QoreValue run(const ResolvedCallReferenceNode* code, const QoreListNode* args,
             ExceptionSink* xsink) const;
 
 private:
@@ -203,11 +204,19 @@ private:
 //! Applies a captured call context to the current thread while the object exists
 /** The constructor checks the context and applies it; the destructor restores the context that the thread had
     before, also when the code in between raises an exception (a %Qore exception in an ExceptionSink or a C++
-    exception that unwinds the stack).  Check the object with its bool operator after constructing it: if the context
-    was refused, nothing was applied, and the exception is in the ExceptionSink.
+    exception that unwinds the stack).
+
+    <b>Always check the object with its bool operator after constructing it, and keep it in a named variable for the
+    whole scope of the work.</b>  If it is false, the context was refused and nothing was applied: code that runs
+    after it anyway runs with the worker thread's own privileges, not under the restrictions of the call.  A helper
+    that is not given a name is a temporary, which applies the context and restores the previous one at once: the
+    class and its constructor are marked \c [[nodiscard]], so that compilers warn about such a temporary.  A refusal
+    raises an exception in the ExceptionSink, except on a thread that %Qore does not know, and except when entering
+    the %Program of the context fails while the sink already holds an exception, in which case no other exception is
+    added.
 
     The context is applied as @ref Qore::with_call_context() "with_call_context()" applies it, with the same
-    implementation and the same rules, which fail closed (every refusal raises an exception and applies nothing):
+    implementation and the same rules, which fail closed (every refusal applies nothing):
     - on a thread that is not known to %Qore, nothing is applied, without an exception (none can be raised there);
     - an empty context is refused with \c CALL-CONTEXT-ERROR;
     - the %Program that the context was captured in: if the current thread runs in that %Program, the context is
@@ -219,7 +228,8 @@ private:
       if that %Program no longer exists or is being deleted (or if the context was captured in no %Program).  This is
       the one difference from @ref Qore::with_call_context() "with_call_context()", which refuses a context of another
       %Program to any code: a binary module has no %Program of its own, so its worker thread never runs in the
-      %Program of the call;
+      %Program of the call.  A thread whose current %Program is that of the context, but which has not entered it
+      (for example under a QoreProgramContextHelper), enters it too;
     - if the running code has restrictions, a sandbox or an application of its own, the context must have the same
       sandbox and application and all of its restrictions, else \c PERMISSION-DENIED: a context never removes a
       restriction, or replaces a sandbox or an application of the running code.  A thread without them (the trusted
@@ -231,7 +241,10 @@ private:
     which a thread pool task installs them, and restored in the reverse order by the destructor.
 
     Helpers nest: an inner helper is checked against the context that the outer one applied, and restores it.  They
-    must be destroyed in the reverse order of their construction, on the thread that constructed them.  Applying a
+    must be destroyed in the reverse order of their construction, on the thread that constructed them: the library
+    checks both, also in release builds, and ends the process with a message on the standard error stream if a
+    helper is destroyed on another thread or out of order, as restoring the context then would corrupt the state of
+    a thread.  Applying a
     context on the thread that captured it, in the same call, is allowed and changes nothing that the call could do.
 
     Threads that the code starts while the context is applied keep its restrictions and sandbox, but not its
@@ -258,19 +271,21 @@ ExceptionSink xsink;
 
     @since %Qore 3.0
 */
-class QoreCallContextHelper {
+class [[nodiscard]] QoreCallContextHelper {
 public:
     //! Checks the context and applies it to the current thread
     /** @param ctx the context to apply; the helper takes its own reference to the capture
         @param xsink for the exception if the context is refused, and for the release of the references that the
         helper holds; must remain valid until the helper is destroyed
     */
-    DLLEXPORT QoreCallContextHelper(const QoreCallContext& ctx, ExceptionSink* xsink);
+    [[nodiscard]] DLLEXPORT QoreCallContextHelper(const QoreCallContext& ctx, ExceptionSink* xsink);
 
     //! Restores the context that the thread had before the constructor
     DLLEXPORT ~QoreCallContextHelper();
 
-    //! Returns true if the context was applied; false if it was refused, with the exception in the ExceptionSink
+    //! Returns true if the context was applied; false if it was refused: the work must not run then
+    /** See the class description for the cases in which a refusal raises no exception of its own
+    */
     DLLEXPORT explicit operator bool() const;
 
 private:
