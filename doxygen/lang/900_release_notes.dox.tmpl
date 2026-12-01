@@ -3292,6 +3292,9 @@
       that sets only options in effect, and a @ref Qore::Program::disableParseOptions() "disableParseOptions()" call
       that disables only options that are not, as they change nothing; the lock applies to every change as before
       (<a href="https://github.com/qoretechnologies/qore/issues/8070">issue 8070</a>)
+    - an @ref assignment_operator assignment or other update of an lvalue now releases the value it was holding if
+      memory runs out while saving that value for later release
+      (<a href="https://github.com/qoretechnologies/qore/issues/8081">issue 8081</a>)
     - when the result of the @ref extract "extract operator" is unused, Qore now releases removed values after
       unlocking the lvalue, preventing a deadlock if a destructor reads that lvalue
       (<a href="https://github.com/qoretechnologies/qore/issues/8034">issue 8034</a>)
