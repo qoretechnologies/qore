@@ -1,6 +1,7 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # test-exec-mode: children - its checks run in child processes that set their own --exec-mode and in qcc executables
+# test-platform: macos - std::bad_alloc in JIT and qcc native frames and the C++ runtime's terminate handler
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -159,7 +160,9 @@ class AllocFailureTest inherits QUnit::Test {
                 assertEq(134, r.rc, sprintf("%s: SIGABRT: %s", name, r.out));
                 assertRegex("qore: MEMORY-ALLOCATION-ERROR: memory could not be allocated in code that cannot "
                     "fail", r.out, name);
-                assertNRegex("caught|Assertion|Segmentation", r.out, name);
+                # "caught" as a word: the terminate message of libc++abi (macOS) is "terminating due to uncaught
+                # exception of type std::bad_alloc" (qore#8203)
+                assertNRegex("\\bcaught\\b|Assertion|Segmentation", r.out, name);
             }
         }
     }
