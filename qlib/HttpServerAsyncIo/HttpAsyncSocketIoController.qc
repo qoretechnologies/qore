@@ -3818,17 +3818,12 @@ public class HttpAsyncSocketIoController {
             linfo = listeners{owner};
         }
         if (!linfo) {
-            # Listener was removed; use the parameters we have
-            linfo = <HttpListenerInfo>{
-                "listener": listener,
-                "target": target,
-                "ssl": ssl,
-                "cert": cert,
-                "key": key,
-                "http_version": http_version,
-            };
+            # removeListener() has already canceled the listener's operations. A completion it did not cancel
+            # still owns its accepted socket; no connection from this listener can be registered (qore#8199).
+            try { output.sock.close(); } catch () {}
+            return;
         }
-        handleAcceptComplete(linfo, output);
+        handleAcceptComplete(linfo, output, owner);
     }
 
     #! Handles the failure of the submission of an accept operation that replaces a completed one
@@ -3999,7 +3994,7 @@ public class HttpAsyncSocketIoController {
     }
 
     #! Handles accept completion
-    private handleAcceptComplete(hash<HttpListenerInfo> linfo, hash<auto> output) {
+    private handleAcceptComplete(hash<HttpListenerInfo> linfo, hash<auto> output, string owner) {
         # the connection's socket is the server's: handler code gets it, and sandboxed code may not use it, also when
         # a trusted handler that gets it passes it on; the server does its own I/O on the connection through its alias
         # (qore#7338), which keeps the connection's socket while it exists.  The socket is marked also when the accept
@@ -4028,7 +4023,7 @@ public class HttpAsyncSocketIoController {
         # a connection accepted by a listener whose stop has started is closed as well (qore#7690)
         {
             AutoReadLock al(m);
-            if (stopping || (linfo.listener && stopped_accepting{linfo.listener.uniqueHash()})) {
+            if (stopping || stopped_accepting{owner}) {
                 try { sock.close(); } catch () {}
                 return;
             }
@@ -4122,7 +4117,7 @@ public class HttpAsyncSocketIoController {
             }
 
             # Submit SSL handshake operation
-            submitSslOp(sock, uh, ssl_op, linfo, output.http_version);
+            submitSslOp(sock, uh, ssl_op, linfo, output.http_version, owner);
             return;
         }
 
@@ -5165,16 +5160,19 @@ public class HttpAsyncSocketIoController {
 
     #! Submits an SSL handshake operation
     private submitSslOp(Socket sock, string uh, AbstractPollOperation ssl_op,
-            hash<HttpListenerInfo> linfo, string http_version) {
+            hash<HttpListenerInfo> linfo, string http_version, string owner) {
+        # The listener can disappear during TLS setup. Stop it by the key saved by the accept operation.
+        if (!linfo.listener) {
+            stopAcceptingOfDeleted(owner, "listening socket");
+        }
         {
             AutoWriteLock al(m);
-            if (stopping) {
+            if (stopping || stopped_accepting{owner} || !exists listeners{owner}) {
                 remove connections{uh};
                 try { sock.close(); } catch () {}
                 return;
             }
         }
-        string owner = linfo.listener.uniqueHash();
         try {
             # the operation holds this controller until its completion has run (see submitConnectionOpIntern(),
             # qore#6967)
