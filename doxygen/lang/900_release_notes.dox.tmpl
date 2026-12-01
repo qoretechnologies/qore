@@ -1387,6 +1387,11 @@
     another @ref Qore::Program "Program" reads or writes its values, calls its code, or creates objects in it; see
     @ref reflection_caller_privilege (<a href="https://github.com/qoretechnologies/qore/issues/5483">issue 5483</a>).
 
+    @par Method Calls Honor the Class Owner's Restrictions
+    Static calls through @ref reflectionintro "reflection" and method calls through the C++ API respect the functional-domain
+    restrictions of both the caller and the %Program that owns the class. A method reference or object copy that
+    requires a deleted owning %Program raises \c PROGRAM-ERROR (see @ref reflection_caller_privilege, issues #8073, #8086, #8098 and #8108).
+
     @par Reflection Respects the Export Boundary of User Modules
     Sandboxed and restricted code no longer finds, calls, reads or writes through reflection what a user module does
     not export, nor constructs or uses the static members of a class it does not export; see
