@@ -462,7 +462,7 @@ const QTI_IDENT = QTI_IDENT;
 /**
     @since %Qore 0.9.0
  */
-qclass Type [ns=Qore::Reflection; arg=QoreType* t; dom=REFLECTION; vparent=Serializable; serializer=reinterpret_cast<q_serializer_t>(Type_serializer); deserializer=Type_deserializer];
+qclass Type [ns=Qore::Reflection; arg=QoreType* t; dom=REFLECTION; vparent=Serializable; serializer=reinterpret_cast<q_serializer_t>(Type_serializer); deserializer=Type_deserializer; flags=noQoreValues];
 
 //! Creates the type from the given string
 /** @param typestr the type string

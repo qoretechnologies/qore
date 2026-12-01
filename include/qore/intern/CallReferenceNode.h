@@ -791,6 +791,11 @@ public:
     //! returns the method that a call of the reference would run now, or nullptr if there is none
     DLLLOCAL const QoreMethod* findMethod() const;
 
+    //! returns the object whose method the reference calls
+    DLLLOCAL const QoreObject* getObject() const {
+        return obj;
+    }
+
 private:
     QoreObject* obj;
     std::string method;

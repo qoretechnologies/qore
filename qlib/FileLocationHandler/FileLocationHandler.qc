@@ -1066,17 +1066,27 @@ public class FileLocationHandler {
         static bool connection_filter_init;
     }
 
-    #! Refuses a change of the process-wide handlers or connection filter to sandboxed code
-    /** A handler that one sandboxed tenant registered would be given every caller's locations of its scheme with
+    #! Refuses a change of the process-wide handlers or connection filter to restricted code, and a value that
+    #! records the provenance of a sandbox to code that a sandbox governs
+    /** A handler that one restricted tenant registered would be given every caller's locations of its scheme with
         their options, and a connection filter that it set would decide the connections of every caller; modules
-        register their handlers in their initialization, which no sandbox governs (qore#6747).
+        register their handlers in their initialization, which no sandbox governs (qore#6747).  Code that a trusted
+        (governed) sandbox governs registers only a handler or filter that records no sandbox provenance and runs no
+        code of a sandboxed Program, which it creates in Qore::SandboxManager::callDetached(), as the sandbox's
+        interrupts and limits would otherwise reach every caller (qore#7745); fails closed.
 
-        @throw FILE-LOCATION-REGISTRATION-DENIED the calling code is sandboxed
+        @param what what is registered, for the error
+        @param name the name registered, for the error
+        @param value the handler or filter registered, or @ref nothing to clear it
+
+        @throw FILE-LOCATION-REGISTRATION-DENIED the registration is refused
     */
-    private:internal static checkRegistration(string what, string name) {
-        if (SandboxManager::isSandboxed()) {
-            throw "FILE-LOCATION-REGISTRATION-DENIED", sprintf("sandboxed code cannot register the %s%s in the "
-                "process-wide file location handler registry", what, name.val() ? sprintf(" %y", name) : "");
+    private:internal static checkRegistration(string what, string name, auto value) {
+        if (!SandboxManager::isProcessWideRegistrationAllowedFor(value)) {
+            throw "FILE-LOCATION-REGISTRATION-DENIED", sprintf("code that is restricted or acts for restricted code "
+                "cannot register the %s%s in the process-wide file location handler registry, nor code that a "
+                "sandbox governs one that records the provenance of a sandbox or runs the code of a sandboxed Program",
+                what, name.val() ? sprintf(" %y", name) : "");
         }
     }
 
@@ -1105,7 +1115,7 @@ public class FileLocationHandler {
     */
     static registerHandler(string scheme, AbstractFileLocationHandler handler) [dom=PROCESS_CONTROL] {
         # only trusted code adds to the process-wide registry of handlers (qore#6747)
-        FileLocationHandler::checkRegistration("location handler", scheme);
+        FileLocationHandler::checkRegistration("location handler", scheme, handler);
         bool has_lock = handler_lock.lockOwner();
         if (!has_lock) {
             handler_lock.lock();
@@ -1132,7 +1142,7 @@ public class FileLocationHandler {
     */
     static bool tryRegisterHandler(string scheme, AbstractFileLocationHandler handler) [dom=PROCESS_CONTROL] {
         # only trusted code adds to the process-wide registry of handlers (qore#6747)
-        FileLocationHandler::checkRegistration("location handler", scheme);
+        FileLocationHandler::checkRegistration("location handler", scheme, handler);
         bool has_lock = handler_lock.lockOwner();
         if (!has_lock) {
             handler_lock.lock();
@@ -1633,7 +1643,7 @@ getHandlerNames
     */
     static setConnectionFilter(*code<bool(string, bool)> filter) [dom=PROCESS_CONTROL] {
         # the filter is process-wide: only trusted code sets it (qore#6747)
-        FileLocationHandler::checkRegistration("connection filter", "");
+        FileLocationHandler::checkRegistration("connection filter", "", filter);
         handler_lock.lock();
         on_exit handler_lock.unlock();
 

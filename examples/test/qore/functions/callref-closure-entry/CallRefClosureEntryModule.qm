@@ -1,0 +1,63 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the module of CallRefClosureEntryHost.q: compiled with qcc into a .qmod, its closures and functions are called
+# through their call-reference entries by the module's code and by a script compiled with qcc (qore#5578 A2)
+
+%modern
+
+module CallRefClosureEntryModule {
+    version = "1.0";
+    desc = "closures and functions called through call-reference entries across Programs for the tests of qore#5578";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+int sub mod_step(int value) {
+    return (value * 33 + 17) & 65535;
+}
+
+int sub mod_run(code<int(int)> f, int n, int seed) {
+    int sum = 0;
+    for (int i = 0; i < n; ++i) {
+        seed = f(seed);
+        sum += seed;
+    }
+    return sum;
+}
+
+#! a function that the script references itself
+public int sub mod_pub_step(int value) {
+    return (value * 33 + 17) & 65535;
+}
+
+#! returns a closure without captured variables
+public code<int(int)> sub mod_plain() {
+    return int sub (int v) { return (v * 33 + 17) & 65535; };
+}
+
+#! returns a closure with a captured variable
+public code<int(int)> sub mod_adder(int k) {
+    return int sub (int v) { return (v * 33 + k) & 65535; };
+}
+
+#! returns a closure that raises an exception in its native code for 0
+public code<int(int)> sub mod_divider(int k) {
+    return int sub (int v) { return k / v; };
+}
+
+#! returns a reference to the module's function
+public code<int(int)> sub mod_ref() {
+    return \mod_step();
+}
+
+#! loops over the closure or reference that the caller gives
+public int sub mod_apply(code<int(int)> f, int n, int seed) {
+    return mod_run(f, n, seed);
+}
+
+#! loops over the module's own closure
+public int sub mod_loop_closure(int n, int seed) {
+    return mod_run(mod_adder(5), n, seed);
+}

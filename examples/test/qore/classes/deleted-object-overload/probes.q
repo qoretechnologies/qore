@@ -1,6 +1,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# the probes of deleted-object-overload.qtest (qore#6159): the variant selected for a deleted object, which keeps its
-# class for the selection, in each call form, compared with the variant selected for the live object
+# the probes of deleted-object-overload.qtest (qore#6159, qore#7760): the variant selected for a deleted object, which
+# is no value for the selection, in each call form, compared with the variant selected for the live object
 
 %modern
 
@@ -74,12 +74,17 @@ string sub r(code c) {
     }
 }
 
-#! the results of the calls of each case in each call form for the given object
-list<string> sub calls(Obj o) {
+#! the results of the calls of each case in each call form for a live or a deleted object
+list<string> sub calls(bool deleted) {
     U u();
-    # the calls with typed (Obj) and untyped (auto) arguments
+    # the calls with typed (Obj) and untyped (auto) arguments: the object is deleted after it is assigned, as a deleted
+    # object is no value for a class type (qore#7760)
+    Obj o();
     Obj t = o;
     auto x = o;
+    if (deleted) {
+        delete o;
+    }
     return (
         # functions
         r(string sub () { return k(t); }), r(string sub () { return k(x); }),
@@ -144,12 +149,8 @@ list<string> sub other_calls() {
 
 #! one line per call: the result for the live object, then the result for the deleted object
 string sub probes() {
-    Obj live();
-    Obj gone();
-    Obj d = gone;
-    delete gone;
-    list<string> l = calls(live);
-    list<string> ld = calls(d);
+    list<string> l = calls(False);
+    list<string> ld = calls(True);
     list<string> rv = ();
     for (int i = 0; i < l.size(); ++i) {
         rv += sprintf("%d:%s/%s", i, l[i], ld[i]);

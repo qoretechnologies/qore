@@ -1,0 +1,36 @@
+plain: 6997564
+captured int: 6217796
+captured float: 100050.000
+captured bool: 100 0
+captured values of each kind, two arguments: 42200
+captured values in another order: 607222400 41600
+no arguments: 42
+as auto: 248 234
+wide int: 225179981375522364
+tagged float: -9e+307
+distinct environments: 145666
+body with a call: 12386088
+body with a call and a captured variable: 12450008
+loop reading a captured variable: 15 0 15
+temporary arguments given to the call: 17 destroyed t0, returned 0, destroyed t1, returned 1, destroyed t2, returned 2
+temporary string arguments given to the call: 20300
+captured variable read twice: 1400
+captured variable written by another closure: 118804
+captured variable written by its creator: 2626800
+captured variable deleted: 4 1 11
+captured variable deleted by another closure: 7 6 11
+nested closures: 101900
+closure created in a method: 81800 21500
+closure created in a static method: 41600
+closure created in another thread: 6689876
+closure called in another thread: 6972012
+native exception: DIVISION-BY-ZERO at <anonymous closure>:74 <- call_int:442 <- <anonymous closure>:309
+nested native exception: DIVISION-BY-ZERO at <anonymous closure>:74 <- call_int:284 <- deep_closure:450 <- <anonymous closure>:309
+native exceptions in a try block: -49
+native exception in a loop: 67
+optional result: 9 null
+argument of another type: RUNTIME-OVERLOAD-ERROR
+float argument for an int parameter: RUNTIME-OVERLOAD-ERROR
+too few arguments: RUNTIME-OVERLOAD-ERROR
+too many arguments: CALL-WITH-TYPE-ERRORS
+named argument: 236

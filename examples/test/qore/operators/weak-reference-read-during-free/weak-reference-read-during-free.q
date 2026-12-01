@@ -2,7 +2,8 @@
 %allow-weak-references
 # the program of weak-reference-read-during-free.qtest: a list or hash read through a weak reference while another
 # thread frees it reads as freed, in every way that it can be read (qore#7198); every execution mode must print the
-# output of the AST interpreter
+# output of the AST interpreter; a value read is held as auto, as a typed variable takes a freed container as no value
+# (qore#7760)
 #
 # Each case holds the thread that releases the last reference to the container at the start of its free with a debug
 # hook (dbg_hold_container_free()), reads the container through a weak reference, then lets the free finish: a value
@@ -62,13 +63,13 @@ sub member() {
     Holder c();
     c.l = mklist(5);
     c.wl := c.l;
-    list<auto> x;
+    auto x;
     int before;
     during_free("list", sub () { c.l = (); }, sub () { x = c.wl; before = x.size(); },
         sub () { printf("member list: %d %d\n", before, x.size()); });
     c.h = mkhash(5);
     c.wh := c.h;
-    hash<auto> y;
+    auto y;
     during_free("hash", sub () { c.h = {}; }, sub () { y = c.wh; before = y.size(); },
         sub () { printf("member hash: %d %d\n", before, y.size()); });
 }
@@ -79,14 +80,14 @@ sub local_var() {
     c.l = mklist(5);
     list<auto> w;
     w := c.l;
-    list<auto> x;
+    auto x;
     int before;
     during_free("list", sub () { c.l = (); }, sub () { x = w; before = x.size(); },
         sub () { printf("local list: %d %d\n", before, x.size()); });
     c.h = mkhash(5);
     hash<auto> wh;
     wh := c.h;
-    hash<auto> y;
+    auto y;
     during_free("hash", sub () { c.h = {}; }, sub () { y = wh; before = y.size(); },
         sub () { printf("local hash: %d %d\n", before, y.size()); });
 }
@@ -98,7 +99,7 @@ sub closure_var() {
     list<auto> w;
     w := c.l;
     code get = auto sub () { return w; };
-    list<auto> x;
+    auto x;
     int before;
     during_free("list", sub () { c.l = (); }, sub () { x = get(); before = x.size(); },
         sub () { printf("closure list: %d %d\n", before, x.size()); });
@@ -109,13 +110,13 @@ sub global_var() {
     Holder c();
     c.l = mklist(5);
     gwl := c.l;
-    list<auto> x;
+    auto x;
     int before;
     during_free("list", sub () { c.l = (); }, sub () { x = gwl; before = x.size(); },
         sub () { printf("global list: %d %d\n", before, x.size()); });
     c.h = mkhash(5);
     gwh := c.h;
-    hash<auto> y;
+    auto y;
     during_free("hash", sub () { c.h = {}; }, sub () { y = gwh; before = y.size(); },
         sub () { printf("global hash: %d %d\n", before, y.size()); });
 }
@@ -137,14 +138,14 @@ sub element() {
     c.l = mklist(5);
     list<auto!> holder = (1,);
     holder[0] := c.l;
-    list<auto> x;
+    auto x;
     int before;
     during_free("list", sub () { c.l = (); }, sub () { x = holder[0]; before = x.size(); },
         sub () { printf("list element: %d %d\n", before, x.size()); });
     c.h = mkhash(5);
     hash<auto!> hh = {"a": 1};
     hh.a := c.h;
-    hash<auto> y;
+    auto y;
     during_free("hash", sub () { c.h = {}; }, sub () { y = hh.a; before = y.size(); },
         sub () { printf("hash value: %d %d\n", before, y.size()); });
 }
@@ -154,7 +155,7 @@ sub freed_value() {
     Holder c();
     c.l = mklist(5);
     c.wl := c.l;
-    list<auto> x;
+    auto x;
     during_free("list", sub () { c.l = (); }, sub () { x = c.wl; }, sub () {
         try {
             x += 1;

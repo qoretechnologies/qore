@@ -4326,7 +4326,11 @@ int QuicSession::waitForStreamDrain(int64_t stream_id, int timeout_ms) {
 int64_t QuicSession::streamAckedBytes(int64_t stream_id) {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
     auto it = streaming_body_data_.find(stream_id);
-    if (it == streaming_body_data_.end()) {
+    // a connection that the peer closed, or that is closing, takes nothing more, and its streams are gone, as for
+    // waitForStreamDrain(): their data records stay until the session is deleted, as the connection's close closes no
+    // stream (ngtcp2 calls no stream close callback for it), so a stream whose close the peer's close overtook (its
+    // answer to a reset was not sent before the peer closed the connection) still had its record (qore#8066)
+    if (it == streaming_body_data_.end() || closed_.load(std::memory_order_acquire) || isClosed()) {
         return -1;
     }
     int64_t acked = static_cast<int64_t>(it->second.acked_total);

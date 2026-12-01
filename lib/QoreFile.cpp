@@ -36,6 +36,7 @@
 #include "qore/intern/qore_encoding_private.h"
 #include "qore/intern/QC_FilePollOperation.h"
 #include "qore/intern/ql_debug.h"
+#include "qore/intern/QoreQueueIntern.h"
 #include "qore/intern/QoreIoClassesOps.h"
 #include "qore/intern/ModuleInfo.h"
 
@@ -1951,4 +1952,48 @@ void File::deref() {
         qore_file_ops(this).cleanup(&xsink);
         delete this;
     }
+}
+
+QoreListNode* qore_qf_private::getValuesForCheck() {
+    // the values that the holders release on a failure path are released with this sink, while the lock is held
+    ExceptionSink xs;
+    ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
+    if (m.trylock()) {
+        return nullptr;
+    }
+    ON_BLOCK_EXIT_OBJ(m, &QoreThreadLock::unlock);
+    try {
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), &xs);
+        if (event_arg) {
+            rv->push(event_arg.refSelf(), nullptr);
+        }
+        // the values that the event queue holds, which the file's events are added to (the queue's lock is taken
+        // after the file's, as when an event is pushed)
+        if (event_queue) {
+            ReferenceHolder<QoreListNode> qv(qore_queue_check_values(event_queue), &xs);
+            if (!qv) {
+                return nullptr;
+            }
+            ConstListIterator i(*qv);
+            while (i.next()) {
+                rv->push(i.getReferencedValue(), nullptr);
+            }
+        }
+        return rv.release();
+    } catch (std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
+QoreListNode* qore_file_check_values(AbstractPrivateData* pd) {
+    return qore_qf_private::get(*static_cast<File*>(pd))->getValuesForCheck();
+}
+
+QoreListNode* qore_pollable_base_check_values(AbstractPrivateData* pd) {
+    // the private data of an object of this class is a subclass, of which only File has been read: the private data of
+    // any other (a socket controller, which can reach a socket's event queue and callbacks) is refused (fails closed)
+    if (File* f = dynamic_cast<File*>(static_cast<AbstractPollableIoObjectBase*>(pd))) {
+        return qore_qf_private::get(*f)->getValuesForCheck();
+    }
+    return nullptr;
 }

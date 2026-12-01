@@ -68,7 +68,7 @@ printf("%s\n", digit_match.subst("test 123 example", "X"));  # "test X example"
 
     @since %Qore 3.0
  */
-qclass RegexSubst [arg=QoreRegexSubstClass* r; dom=DEFAULT];
+qclass RegexSubst [arg=QoreRegexSubstClass* r; dom=DEFAULT; flags=noQoreValues];
 
 //! Creates a compiled regular expression substitution from the given pattern and replacement
 /** @param pattern the regular expression pattern to match

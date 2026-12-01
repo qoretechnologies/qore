@@ -2789,6 +2789,8 @@ static void ut_fork_nested_lock_ranks(UnitTestCounters& c) {
         // outer lock, the lock taken while it is held, where
         {"complex_types", "class_data_locks", "QoreTypeDeclRefs::addMortalDecls() -> qore_class_private::refClass()"},
         {"complex_types", "generic_cache_registry", "the registry of the generic caches by the types their keys name"},
+        {"program_registry", "jit_bg_queue", "qore_program_private::runWithRegisteredPrograms() -> a background compile "
+            "queued"},
         {nullptr, nullptr, nullptr},
     };
     for (size_t i = 0; nested[i][0]; ++i) {
@@ -35926,6 +35928,48 @@ static QoreValue f_dbg_register_user_module_from_source(const QoreListNode* para
     return QoreValue();
 }
 
+//! sets or disables parse options of the calling Program at run time, as Program::setParseOptions() and
+//! Program::disableParseOptions() do (qore#7860)
+/** No code has an object for the Program of a module that it runs in; tests use this to check the lock of the parse
+    options of such a Program at run time with the entry points of those methods.
+
+    @param set true to set the options, false to disable them
+    @param po the options
+*/
+static QoreValue f_dbg_change_own_parse_options(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    bool set = get_param_value(params, 0).getAsBool();
+    const QoreObject* obj = get_param_value(params, 1).get<const QoreObject>();
+    assert(obj);
+    PrivateDataRefHolder<QoreParseOptionsData> pod(obj, CID_PARSEOPTIONS, xsink);
+    if (!pod) {
+        if (!*xsink) {
+            xsink->raiseException("OBJECT-ALREADY-DELETED", "the ParseOptions object has already been deleted");
+        }
+        return QoreValue();
+    }
+    QoreProgram* pgm = getProgram();
+    assert(pgm);
+    if (set) {
+        pgm->setParseOptions(pod->get(), xsink);
+    } else {
+        pgm->disableParseOptions(pod->get(), xsink);
+    }
+    return QoreValue();
+}
+
+//! returns the parse options of the calling Program, which dbg_change_own_parse_options() changes (qore#7860)
+/** Program::getFullParseOptions() returns the options that the running code was given, which a change of the
+    Program's options at run time does not change
+*/
+static QoreValue f_dbg_own_parse_options(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreProgram* pgm = getProgram();
+    assert(pgm);
+    ReferenceHolder<QoreObject> obj(new QoreObject(QC_PARSEOPTIONS, pgm), xsink);
+    obj->setPrivate(CID_PARSEOPTIONS, new QoreParseOptionsData(qore_program_private::readParseOptions(*pgm)));
+    return obj.release();
+}
+
 //! returns a hash of module name -> sorted list of names for a dependency record map
 static QoreHashNode* dbg_dependency_record_hash(const md_map_t& m) {
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), nullptr);
@@ -40939,9 +40983,28 @@ static QoreValue f_dbg_fail_allocation(const QoreListNode* params, RuntimeConfig
     return QoreValue();
 }
 
+//! Records that AOT code compiled without debugging is registered into the current Program, as the registration of
+//! such a binary does (qore_aot_note_code_without_debugging(); qore#7789): for the tests of the debugger's warning
+static QoreValue f_dbg_note_aot_code_without_debugging(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    // the label can be an inline short string (issue #7038)
+    QoreStringNodeValueHelper label(get_param_value(params, 0));
+    qore_aot_note_code_without_debugging(getProgram(), label->c_str());
+    return QoreValue();
+}
+
 //! Returns the number of hashes that exist in the process (qore#7763)
 static QoreValue f_dbg_live_hash_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     return (int64)qore_dbg_live_hashes.load(std::memory_order_relaxed);
+}
+
+//! Returns the number of lists that exist in the process (qore#7466), without the empty lists that threads keep for
+//! reuse as implicit or call argument lists, whose number changes with the calls that a thread makes (qore#8056)
+/** The two counts are read one after the other: the result is exact while no other thread makes calls
+*/
+static QoreValue f_dbg_live_list_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return (int64)(qore_dbg_live_lists.load(std::memory_order_relaxed)
+        - qore_dbg_spare_lists.load(std::memory_order_relaxed));
 }
 
 static QoreValue f_dbg_fail_next_program_entry(const QoreListNode* params, RuntimeConfig& rc,
@@ -41034,6 +41097,36 @@ static QoreValue f_dbg_fail_next_call_site_records(const QoreListNode* params, R
 static QoreValue f_dbg_sandbox_fail_next_owned_creations(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     qore_dbg_fail_next_owned_creation_contexts(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+
+//! Makes the next count resolutions of the restrictions that a new Program takes from the code on the call stack fail
+//! as if no memory could be allocated
+/** Tests that the creation of a Program fails closed (qore#7860)
+*/
+static QoreValue f_dbg_fail_next_program_creation_restrictions(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_fail_next_program_creation_restrictions(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+
+//! Makes the next count resolutions of the restrictions that an object of a builtin class records for the Programs
+//! that its builtin methods create fail as if no memory could be allocated
+/** Tests that the object then counts the restrictions of its creator's code for them (fails closed; qore#7039)
+*/
+static QoreValue f_dbg_fail_next_program_creation_records(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_fail_next_program_creation_records(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+
+//! Makes the next count checks of the records of the restrictions for the creation of Programs that leave out the
+//! restrictions of a Program fail as if the Program could not be looked up
+/** Tests that the restrictions recorded with such a record then count (fails closed; qore#7039)
+*/
+static QoreValue f_dbg_fail_next_program_creation_checks(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_fail_next_program_creation_checks(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
     return QoreValue();
 }
 #endif
@@ -41721,6 +41814,10 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "n", bigIntTypeInfo, QoreValue((int64)0), "min_size");
     qns.addBuiltinVariant("dbg_live_hash_count", f_dbg_live_hash_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_live_list_count", f_dbg_live_list_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_note_aot_code_without_debugging", f_dbg_note_aot_code_without_debugging,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "label");
     qns.addBuiltinVariant("dbg_fail_next_program_entry", f_dbg_fail_next_program_entry,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "site");
@@ -41755,8 +41852,17 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_restriction_check_count", f_dbg_restriction_check_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_fail_next_program_creation_restrictions",
+        f_dbg_fail_next_program_creation_restrictions, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
     qns.addBuiltinVariant("dbg_sandbox_fail_next_owned_creations", f_dbg_sandbox_fail_next_owned_creations,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
+    qns.addBuiltinVariant("dbg_fail_next_program_creation_records",
+        f_dbg_fail_next_program_creation_records, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
+    qns.addBuiltinVariant("dbg_fail_next_program_creation_checks",
+        f_dbg_fail_next_program_creation_checks, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
     qns.addBuiltinVariant("dbg_fail_next_system_thread_starts", f_dbg_fail_next_system_thread_starts,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
@@ -42634,6 +42740,11 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_register_user_module_from_source", f_dbg_register_user_module_from_source,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "name",
         stringTypeInfo, QORE_PARAM_NO_ARG, "src");
+    qns.addBuiltinVariant("dbg_change_own_parse_options", f_dbg_change_own_parse_options, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, boolTypeInfo, QORE_PARAM_NO_ARG, "set", QC_PARSEOPTIONS->getTypeInfo(),
+        QORE_PARAM_NO_ARG, "po");
+    qns.addBuiltinVariant("dbg_own_parse_options", f_dbg_own_parse_options, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        QC_PARSEOPTIONS->getTypeInfo(), 0);
     qns.addBuiltinVariant("dbg_get_module_dependency_records", f_dbg_get_module_dependency_records, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_aot_compile_module", f_dbg_aot_compile_module, QCF_NO_FLAGS,

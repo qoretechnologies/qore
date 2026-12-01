@@ -1,0 +1,180 @@
+#!/usr/bin/env qore
+# Copyright (c) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+# the warnings that a debugger gets for its Program (DebugProgram::onWarning(), qore#7789), in one scenario (ARGV[0]):
+# debugger-warning.qtest runs it in every execution mode and compares its output.  The code without debugging is
+# recorded with dbg_note_aot_code_without_debugging() (debug builds), as the registration of a binary compiled without
+# qcc -g records it
+%modern
+%allow-debugger
+
+#! records the warnings that it gets
+class Recorder inherits DebugProgram {
+    public {
+        list<hash<auto>> warnings;
+        #! raises in onWarning() when set
+        bool raise;
+    }
+
+    onAttach(ProgramControl pgm, reference rs, reference rts) {}
+    onDetach(ProgramControl pgm, reference rs, reference rts) {}
+    onStep(ProgramControl pgm, int blk, *int sid, *int bid, reference flow, reference rs, reference rts) {}
+    onFunctionEnter(ProgramControl pgm, int sid, reference rs, reference rts) {}
+    onFunctionExit(ProgramControl pgm, int sid, reference rv, reference rs, reference rts) {}
+    onException(ProgramControl pgm, int sid, hash<auto> ex, reference dismiss, reference rs, reference rts) {}
+    onExit(ProgramControl pgm, int sid, reference rv, reference rs, reference rts) {}
+
+    onWarning(ProgramControl pgm, string err, string desc, hash<auto> info) {
+        warnings += {"tid": gettid(), "err": err, "desc": desc, "label": info.label,
+            "pgm": pgm.getProgramId() == ProgramControl::getProgram().getProgramId()};
+        if (raise) {
+            throw "WARNING-HANDLER-ERROR", "raised by the debugger";
+        }
+    }
+}
+
+#! a debugger that implements no onWarning(): the default writes the warning to stderr
+class Plain inherits DebugProgram {
+    onAttach(ProgramControl pgm, reference rs, reference rts) {}
+    onDetach(ProgramControl pgm, reference rs, reference rts) {}
+    onStep(ProgramControl pgm, int blk, *int sid, *int bid, reference flow, reference rs, reference rts) {}
+    onFunctionEnter(ProgramControl pgm, int sid, reference rs, reference rts) {}
+    onFunctionExit(ProgramControl pgm, int sid, reference rv, reference rs, reference rts) {}
+    onException(ProgramControl pgm, int sid, hash<auto> ex, reference dismiss, reference rs, reference rts) {}
+    onExit(ProgramControl pgm, int sid, reference rv, reference rs, reference rts) {}
+}
+
+sub note(string label) {
+    # debug-builtin-guard: only the scenarios of modesTest() in debugger-warning.qtest call it, which skips without
+    # library debugging (the "executable" scenario of executableTest() does not)
+    call_function("dbg_note_aot_code_without_debugging", label);
+}
+
+#! a debugger event of the Program: a thread that enters it (its attach event; a running thread gets no event for its
+#! calls); returns the ID of the thread
+int sub event() {
+    Counter c(1);
+    int tid;
+    background sub () {
+        tid = gettid();
+        c.dec();
+    }();
+    c.waitForZero();
+    return tid;
+}
+
+#! prints the warnings recorded so far: their number, and for each its code, label, Program and thread
+sub show(string step, Recorder r) {
+    printf("%s: %d", step, r.warnings.size());
+    foreach hash<auto> w in (r.warnings) {
+        printf(" [%s %s %s %s]", w.err, w.label, w.pgm ? "own" : "other", w.tid == gettid() ? "this" : "other");
+    }
+    print("\n");
+}
+
+ProgramControl pc = ProgramControl::getProgram();
+switch (ARGV[0]) {
+    # the code is there before the attach: the warning is given in addProgram(), in its thread, once for the Program
+    case "attach": {
+        Recorder r();
+        note("bin-a");
+        note("bin-b");
+        r.addProgram(pc);
+        show("added", r);
+        # added again while it is attached: nothing more
+        r.addProgram(pc);
+        show("added again", r);
+        r.removeProgram(pc);
+        r.addProgram(pc);
+        show("attached again", r);
+        r.removeProgram(pc);
+        break;
+    }
+
+    # code registered while the debugger is attached: given at the next debugger event of the Program, in its thread
+    case "pending": {
+        Recorder r();
+        r.addProgram(pc);
+        show("added", r);
+        note("bin-p");
+        # not at the registration, which can hold the module manager's locks
+        show("noted", r);
+        int tid = event();
+        printf("event: %d %s\n", r.warnings.size(), r.warnings[0].tid == tid ? "in the thread of the event" : "other");
+        # given once
+        note("bin-q");
+        event();
+        printf("noted again: %d\n", r.warnings.size());
+        r.removeProgram(pc);
+        break;
+    }
+
+    # a warning not given yet when the debugger is removed is not given; the next attachment gives it
+    case "detach": {
+        Recorder r();
+        r.addProgram(pc);
+        note("bin-d");
+        r.removeProgram(pc);
+        event();
+        printf("removed: %d\n", r.warnings.size());
+        r.addProgram(pc);
+        show("attached again", r);
+        r.removeProgram(pc);
+        break;
+    }
+
+    # the default writes it to stderr, as before qore#7789
+    case "default": {
+        Plain p();
+        note("bin-s");
+        p.addProgram(pc);
+        p.removeProgram(pc);
+        print("default: done\n");
+        break;
+    }
+
+    # an exception of onWarning() is raised by addProgram(), which has attached the Program
+    case "exception-attach": {
+        Recorder r();
+        r.raise = True;
+        note("bin-x");
+        try {
+            r.addProgram(pc);
+            print("attach: no exception\n");
+        } catch (hash<ExceptionInfo> ex) {
+            printf("attach: %s\n", ex.err);
+        }
+        show("warned", r);
+        r.removeProgram(pc);
+        break;
+    }
+
+    # an exception of onWarning() at an event is discarded: the debugged code goes on
+    case "exception-event": {
+        Recorder r();
+        r.raise = True;
+        r.addProgram(pc);
+        note("bin-y");
+        # the thread of the event runs on
+        printf("event: %s\n", event() ? "done" : "failed");
+        printf("warned: %d\n", r.warnings.size());
+        r.removeProgram(pc);
+        break;
+    }
+
+    # the code of a qcc executable: registered into its own Program at the start, with its label
+    case "executable": {
+        Recorder r();
+        r.addProgram(pc);
+        printf("executable: %d", r.warnings.size());
+        foreach hash<auto> w in (r.warnings) {
+            printf(" [%s %s %s]", w.err, w.label ? "labelled" : "no label", w.desc =~ /\(qcc -g\)/ ? "-g" : "?");
+        }
+        print("\n");
+        r.removeProgram(pc);
+        break;
+    }
+
+    default:
+        throw "BAD-SCENARIO", sprintf("unknown scenario %y", ARGV[0]);
+}

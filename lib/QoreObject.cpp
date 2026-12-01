@@ -165,8 +165,30 @@ qore_object_private::qore_object_private(QoreObject* n_obj, const QoreClass* oc,
     if (!code_pgm) {
         code_pgm = oc->getProgram();
     }
+    // an object of a builtin class records the restrictions of the code that created it, as its methods run where that
+    // code is not on the stack (qore#7039); looked up only once a Program ever had a restriction
+    bool restrictions_seen = qore_program_restrictions_seen.load(std::memory_order_relaxed);
+    // an object of a class of a Program that is not a module's (whose own code records nothing) that inherits a builtin
+    // class records them for the calls of the builtin methods that it inherits only (qore#7039); made before the
+    // provenance is captured, so that nothing that can throw is between the capture and the hand-over of the context of
+    // a detached call below (qore#7745)
+    std::unique_ptr<QoreSandboxContext> builtin_origin_ctx;
+    if (restrictions_seen && code_pgm && !qc->sys && !qc->spansPrograms() && !qore_program_is_module_inline(code_pgm)
+            && qc->isOrHasBuiltinAncestor()) {
+        QoreParseOptions origin = qore_creation_origin_restrictions();
+        if (origin) {
+            builtin_origin_ctx.reset(new QoreSandboxContext(false));
+            builtin_origin_ctx->origin_restrictions = origin;
+            builtin_origin_ctx->builtin_origin = true;
+            // the restrictions for the Programs that the builtin methods create, as for the creating code (qore#7039)
+            qore_record_program_creation_restrictions(*builtin_origin_ctx);
+        }
+    }
+    // in a detached call, the context that the creation would have recorded without it, for the owner (qore#7745)
+    QoreSandboxContext* undetached = nullptr;
     std::unique_ptr<QoreSandboxContext> provenance(qore_capture_sandbox_provenance(code_pgm,
-        code_pgm && qc->spansPrograms(), &capability_origin, &lent_state));
+        code_pgm && qc->spansPrograms(), &capability_origin, &undetached, restrictions_seen && !code_pgm && qc->sys,
+        &lent_state));
     //printd(5, "qore_object_private::qore_object_private() this: %p obj: %p '%s'\n", this, obj, oc->getName());
 #ifdef QORE_DEBUG_OBJ_REFS
     printd(QORE_DEBUG_OBJ_REFS, "qore_object_private::qore_object_private() this: %p obj: %p pgm: %p class: %s "
@@ -198,22 +220,39 @@ qore_object_private::qore_object_private(QoreObject* n_obj, const QoreClass* oc,
     // created them (ex: system objects, which hold no weak Program reference)
     qore_class_private::refClass(*const_cast<QoreClass*>(oc));
     sandbox_provenance = provenance.release();
+    builtin_origin = builtin_origin_ctx.release();
     // a sandbox owns the object if sandboxed code executes the expression that creates it (qore#6842)
-    if (sandbox_provenance && qore_sandboxed_code_active()) {
-        setCreatorOwnership();
+    if ((sandbox_provenance || undetached) && qore_sandboxed_code_active()) {
+        setCreatorOwnership(undetached);
+    } else if (undetached) {
+        undetached->deref();
     }
 }
 
-void qore_object_private::setCreatorOwnership() {
+void qore_object_private::setCreatorOwnership(QoreSandboxContext* undetached) {
+    // released unless it becomes the owner
+    struct ContextHolder {
+        QoreSandboxContext* ctx;
+        ~ContextHolder() {
+            if (ctx) {
+                ctx->deref();
+            }
+        }
+    } detached_owner{undetached};
     const QoreSandboxContext* owner_provenance = nullptr;
     if (!qore_creator_is_sandbox_owner(owner_provenance)) {
         return;
     }
+    // the sandboxes that governed the creation: in a detached call (qore#7745), those that the creation would have
+    // recorded without it, which name the trusting managers of the creating code, so that the call does not change
+    // who owns the object
+    QoreSandboxContext* creation = undetached ? undetached : sandbox_provenance;
+    assert(creation);
     // an object that trusted class code creates in a method of an object that a sandbox owns is owned as that object
     // is: it takes that object's owner, not the one of the code on the call stack, and stays governed by the sandboxes
     // of the creating code (qore#6842)
-    if (owner_provenance && owner_provenance != sandbox_provenance) {
-        QoreSandboxContext* ctx = qore_sandbox_owned_creation_context(owner_provenance, sandbox_provenance);
+    if (owner_provenance && owner_provenance != creation) {
+        QoreSandboxContext* ctx = qore_sandbox_owned_creation_context(owner_provenance, creation);
         if (!ctx) {
             // the provenance cannot be set: the object, which a sandbox owns, is given the owner that matches no
             // sandboxed caller (fails closed: an object owned by no sandbox would be read as a whole by trusted code
@@ -228,8 +267,22 @@ void qore_object_private::setCreatorOwnership() {
             sandbox_owner.store(ctx, std::memory_order_relaxed);
             return;
         }
+        if (undetached) {
+            // in a detached call only the owner takes the owning object's context, which names the trusting managers:
+            // the provenance stays without them (qore#7745); a context of its own, which the destructor releases
+            assert(ctx != sandbox_provenance);
+            sandbox_owner.store(ctx, std::memory_order_relaxed);
+            return;
+        }
         sandbox_provenance->deref();
         sandbox_provenance = ctx;
+    } else if (undetached) {
+        // the context that the creation would have recorded is the owner, the provenance stays without the trusting
+        // managers (qore#7745); a context of its own, which the destructor releases
+        assert(undetached != sandbox_provenance);
+        sandbox_owner.store(undetached, std::memory_order_relaxed);
+        detached_owner.ctx = nullptr;
+        return;
     }
     sandbox_owner.store(sandbox_provenance, std::memory_order_relaxed);
 }
@@ -342,6 +395,9 @@ qore_object_private::~qore_object_private() {
     }
     if (sandbox_provenance) {
         sandbox_provenance->deref();
+    }
+    if (builtin_origin) {
+        builtin_origin->deref();
     }
     //printd(5, "qore_object_private::~qore_object_private() this: %p obj: %p '%s' pgm: %p\n", this, obj, theclass ? theclass->getName() : "<n/a>", pgm);
     assert(!cdmap);
@@ -832,6 +888,44 @@ bool qore_object_private::scanRegisteredPrivateData(RSetHelper& rsh, ExceptionSi
     }
 
     return false;
+}
+
+int qore_object_private::getMemberValuesForCheck(std::vector<QoreValue>& values,
+        std::vector<std::pair<qore_classid_t, AbstractPrivateData*>>* private_data) const {
+    // the members cannot be read consistently while the current thread changes them or holds the object's recursive
+    // section (and the read lock would wait for the thread itself): fails closed
+    int tid = q_gettid();
+    if (rml.hasWriteLock(tid) || rml.hasRSectionLock(tid)) {
+        return -1;
+    }
+    QoreSafeVarRWReadLocker sl(rml);
+    if (status == OS_DELETED) {
+        return 0;
+    }
+    try {
+        // each value is referenced once it is in the vector, so that the caller releases every value given
+        auto add = [&values](const QoreHashNode* h) {
+            ConstHashIterator hi(h);
+            while (hi.next()) {
+                values.push_back(hi.get());
+                values.back().ref();
+            }
+        };
+        if (data) {
+            add(data);
+        }
+        if (cdmap) {
+            for (const auto& i : *cdmap) {
+                add(i.second);
+            }
+        }
+        if (private_data && privateData) {
+            privateData->getReferencedEntries(*private_data);
+        }
+    } catch (std::bad_alloc&) {
+        return -1;
+    }
+    return 0;
 }
 
 QoreHashNode* qore_object_private::copyData(ExceptionSink* xsink, bool throw_exception) const {
@@ -2907,11 +3001,53 @@ int qore_object_private::checkSandboxedMemberReadIntern(const char* mem, const q
 void qore_object_private::setCopyProvenance(const qore_object_private& source) {
     QoreSandboxContext* src = source.sandbox_provenance;
     QoreSandboxContext* src_owner = source.getSandboxOwner();
-    if (src) {
-        src->ref();
+    // the restrictions of the code that copies an object of a builtin class, recorded when the copy was created (see
+    // qore_capture_sandbox_provenance()), are kept with those of the source's creator: the copy's builtin methods run
+    // where the copying code is not on the stack, as the source's do (qore#7039); its sandbox stays the source's
+    // (and its restrictions for the Programs that the copy's builtin methods create, with the source's: a copier whose
+    // origin the source's covers can still have stricter ones)
+    // (the records of the restrictions for the creation of Programs are merged as they are, so that the merged record
+    // holds only while both do, see QoreProgramCreationRecord)
+    QoreParseOptions copier_origin;
+    bool copier_creation = false;
+    const QoreProgramCreationRecord no_record;
+    const QoreProgramCreationRecord& src_creation = src ? src->program_creation : no_record;
+    const QoreParseOptions src_origin = src ? src->origin_restrictions : QoreParseOptions();
+    if (sandbox_provenance && theclass->isSystem()) {
+        copier_origin = sandbox_provenance->origin_restrictions & ~src_origin;
+        copier_creation = sandbox_provenance->program_creation != src_creation;
+    }
+    // the same for the builtin origin of an object of a class that inherits a builtin class: the copier's (set when the
+    // copy was created) with the source's; allocated before anything is changed
+    std::unique_ptr<QoreSandboxContext> new_builtin_origin;
+    QoreSandboxContext* src_bo = source.builtin_origin;
+    if (src_bo && builtin_origin && ((builtin_origin->origin_restrictions & ~src_bo->origin_restrictions)
+            || builtin_origin->program_creation != src_bo->program_creation)) {
+        new_builtin_origin.reset(new QoreSandboxContext(false));
+        new_builtin_origin->origin_restrictions = src_bo->origin_restrictions | builtin_origin->origin_restrictions;
+        new_builtin_origin->builtin_origin = true;
+        // (if the records cannot be merged, no record is kept: all of the origin restrictions count; fails closed)
+        new_builtin_origin->program_creation = QoreProgramCreationRecord::mergeOrNone(src_bo->program_creation,
+            src_bo->origin_restrictions, builtin_origin->program_creation, builtin_origin->origin_restrictions);
+    }
+    QoreSandboxContext* prov;
+    if (copier_origin || copier_creation) {
+        // the restrictions of the source's creator and the copier for the creation of Programs (qore#7039); made and
+        // allocated before anything is changed: std::bad_alloc from the allocation leaves the copy as it was; if the
+        // records cannot be merged, no record is kept: all of the origin restrictions count (fails closed)
+        QoreProgramCreationRecord creation = QoreProgramCreationRecord::mergeOrNone(src_creation, src_origin,
+            sandbox_provenance->program_creation, sandbox_provenance->origin_restrictions);
+        prov = new QoreSandboxContext(src, QoreSandboxContext::CopyGoverning::Copy);
+        prov->origin_restrictions |= copier_origin;
+        prov->program_creation = std::move(creation);
+    } else {
+        prov = src;
+        if (prov) {
+            prov->ref();
+        }
     }
     // the context of a sandbox that the source was transferred to is referenced on its own
-    if (src_owner && src_owner != src) {
+    if (src_owner && src_owner != prov) {
         src_owner->ref();
     }
     QoreSandboxContext* old_owner = sandbox_owner.exchange(src_owner, std::memory_order_acq_rel);
@@ -2921,7 +3057,18 @@ void qore_object_private::setCopyProvenance(const qore_object_private& source) {
     if (sandbox_provenance) {
         sandbox_provenance->deref();
     }
-    sandbox_provenance = src;
+    sandbox_provenance = prov;
+    if (new_builtin_origin) {
+        builtin_origin->deref();
+        builtin_origin = new_builtin_origin.release();
+    } else if (src_bo) {
+        // the copier recorded nothing more than the source
+        src_bo->ref();
+        if (builtin_origin) {
+            builtin_origin->deref();
+        }
+        builtin_origin = src_bo;
+    }
 }
 
 int qore_object_private::checkSandboxedMethodCallIntern(const QoreObject& obj, const char* mname,

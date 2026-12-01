@@ -46,7 +46,8 @@ class DeletedFile inherits Holder, File {
 /** The object's builtin base classes free their private data as their destructors run, before the destructors of the
     classes inherited ahead of them: while such a destructor runs, the object has no private data for the builtin
     classes but is not marked deleted yet.  A call for that private data reports the object as being deleted, as it
-    does once the object is deleted; OBJECT-INCOMPATIBLE is for an object of another class.
+    does for a method call after deletion. Once deletion ends, the required socket member of SocketPollInfo
+    rejects the object when the poll argument is constructed.
 */
 class BuiltinCallInDestructorTest inherits QUnit::Test {
     public {
@@ -183,8 +184,9 @@ class BuiltinCallInDestructorTest inherits QUnit::Test {
         Counter deleted = startDeletion(s);
         waitFor(deleted, "the deletion ended");
         assertEq("OBJECT-ALREADY-DELETED", errOf(sub () { s.isOpen(); }), "after the deletion");
-        assertEq("OBJECT-ALREADY-DELETED", errOf(sub () {
-            Socket::poll((<SocketPollInfo>{"events": SOCK_POLLIN, "socket": s},), 0);
-        }), "poll after the deletion");
+        assertThrows("RUNTIME-TYPE-ERROR", "socket.*AbstractPollableIoObject.*no value.*deleted object.*DeletedSocket",
+            sub () {
+                Socket::poll((<SocketPollInfo>{"events": SOCK_POLLIN, "socket": s},), 0);
+            }, NOTHING, "constructing the poll argument after deletion");
     }
 }

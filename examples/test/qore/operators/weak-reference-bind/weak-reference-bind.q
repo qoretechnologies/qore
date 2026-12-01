@@ -84,9 +84,9 @@ sub locals() {
 }
 
 sub destroyed_and_freed() {
-    # a destroyed object is the target of the weak reference, and is bound as for a variable that holds it: the plain
-    # object type refuses it, a class type and *object accept it, and a change through the reference raises
-    # OBJECT-ALREADY-DELETED
+    # a destroyed object is the target of the weak reference, and is bound as for a variable that holds it: it is no
+    # value for the reference's type, so a class type and the plain object type refuse it, and so does *object, which
+    # would convert it to no value (qore#7760)
     C o();
     object w := o;
     delete o;
@@ -100,7 +100,8 @@ sub destroyed_and_freed() {
     }
     run("destroyed object, *object", sub () { set_soft_object(\wa); });
 
-    # a hash or a list freed under the weak reference is an empty one, which cannot be changed
+    # a hash or a list freed under the weak reference is no value for the reference's type, which refuses it
+    # (qore#7760)
     hash wh;
     {
         hash h = {"a": 1};
