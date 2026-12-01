@@ -933,6 +933,19 @@ int FunctionCallBase::parseCommitVirtualNamedCall() {
     return 1;
 }
 
+void AbstractFunctionCallNode::parseDoCallFlags(QoreFunction* func) {
+    if (variant) {
+        doFlags(variant->getFlags());
+    } else if (func) {
+        const QoreClass* qc = func->getClass();
+        const qore_class_private* class_ctx = qc ? parse_get_class_priv() : nullptr;
+        if (class_ctx && !qore_class_private::parseCheckPrivateClassAccess(*qc, class_ctx)) {
+            class_ctx = nullptr;
+        }
+        doFlags(func->parseGetUniqueCallFlags(class_ctx));
+    }
+}
+
 int FunctionCallBase::parseArgsVariant(const QoreProgramLocation* loc, QoreParseContext& parse_context,
         QoreFunction* func, qore_ns_private* ns, bool infer_class_receiver_from_args,
         const char* receiver_inference_call_desc) {
@@ -1128,6 +1141,9 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
                 if (mv->isAbstract()) {
                     //printd(5, "FunctionCallBase::parseArgsVariant() found abstract %s::%s\n", qc->getName(),
                     //    func->getName());
+                    if (mv->getFlags() & QCF_DEPRECATED) {
+                        warn_deprecated(loc, func);
+                    }
                     // issue #3387: set return type before clearing variant
                     parse_context.typeInfo = qore_substitute_type_params_if_needed(mv->parseGetReturnTypeInfo(),
                         receiver_type_info, &type_param_instantiation);
@@ -1186,7 +1202,7 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
                     }
                 }
             }
-            check_flags(loc, func, func->parseGetUniqueFlags(), parse_context.pflag);
+            check_flags(loc, func, func->parseGetUniqueCallFlags(class_ctx), parse_context.pflag);
         }
 
         // a call resolved at run time has a type that does not name the callee's type parameters (qore#5896,

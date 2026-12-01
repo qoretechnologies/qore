@@ -479,14 +479,8 @@ public:
         return err;
     }
 
-    //! clears the "effect" flag if possible, only if QCF_CONSTANT is set on the variant or function
-    DLLLOCAL void parseDoCallFlags(QoreFunction* func) {
-        if (variant) {
-            doFlags(variant->getFlags());
-        } else if (func) {
-            doFlags(func->parseGetUniqueFlags());
-        }
-    }
+    //! clears the "effect" flag if possible, using the same accessible candidate set as unresolved call diagnostics
+    DLLLOCAL void parseDoCallFlags(QoreFunction* func);
 
    DLLLOCAL virtual const char* getName() const = 0;
 };

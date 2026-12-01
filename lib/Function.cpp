@@ -6605,6 +6605,44 @@ bool QoreFunction::parseHasExplicitTypeArgsVariant(const qore_class_private* cla
     return false;
 }
 
+int64 QoreFunction::getUniqueFlags(QoreParseOptions po, unsigned variant_filter,
+        const qore_class_private* class_ctx, bool include_inherited) const {
+    assert(!ilist.empty() && ilist.front().func == this);
+    bool nn = static_cast<bool>(po & PO_REQUIRE_TYPES);
+    bool first = true;
+    int64 rv = QCF_NO_FLAGS;
+    const qore_class_private* last_class = nullptr;
+    bool internal_access = false;
+    ilist_t::const_iterator aqfe = include_inherited ? ilist.end() : ilist.begin() + 1;
+
+    for (ilist_t::const_iterator aqfi = ilist.begin(); aqfi != aqfe; ++aqfi) {
+        QoreFunction* aqf = include_inherited
+            ? ilist.getFunction(class_ctx, last_class, aqfi, aqfe, internal_access)
+            : const_cast<QoreFunction*>(this);
+        if (!aqf) {
+            break;
+        }
+        for (const AbstractQoreFunctionVariant* v : aqf->vlist) {
+            if (variant_filter && skipFilteredVariant(variant_filter, v)) {
+                continue;
+            }
+            if (last_class && skip_method_variant(aqf, v, class_ctx, internal_access)) {
+                continue;
+            }
+            int64 vf = v->getFlags();
+            if (nn && (vf & QCF_RUNTIME_NOOP)) {
+                continue;
+            }
+            rv = first ? vf : (rv & vf);
+            first = false;
+            if (!rv) {
+                return QCF_NO_FLAGS;
+            }
+        }
+    }
+    return rv;
+}
+
 //! Returns the type of a parameter of a variant chosen at parse time, with its type parameters substituted with the
 //! receiver type and the variant's type arguments (issue #6152)
 /** Parse-time only: out of line, so that the inlining of the run-time code of this unit does not change. */
