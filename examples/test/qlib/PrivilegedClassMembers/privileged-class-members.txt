@@ -37,112 +37,58 @@ ConnectionProvider::AbstractConnection method supportsFileLocationsImpl()
 ConnectionProvider::AbstractConnection method takeLentTargetSnapshot()
 ConnectionProvider::AbstractConnection method validateOptions(hash<auto> options, bool check_required = True)
 HttpServer::HttpServer member alt_svc_max_age
-HttpServer::HttpServer member alt_svc_targets
 HttpServer::HttpServer member asyncIo
 HttpServer::HttpServer member asyncTarget
 HttpServer::HttpServer member c
-HttpServer::HttpServer member callback_appender
 HttpServer::HttpServer member compression_levels
 HttpServer::HttpServer member debug
-HttpServer::HttpServer member defaultHandler
-HttpServer::HttpServer member dhandlers
 HttpServer::HttpServer member drain_timeout
-HttpServer::HttpServer member draining_lids
 HttpServer::HttpServer member enable_h3
 HttpServer::HttpServer member exit
-HttpServer::HttpServer member external_connections
-HttpServer::HttpServer member fast_routes
 HttpServer::HttpServer member fast_routes_lock
 HttpServer::HttpServer member handler_socket_max_timeout
 HttpServer::HttpServer member handlers
 HttpServer::HttpServer member hdr
 HttpServer::HttpServer member http_fields_at_top_level
 HttpServer::HttpServer member http_methods
-HttpServer::HttpServer member http_server_string
-HttpServer::HttpServer member listener_alt_svc
 HttpServer::HttpServer member listeners
-HttpServer::HttpServer member listeners_draining
 HttpServer::HttpServer member lm
 HttpServer::HttpServer member logger
-HttpServer::HttpServer member maskfunc
 HttpServer::HttpServer member max_decoded_body_size
 HttpServer::HttpServer member max_request_body_size
 HttpServer::HttpServer member nmap
-HttpServer::HttpServer member override_encoding
 HttpServer::HttpServer member protect_last_listener
-HttpServer::HttpServer member quic_alt_svc_max_age
-HttpServer::HttpServer member quic_listener_map
-HttpServer::HttpServer member quic_port_map
 HttpServer::HttpServer member quic_udp_sockets
 HttpServer::HttpServer member seqListeners
 HttpServer::HttpServer member seqSessions
-HttpServer::HttpServer member show_hostname
 HttpServer::HttpServer member smap
 HttpServer::HttpServer member stop_cond
 HttpServer::HttpServer member stop_m
-HttpServer::HttpServer member stop_reserved
 HttpServer::HttpServer member stopped
 HttpServer::HttpServer member stopping
 HttpServer::HttpServer member threadPool
 HttpServer::HttpServer member ttl
-HttpServer::HttpServer method addINETListenersInternAsync(hash<::HttpServer::HttpListenerOptionInfo> info, *reference<hash<string, string>> errmap)
 HttpServer::HttpServer method addINETListenersInternResolved(hash<::HttpServer::HttpListenerOptionInfo> info, list<auto> al, *reference<hash<string, string>> errmap)
-HttpServer::HttpServer method addListenerInfoListAsync(hash<::HttpServer::HttpListenerOptionInfo> info)
 HttpServer::HttpServer method addListenerIntern(*string node, *softstring service, *object<::Qore::SSLCertificate> cert, *object<::Qore::SSLPrivateKey> key, *hash<string, hash<::HttpServer::HttpHandlerConfigInfo>> handler_info, *object<::Qore::Logger::LoggerInterface> logger, *code stopc, *string name, int family = 0)
 HttpServer::HttpServer method addListenerIntern(hash<::HttpServer::HttpListenerOptionInfo> info)
-HttpServer::HttpServer method addListenerInternAsync(hash<::HttpServer::HttpListenerOptionInfo> info)
-HttpServer::HttpServer method addListenersInternAsync(hash<::HttpServer::HttpListenerOptionInfo> info, *reference<hash<string, string>> errmap)
-HttpServer::HttpServer method addListenersInternAsync(string bind, hash<::HttpServer::HttpListenerOptionInfo> info, *reference<hash<string, string>> errmap)
-HttpServer::HttpServer method addServerHeadersToFastRoute(hash<auto> info0)
-HttpServer::HttpServer method appendRequestBodyPart(reference<binary> body_data, binary chunk)
-HttpServer::HttpServer method applyAltSvcToFastRoutes(object<::HttpServer::HttpListener> l)
-HttpServer::HttpServer method beginStop(bool wait_in_progress)
-HttpServer::HttpServer method checkCompressionLevels(hash<string, int> levels)
-HttpServer::HttpServer method checkSseMaxBufferSize(hash<::HttpServer::HttpListenerOptionInfo> info)
-HttpServer::HttpServer method closeDedicatedConnections()
-HttpServer::HttpServer method computeContentEncodingInfo(*string header)
-HttpServer::HttpServer method computeContentEncodingPreferences(*string header)
 HttpServer::HttpServer method configureSseStream(object<::HttpServer::HttpListener> listener, string cid, object<::HttpServerAsyncIo::AbstractSseConnection> sse)
 HttpServer::HttpServer method configureSseStream(object<::HttpServer::HttpListener> listener, string cid, object<::HttpServerAsyncIo::HttpSseStreamPollOperation> sse)
 HttpServer::HttpServer method decodeRequestText(hash<auto> hdr, binary body)
-HttpServer::HttpServer method endListenerStopReservation(softint id)
-HttpServer::HttpServer method getAsyncConnectionContext(hash<auto> cx)
-HttpServer::HttpServer method getAsyncWebSocketEnd(object<::Priv::DedicatedConnectionHolder> holder, object<::HttpServer::HttpListener> listener, *object<::Qore::Socket> s, softstring sock_id, *string handler_name, object<::HttpServerAsyncIo::HttpPersistentRequestEnd> pend)
 HttpServer::HttpServer method getContentEncodingInfo(*string header)
 HttpServer::HttpServer method getDefaultContentType(hash<auto> rv, string encoding)
-HttpServer::HttpServer method getFastRoutes()
 HttpServer::HttpServer method getHandlerPoolSubmitter()
 HttpServer::HttpServer method getListener(object<::HttpServer::HttpServer> server, int id, hash<::HttpServer::HttpListenerOptionInfo> info)
-HttpServer::HttpServer method getListenerIdFromBindUnlocked(string bind)
-HttpServer::HttpServer method getListenerLogOptionsUnlocked(softstring id)
-HttpServer::HttpServer method getOrCreateFastRoutes()
-HttpServer::HttpServer method getPersistentEndCallback(object<::HttpServerAsyncIo::HttpPersistentRequestEnd> pend)
 HttpServer::HttpServer method getRequestBody(object<::HttpServer::HttpListener> listener, object<::Qore::Socket> s, reference<hash<auto>> cx, hash<auto> hdr, *object<::HttpServer::AbstractHttpRequestHandler> handler, int max_body, bool is_multiplexed, bool want_streaming, bool want_body_reader, object<::Priv::RequestHelper> request_helper, hash<auto> info, *reference<hash<::Priv::HttpAsyncResponseInfo>> async_response_out)
-HttpServer::HttpServer method getResponseTextEncoding(*string content_type, string default_encoding)
-HttpServer::HttpServer method getSseStreamEndCallback(*object<::HttpServer::AbstractHttpSocketHandlerInterface> sse_handler, string cid, *object<::Priv::SseEventSourceRun> run, *object<::HttpServerAsyncIo::HttpPersistentRequestEnd> pend)
 HttpServer::HttpServer method getSseWarningCallback(object<::HttpServer::HttpListener> listener, string cid)
 HttpServer::HttpServer method handleRequest(object<::Priv::RequestHelper> request_helper, object<::HttpServer::HttpListener> listener, object<::Qore::Socket> s, reference<hash<auto>> cx, hash<auto> hdr, bool head = False, object<::HttpServer::HttpPersistentHandlerInfo> phi, hash<auto> info, *reference<hash<::Priv::HttpAsyncResponseInfo>> async_response_out, *object<::HttpServer::HttpHandlerThreadContexts> thread_contexts)
 HttpServer::HttpServer method init(hash<::HttpServer::HttpServerOptionInfo> opts)
 HttpServer::HttpServer method isEventStreamMediaType(auto ct)
 HttpServer::HttpServer method mergeResponseHeaders(hash<auto> base, *hash<auto> hdr)
-HttpServer::HttpServer method noHandlerError(hash<auto> cx, hash<auto> hdr, auto body)
-HttpServer::HttpServer method prepareHeadResponse(reference<hash<auto>> rv, hash<auto> cx, object<::Qore::Socket> s)
 HttpServer::HttpServer method refuseNonTunnelExtendedConnectResponse(hash<auto> cx, hash<auto> hdr, hash<auto> rv)
-HttpServer::HttpServer method refusesLongLived(object<::HttpServer::HttpListener> listener, hash<auto> rv, hash<auto> cx, hash<auto> hdr)
-HttpServer::HttpServer method reserveHandlerlessStopUnlocked(softint id, object<::HttpServer::HttpListener> l)
-HttpServer::HttpServer method reserveListenerStopUnlocked(softint id, reference<*object<::Qore::Thread::Counter>> in_progress)
-HttpServer::HttpServer method resolveINETListenerAddressesAsync(hash<::HttpServer::HttpListenerOptionInfo> info)
 HttpServer::HttpServer method runStop(bool drain)
-HttpServer::HttpServer method sameEncoding(string enc1, string enc2)
 HttpServer::HttpServer method sendReply(object<::Priv::RequestHelper> request_helper, object<::HttpServer::HttpListener> listener, object<::Qore::Socket> s, *object<::HttpServer::AbstractHttpRequestHandler> handler, hash<auto> rv, reference<hash> cx, hash<auto> hdr, bool head, *reference<hash<::Priv::HttpAsyncResponseInfo>> async_response_out)
-HttpServer::HttpServer method setListenerLogOptionsUnlocked(softstring id, int code)
 HttpServer::HttpServer method setupSseResponse(object<::Priv::RequestHelper> request_helper, object<::HttpServer::HttpListener> listener, object<::Qore::Socket> s, *object<::HttpServer::AbstractHttpRequestHandler> handler, hash<auto> rv, hash<auto> cx, hash<auto> hdr, bool handler_close, *reference<hash<::Priv::HttpAsyncResponseInfo>> async_response_out)
-HttpServer::HttpServer method startHandlerSocket(object<::Priv::RequestHelper> request_helper, object<::Qore::Socket> s, bool head, bool http10, int stream_max_body)
-HttpServer::HttpServer method stopAddedListeners(list<hash<auto>> added)
 HttpServer::HttpServer method stopIntern(bool drain, bool wait_in_progress)
-HttpServer::HttpServer method takeSseSource(hash<auto> rv, object<::HttpServer::HttpListener> listener, hash<auto> cx, bool use)
-HttpServer::HttpServer method updateAltSvcHeader()
-HttpServer::HttpServer method waitListenerStop(softint id, object<::Qore::Thread::Counter> in_progress)
 RestClient::RestClient member allow_any_response
 RestClient::RestClient member alt_token_signer
 RestClient::RestClient member alt_token_signer_header
