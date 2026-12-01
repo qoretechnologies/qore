@@ -98,11 +98,6 @@
     string can be continued on the next line; it was kept as a newline before (see @ref string_escape_chars;
     <a href="https://github.com/qoretechnologies/qore/issues/786">issue 786</a>).
 
-    @par JIT Debug Information Is Opt-In
-    The JIT no longer emits DWARF debug information or registers its code for debuggers by default; set
-    \c QORE_JIT_DEBUG_INFO (see @ref jit_debugging) for gdb or lldb to see the JIT functions and their source lines
-    (<a href="https://github.com/qoretechnologies/qore/issues/8142">issue 8142</a>).
-
     @par A Deleted Object or a Freed Weak Container Is No Value for a Type
     A deleted object or a freed weak list or hash is @ref nothing for a type that accepts it (ex: \c *int) and a type
     error otherwise (ex: a class type), also to select a variant, for a scalar <tt>cast&lt;&gt;</tt> and \c instanceof
@@ -1593,10 +1588,10 @@
     variant compiled with <tt>qcc --without-module</tt>, instead of from its source (see
     @ref qcc_optional_module_variants; <a href="https://github.com/qoretechnologies/qore/issues/7005">issue 7005</a>).
 
-    @par Faster JIT Compilation at Low Optimization Levels
-    The JIT generates the machine code at the level of @ref jit_optimization_level "its optimization level", so
-    \c QORE_JIT_OPT_LEVEL=0 compiles about four times faster than before
-    (<a href="https://github.com/qoretechnologies/qore/issues/8142">issue 8142</a>).
+    @par JIT Optimization and Debug Information
+    The JIT generates machine code at the @ref jit_optimization_level "selected optimization level", and debugger support
+    is off by default unless you enable @ref jit_debugging "QORE_JIT_DEBUG_INFO" to let gdb and lldb show compiled
+    functions and their source lines (<a href="https://github.com/qoretechnologies/qore/issues/8142">issue 8142</a>).
 
     @par Debuggers Get the Runtime's Warnings
     @ref Qore::DebugProgram::onWarning() "DebugProgram::onWarning()" gives a debugger the warnings about the programs
@@ -1651,6 +1646,12 @@
     Binary modules capture and apply the same context with the new \c QoreCallContext and \c QoreCallContextHelper
     classes (\c qore/QoreCallContext.h; additive in module API 2.4; see @ref interruptible_io_call_context;
     <a href="https://github.com/qoretechnologies/qore/issues/8158">issue 8158</a>).
+
+    @par Waiting in an Asynchronous I/O Callback
+    @ref Qore::AsyncIoController::inCallback() "AsyncIoController::inCallback()" reports whether the caller is in a callback that a flush waits for, and
+    @ref Qore::AsyncIoController::waitOutsideCallback() "waitOutsideCallback(flusher_tid, wait, ...)" requires the \c THREAD_CONTROL
+    functional domain and lets the callback wait while only the named thread's flushes skip it
+    (<a href="https://github.com/qoretechnologies/qore/issues/8109">issue 8109</a>, <a href="https://github.com/qoretechnologies/qore/issues/8182">issue 8182</a>).
 
     @par Machine-readable FTP listings
     @ref Qore::FtpClient::getFeatures() "FtpClient::getFeatures()", @ref Qore::FtpClient::mlsd() "mlsd()", and
@@ -3220,7 +3221,7 @@
     - @ref qoreguardrailsintro "QoreGuardrails": input/output guardrails for AI chat endpoints
     - @ref qorehistoryintro "QoreHistory": history management for %Qore tools
     - @ref qorellmtypesintro "QoreLlmTypes": provider-neutral LLM types, abstract provider classes and an
-      @ref QoreLlmUtils::LlmThreadPoolExecutor "executor" whose tasks run in the submitting call's context
+      @ref QoreLlmUtils::LlmThreadPoolExecutor "executor" whose tasks run in the submitting call's context (<a href="https://github.com/qoretechnologies/qore/issues/8157">issue 8157</a>)
     - @ref qorellmutilsintro "QoreLlmUtils": pluggable LLM backend abstraction for chat completions
     - @ref qoremediautilsintro "QoreMediaUtils": provider-neutral generative media (image and video)
     - @ref qoremlutilsintro "QoreMLUtils": hyperparameter optimization and model explainability
@@ -4916,8 +4917,10 @@
     - strings in UTF-16 converted to wrong numbers, booleans and dates
     - conversions to stateful encodings such as \c "UTF-7" and \c "ISO-2022-JP" lost escape sequences and the final
       reset bytes
-    - strings in multi-byte encodings such as \c "EUC-JP", \c "SHIFT_JIS" and \c "GBK" were handled one byte per
-      character (see @ref known_encodings and @ref qore_3_0_0_compatibility)
+    - multi-byte encodings such as \c "EUC-JP", \c "SHIFT_JIS" and \c "GBK" that were handled one byte per
+      character in 2.2.1 use their character boundaries, including recognized encodings that the system iconv can
+      decode but cannot encode (see @ref known_encodings and @ref qore_3_0_0_compatibility,
+      <a href="https://github.com/qoretechnologies/qore/issues/6812">issue 6812</a>)
     - a default character encoding that is not compatible with ASCII is refused (see @ref default_encoding)
     - encodings created from their name, such as \c "UTF-32", \c "UCS-2LE" and EBCDIC code pages, were handled as
       single-byte ASCII-compatible encodings (see @ref known_encodings)
