@@ -5849,10 +5849,15 @@ static uint64_t qore_rt_cast_by_type_path_in_program(uint64_t inner_bits,
 template <bool Generic>
 static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_cast_by_type_path_dispatch(uint64_t inner_bits,
         const char* type_path, int64_t or_nothing, ExceptionSink* xsink, QoreProgram* pgm) {
-    if (or_nothing && type_path && *type_path == '*') {
-        return qore_rt_cast_by_type_path_in_program<Generic, true>(inner_bits, type_path, or_nothing, xsink, pgm);
-    }
-    return qore_rt_cast_by_type_path_in_program<Generic, false>(inner_bits, type_path, or_nothing, xsink, pgm);
+    // the copy or conversion of the cast can fail for lack of memory: MEMORY-ALLOCATION-ERROR, as for any error of the
+    // cast; the std::bad_alloc ended the process when it left native code (qore#8176)
+    try {
+        if (or_nothing && type_path && *type_path == '*') {
+            return qore_rt_cast_by_type_path_in_program<Generic, true>(inner_bits, type_path, or_nothing, xsink,
+                pgm);
+        }
+        return qore_rt_cast_by_type_path_in_program<Generic, false>(inner_bits, type_path, or_nothing, xsink, pgm);
+    } QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_cast_by_type_path(uint64_t inner_bits,
@@ -14449,6 +14454,20 @@ extern "C" DLLEXPORT uint64_t qore_rt_call_function_direct_with_inst_consume_arg
 }
 #endif // QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 
+//! Returns a new argument list with storage for \a nargs arguments, or nullptr with MEMORY-ALLOCATION-ERROR raised if it
+//! cannot be allocated (qore#8176)
+/** For the call helper of AOT code below: the std::bad_alloc ended the process when it left native code.  Out of line,
+    so that the helper itself has no handler
+*/
+static QORE_INTERN_NOINLINE QoreListNode* qore_rt_new_call_arg_list(int nargs, ExceptionSink* xsink) {
+    ReferenceHolder<QoreListNode> l(xsink);
+    try {
+        l = new QoreListNode(autoTypeInfo);
+        qore_list_private::get(**l)->reserve(nargs);
+    } QORE_RT_CATCH_ALLOCATION_FAILURE(nullptr)
+    return l.release();
+}
+
 //! Call a function with dynamic variant resolution (no pre-resolved variant)
 /** Used when the variant could not be determined at AOT compile/load time
     (e.g., overloaded builtins like int() where the FunctionCallNode was
@@ -14461,10 +14480,13 @@ static uint64_t qore_rt_call_function_dynamic_impl(const QoreFunction* func,
     assert(func);
 
     // Build QoreListNode from the NaN-boxed args array
-    ReferenceHolder<QoreListNode> arg_list(nargs > 0 ? new QoreListNode(autoTypeInfo) : nullptr, xsink);
+    ReferenceHolder<QoreListNode> arg_list(nargs > 0 ? qore_rt_new_call_arg_list(nargs, xsink) : nullptr, xsink);
     if (nargs > 0) {
+        if (!arg_list) {
+            // the arguments are still the caller's, whose cleanup releases them
+            return toBits(QoreValue());
+        }
         qore_list_private* priv = qore_list_private::get(**arg_list);
-        priv->reserve(nargs);
         for (int i = 0; i < nargs; ++i) {
             QoreValue val = fromBits(args[i]);
             if (val.needsRef()) {
