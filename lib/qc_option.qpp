@@ -425,6 +425,15 @@ const HAVE_HTTP2 = bool(true);
 */
 const HAVE_HTTP3 = bool(true);
 
+//! Indicates if the @ref password_hashing "password hashing functions" are available (password_hash(), password_verify(), scrypt(), argon2id(), ...)
+/** The functions are built into the %Qore library and are always present; which algorithms can be used depends on
+    the OpenSSL configuration of the process and is returned by
+    @ref Qore::get_password_hash_algorithms() "get_password_hash_algorithms()".
+
+    @since %Qore 3.0
+*/
+const HAVE_PASSWORD_HASH = bool(true);
+
 //! Indicates if memory allocation tracking is available (start_alloc_tracking(), stop_alloc_tracking())
 /** This feature is only available when the %Qore library has been built with
     \c -DENABLE_ALLOC_TRACKING=ON. It interposes malloc/free to track allocation sites with

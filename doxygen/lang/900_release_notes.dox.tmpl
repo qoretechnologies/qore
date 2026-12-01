@@ -1567,6 +1567,12 @@
     <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par Password Hashing and Key Derivation
+    @ref Qore::password_hash() "password_hash()" and its companions hash passwords with Argon2id, scrypt, bcrypt or
+    PBKDF2 in PHP's and passlib's formats, and @ref Qore::scrypt() "scrypt()", @ref Qore::argon2id() "argon2id()" and
+    @ref Qore::pbkdf2() "pbkdf2()" derive keys (see @ref password_hashing;
+    <a href="https://github.com/qoretechnologies/qore/issues/2259">issue 2259</a>).
+
     @par Debuggers Get the Runtime's Warnings
     @ref Qore::DebugProgram::onWarning() "DebugProgram::onWarning()" gives a debugger the warnings about the programs
     that it debugs, such as the warning for code compiled without \c qcc \c -g, which DebugProgramControl sends to its
