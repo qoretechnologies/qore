@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - WebSocket connection lifecycle over loopback TCP, TLS and QUIC connections
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -2921,7 +2922,9 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
             }
             return WSC_Process;
         };
-        LifecycleCtx ctx = makeCtx(proto, {"raw_callback": raw, "timeout": 3000});
+        # the connection is made with a long I/O timeout, as making one can take longer than 3 seconds under load
+        # (issue #7059); only the action timeout, which bounds a wait for the action that the case rules out, is short
+        LifecycleCtx ctx = makeCtx(proto, {"raw_callback": raw, "timeout": LifecycleWsClient::HandoffTimeout});
         client = ctx.wsc;
         on_exit {
             remove client;
@@ -2930,6 +2933,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
             }
         }
         connectChecked(ctx, proto);
+        ctx.wsc.setActionTimeoutForTest(3000);
         ctx.wsc.send("raw-quit");
         assertEq("raw-in", ctx.wsc.events.get(LifecycleWsClient::HandoffTimeout));
         # another thread disconnects and waits for the close handshake, which the callback's thread must process
@@ -3192,7 +3196,9 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
             }
             return WSC_Process;
         };
-        LifecycleCtx ctx = makeCtx(proto, {"raw_callback": raw, "timeout": 3000});
+        # the connection is made with a long I/O timeout, as making one can take longer than 3 seconds under load
+        # (issue #7059); only the action timeout, which bounds a wait for the action that the case rules out, is short
+        LifecycleCtx ctx = makeCtx(proto, {"raw_callback": raw, "timeout": LifecycleWsClient::HandoffTimeout});
         client = ctx.wsc;
         on_exit {
             remove client;
@@ -3201,6 +3207,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
             }
         }
         connectChecked(ctx, proto);
+        ctx.wsc.setActionTimeoutForTest(3000);
         ctx.wsc.send("raw-ca");
         assertEq("raw-in", ctx.wsc.events.get(LifecycleWsClient::HandoffTimeout));
         ctx.wsc.report_handshake_wait = True;
@@ -3459,7 +3466,10 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
     #! A connect that times out waiting for another action does not cancel the HELLO watchdog of the connection the
     #! client keeps
     discordWatchdogFailedConnectTest() {
-        WdDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger, "connect_timeout": 500});
+        # the connection is made with a long connect timeout, as making one can take longer than the short timeout
+        # under load (issue #7059); only the connect that waits for the action has a short one
+        WdDiscord d({"url": "ws://127.0.0.1:" + ports.h1, "token": "x", "logger": logger,
+            "connect_timeout": LifecycleWsClient::HandoffTimeout});
         on_exit {
             d.releaseAll();
             delete d;
@@ -3477,6 +3487,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
             }
         });
         assertEq("explicit-held", d.events.get(LifecycleWsClient::HandoffTimeout));
+        d.setConnectTimeoutForTest(500);
         assertThrows("WEBSOCKET-ACTION-TIMEOUT", \d.connect());
         assertEq(cid, d.getCurrentConnectionId(), "the connection is kept");
         hash<auto> st = d.wdState();
@@ -5076,6 +5087,11 @@ class WdDiscord inherits DiscordWebSocketClient {
     }
 
     constructor(hash<auto> opts) : DiscordWebSocketClient(opts) {
+    }
+
+    #! sets the connect timeout, which is also the time that a connect waits for an action in progress
+    setConnectTimeoutForTest(timeout connect_timeout) {
+        http_opts.connect_timeout = connect_timeout;
     }
 
     releaseAll() {
