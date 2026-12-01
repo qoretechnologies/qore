@@ -31,7 +31,9 @@
 
     A stop that joins the stop that runs (qore#8109) waits for it on a Condition with the lock, and takes the lock
     again when it is woken: the destructor's stop wakes it and the destructor returns, so the joiner took the lock
-    while the members were freed too; it now waits through pins of the lock and of the Condition.
+    while the members were freed too; it now waits through pins of the lock and of the Condition.  The second case
+    checks the stop path as a whole: the joiner's lock is held by the pins of the stop methods that call joinStop()
+    (stopDeferred(), stopIntern()), so the case fails if those pins are missing, not if only joinStop()'s own pins are.
 
     The test holds that window open: the controller's last base class has a destructor that runs after the
     controller's own (destructors of base classes run in the reverse order of their inheritance), when the stop has

@@ -1412,7 +1412,10 @@ public class HttpAsyncSocketIoController {
     private:internal bool joinStop() {
         # pinned for the method, with the Condition of the wait: see @ref httpasyncio_lock_pin; the wait below wakes
         # when the stop that runs has ended, and the destructor can return (and the members be freed) while this
-        # thread takes the lock again, so the lock and the Condition are used through the pins after the wake
+        # thread takes the lock again, so the lock and the Condition are used through the pins after the wake.  The
+        # callers (stopIntern(), stopDeferred()) pin the lock too, so this pin of the lock repeats theirs and keeps the
+        # method correct on its own; the pin of the Condition is what keeps the Condition alive while its wait takes
+        # the lock again
         RWLock m_pin = m;
         Condition cond_pin = stop_cond;
         # the number of starts when the stop that runs started
