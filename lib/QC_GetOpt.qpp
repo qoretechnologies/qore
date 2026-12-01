@@ -212,7 +212,8 @@ static GetOpt* GETOPT_constructor_intern(const QoreHashNode* options, ExceptionS
 
         QoreValue v = hi.get();
         // the description of an option given as a hash (qore#1664), in UTF-8
-        TempEncodingHelper desc;
+        std::string desc;
+        bool has_desc = false;
         if (v.getType() == NT_HASH) {
             const QoreHashNode* oh = v.get<const QoreHashNode>();
             ConstHashIterator ohi(oh);
@@ -234,9 +235,13 @@ static GetOpt* GETOPT_constructor_intern(const QoreHashNode* options, ExceptionS
                         "string (%s)", k, d.getTypeName());
                     break;
                 }
-                if (!desc.set(d.get<const QoreStringNode>(), QCS_UTF8, xsink)) {
+                // read with a value helper: an inline short string is a string with no QoreStringNode (qore#7038)
+                QoreStringValueHelper dstr(d, QCS_UTF8, xsink);
+                if (*xsink) {
                     break;
                 }
+                desc.assign(dstr->c_str(), dstr->size());
+                has_desc = true;
             }
             v = oh->getKeyValue("spec");
             if (v.getType() != NT_STRING) {
@@ -300,7 +305,7 @@ static GetOpt* GETOPT_constructor_intern(const QoreHashNode* options, ExceptionS
             long_opt = val;
         else
             short_opt = val[0];
-        int rc = g->add(k, short_opt, long_opt, at, attributes, desc ? desc->c_str() : nullptr);
+        int rc = g->add(k, short_opt, long_opt, at, attributes, has_desc ? desc.c_str() : nullptr);
         if (rc == QGO_ERR_DUP_SHORT_OPT) {
             xsink->raiseException("GETOPT-OPTION-ERROR", "short option '%c' was duplicated in key '%s'", short_opt, k);
             break;
