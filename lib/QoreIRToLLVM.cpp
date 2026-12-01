@@ -2952,6 +2952,25 @@ void QoreIRToLLVM::takeOrRefCleanupSlot(llvm::Value* boxed, llvm::Value* slot, l
 }
 
 // documented in QoreIRToLLVM.h
+llvm::LoadInst* QoreIRToLLVM::getEntryLoad(const llvm::WeakVH& handle, llvm::Function* func) {
+    // the handle is null once the load is deleted, as with its function
+    auto* load = llvm::dyn_cast_or_null<llvm::LoadInst>(static_cast<llvm::Value*>(handle));
+    if (!load || load->getFunction() != func || load->getParent() != &func->getEntryBlock()) {
+        return nullptr;
+    }
+    return load;
+}
+
+// documented in QoreIRToLLVM.h
+void QoreIRToLLVM::setEntryDebugLoc(llvm::Instruction* inst) {
+    // the code of the function's prologue: line 0 (no source line) in the scope of its subprogram, as LLVM gives the
+    // instructions that it hoists or merges
+    if (llvm::DISubprogram* sp = inst->getFunction()->getSubprogram()) {
+        inst->setDebugLoc(llvm::DILocation::get(sp->getContext(), 0, 0, sp));
+    }
+}
+
+// documented in QoreIRToLLVM.h
 void QoreIRToLLVM::setEntryInsertPoint(llvm::IRBuilder<>& eb) const {
     llvm::BasicBlock* entry = &builder->GetInsertBlock()->getParent()->getEntryBlock();
     if (builder->GetInsertBlock() == entry) {
@@ -3023,17 +3042,27 @@ llvm::Value* QoreIRToLLVM::valueLayoutTable(llvm::Module& module) {
     // is not executed on each iteration out of a loop only if it can speculate it, and whether the dereferenceable
     // metadata of the pointer allows that depends on the version of LLVM (LLVM 23 does not, as a call in the loop may
     // free the memory)
+    //
+    // invariant: a load of the layout is reused only while it is in the entry block of its function, which dominates
+    // every block.  Code that splits the entry block ahead of the loads moves them into a block that no longer
+    // dominates what is emitted into the new head; reusing them for a test emitted there would be a use that the load
+    // does not dominate (invalid IR, which the verifier refuses).  The cache (value_layout_loads) is therefore checked
+    // for the parent block of each load before it is reused, and a load that is no longer in the entry block is
+    // replaced by a new one there; the asserts below and in valueLayoutField() check that what is returned is in the
+    // entry block
     llvm::Function* func = builder->GetInsertBlock()->getParent();
-    for (llvm::User* user : layout_ptr->users()) {
-        auto* prior = llvm::dyn_cast<llvm::LoadInst>(user);
-        if (prior && prior->getFunction() == func) {
-            placeInEntry(prior);
-            return prior;
-        }
+    ValueLayoutLoads& loads = value_layout_loads[func];
+    if (llvm::LoadInst* prior = getEntryLoad(loads.table, func)) {
+        placeInEntry(prior);
+        return prior;
     }
     llvm::IRBuilder<> eb(ctx);
     setEntryInsertPoint(eb);
     llvm::LoadInst* load = eb.CreateAlignedLoad(ptr_type, layout_ptr, llvm::Align(alignof(void*)), "value_layout");
+    setEntryDebugLoc(load);
+    loads.table = load;
+    // the loads of the fields made after a previous load of the table that is no longer in the entry block refer to it
+    loads.fields.clear();
     llvm::MDNode* empty = llvm::MDNode::get(ctx, {});
     load->setMetadata(llvm::LLVMContext::MD_invariant_load, empty);
     load->setMetadata(llvm::LLVMContext::MD_nonnull, empty);
@@ -3055,30 +3084,33 @@ llvm::Value* QoreIRToLLVM::valueLayoutField(llvm::Module& module, size_t field_o
     // change it after that: the field is loaded once, in the entry block, after the load of the table (see
     // valueLayoutTable())
     auto* table = llvm::cast<llvm::LoadInst>(valueLayoutTable(module));
-    assert(table->getParent() == &table->getFunction()->getEntryBlock());
-    for (llvm::User* user : table->users()) {
-        auto* gep = llvm::dyn_cast<llvm::GetElementPtrInst>(user);
-        if (!gep || gep->getParent() != table->getParent() || gep->getNumIndices() != 1) {
-            continue;
+    llvm::Function* func = table->getFunction();
+    assert(table->getParent() == &func->getEntryBlock());
+    // valueLayoutTable() made the entry of the function; no insertion follows that would invalidate the references
+    ValueLayoutLoads& loads = value_layout_loads[func];
+    llvm::WeakVH& cached = loads.fields[field_offset];
+    if (llvm::LoadInst* prior = getEntryLoad(cached, func)) {
+        assert(prior->getType() == i32_type);
+        // the address: the table itself for offset 0 if the builder folded the GEP
+        if (auto* gep = llvm::dyn_cast<llvm::GetElementPtrInst>(prior->getPointerOperand())) {
+            assert(gep->getPointerOperand() == table && gep->getParent() == table->getParent());
+            placeInEntry(gep);
+        } else {
+            assert(prior->getPointerOperand() == table);
         }
-        auto* index = llvm::dyn_cast<llvm::ConstantInt>(gep->getOperand(1));
-        if (!index || index->getZExtValue() != field_offset) {
-            continue;
-        }
-        for (llvm::User* gep_user : gep->users()) {
-            auto* prior = llvm::dyn_cast<llvm::LoadInst>(gep_user);
-            if (prior && prior->getParent() == gep->getParent() && prior->getType() == i32_type) {
-                placeInEntry(gep);
-                placeInEntry(prior);
-                return prior;
-            }
-        }
+        placeInEntry(prior);
+        return prior;
     }
     // after the load of the table, which placeInEntry() keeps before the insertion point of the builder
     llvm::IRBuilder<> eb(table->getParent(), std::next(table->getIterator()));
     llvm::LoadInst* load = eb.CreateAlignedLoad(i32_type,
         eb.CreateConstInBoundsGEP1_64(llvm::Type::getInt8Ty(ctx), table, field_offset), llvm::MaybeAlign(4));
     load->setMetadata(llvm::LLVMContext::MD_invariant_load, llvm::MDNode::get(ctx, {}));
+    if (auto* gep = llvm::dyn_cast<llvm::GetElementPtrInst>(load->getPointerOperand())) {
+        setEntryDebugLoc(gep);
+    }
+    setEntryDebugLoc(load);
+    cached = load;
     return load;
 }
 
@@ -21923,6 +21955,9 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
     di_cu = nullptr;
     di_sp = nullptr;
     di_file_cache.clear();
+    // the loads of the value layout are emitted only while the function is lowered (an entry left by a function that
+    // failed has only null handles once the function is erased)
+    value_layout_loads.erase(llvm_func);
 
     if (aot_hash_string_extraction_reuses
             && QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
