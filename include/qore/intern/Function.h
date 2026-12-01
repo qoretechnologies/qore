@@ -1974,6 +1974,9 @@ protected:
     bool generic_hashdecl_code = false;
     //! the functional domains declared in Qore source with \c [dom=...] (QDOM_* bits; QDOM_DEFAULT = none)
     int64 declared_domain = QDOM_DEFAULT;
+    //! the message of the \c deprecated("...") modifier of a deprecated variant; set only when one was given in Qore
+    //! source, and only read when a call to the variant gives the DEPRECATED warning or by reflection (qore#96)
+    QoreStringNodeHolder deprecation_message;
     //! Deopt counter: incremented on JIT guard failure, triggers recompilation
     mutable std::atomic<uint32_t> deopt_count{0};
     //! JIT recompilation state: 0=not started, 1=submitted, 2=done
@@ -2158,6 +2161,24 @@ public:
     //! Sets the functional domains declared on this variant; must be called before the variant is added to its function
     DLLLOCAL void setDeclaredDomain(int64 dom) {
         declared_domain = dom;
+    }
+
+    //! Returns the message of the \c deprecated("...") modifier of this variant, or nullptr if none was given
+    /** the message is only set on a variant flagged QCF_DEPRECATED (qore#96)
+    */
+    DLLLOCAL const QoreStringNode* getDeprecationMessage() const {
+        return *deprecation_message;
+    }
+
+    //! Sets the message of the \c deprecated("...") modifier of this variant; takes ownership of \a msg
+    /** must be called at parse time, before the variant is added to its function; the variant must be flagged
+        QCF_DEPRECATED (qore#96)
+    */
+    DLLLOCAL void setDeprecationMessage(QoreStringNode* msg) {
+        assert(msg);
+        assert(getAbstractFunctionVariant()->getFlags() & QCF_DEPRECATED);
+        assert(!deprecation_message);
+        deprecation_message = msg;
     }
 
     //! Marks a closure parsed in a member default of a generic hashdecl (see \a generic_hashdecl_code)
@@ -3411,6 +3432,16 @@ public:
             return nn_unique_flags;
         return unique_flags;
     }
+
+    //! returns the message of the deprecated("...") modifier that all variants a call can resolve to share
+    /** the variants are those whose flags parseGetUniqueFlags() combines; returns nullptr if any of them has no
+        message or if their messages differ; only called for the DEPRECATED warning of a call that is not resolved
+        to one variant at parse time (qore#96)
+
+        @note a call to user variants does not reach it yet, as addPendingVariant() does not combine the flags of the
+        variants that parseGetUniqueFlags() returns, so such a call gives no DEPRECATED warning (qore#8201)
+    */
+    DLLLOCAL const QoreStringNode* parseGetUniqueDeprecationMessage() const;
 
     // object takes ownership of variant or deletes it if it can't be added
     DLLLOCAL int addPendingVariant(AbstractQoreFunctionVariant* variant);

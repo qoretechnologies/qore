@@ -3,7 +3,7 @@
 /*
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -170,6 +170,34 @@ list<string> AbstractVariant::getCodeFlagList() [flags=RET_VALUE_ONLY] {
 
     // the variant ptr must be valid
     return get_code_flag_list(v->variant->getCodeFlags());
+}
+
+//! returns the message of the @ref deprecated-functions "deprecated" modifier of the variant, if any
+/** @par Example:
+    @code{.py}
+*string msg = v.getDeprecationMessage();
+    @endcode
+
+    @return the message given with the @ref deprecated-functions "deprecated" modifier of a deprecated user variant
+    (ex: <tt>use bar() instead</tt> for <tt>deprecated("use bar() instead") sub foo() {}</tt>), or @ref nothing if
+    the variant is not deprecated, was declared deprecated without a message, or is a builtin variant
+
+    @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the function or method has been destroyed
+
+    @see getCodeFlags()
+
+    @since %Qore 3.0
+*/
+*string AbstractVariant::getDeprecationMessage() [flags=RET_VALUE_ONLY] {
+    // get read access to program object
+    QoreExternalProgramContextHelper tch(xsink, v->pgm);
+    if (*xsink) {
+        return QoreValue();
+    }
+
+    // the variant ptr must be valid
+    const QoreStringNode* msg = v->variant->getDeprecationMessage();
+    return msg ? msg->stringRefSelf() : QoreValue();
 }
 
 //! returns a bitfield of @ref modifier_constants "modifiers" describing the variant

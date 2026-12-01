@@ -112,6 +112,30 @@ static void check_keyword(TSParser* parser, const char* source, const char* type
     ts_tree_delete(tree);
 }
 
+// Checks that the first modifier is "deprecated" with the given number of message strings (qore#96)
+static void check_deprecated_message(TSParser* parser, const char* source, unsigned messages) {
+    TSTree* tree = parse(parser, source, true);
+    TSNode modifier = find_required_node(ts_tree_root_node(tree), "modifier", source);
+    TSNode keyword = ts_node_child(modifier, 0);
+    assert(!strcmp(ts_node_type(keyword), "deprecated"));
+    assert(!ts_node_is_named(keyword));
+    check_text(source, keyword, "deprecated");
+    unsigned count = 0;
+    for (uint32_t i = 0; i < ts_node_child_count(modifier); ++i) {
+        const char* field = ts_node_field_name_for_child(modifier, i);
+        if (field && !strcmp(field, "message")) {
+            assert(!strcmp(ts_node_type(ts_node_child(modifier, i)), "string"));
+            ++count;
+        }
+    }
+    if (count != messages) {
+        fprintf(stderr, "%u message strings instead of %u: %s\n", count, messages, source);
+        abort();
+    }
+    assert(ts_node_is_null(find_node(ts_tree_root_node(tree), "call_expression")));
+    ts_tree_delete(tree);
+}
+
 static const char* const streaming_operators[] = {
     "streaming_terminal_expression", "streaming_limited_expression", "streaming_boundary_expression",
     "iterate_expression",
@@ -365,6 +389,41 @@ int main(void) {
     ++checks;
     ts_tree_delete(edited);
     ts_tree_delete(tree);
+
+    // deprecated with a message is a modifier when a modifier, "sub", a type or a method name follows the ')', and
+    // a call otherwise (qore#96)
+    check_deprecated_message(parser, "deprecated(\"use bar()\") sub foo() {}", 1);
+    check_deprecated_message(parser, "deprecated ('a' \"b\") *int sub foo() { return 1; }", 2);
+    check_deprecated_message(parser, "deprecated( /* ) */ \"x\" # )\n \"y\" ) # c\n public sub foo() {}", 2);
+    check_deprecated_message(parser, "deprecated(\"a\\\")\") sub foo() {}", 1);
+    check_deprecated_message(parser, "class C { deprecated(\"m\") constructor() {} }", 1);
+    check_deprecated_message(parser, "class C { deprecated(\"m\") int m() { return 1; } }", 1);
+    check_deprecated_message(parser, "class C { deprecated(\"m\") instanceofx() {} }", 1);
+    checks += 7;
+    check(parser, "deprecated(\"x\");", "call_expression", "deprecated");
+    check(parser, "x = deprecated(\"x\") + 1;", "call_expression", "deprecated");
+    check(parser, "x = deprecated(\"x\") instanceof C;", "call_expression", "deprecated");
+    check(parser, "x = (deprecated(\"x\" \"y\"));", "call_expression", "deprecated");
+    check(parser, "deprecated(x);", "call_expression", "deprecated");
+    check(parser, "x = find %s in deprecated(\"q\") where (1);", "call_expression", "deprecated");
+    check_deprecated_message(parser, "deprecated(\"cr\") # c\rsub foo() {}", 1);
+    check_deprecated_message(parser, "deprecated(\"m\") ::Ns::T sub foo() {}", 1);
+    check_deprecated_message(parser, "deprecated(\"m\") *::Ns::T sub foo() {}", 1);
+    check_deprecated_message(parser, "deprecated(\"m\") * /* c */ int sub foo() {}", 1);
+    check(parser, "x = deprecated(\"x\") * 2;", "call_expression", "deprecated");
+    check(parser, "x = deprecated(\"x\") * (y);", "call_expression", "deprecated");
+    check(parser, "x = deprecated(\"x\") * $y;", "call_expression", "deprecated");
+    checks += 13;
+    // the characters after the keyword end before the message or its tokens do
+    check_invalid(parser, "deprecated(\"x");
+    check_invalid(parser, "deprecated(\"x\\");
+    check_invalid(parser, "deprecated('x");
+    check_invalid(parser, "deprecated(\"x\" /* ");
+    check_invalid(parser, "deprecated(\"x\" #");
+    check_invalid(parser, "deprecated(\"x\")");
+    check_invalid(parser, "deprecated(\"x\") /");
+    check_invalid(parser, "deprecated(\"x\" sub f() {}");
+    checks += 8;
 
     ts_parser_delete(parser);
     printf("Passed %u keyword identifier grammar checks\n", checks);

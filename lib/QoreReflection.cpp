@@ -245,6 +245,11 @@ int64 QoreExternalVariant::getCodeFlags() const {
     return reinterpret_cast<const AbstractQoreFunctionVariant*>(this)->getFlags();
 }
 
+const QoreStringNode* QoreExternalVariant::getDeprecationMessage() const {
+    const UserVariantBase* uvb = reinterpret_cast<const AbstractQoreFunctionVariant*>(this)->getUserVariantBase();
+    return uvb ? uvb->getDeprecationMessage() : nullptr;
+}
+
 bool QoreExternalVariant::isModulePublic() const {
     const QoreClass* cls = getClass();
     return cls
