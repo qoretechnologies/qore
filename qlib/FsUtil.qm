@@ -1223,12 +1223,14 @@ create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf)
         is raised by the call that called it (after its temporary file was removed)
 
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it
-        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+        @throw PERMISSION-DENIED the caller is restricted from process control
     */
     public sub dbg_set_create_no_replace_hook(*code<nothing(string)> hook) [dom=PROCESS_CONTROL] {
+        # the function's functional domain refuses a caller restricted with PO_NO_PROCESS_CONTROL; restricted
+        # Programs load this module, so it does not call Program::getCallerCapabilityMask(), which is of that domain
+        # itself and would make the module fail to parse in such a Program
         SandboxManager::checkProcessWideRegistrationOf("set the create_file_no_replace() hook of FsUtil", hook);
-        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
-                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the create_file_no_replace() hook of FsUtil from a context with "
                 "restricted process control";
         }
