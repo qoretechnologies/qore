@@ -78,7 +78,8 @@ class UnstructuredExtractExample {
         if (opt.profile) {
             req.profile = opt.profile;
         }
-        if (opt.wait) {
+        # -w 0 is passed on, so the action refuses it instead of it being ignored
+        if (exists opt.wait) {
             req.max_wait = opt.wait;
         }
 
