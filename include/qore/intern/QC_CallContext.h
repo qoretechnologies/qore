@@ -44,6 +44,13 @@ DLLEXPORT extern qore_classid_t CID_CALLCONTEXT;
 DLLLOCAL extern QoreClass* QC_CALLCONTEXT;
 DLLLOCAL QoreClass* initCallContextClass(QoreNamespace& ns);
 
+#ifdef DEBUG
+//! Makes the given application of a call context that follows in the current thread fail with std::bad_alloc before
+//! it checks anything (QoreCallContextScope); 0 disarms it.  For the tests of the exception safety of the scope
+//! (qore#8158)
+DLLLOCAL void qore_dbg_fail_call_context_apply(int64 n);
+#endif
+
 //! The context of a call, captured so that work that a worker thread runs for the call runs in it (qore#6245)
 /** It captures what a thread pool task captures (see ThreadTask): the sandbox that governs the thread, the run-time
     parse options with the application that the code runs for and its restrictions, and the caller Program, and also
@@ -154,6 +161,22 @@ public:
     DLLLOCAL QoreCallContextScope& operator=(const QoreCallContextScope&) = delete;
 
 private:
+    //! the nesting level of the scope on its thread, held RAII-style: counted when the member is constructed, before
+    //! apply() runs, and uncounted when it is destroyed, also when the constructor of the scope ends with a C++
+    //! exception (whose destructor then does not run)
+    struct ScopeDepth {
+        //! the nesting level of the scope
+        const unsigned depth;
+        DLLLOCAL ScopeDepth();
+        DLLLOCAL ~ScopeDepth();
+        DLLLOCAL ScopeDepth(const ScopeDepth&) = delete;
+        DLLLOCAL ScopeDepth& operator=(const ScopeDepth&) = delete;
+    };
+
+    //! the thread that created the scope; checked in the destructor, also in release builds
+    const int tid;
+    //! the nesting level of the scope on its thread; checked in the destructor, also in release builds
+    const ScopeDepth scope_depth;
     //! the context, referenced; released last
     SimpleRefHolder<qore_call_context_private> ctx;
     //! the application of the context, referenced while the context is applied
@@ -165,10 +188,6 @@ private:
     ProgramThreadCountContextHelper pch;
     std::optional<QoreSandboxCaptureHelper> sandbox_helper;
     std::optional<QoreCallerProgramScope> caller_scope;
-    //! the thread that created the scope; checked in the destructor, also in release builds
-    const int tid;
-    //! the nesting level of the scope on its thread; checked in the destructor, also in release builds
-    const unsigned depth;
     //! true if the context was applied
     bool is_active = false;
 

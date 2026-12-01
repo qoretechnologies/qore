@@ -77,7 +77,9 @@ class QoreCallContextScope;
     exception, as an exception cannot be raised there (QoreCallContextHelper::operator bool() returns false, and run()
     runs nothing and returns no value).  The last copy of a capture must be released on a thread that %Qore knows, as
     releasing it can release the last references to Programs: the library ends the process with a message if it
-    finds the last copy released on another thread.
+    finds the last copy released on another thread.  A context kept in a global or static object of a module must
+    therefore be released in the module's delete function, not by a static destructor, which can run after %Qore has
+    released the data of the thread.
 
     Capturing grants nothing; it can be done in any call, also in a call of restricted code.
 

@@ -324,7 +324,15 @@ while (true) {
 
     A worker thread that has no restrictions, sandbox or application of its own can apply any caller's context, which
     only adds restrictions; a worker with restrictions can only apply a context with the same sandbox, application
-    and restrictions.  Helpers nest and must be destroyed in reverse order on the thread that created them.
+    and restrictions.  Helpers nest and must be destroyed in reverse order on the thread that created them: the library
+    ends the process with a message on a violation, also in release builds, as restoring the context then would
+    corrupt the state of a thread.
+
+    A context that a module keeps in a global or static object must be released in the module's delete function
+    (\c QoreModuleInfo::del), not by a static destructor: static destructors can run after %Qore has released the
+    data of the thread (when the module is not unloaded with \c dlclose(), or modules stay loaded because a foreign
+    thread is still in module code), and the library ends the process if the last copy of a context is released on a
+    thread that it does not know.
 
     @subsection interruptible_io_sandbox_pools Reusing Connections for Other Callers
 

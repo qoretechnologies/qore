@@ -38,6 +38,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <new>
 #include <utility>
 
 // the functional domains that options restrict: not the positive options (which grant access) and not the tags of
@@ -110,34 +111,56 @@ QoreValue qore_call_context_private::run(const ResolvedCallReferenceNode* code, 
     return code->invoke(args, xsink);
 }
 
-// the number of call context scopes on the current thread (QoreCallContextScope::depth)
+// the number of call context scopes on the current thread (QoreCallContextScope::ScopeDepth)
 static thread_local unsigned call_context_scope_depth = 0;
 
+QoreCallContextScope::ScopeDepth::ScopeDepth() : depth(++call_context_scope_depth) {
+}
+
+QoreCallContextScope::ScopeDepth::~ScopeDepth() {
+    --call_context_scope_depth;
+}
+
+#ifdef DEBUG
+// the applications of call contexts left in this thread before one fails; 0: none fails
+static thread_local int64 qore_dbg_call_context_apply_fail_countdown = 0;
+
+void qore_dbg_fail_call_context_apply(int64 n) {
+    qore_dbg_call_context_apply_fail_countdown = n > 0 ? n : 0;
+}
+#endif
+
 QoreCallContextScope::QoreCallContextScope(const qore_call_context_private& c, Mode mode, ExceptionSink* xsink)
-        : ctx(const_cast<qore_call_context_private*>(&c)), app(xsink), ctx_pgm(xsink), tid(q_gettid()),
-        depth(++call_context_scope_depth) {
+        : tid(q_gettid()), ctx(const_cast<qore_call_context_private*>(&c)), app(xsink), ctx_pgm(xsink) {
     assert(xsink);
     c.ref();
+    // a C++ exception of apply() destroys the members constructed (the nesting level is uncounted, the installed
+    // captures are restored, the references are released), as the destructor of the scope does not run then
     is_active = !apply(mode, xsink);
 }
 
 QoreCallContextScope::~QoreCallContextScope() {
     // a scope destroyed on another thread or out of order would restore the state of another thread or one that a
     // later scope still uses: the process is ended instead (a misuse of QoreCallContextHelper by native code)
-    if (tid != q_gettid() || depth != call_context_scope_depth) {
+    if (tid != q_gettid() || scope_depth.depth != call_context_scope_depth) {
         fprintf(stderr, "qore: QoreCallContextHelper destroyed %s; the process is ended, as restoring the context "
             "would corrupt the state of a thread\n", tid != q_gettid() ? "on another thread than the one that created "
             "it" : "out of order (helpers must be destroyed in the reverse order of their construction)");
         abort();
     }
-    --call_context_scope_depth;
-    // restored in the reverse order of the installation (the members after this one are destroyed in the reverse
-    // order of their declaration): the caller Program, the sandbox, the Program entry, the run-time parse options;
-    // then the references to the Programs are released, and the context last
+    // restored in the reverse order of the installation (the members are destroyed in the reverse order of their
+    // declaration): the caller Program, the sandbox, the Program entry, the run-time parse options; then the
+    // references to the Programs and the context are released, and the nesting level is uncounted last
 }
 
 int QoreCallContextScope::apply(Mode mode, ExceptionSink* xsink) {
     const qore_call_context_private& c = **ctx;
+
+#ifdef DEBUG
+    if (qore_dbg_call_context_apply_fail_countdown && !--qore_dbg_call_context_apply_fail_countdown) {
+        throw std::bad_alloc();
+    }
+#endif
 
     // the state of the running code: whether it has restrictions, a sandbox or an application of its own
     QoreSandboxCapture cur_sandbox;

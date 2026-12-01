@@ -148,6 +148,8 @@ bool sub cancel_timer(int id) {
         addTestCase("a thread whose current Program is the context's, without an entry", \pendingEntryTest());
         addTestCase("run() checks a direct capture's callback for thread control", \directCodeCheckTest());
         addTestCase("an application-bound thread in another Program is refused", \applicationBoundTest());
+        addTestCase("a C++ exception while a context is applied leaves the thread's helpers balanced",
+            \applyExceptionTest());
         CppCtxLib::Lib::startWorker();
         on_exit CppCtxLib::Lib::stopWorker();
         set_return_value(main());
@@ -659,8 +661,12 @@ bool sub cancel_timer(int id) {
     }
 
     #! a thread that runs for an application is refused a context of another Program even when it has no other
-    #! restriction than its sandbox (an application is only recorded for a sandboxed caller): a tenant whose sandbox
-    #! allows everything and that has no restricting parse option
+    #! restriction than its sandbox: a tenant whose sandbox allows everything and that has no restricting parse option
+    /** The refusal comes from the sandbox term of the running code's state (QoreCallContextScope::apply(),
+        \c cur_restricted): an application is only recorded for a sandboxed caller, together with the override's
+        \c sandboxed flag, so the application term there is defensive and cannot be reached on its own from the
+        language.
+    */
     applicationBoundTest() {
         Program n(PO_NO_CHILD_PO_RESTRICTIONS);
         SandboxManager sm();
@@ -680,5 +686,32 @@ bool sub cancel_timer(int id) {
             assertEq("CALL-CONTEXT-ERROR", r.inner_error, "a context of another Program");
             assertEq(r.outer, r.outer_after);
         }
+    }
+
+    #! a C++ exception (std::bad_alloc) while an inner context is applied, inside an outer helper: the inner scope's
+    #! constructor ends with the exception, so its destructor does not run; its nesting level must still be uncounted,
+    #! or the outer helper, destroyed while the exception unwinds, ends the process as destroyed out of order
+    applyExceptionTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_call_context_apply() is only in debug builds of the library");
+        }
+        Program a = getTenant();
+        hash<auto> c = captureIn(a);
+        int host = cc_capture();
+        handles += host;
+        # the second application on this thread (the inner one) fails
+        call_function("dbg_fail_call_context_apply", 2);
+        on_exit call_function("dbg_fail_call_context_apply", 0);
+        assertThrows("MEMORY-ALLOCATION-ERROR", \cc_nested(), (host, c.h, secret));
+        assertEq(Unrestricted, state(cc_probe(secret)), "the thread's context is restored");
+        # helpers on the thread work as before, nested ones too
+        hash<auto> r = cc_nested(host, c.h, secret);
+        assertEq(DeniedErr, r.inner.fs);
+        assertEq(r.outer, r.outer_after);
+        assertEq(r.before, r.after);
+        # a failure of the only helper on the thread
+        call_function("dbg_fail_call_context_apply", 1);
+        assertThrows("MEMORY-ALLOCATION-ERROR", \cc_helper_probe(), (c.h, secret));
+        assertEq(DeniedErr, cc_helper_probe(c.h, secret).in.fs, "a helper after the failure");
     }
 }

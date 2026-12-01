@@ -564,7 +564,11 @@ static int my_check_connect(Datasource* ds, ExceptionSink* xsink) {
     the sandbox or application of a restricted worker) raises \c CALL-CONTEXT-ERROR or \c PERMISSION-DENIED and
     applies nothing.  Keep the helper in a named variable and check it: if its bool operator is false, the work must
     not run, as code after it runs with the worker's own privileges (the class is \c [[nodiscard]], so compilers warn
-    about an unnamed temporary).  Release the last copy of a context on a thread that %Qore knows.
+    about an unnamed temporary).  Release the last copy of a context on a thread that %Qore knows: a context kept in a
+    global or static object is released in the module's delete function (see @ref qore_module_teardown), not by a
+    static destructor, which can run after %Qore has released the data of the thread (when the module is not unloaded
+    with \c dlclose(), or modules stay loaded because a foreign thread is still in module code); the library ends the
+    process if the last copy of a context is released on a thread that it does not know.
 
     @code{.cpp}
 // in the builtin function that submits the work (the caller's thread)
