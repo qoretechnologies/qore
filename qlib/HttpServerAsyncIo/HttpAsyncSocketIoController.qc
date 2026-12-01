@@ -2484,9 +2484,15 @@ public class HttpAsyncSocketIoController {
         listener still accepts connections (submitAcceptOp() checks the listener's stop under its lock).  The timer
         holds this controller until it has run, as the operations do (see submitConnectionOpIntern(), qore#6967).
 
+        @param listener the listening socket; nullable, as handleAcceptResult() passes its own nullable socket, which
+        another thread can have deleted after its test (qore#7760): a socket with no value when the timer fires (also
+        one deleted after the timer was started) stops the listener's accepts, which is logged once, as does a failure
+        of the submission for a socket deleted then (see endFailedAcceptReplenish())
+        @param target the async target; nullable, as handleAcceptResult() passes its own nullable target: a target that
+        was deleted is given to the operation, whose completion stops the listener's accepts (qore#8011)
         @param delay the delay in milliseconds
     */
-    private submitAcceptOpLater(Socket listener, HttpAsyncTarget target, bool ssl,
+    private submitAcceptOpLater(*Socket listener, *HttpAsyncTarget target, bool ssl,
             *union<SSLCertificate, string, binary> cert, *union<SSLPrivateKey, string, binary> key,
             string http_version, string owner, int delay) {
         HttpAsyncSocketIoController ctrl @= self;
@@ -2500,11 +2506,15 @@ public class HttpAsyncSocketIoController {
             if (!go) {
                 return;
             }
+            # a deleted listening socket accepts no connection (qore#8017)
+            if (!listener) {
+                ctrl.stopAcceptingOfDeleted(owner, "listening socket");
+                return;
+            }
             try {
                 ctrl.submitAcceptOp(listener, target, ssl, cert, key, http_version, owner);
             } catch (hash<ExceptionInfo> ex) {
-                ctrl.log(LoggerLevel::ERROR, "FAILED to submit accept op for owner=%s: %s: %s", owner, ex.err,
-                    ex.desc);
+                ctrl.endFailedAcceptReplenish(ex, owner, listener);
             }
         }, owner);
     }
@@ -3773,7 +3783,7 @@ public class HttpAsyncSocketIoController {
                     submitAcceptOp(listener, target, ssl, cert, key, http_version, owner);
                 }
             } catch (hash<ExceptionInfo> ex) {
-                endFailedAcceptReplenish(ex, owner);
+                endFailedAcceptReplenish(ex, owner, listener);
             }
         } else {
             log(LoggerLevel::WARN, "NOT REPLENISHING accept for owner=%s (has_listener=%y cnt=%d)",
@@ -3807,15 +3817,18 @@ public class HttpAsyncSocketIoController {
     }
 
     #! Handles the failure of the submission of an accept operation that replaces a completed one
-    /** A listening socket that was deleted after the test of handleAcceptResult() (qore#8017) stops the listener's
-        accepts, also if this was its last accept operation; another error is logged.  A method of its own, so that
-        its code is out of the path of every accept
+    /** A listening socket that was deleted after the test of handleAcceptResult() or of the timer of a delayed accept
+        (see submitAcceptOpLater()) (qore#8017) stops the listener's accepts, also if this was its last accept
+        operation; another error is logged.  A socket that has no value now stops the accepts whatever the error: a
+        socket deleted after the operation's test of it is no value for the parameters that take it next, and their
+        argument check raises another error.  A method of its own, so that its code is out of the path of every accept
 
         @param ex the error of the submission
         @param owner the hash that the listener is registered with
+        @param listener the listening socket of the submission
     */
-    private:internal endFailedAcceptReplenish(hash<ExceptionInfo> ex, string owner) {
-        if (ex.err == "HTTP-ACCEPT-POLL-ERROR" || ex.err == "OBJECT-ALREADY-DELETED") {
+    private:internal endFailedAcceptReplenish(hash<ExceptionInfo> ex, string owner, *Socket listener) {
+        if (!listener || ex.err == "HTTP-ACCEPT-POLL-ERROR" || ex.err == "OBJECT-ALREADY-DELETED") {
             stopAcceptingOfDeleted(owner, "listening socket");
         } else {
             log(LoggerLevel::ERROR, "FAILED to submit accept op for owner=%s: %s: %s", owner, ex.err, ex.desc);
