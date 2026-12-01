@@ -39,6 +39,8 @@ class FileDataProviderNoReplaceTest inherits QUnit::Test {
         addTestCase("create with exclusive", \createExclusiveTest());
         addTestCase("create without exclusive replaces the file", \createReplaceTest());
         addTestCase("concurrent exclusive creates of one file", \createConcurrentTest());
+        addTestCase("a failed exclusive create keeps a file created at the path in between",
+            \createFailureKeepsReplacementTest());
         addTestCase("mkdir with and without exclusive", \mkdirTest());
         addTestCase("concurrent exclusive mkdirs of one directory", \mkdirConcurrentTest());
         addTestCase("concurrent mkdirs without exclusive: exactly one creates", \mkdirConcurrentCreatedTest());
@@ -124,6 +126,65 @@ class FileDataProviderNoReplaceTest inherits QUnit::Test {
             int winner = checkOneWinner(results, "create round " + round);
             assertEq(reqs[winner].data, readFile(root + DirSep + name), "the file is the winner's exactly");
         }
+    }
+
+    # an exclusive create that fails after it created its file removes only its own file, never a file that another
+    # process created at the path in between (qore#8069): the test hook runs after the request created its file and
+    # before it writes it; it moves the file at the path away, if there is one, creates another file there, and raises
+    # an exception, which makes the write fail
+    createFailureKeepsReplacementTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test hook needs a debug build of the library");
+        }
+        string sub_dir = root + DirSep + "cf";
+        mkdir(sub_dir);
+        string target = sub_dir + DirSep + "out.pdf";
+        FileDataProvider fdp({"root": root, "lock": True});
+        AbstractDataProvider create = fdp.getChildProviderEx("create");
+        *bool target_existed;
+        setCreateHook(sub (string path) {
+            assertEq(target, path, "the hook gets the target path");
+            target_existed = path_exists(path);
+            if (target_existed) {
+                rename(path, sub_dir + DirSep + "moved");
+            }
+            writeFile(path, "theirs");
+            throw "TEST-WRITE-FAILURE", "the write of the request fails";
+        });
+        on_exit setCreateHook();
+        assertThrows("TEST-WRITE-FAILURE", \create.doRequest(), {"path": "cf/out.pdf", "data": "ours",
+            "exclusive": True});
+        assertEq("theirs", readFile(target), "the file created at the path in between is kept");
+        assertFalse(target_existed, "the path is not created before the file is complete");
+        assertEq(("out.pdf",), listNames(sub_dir), "the request's own file is removed");
+
+        # a file created at the path while the request writes is kept, and the request fails
+        remove_tree(sub_dir);
+        mkdir(sub_dir);
+        setCreateHook(sub (string path) {
+            if (path_exists(path)) {
+                rename(path, sub_dir + DirSep + "moved");
+            }
+            writeFile(path, "theirs");
+        });
+        assertThrows("PATH-EXISTS-ERROR", \create.doRequest(), {"path": "cf/out.pdf", "data": "ours",
+            "exclusive": True});
+        assertEq("theirs", readFile(target), "the file created at the path in between is kept");
+        assertEq(("out.pdf",), listNames(sub_dir), "the request's own file is removed");
+
+        # without the hook, the file is created with the mode of the request
+        setCreateHook();
+        remove_tree(sub_dir);
+        mkdir(sub_dir);
+        create.doRequest({"path": "cf/out.pdf", "data": "ours", "exclusive": True, "mode": 0640});
+        assertEq("ours", readFile(target));
+        assertEq(0640, hstat(target).mode & 0777);
+        assertEq(("out.pdf",), listNames(sub_dir), "no temporary file is left");
+    }
+
+    # sets or removes the test hook of FsUtil (a debug build of the library only)
+    private static setCreateHook(*code<nothing(string)> hook) {
+        call_function("FsUtil::dbg_set_create_no_replace_hook", hook);
     }
 
     mkdirTest() {

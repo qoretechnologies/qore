@@ -60,6 +60,7 @@ module FsUtil {
     @ref FsUtil::copy_file_obj()
     @ref FsUtil::copy_path()
     @ref FsUtil::copy_tree()
+    @ref FsUtil::create_file_no_replace()
     @ref FsUtil::join_paths()
     @ref FsUtil::make_tmp_dir()
     @ref FsUtil::make_tmp_file()
@@ -84,9 +85,13 @@ module FsUtil {
     - @ref FsUtil::move_path() "move_path()", @ref FsUtil::copy_path() "copy_path()",
       @ref FsUtil::copy_file() "copy_file()" and @ref FsUtil::copy_tree() "copy_tree()" without \c overwrite never
       replace a target, also one created concurrently: the target is checked and the file renamed or created
-      atomically (with @ref Qore::rename_no_replace() "rename_no_replace()" and \c O_EXCL), so that of several
+      atomically (with @ref Qore::rename_no_replace() "rename_no_replace()"), so that of several
       concurrent calls with the same absent target, exactly one succeeds and the others raise \c PATH-EXISTS-ERROR;
-      \c move_path() then does not replace a dangling symbolic link at the target
+      \c move_path() then does not replace a dangling symbolic link at the target; a copied file appears at the
+      target only complete, and a failed copy removes only its own temporary file
+      (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>)
+    - new function: @ref FsUtil::create_file_no_replace() "create_file_no_replace()", which writes a file to a
+      temporary file and renames it to its path without replacing a file there
       (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>)
     - the functions that read, write, create or remove files at a path that their caller gives (and
       @ref FsUtil::make_tmp_dir() "make_tmp_dir()" and @ref FsUtil::make_tmp_file() "make_tmp_file()") are in the
@@ -984,10 +989,11 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
         links). Mode (permissions) bits are preserved but UID/GID, access time and modification time are not.
         If the file is copied correctly, the function returns the path to the new copy.
 
-        Without \a overwrite, an existing target is never replaced, also one created concurrently: the target is
-        created exclusively (\c O_EXCL; a dangling symbolic link at the target is followed, and the file is created
-        exclusively where it leads), and it is removed again if the copy fails; a symbolic link is created
-        atomically by the system.  Of several concurrent copies to the same absent target, exactly one succeeds, and
+        Without \a overwrite, an existing target is never replaced, also one created concurrently: a file is copied
+        with create_file_no_replace(), to a temporary file in the target's directory that is renamed to the target
+        without replacing it when the copy is complete (a dangling symbolic link at the target is followed, and the
+        file is created where it leads), and only the temporary file is removed if the copy fails; a symbolic link
+        is created atomically by the system.  Of several concurrent copies to the same absent target, exactly one succeeds, and
         the others raise \c PATH-EXISTS-ERROR
         (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>).
         @note The function is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from it
@@ -1062,9 +1068,9 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
     }
 
     #! Copies a file to a target that it never replaces, also one created concurrently (qore#8069)
-    /** The target is created exclusively (\c O_EXCL), so the copy fails if it exists; a dangling symbolic link at the
-        target is followed, and the file is created exclusively where it leads; the file created is removed again if
-        the copy fails after it was created
+    /** The copy is written with create_file_no_replace_intern(): to a private temporary file in the target's
+        directory, which is renamed to the target without replacing it when it is complete; a dangling symbolic link
+        at the target is followed, and the file is created where it leads
 
         @param source the file to copy
         @param destination the target, which must not exist
@@ -1076,7 +1082,7 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
         File src_obj();
         src_obj.open2(source, O_RDONLY);
         # a dangling symbolic link at the target is followed, as for a copy with overwrite: the file is created
-        # exclusively where the link leads
+        # where the link leads
         string path = destination;
         for (int i = 0; i < MaxSymlinkDepth; ++i) {
             *hash<StatInfo> lst = hlstat(path);
@@ -1086,31 +1092,150 @@ bool b = path_exists("/tmp/broken_link", True);  # False (target doesn't exist)
             string link = readlink(path);
             path = absolute_path(link) ? link : join_paths(dirname(path), link);
         }
-        File dst_obj();
         try {
-            dst_obj.open2(path, O_CREAT | O_EXCL | O_WRONLY, 0600);
+            create_file_no_replace_intern(path, sub (File dst_obj) { copy_file_obj(src_obj, dst_obj); }, mode, True);
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "FILE-OPEN2-ERROR" && ex.arg == Err::EEXIST) {
+            if (ex.err == "PATH-EXISTS-ERROR") {
                 throw "PATH-EXISTS-ERROR", sprintf("Destination path %y already exists and overwriting is forbidden",
                     destination);
             }
             rethrow;
         }
-        bool done;
+    }
+
+    #! Creates a file at a path that it never replaces, also one created concurrently
+    /** The file is written to a private temporary file in the same directory, created exclusively with a random name
+        that starts with \c ".", which is renamed to \a path with
+        @ref Qore::rename_no_replace() "rename_no_replace()" when it is complete: the file appears at \a path only
+        complete, and an existing file at \a path, also one created concurrently, is never replaced.  If the file
+        cannot be written or renamed, the temporary file is removed; nothing at \a path is ever removed, also when
+        another process created a file at \a path in the meantime
+        (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>).
+
+        @param path the path of the file to create, which must not exist
+        @param write the code that writes the data of the file to the open file that it is given; it must not close
+        the file
+        @param mode the mode of the file; the process's umask is applied, as with
+        @ref Qore::File::open2() "File::open2()", unless \a exact_mode is @ref True
+        @param exact_mode if @ref True, the file has exactly the mode given, without the umask (as for a copy of a
+        file)
+
+        @par Example:
+        @code{.py}
+create_file_no_replace("/var/spool/out/invoice.pdf", sub (File f) { f.write(pdf); });
+        @endcode
+
+        @throw PATH-EXISTS-ERROR \a path exists; nothing was changed
+        @throw FILE-OPEN2-ERROR the temporary file cannot be created in the directory of \a path
+        @throw FILE-WRITE-ERROR the file cannot be closed after it was written
+        @throw RENAME-UNSUPPORTED the system cannot rename the file without replacing the target atomically (see
+        @ref Qore::rename_no_replace() "rename_no_replace()")
+
+        @note
+        - an exception raised by \a write is raised again after the temporary file was removed
+        - the temporary file is created in the directory of \a path, so it needs the same access to the directory as
+          the file, and the access to remove the temporary file and to rename it
+        - the function is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted from it
+          cannot call it, when its code is parsed or at run time (\c INVALID-FUNCTION-ACCESS)
+
+        @since %FsUtil 1.4
+    */
+    public sub create_file_no_replace(string path, code<nothing(File)> write, int mode = 0666, bool exact_mode = False)
+            [dom=FILESYSTEM] {
+        create_file_no_replace_intern(path, write, mode, exact_mode);
+    }
+
+    #! The implementation of create_file_no_replace() for the code of the module, without the caller check
+    sub create_file_no_replace_intern(string path, code<nothing(File)> write, int mode, bool exact_mode) {
+        # an existing target is reported before anything is written; the rename checks it again atomically
+        if (exists hlstat(path)) {
+            throw "PATH-EXISTS-ERROR", sprintf("%y already exists", path);
+        }
+        string dir = dirname(path);
+        File f();
+        string tmp_path;
+        for (int i = 0; ; ++i) {
+            tmp_path = join_paths(dir, "." + get_random_string(16) + ".tmp");
+            try {
+                f.open2(tmp_path, O_CREAT | O_EXCL | O_WRONLY, exact_mode ? 0600 : mode);
+                break;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "FILE-OPEN2-ERROR") {
+                    rethrow;
+                }
+                if (ex.arg == Err::EEXIST && i < TMP_MAX_ATTEMPTS - 1) {
+                    continue;
+                }
+                throw ex.err, sprintf("cannot create %y: %s", path, ex.desc), ex.arg;
+            }
+        }
+        # the identity of the temporary file: the cleanup removes the temporary path only while it names this file
+        hash<StatInfo> own = f.hstat();
+        bool published;
         on_exit {
-            if (!done) {
-                # the file created is removed if the copy fails; an error removing it leaves the error of the copy
-                dst_obj.close();
+            if (!published) {
+                # only the temporary file is removed, never anything at the target path; an error removing it leaves
+                # the error of the write or the rename
+                f.close();
                 try {
-                    unlink(path);
+                    *hash<StatInfo> cur = hlstat(tmp_path);
+                    if (cur && cur.dev == own.dev && cur.inode == own.inode) {
+                        unlink(tmp_path);
+                    }
                 } catch (hash<ExceptionInfo> ex) {
                 }
             }
         }
-        copy_file_obj(src_obj, dst_obj, True);
-        chmod(path, mode);
-        done = True;
+%ifdef QoreDebug
+        # test hook (a debug build of the library only): the temporary file was created and is not written yet
+        if (*code hook = FsUtilDebug::create_no_replace_hook) {
+            hook(path);
+        }
+%endif
+        write(f);
+        if (f.close()) {
+            throw "FILE-WRITE-ERROR", sprintf("cannot close %y after writing it: %s", tmp_path, strerror());
+        }
+        if (exact_mode) {
+            chmod(tmp_path, mode);
+        }
+        rename_no_replace(tmp_path, path);
+        published = True;
     }
+
+%ifdef QoreDebug
+    #! @cond nodoc
+    #! The test hooks of the module; a debug build of the library only
+    class FsUtilDebug {
+        public {
+            #! the hook that create_file_no_replace() calls after it created the temporary file, with the target path
+            static *code create_no_replace_hook;
+        }
+    }
+
+    #! Sets the test hook that create_file_no_replace() calls after it created its temporary file and before it writes
+    #! it; a debug build of the library only
+    /** For tests (qore#8069): the hook is process-wide, so only trusted code with process control can set it; it is
+        also called by a copy without overwrite and by an exclusive create of the FileDataProvider module, which use
+        create_file_no_replace()
+
+        @param hook the hook, called with the target path, or @ref nothing to remove it; an exception that it raises
+        is raised by the call that called it (after its temporary file was removed)
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    public sub dbg_set_create_no_replace_hook(*code<nothing(string)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the create_file_no_replace() hook of FsUtil", hook);
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the create_file_no_replace() hook of FsUtil from a context with "
+                "restricted process control";
+        }
+        FsUtilDebug::create_no_replace_hook = hook;
+    }
+    #! @endcond
+%endif
 
     #! Copies a directory tree from source to destination.
     /** @param source path to be copied (must be a directory or a symlink pointing to one if follow_symlinks is set)
