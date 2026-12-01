@@ -34,6 +34,7 @@
 #include <qore/QoreFuture.h>
 #include <qore/AsyncCompletionAction.h>
 #include "qore/intern/QoreAllocFailure.h"
+#include "qore/intern/QC_CallContext.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QoreSandboxLimits.h"
 #include "qore/intern/AsyncCompletionAction.h"
@@ -41042,6 +41043,13 @@ static QoreValue f_dbg_live_hash_count(const QoreListNode* params, RuntimeConfig
     return (int64)qore_dbg_live_hashes.load(std::memory_order_relaxed);
 }
 
+//! Makes the given application of a call context that follows in the current thread fail with std::bad_alloc before
+//! it checks anything; 0 disarms it (qore#8158)
+static QoreValue f_dbg_fail_call_context_apply(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_fail_call_context_apply(get_param_value(params, 0).getAsBigInt());
+    return QoreValue();
+}
+
 //! Returns the number of lists that exist in the process (qore#7466), without the empty lists that threads keep for
 //! reuse as implicit or call argument lists, whose number changes with the calls that a thread makes (qore#8056)
 /** The two counts are read one after the other: the result is exact while no other thread makes calls
@@ -41858,6 +41866,9 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "n", bigIntTypeInfo, QoreValue((int64)0), "min_size");
     qns.addBuiltinVariant("dbg_live_hash_count", f_dbg_live_hash_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_fail_call_context_apply", f_dbg_fail_call_context_apply,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
     qns.addBuiltinVariant("dbg_live_list_count", f_dbg_live_list_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_note_aot_code_without_debugging", f_dbg_note_aot_code_without_debugging,
