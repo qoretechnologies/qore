@@ -1578,6 +1578,11 @@
     <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par Integer Bit Length and Bit Count
+    @ref <int>::bitLength() "<int>::bitLength()" and @ref <int>::bitCount() "<int>::bitCount()" return the minimal
+    two's-complement bit length excluding the sign bit and the count of bits differing from the sign bit
+    (<a href="https://github.com/qoretechnologies/qore/issues/874">issue 874</a>).
+
     @par Debuggers Get the Runtime's Warnings
     @ref Qore::DebugProgram::onWarning() "DebugProgram::onWarning()" gives a debugger the warnings about the programs
     that it debugs, such as the warning for code compiled without \c qcc \c -g, which DebugProgramControl sends to its
