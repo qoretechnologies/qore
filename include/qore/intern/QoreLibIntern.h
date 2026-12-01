@@ -2814,6 +2814,10 @@ DLLLOCAL std::string qore_get_source_domain_names(int64 dom);
 //! restricts it ("PROCESS_CONTROL (restricted by PO_NO_PROCESS_CONTROL)")
 DLLLOCAL std::string qore_describe_source_domains(int64 dom);
 
+//! returns the functional domains of \a domain that the parse options \a po deny: a restricting domain that is set,
+//! and a domain that the code has to allow explicitly that is not (see qore_parse_options_allow_domain(), qore#152)
+DLLLOCAL int64 qore_parse_options_denied_domains(const QoreParseOptions& po, int64 domain);
+
 //! The parse options that code must be parsed with to be run by IR, JIT or tiered execution or compiled by qcc
 /** This is \c PO_MODERN: \c PO_ALLOW_BARE_REFS | \c PO_ASSUME_LOCAL (together \c PO_NEW_STYLE) | \c PO_REQUIRE_TYPES |
     \c PO_STRICT_ARGS | \c PO_STRONG_ENCAPSULATION.  \c PO_MODERN also implies the extended option

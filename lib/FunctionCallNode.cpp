@@ -2209,9 +2209,12 @@ int ScopedObjectCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
                 parse_context.pgm ? parse_context.pgm : getProgram(), loc, oc);
             // check if parse options allow access to this class
             int64 cflags = oc->getDomain();
-            if (cflags && qore_program_private::parseAddDomain(parse_context.pgm, cflags)) {
-                parseException(*loc, "ILLEGAL-CLASS-INSTANTIATION", "parse options do not allow access to the '%s' " \
-                    "class", oc->getName());
+            QoreParseOptions denied = cflags ? qore_program_private::parseAddDomain(parse_context.pgm, cflags)
+                : QoreParseOptions();
+            if (denied) {
+                // the domains that the parse options deny, and the options that deny them (qore#152)
+                parseException(*loc, "ILLEGAL-CLASS-INSTANTIATION", "parse options do not allow access to the '%s' "
+                    "class; functional domain: %s", oc->getName(), qore_describe_source_domains(denied.getLo()).c_str());
                 err = -1;
             }
         } else if (qore_aot_source_parse_active()) {
