@@ -403,6 +403,37 @@ hash<auto> cc_worker_helper_probe(int h, *string path) {
     }, xsink);
 }
 
+//! Applies a context on a foreign thread whose current Program is the calling code's, set without an entry
+/** The thread sets the Program of the calling code as its current Program with QoreProgramContextHelper, which does
+    not enter it, and applies the context there with QoreCallContextHelper
+
+    @return a hash: \c pending (qore_program_thread_entry_pending() before the helper) and the probes \c before,
+    \c in and \c after, or the error of a refusal as \c error
+*/
+hash<auto> cc_worker_pending_entry_probe(int h, *string path) {
+    QoreCallContext ctx(nullptr);
+    if (!cc_get(h, ctx, xsink)) {
+        return QoreValue();
+    }
+    // the Program of the calling code, which stays alive during the call
+    QoreProgram* pgm = getProgram();
+    return cc_on_foreign_thread([&ctx, pgm, path] (ExceptionSink* txsink) -> QoreValue {
+        QoreProgramContextHelper pch(pgm);
+        bool pending = qore_program_thread_entry_pending(pgm);
+        ExceptionSink probe_xsink;
+        QoreValue probe = cc_helper_probe_intern(ctx, path, &probe_xsink);
+        ReferenceHolder<QoreHashNode> rv(probe.isNothing() ? new QoreHashNode(autoTypeInfo)
+            : probe.get<QoreHashNode>(), txsink);
+        rv->setKeyValue("pending", pending, txsink);
+        if (probe_xsink) {
+            QoreValue err = probe_xsink.getExceptionErr();
+            rv->setKeyValue("error", err.refSelf(), txsink);
+            probe_xsink.clear();
+        }
+        return rv.release();
+    }, xsink);
+}
+
 //! Applies a context with a helper whose ExceptionSink already holds an exception, on a foreign thread
 /** @return a hash: \c applied (the helper's bool operator), \c pgm (the Program in the context), \c err (the error
     of the first exception in the sink afterwards) and \c more (true if the sink holds another one)

@@ -106,6 +106,9 @@ bool sub cancel_timer(int id) {
 
         #! the error of a denied filesystem access
         const DeniedErr = "FILESYSTEM-ACCESS-DENIED";
+
+        #! the error of the check of a callback that may not run in a context
+        const DirectCodeErr = "PERMISSION-DENIED";
     }
 
     private {
@@ -142,6 +145,9 @@ bool sub cancel_timer(int id) {
         addTestCase("a context captured in no Program", \noProgramTest());
         addTestCase("a failed entry into the Program of the context", \entryFailureTest());
         addTestCase("an exception already in the sink does not refuse the entry", \staleSinkTest());
+        addTestCase("a thread whose current Program is the context's, without an entry", \pendingEntryTest());
+        addTestCase("run() checks a direct capture's callback for thread control", \directCodeCheckTest());
+        addTestCase("an application-bound thread in another Program is refused", \applicationBoundTest());
         CppCtxLib::Lib::startWorker();
         on_exit CppCtxLib::Lib::stopWorker();
         set_return_value(main());
@@ -153,7 +159,7 @@ bool sub cancel_timer(int id) {
     }
 
     #! returns a tenant: with a sandbox that denies the secret path if \a sandbox, with the parse options given
-    private Program getTenant(int po = PO_NO_LOCALE_CONTROL, bool sandbox = True) {
+    private Program getTenant(int po = PO_NO_LOCALE_CONTROL, bool sandbox = True, string extra = "") {
         Program p(PO_NO_CHILD_PO_RESTRICTIONS | po);
         if (sandbox) {
             SandboxManager sm();
@@ -162,7 +168,7 @@ bool sub cancel_timer(int id) {
             sm.addFilesystemDeniedPath(secret);
             p.setSandboxManager(sm);
         }
-        p.parse(TenantSource + ((po & PO_NO_THREAD_CONTROL) ? "" : TenantTimerSource), "tenant");
+        p.parse(TenantSource + ((po & PO_NO_THREAD_CONTROL) ? "" : TenantTimerSource) + extra, "tenant");
         return p;
     }
 
@@ -611,5 +617,68 @@ bool sub cancel_timer(int id) {
         handles += h;
         assertEq({"applied": True, "pgm": a.getProgramId(), "err": "STALE-ERROR", "more": False},
             cc_helper_stale_sink(h));
+    }
+
+    #! a foreign thread whose current Program is the Program of the context, set without an entry
+    #! (QoreProgramContextHelper), enters it: the Program's entry handler runs on the thread; an unrestricted Program,
+    #! so that the thread, which takes the Program's options, is a trusted worker
+    pendingEntryTest() {
+        Counter entries();
+        int main_tid = gettid();
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(TenantSource + "\nhash<auto> sub pending_probe(int h, *string path) { return "
+            "cc_worker_pending_entry_probe(h, path); }\n", "tenant-pending");
+        p.setThreadEntryHandler(sub () {
+            if (gettid() != main_tid) {
+                entries.inc();
+            }
+        });
+        int h = p.callFunction("capture_direct");
+        handles += h;
+        hash<auto> r = p.callFunction("pending_probe", h, secret);
+        assertNothing(r.error);
+        assertTrue(r.pending, "the entry is pending under QoreProgramContextHelper");
+        assertEq(1, entries.getCount(), "the helper entered the Program: its entry handler ran on the thread");
+        assertEq(p.getProgramId(), r.before.pgm, "the Program is current before the helper");
+        assertEq(p.getProgramId(), r.in.pgm);
+        assertEq(p.getProgramId(), r.in.caller, "the caller of the captured call");
+        assertEq(r.before, r.after);
+    }
+
+    #! run() on a foreign worker checks the callback of a direct capture (no module Program) of a tenant that may not
+    #! control threads, as with_call_context() checks code that a module runs for its caller in another thread
+    directCodeCheckTest() {
+        Program a = getTenant(PO_NO_THREAD_CONTROL | PO_NO_LOCALE_CONTROL, True,
+            "code sub get_work() { return bool sub () { return True; }; }\n");
+        int h = a.callFunction("capture_direct");
+        handles += h;
+        code work = a.callFunction("get_work");
+        assertThrows(DirectCodeErr, \cc_worker_run(), (h, work), "the tenant's callback");
+        # the module's own native code runs in the context
+        assertTrue(cc_worker_helper_probe(h, secret).in.thread, "the context restricts thread control");
+    }
+
+    #! a thread that runs for an application is refused a context of another Program even when it has no other
+    #! restriction than its sandbox (an application is only recorded for a sandboxed caller): a tenant whose sandbox
+    #! allows everything and that has no restricting parse option
+    applicationBoundTest() {
+        Program n(PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        n.setSandboxManager(sm);
+        n.parse(TenantSource, "tenant-app");
+        hash<auto> c = captureIn(n);
+        assertEq(n.getProgramId(), cc_application_id(c.h), "the context runs for the tenant");
+        int host = cc_capture();
+        handles += host;
+        foreach bool worker in ((True, False)) {
+            hash<auto> r = cc_nested(c.h, host, secret, worker);
+            assertEq(n.getProgramId(), r.outer.app);
+            assertFalse(r.outer.locale);
+            assertEq("allowed", r.outer.fs, "the sandbox allows the path");
+            assertEq("CALL-CONTEXT-ERROR", r.inner_error, "a context of another Program");
+            assertEq(r.outer, r.outer_after);
+        }
     }
 }
