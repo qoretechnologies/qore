@@ -1,0 +1,26 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a datasource provider module that code names with setenv() after the process started
+# (program-creator-restrictions-modules.qtest, PcrEnvSetenvChild.q): library code in the module path, but not named
+# by the environment that the process started with
+
+%modern
+
+module PcrDsLate {
+    version = "1.0";
+    desc = "a datasource provider module that the process did not configure at startup";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace PcrDsLate {
+#! no datasource string
+public *string sub get_mod_ds_string(string str) {
+}
+
+#! no datasource strings
+public *hash<string, string> sub get_mod_ds_hash() {
+}
+}

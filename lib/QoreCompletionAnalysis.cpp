@@ -378,7 +378,7 @@ private:
 
         //! Returns true if the code at this depth cannot be analyzed
         bool tooDeep() const {
-            return depth > 4096 || q_thread_stack_reserve_exceeded(QORE_PARSE_STACK_RESERVE);
+            return depth > 4096 || q_thread_parse_stack_reserve_exceeded();
         }
 
     private:

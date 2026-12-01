@@ -42,6 +42,48 @@ class TestDebugCommandLine inherits DebugCommandLine {
     }
 }
 
+#! a command line that delivers events at the two places of the end of a wait for a stop that timed out (qore#8040)
+/** \c windowEvent is delivered when the program to pause is looked up after the time passed: right after the
+    timeout, before the program is requested to pause; \c requestEvent is delivered when the pause is requested
+*/
+class StopRaceCommandLine inherits TestDebugCommandLine {
+    public {
+        *hash<auto> windowEvent;
+        *hash<auto> requestEvent;
+        #! the number of times that the command was noted as timed out
+        int timedOut = 0;
+    }
+
+    public setCommandTimedOut() {
+        ++timedOut;
+        TestDebugCommandLine::setCommandTimedOut();
+    }
+
+    #! True if a stop is expected
+    public bool stopExpected() {
+        AutoLock al(stopLock);
+        return stopPending;
+    }
+
+    public auto getContextValue(string key) {
+        auto rv = TestDebugCommandLine::getContextValue(key);
+        if (key == "programId" && windowEvent) {
+            hash<auto> event = remove windowEvent;
+            eventReceived(event);
+        }
+        return rv;
+    }
+
+    public *hash<auto> doCommandImpl(hash<auto> data) {
+        *hash<auto> rv = TestDebugCommandLine::doCommandImpl(data);
+        if (data.cmd =~ /^program\/[0-9]+\/stop$/ && requestEvent) {
+            hash<auto> event = remove requestEvent;
+            eventReceived(event);
+        }
+        return rv;
+    }
+}
+
 #! a command line with JSON output, whose lines are kept
 class TestJsonCommandLine inherits TestDebugCommandLine {
     public {
@@ -78,6 +120,7 @@ public class DebugCmdLineTest inherits QUnit::Test {
         addTestCase("color output tests", \colorOutputTests());
         addTestCase("version command tests", \versionCommandTests());
         addTestCase("output events", \outputEventTests());
+        addTestCase("warning events", \warningEventTests());
         addTestCase("eval command", \evalCommandTests());
         addTestCase("thread names", \threadNameTests());
         addTestCase("threads that start", \threadStartTests());
@@ -85,6 +128,7 @@ public class DebugCmdLineTest inherits QUnit::Test {
         addTestCase("JSON output of events", \jsonEventTests());
         addTestCase("the wait timeout option", \waitTimeoutOptionTests());
         addTestCase("the wait for the start of a program", \waitForStartTests());
+        addTestCase("a thread that pauses or ends right after the wait for a stop timed out", \stopRaceTests());
         set_return_value(main());
     }
 
@@ -481,6 +525,27 @@ public class DebugCmdLineTest inherits QUnit::Test {
         assertEq(("line 1\nline 2",), dcl.outputLines);
     }
 
+    #! a warning of the runtime about a debugged program (qore#7789): shown as "warning: " and its description, and in
+    #! JSON mode as an event object with its text and its data
+    warningEventTests() {
+        hash<auto> ev = {"type": DebugResponseType::Event, "cmd": DebugEventCmd::Warning, "pgmid": 3,
+            "stamp": now_us(), "err": "AOT-CODE-WITHOUT-DEBUGGING", "desc": "a debugger is attached ... (bin)",
+            "info": {"label": "bin"}};
+        TestDebugCommandLine dcl();
+        dcl.printData(ev);
+        assertEq(("warning: a debugger is attached ... (bin)\n",), dcl.outputLines);
+
+        TestJsonCommandLine jdcl();
+        jdcl.printData(ev);
+        assertEq(1, jdcl.objects.size());
+        assertEq("event", jdcl.objects[0].type);
+        assertEq("warning", jdcl.objects[0].event);
+        assertEq("warning: a debugger is attached ... (bin)", jdcl.objects[0].text);
+        assertEq("AOT-CODE-WITHOUT-DEBUGGING", jdcl.objects[0].data.err);
+        assertEq("bin", jdcl.objects[0].data.info.label);
+        assertEq(3, jdcl.objects[0].data.pgmid);
+    }
+
     # each command gives one result object with its output; the commands that a command runs are a part of it
     jsonCommandTests() {
         TestJsonCommandLine dcl();
@@ -629,6 +694,137 @@ public class DebugCmdLineTest inherits QUnit::Test {
                 cl.cancelStop();
             }
             assertEq("returned", q.get(30s));
+        }
+    }
+
+    #! runs waitForStop() of \a cl in a thread, and returns the commands that it sent
+    /** The pause timeout is long: a command that waited for the pause that it requests, as when it missed the pause
+        of a thread right after the wait timeout (qore#8040), does not return within the limit of the queue
+    */
+    private list<hash<auto>> runStopWait(StopRaceCommandLine cl, *int tid) {
+        cl.waitTimeout = 1;
+        cl.pauseTimeout = 120000;
+        cl.expectStop(tid);
+        Queue q();
+        background sub () {
+            try {
+                cl.waitForStop();
+                q.push("returned");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        assertEq("returned", q.get(60s));
+        list<hash<auto>> cmds = ();
+        while (cl.commands.size()) {
+            push cmds, cl.commands.get();
+        }
+        return cmds;
+    }
+
+    #! the pause requests of \a cmds
+    private list<hash<auto>> pauseRequests(list<hash<auto>> cmds) {
+        return select cmds, $1.cmd =~ /^program\/[0-9]+\/stop$/;
+    }
+
+    #! qore#8040: the stop stays expected after the wait for it timed out, until the program is requested to pause;
+    #! no pause is requested once a thread has paused or ended
+    stopRaceTests() {
+        hash<auto> event = {"type": DebugResponseType::Event, "cmd": DebugEventCmd::Interrupt, "pgmid": 1};
+        hash<auto> pause = event + {"func": "step", "tid": 2};
+
+        # a thread pauses right after the time passed: no pause is requested, and the command did not time out
+        {
+            StopRaceCommandLine cl();
+            cl.setContextValue("programId", 1);
+            cl.windowEvent = pause;
+            list<hash<auto>> cmds = runStopWait(cl);
+            assertEq((), pauseRequests(cmds), "no pause is requested after a thread paused");
+            assertEq((), (select cl.outputLines, $1 =~ /No thread paused/), "no warning");
+            assertEq(0, cl.timedOut, "the command did not time out");
+            assertFalse(cl.stopExpected());
+        }
+
+        # the thread that is waited for stops being debugged right after the time passed
+        {
+            StopRaceCommandLine cl();
+            cl.setContextValue("programId", 1);
+            cl.windowEvent = {"type": DebugResponseType::Event, "cmd": DebugEventCmd::Run, "runstate": "detach",
+                "pgmid": 1, "tid": 3};
+            list<hash<auto>> cmds = runStopWait(cl, 3);
+            assertEq((), pauseRequests(cmds), "no pause is requested after the thread stopped being debugged");
+            assertEq(0, cl.timedOut, "the command did not time out");
+            assertFalse(cl.stopExpected());
+        }
+
+        # another thread stops being debugged right after the time passed: the thread that is waited for did not stop,
+        # so the program is requested to pause, and the pause ends the wait
+        {
+            StopRaceCommandLine cl();
+            cl.setContextValue("programId", 1);
+            cl.windowEvent = {"type": DebugResponseType::Event, "cmd": DebugEventCmd::Run, "runstate": "detach",
+                "pgmid": 1, "tid": 4};
+            cl.requestEvent = pause;
+            list<hash<auto>> cmds = runStopWait(cl, 3);
+            assertEq(1, pauseRequests(cmds).size(), "the program is requested to pause");
+            assertEq(1, cl.timedOut);
+            assertFalse(cl.stopExpected());
+        }
+
+        # the end of the code of a thread is not a pause: the program is requested to pause, and the pause after the
+        # request ends the wait
+        {
+            StopRaceCommandLine cl();
+            cl.setContextValue("programId", 1);
+            cl.windowEvent = event + {"func": "exit", "tid": 2};
+            cl.requestEvent = pause;
+            list<hash<auto>> cmds = runStopWait(cl);
+            assertEq(1, pauseRequests(cmds).size(), "the program is requested to pause");
+            assertEq(1, (select cl.outputLines, $1 =~ /No thread paused within 1 ms; pausing the program/).size());
+            assertEq(1, cl.timedOut);
+            assertFalse(cl.stopExpected());
+        }
+
+        # negative: no thread pauses in time: the program is requested to pause once, and its pause ends the wait
+        {
+            StopRaceCommandLine cl();
+            cl.setContextValue("programId", 1);
+            cl.requestEvent = pause;
+            list<hash<auto>> cmds = runStopWait(cl);
+            assertEq(({"cmd": "program/1/stop"},), pauseRequests(cmds));
+            assertEq(1, (select cl.outputLines, $1 =~ /pausing the program/).size());
+            assertEq((), (select cl.outputLines, $1 =~ /after the request/), "the pause came in time");
+            assertEq(1, cl.timedOut);
+            assertFalse(cl.stopExpected());
+        }
+
+        # no thread pauses after the request either: the wait for the pause ends when its time passes
+        {
+            StopRaceCommandLine cl();
+            cl.setContextValue("programId", 1);
+            cl.waitTimeout = 1;
+            cl.pauseTimeout = 1;
+            cl.expectStop();
+            cl.waitForStop();
+            list<hash<auto>> cmds = ();
+            while (cl.commands.size()) {
+                push cmds, cl.commands.get();
+            }
+            assertEq(1, pauseRequests(cmds).size(), "the program was requested to pause");
+            assertEq(1, (select cl.outputLines, $1 =~ /No thread paused within 1 ms after the request/).size());
+            assertEq(1, cl.timedOut);
+            # the stop is no longer expected: nothing is left for a later event or the next command
+            assertFalse(cl.stopExpected());
+        }
+
+        # no program to pause: the command does not wait, and the stop is no longer expected
+        {
+            StopRaceCommandLine cl();
+            list<hash<auto>> cmds = runStopWait(cl);
+            assertEq((), cmds);
+            assertEq(1, (select cl.outputLines, $1 =~ /^.*No thread paused within 1 ms[^;]*$/).size());
+            assertEq(1, cl.timedOut);
+            assertFalse(cl.stopExpected());
         }
     }
 

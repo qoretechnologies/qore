@@ -177,6 +177,8 @@ public class WebSocketClientPollOperationTest inherits QUnit::Test {
     constructor() : Test("WebSocketClientPollOperationTest", "1.0") {
         addTestCase("basic text send/receive", \basicTextTest());
         addTestCase("binary send/receive", \binaryTest());
+        addTestCase("the delivery callback is called until the callbacks are cleared, which ends it without an error",
+            \clearedCallbackTest());
         addTestCase("ping/pong", \pingPongTest());
         addTestCase("close handshake", \closeHandshakeTest());
         addTestCase("the server's close frame gives the close code and reason", \serverCloseFrameTest());
@@ -339,6 +341,34 @@ public class WebSocketClientPollOperationTest inherits QUnit::Test {
         # Clean close
         poll_op.sendClose();
         drivePollUntilGoal(poll_op);
+    }
+
+    #! the delivery callback is called for received frames; once clearCallbacks() cleared it, received frames are
+    #! delivered without a call of it and without an error (qore#8041)
+    clearedCallbackTest() {
+        HTTPClient hc = wsHandshake();
+        Counter calls_done(1);
+        int calls = 0;
+        code on_complete = sub () { ++calls; };
+        WebSocketClientPollOperation poll_op(hc, "http1", 0, NOTHING, 15s, logger, NOTHING, on_complete);
+
+        poll_op.sendText("one");
+        *hash<auto> msg = drivePollUntilMessage(poll_op);
+        assertEq("ECHO:one", msg.data, "the first echo");
+        assertTrue(calls > 0, "the callback was called for the first frames");
+        int before = calls;
+
+        poll_op.clearCallbacks();
+        poll_op.sendText("two");
+        msg = drivePollUntilMessage(poll_op);
+        assertEq("ECHO:two", msg.data, "the second echo is delivered after the callbacks were cleared");
+        assertEq(before, calls, "the cleared callback was not called");
+        # clearing again is harmless
+        poll_op.clearCallbacks();
+
+        poll_op.sendClose();
+        drivePollUntilGoal(poll_op);
+        assertEq(before, calls, "no call at the close either");
     }
 
     #! Test binary message send/receive

@@ -749,7 +749,9 @@ endif()
 if(STL_SLIST_FOUND)
 message(STATUS "STL slist found: ${SLIST_TYPE}")
 else()
-message(WARNING "couldn't find an STL slist")
+# an expected condition, as with libc++, which has none: no Qore source includes the generated header or tests the
+# HAVE_*SLIST macros, and the header is not installed
+message(STATUS "no STL slist found (not required)")
 endif()
 
 configure_file(${CMAKE_SOURCE_DIR}/cmake/stl_slist.in

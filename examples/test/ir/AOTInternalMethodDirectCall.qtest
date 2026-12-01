@@ -1,0 +1,301 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - JIT and AOT code generation and linking of direct method calls
+#
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+
+%exec-class AOTInternalMethodDirectCallTest
+
+#! The call of a private:internal method is made directly, and a catch block that reads its variable keeps a fast entry
+/** A private:internal method is called by its own class only and always as it is, also on an object of a subclass
+    that declares a method of the same name, so a compiled call of it is made like the call of a final method: to its
+    native fast entry, not through the generic call path.  An instruction that reads a local in a try block (as
+    "ex.err" in a catch block reads the catch variable) no longer makes the local AST-visible, so a method with such a
+    catch block keeps its fast entry (qore#7798).  The output of every execution mode and of compiled programs is the
+    interpreter's.
+*/
+class AOTInternalMethodDirectCallTest inherits QUnit::Test {
+    public {
+        #! the program whose calls are checked: its output is the same in every execution mode
+        const Source = "%modern
+
+class Target {
+    public {
+        bool fail;
+    }
+
+    bool isOn() {
+        if (fail) {
+            throw \"TARGET-ERROR\", \"failed\";
+        }
+        return True;
+    }
+}
+
+int sub bump(reference<int> r) {
+    return ++r;
+}
+
+class Base0 {
+    string kind() {
+        return \"Base0 public\";
+    }
+}
+
+class Caller inherits Base0 {
+    public {
+        Target t();
+    }
+
+    # a method with a private:internal and a public variant
+    private:internal string mix(int i) {
+        return sprintf(\"Caller internal %d\", i);
+    }
+
+    string mix(string str) {
+        return \"Caller public \" + str;
+    }
+
+    string describeMix() {
+        return mix(1) + \" / \" + mix(\"a\");
+    }
+
+    # a call through self
+    string describeSelf() {
+        return self.kind();
+    }
+
+    # a receiver of the parent class's type
+    string describeBase(Base0 b) {
+        return b.kind();
+    }
+
+    # a catch block that appends the catch variable to a local
+    string catchAppend() {
+        string str = \"e:\";
+        try {
+            t.isOn();
+        } catch (hash<ExceptionInfo> ex) {
+            str += ex.desc;
+        }
+        return str;
+    }
+
+    # a reference to a local in a try block, and the local read after it in the same expression
+    int refInTry() {
+        int x = 1;
+        try {
+            return bump(\\x) + x;
+        } catch (hash<ExceptionInfo> ex) {
+            return -ex.desc.size();
+        }
+    }
+
+    # a private:internal method that a subclass declares again
+    private:internal string kind() {
+        return \"Caller internal\";
+    }
+
+    # a private method that a subclass overrides
+    private string pkind() {
+        return \"Caller private\";
+    }
+
+    private:internal bool internalPlain() {
+        return t.isOn();
+    }
+
+    # its catch block reads the catch variable and rethrows the other errors
+    private:internal bool internalTry() {
+        try {
+            return t.isOn();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != \"TARGET-ERROR\") {
+                rethrow;
+            }
+        }
+        return False;
+    }
+
+    final bool finalTryReadEx() {
+        try {
+            return t.isOn();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == \"TARGET-ERROR\" && ex.desc == \"failed\") {
+                return False;
+            }
+            rethrow;
+        }
+    }
+
+    string describe() {
+        return kind() + \" / \" + pkind();
+    }
+
+    string describeOther(Caller other) {
+        return other.kind();
+    }
+
+    # internalPlain() is called only while the target does not fail
+    int run(int n, bool plain = True) {
+        int c = 0;
+        for (int i = 0; i < n; ++i) {
+            if (plain && internalPlain()) {
+                ++c;
+            }
+            if (internalTry()) {
+                ++c;
+            }
+            if (finalTryReadEx()) {
+                ++c;
+            }
+        }
+        return c;
+    }
+}
+
+class Sub inherits Caller {
+    string kind() {
+        return \"Sub public\";
+    }
+
+    string mix(string str) {
+        return \"Sub public \" + str;
+    }
+
+    private string pkind() {
+        return \"Sub private\";
+    }
+}
+
+class SubInternal inherits Caller {
+    private:internal string kind() {
+        return \"SubInternal internal\";
+    }
+}
+
+Caller c();
+Sub s();
+SubInternal si();
+printf(\"%s|%s|%s\\n\", c.describe(), s.describe(), si.describe());
+printf(\"%s|%s|%s\\n\", c.describeOther(c), c.describeOther(s), c.describeOther(si));
+printf(\"%d|%d\\n\", c.run(3), s.run(2));
+printf(\"%s|%s|%s\\n\", c.describeMix(), s.describeMix(), si.describeMix());
+printf(\"%s|%s|%s\\n\", c.describeSelf(), s.describeSelf(), si.describeSelf());
+printf(\"%s|%s|%s|%s\\n\", c.describeBase(c), c.describeBase(s), s.describeBase(si), si.describeBase(new Base0()));
+printf(\"%s|%d\\n\", c.catchAppend(), c.refInTry());
+c.t.fail = True;
+s.t.fail = True;
+printf(\"%d|%d\\n\", c.run(3, False), s.run(2, False));
+printf(\"%s|%s\\n\", c.catchAppend(), s.catchAppend());
+";
+
+        #! the output of the program
+        const Expected = "Caller internal / Caller private|Caller internal / Sub private|"
+            "Caller internal / Caller private\n"
+            "Caller internal|Caller internal|Caller internal\n"
+            "9|6\n"
+            # the method with a private:internal variant is Caller's own, also on an object of a subclass that
+            # declares the method again
+            "Caller internal 1 / Caller public a|Caller internal 1 / Caller public a|"
+            "Caller internal 1 / Caller public a\n"
+            "Caller internal|Caller internal|Caller internal\n"
+            "Caller internal|Caller internal|Caller internal|Base0 public\n"
+            "e:|4\n"
+            "0|0\n"
+            "e:failed|e:failed\n";
+    }
+
+    private {
+        string qore_bin;
+        string qcc_bin;
+        string libqore_dir;
+        TmpDir tmp("qore-aot-internal-direct-");
+        string src;
+    }
+
+    constructor() : QUnit::Test("AOTInternalMethodDirectCallTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
+            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
+        src = tmp.path + "/internal-direct.q";
+        File f();
+        f.open2(src, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(Source);
+        f.close();
+        addTestCase("every execution mode calls the methods that the AST interpreter calls", \testModes());
+        addTestCase("compiled programs call the methods that the AST interpreter calls", \testCompiled());
+        addTestCase("a call of a private:internal method is made to its fast entry", \testDirectCall());
+        addTestCase("a method whose catch block reads its variable has a fast entry", \testCatchVarFastEntry());
+        set_return_value(main());
+    }
+
+    testModes() {
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            assertEq(Expected, ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --exec-mode=%s %s",
+                libqore_dir, qore_bin, mode, src)), mode);
+        }
+    }
+
+    testCompiled() {
+        foreach string opt in (("-O0", "-O3")) {
+            string app = tmp.path + "/internal-direct" + opt;
+            string out = backquote(sprintf("LD_LIBRARY_PATH=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, opt, app,
+                src));
+            assertTrue(is_file(app), opt + ": " + out);
+            checkProgram(sprintf("LD_LIBRARY_PATH=%s %s", libqore_dir, app), opt);
+        }
+    }
+
+    #! runs a compiled program: it ends normally and prints the expected output, and nothing on stderr apart from the
+    #! module loader's warnings (qore#7805)
+    private checkProgram(string cmd, string label) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, sprintf("%s: exit status (output: %y)", label, r.out));
+        assertEq(Expected, r.stdout, label);
+        assertEq("", r.stderr, label + ": stderr");
+    }
+
+    #! the native code of Caller::run() calls the fast entries of the private:internal methods
+    testDirectCall() {
+        string ir = compileDump();
+        # the body of Caller::run(): from its definition to the end of the function
+        *string body = (ir =~ x/(define i64 @[^ (]*Caller__run_int_bool[^ (]*\([^\n]*\n(?:[^\n]*\n)*?\})/)[0];
+        assertTrue(exists body, "the native code of Caller::run()");
+        foreach string m in (("internalPlain", "internalTry", "finalTryReadEx")) {
+            assertRegex("call i64 @[^ (]*Caller__" + m + "_[^ (]*_fast", body ?? "", m + "() is called directly");
+        }
+        # the call of kind() on another object of the class is made directly too: not through the generic path
+        *string other = (ir =~ x/(define i64 @[^ (]*Caller__describeOther_[^ (]*\([^\n]*\n(?:[^\n]*\n)*?\})/)[0];
+        assertTrue(exists other, "the native code of Caller::describeOther()");
+        assertNRegex("qore_rt_call_with_args_aot", other ?? "", "kind() is not called through the generic path");
+    }
+
+    #! the fast entries of the methods with catch blocks that read their variable
+    testCatchVarFastEntry() {
+        string out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_AOT_DEBUG=1 %s -O3 -o %s %s 2>&1", libqore_dir,
+            qcc_bin, tmp.path + "/internal-direct-debug", src));
+        foreach string m in (("internalTry", "finalTryReadEx")) {
+            assertRegex("method fast entry '[^']*Caller__" + m + "_", out, m + "() has a fast entry");
+        }
+    }
+
+    #! returns the LLVM IR of the compiled program before optimization
+    private string compileDump() {
+        string app = tmp.path + "/internal-direct-dump";
+        string out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_DUMP_IR_BEFORE_OPT=1 %s -O3 -o %s %s 2>&1",
+            libqore_dir, qcc_bin, app, src));
+        assertTrue(is_file(app), "compiled: " + out);
+        return out;
+    }
+}

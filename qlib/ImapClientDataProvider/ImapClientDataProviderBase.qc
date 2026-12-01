@@ -136,10 +136,17 @@ public class ImapClientDataProviderBase inherits DataProvider::AbstractDataProvi
         ImapClient::ImapClient imap;
     }
 
+    private:internal {
+        #! True while the constructor creates the client from its creator's options (qore#6943)
+        bool constructing = False;
+    }
+
     #! Creates the object from constructor options
     constructor(*hash<auto> options,
             hash<string, hash<DataProviderOptionInfo>> con_opts = ConstructorOptions) {
         checkOptions("CONSTRUCTOR-ERROR", con_opts, options);
+        constructing = True;
+        on_exit constructing = False;
         imap = getImapClientConnection(options);
     }
 
@@ -162,8 +169,15 @@ public class ImapClientDataProviderBase inherits DataProvider::AbstractDataProvi
     /** @param options the constructor options
 
         @return a configured IMAP client
+
+        @throw PERMISSION-DENIED called outside of the constructor by code restricted from the network, also by the
+        code that the data provider was lent to, which would get a client for a server of its own (see
+        @ref sandbox_caller_domains, <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
     ImapClient::ImapClient getImapClientConnection(hash<auto> options) {
+        if (!constructing) {
+            check_caller_domain_access(DOM_NETWORK, "connecting to the IMAP server of the 'url' option");
+        }
         ImapClient::ImapClient client(options.url, options - "url");
         if (logger) {
             client.setLogger(logger);

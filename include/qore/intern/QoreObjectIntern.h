@@ -128,6 +128,19 @@ public:
         return keymap.find(key) != keymap.end();
     }
 
+    //! gives references to the private data with their class IDs (qore#7745), not the virtual entries of base classes,
+    //! which share the private data of the class that created it; each entry is referenced once it is in the vector,
+    //! so that the caller releases every entry given, also when an allocation fails
+    DLLLOCAL void getReferencedEntries(std::vector<std::pair<qore_classid_t, AbstractPrivateData*>>& entries) const {
+        for (const auto& i : keymap) {
+            if (!i.second.first || i.second.second) {
+                continue;
+            }
+            entries.push_back({i.first, i.second.first});
+            i.second.first->ref();
+        }
+    }
+
     DLLLOCAL void addToString(QoreString* str) const {
         for (keymap_t::const_iterator i = keymap.begin(), e = keymap.end(); i != e; ++i)
             str->sprintf("%d=<%p>, ", i->first, i->second.first);
@@ -310,12 +323,20 @@ public:
     QoreProgram* pgm;
     //! Immutable creation context; does not retain a Program or any Qore object
     QoreSandboxContext* sandbox_provenance = nullptr;
+    //! The restrictions of the code that created (or copied) an object of a class of a Program that is not a module's
+    //! that inherits a builtin class, applied for the calls of its builtin methods only (QoreBuiltinOriginFrame), or
+    //! nullptr (qore#7039)
+    /** The class's own methods run with its Program on the stack, which decides for them (they record nothing, see
+        qore_creation_origin_for()); the builtin methods that it inherits run where the creating code is not on the stack
+    */
+    QoreSandboxContext* builtin_origin = nullptr;
     //! The sandbox context that owns the object, or nullptr if no sandbox owns it (qore#6842)
     /** Set if sandboxed code created the object, or trusted class code directly in a method of an object that the
         sandbox that its caller is governed by owns (the object then also takes that object's provenance): then it
         is \c sandbox_provenance (not referenced again); or if trusted code transferred the object to the sandboxed
-        code that it served (qore_transfer_object_to_caller()): then it is the caller's context (referenced), which
-        is set once and never changed
+        code that it served (qore_transfer_object_to_caller()), or created it in a detached call (see
+        setCreatorOwnership(); qore#7745): then it is a context of its own (referenced), which is set once and never
+        changed
     */
     std::atomic<QoreSandboxContext*> sandbox_owner{nullptr};
     //! true if the object is a capability (qore#7052): an object of module code that the host's code created without
@@ -1177,6 +1198,19 @@ public:
     DLLLOCAL void setCopyProvenance(const qore_object_private& source);
 
     //! Returns the sandbox context that owns the object, or nullptr if no sandbox owns it (qore#6842)
+    //! Gives references to the values of the members of the object at every access level, from its internal storage
+    //! (also the members of each class, private:internal members), for the value-aware registration checks (qore#7745)
+    /** The caller releases the values.  Nothing for a deleted object.
+
+        @param private_data if not nullptr, also gives references to the private data of the object's builtin
+        classes, with their class IDs (the caller releases them)
+
+        @return 0 for OK, -1 if the members cannot be read now: the current thread holds the object's write lock, or
+        an allocation failed (the values given so far are in \a values)
+    */
+    DLLLOCAL int getMemberValuesForCheck(std::vector<QoreValue>& values,
+            std::vector<std::pair<qore_classid_t, AbstractPrivateData*>>* private_data = nullptr) const;
+
     DLLLOCAL QoreSandboxContext* getSandboxOwner() const {
         return sandbox_owner.load(std::memory_order_acquire);
     }
@@ -1184,8 +1218,17 @@ public:
     //! Marks a new object owned by a sandbox if the code that creates it makes it owned (qore#6842)
     /** See qore_creator_is_sandbox_owner(): an object that trusted class code creates in a method of an object that
         the sandbox owns also takes that object's provenance; called by the constructor while sandboxed code exists
+
+        It is the one place where the owner and the provenance of an object differ for a creation in a detached call
+        (SandboxManager::callDetached(); qore#7745): the owner is the context that the creation would have recorded
+        without the call (\a undetached), which names the trusting managers of the creating code, so the owner rules
+        of tenant isolation are not changed by the call; the provenance, which governs the later users of the object,
+        stays without them, also when the object takes the owner of the object in whose method it is created
+
+        @param undetached the context that the creation would have recorded outside of a detached call (referenced;
+        taken over), or nullptr if the creation was not detached
     */
-    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD void setCreatorOwnership();
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD void setCreatorOwnership(QoreSandboxContext* undetached);
 
     //! the implementation of getReferencedMemberNoMethod() and getReferencedMemberForSelf()
     /** @tparam CheckRead true to check the sandboxed read rule (qore#7033), false for a member of self

@@ -466,6 +466,11 @@ DLLEXPORT extern const TypedHashDecl* hashdeclModuleParseOptionMaskInfo;
 */
 DLLEXPORT extern const TypedHashDecl* hashdeclFtpResponseInfo;
 
+//! FtpEntryInfo hashdecl
+/** @since %Qore 3.0
+*/
+DLLEXPORT extern const TypedHashDecl* hashdeclFtpEntryInfo;
+
 //! ExtraPollFdInfo hashdecl
 /** @since %Qore 3.0
 */

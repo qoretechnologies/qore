@@ -432,7 +432,8 @@ public namespace Hl7v2Util {
         */
         public static Hl7v2Schema loadFile(string path, bool reload = False) {
             # the cache is process-wide: sandboxed code reads the file itself, with its own policy, and neither gets a
-            # schema that other code cached nor caches one for other code (qore#6747)
+            # schema that other code cached nor caches one for other code (qore#6747); any manager: a cache built on
+            # the caller's thread (qore#7838)
             if (!DataProvider::mayRegisterShared()) {
                 return new Hl7v2Schema(cast<hash>(Hl7v2SchemaValueSerializer::deserialize(
                     FileLocationHandler::getTextFileFromLocation(path))));
@@ -476,8 +477,9 @@ public namespace Hl7v2Util {
             change it
         */
         public static registerSchema(Hl7v2Schema schema) {
-            # a schema that sandboxed code registered would be used by other callers (qore#6747)
-            DataProvider::checkSharedRegistration("HL7 v2 schema registry", "schema", schema.version);
+            # a schema that sandboxed code registered would be used by other callers (qore#6747); code that a trusted
+            # (governed) sandbox governs registers only a schema with no code or provenance of a sandbox (qore#7838)
+            DataProvider::checkSharedRegistrationOf("HL7 v2 schema registry", "schema", schema.version, schema);
             # a registered schema is returned to every caller: sandboxed code cannot change it (issue #7683)
             if (SandboxManager::createsSharedObjects()) {
                 SandboxManager::shareObject(schema);
@@ -664,7 +666,12 @@ public namespace Hl7v2Util {
         }
 
         #! Generates a schema from all <tt>.xsd</tt> files below the given directory
+        /** @throw PERMISSION-DENIED the calling code is restricted from the file system and gives a local file, also
+            when the object was lent to it (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
+        */
         Hl7v2Schema generateSchemaFromDirectory(string dir, *hash<auto> opts = NOTHING) {
+            check_caller_file_access(sprintf("the HL7 v2 XML schema directory %y", dir));
             string source_dir = normalize_dir(dir);
             if (!is_dir(source_dir)) {
                 throw "HL7V2-SCHEMA-GEN-ERROR", sprintf("HL7 v2 XML schema directory does not exist: %y",
@@ -734,7 +741,12 @@ public namespace Hl7v2Util {
 
 %ifndef NoZip
         #! Generates a schema from a local ZIP file containing HL7 v2 XML schema files
+        /** @throw PERMISSION-DENIED the calling code is restricted from the file system and gives a local file, also
+            when the object was lent to it (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
+        */
         Hl7v2Schema generateSchemaFromZip(string path, *hash<auto> opts = NOTHING) {
+            check_caller_file_access(sprintf("the HL7 v2 XML schema ZIP file %y", path));
             if (!is_file(path)) {
                 throw "HL7V2-SCHEMA-GEN-ERROR", sprintf("HL7 v2 XML schema ZIP file does not exist: %y", path);
             }
@@ -762,7 +774,8 @@ public namespace Hl7v2Util {
         }
 
         private hash<string, string> collectXsdFiles(string dir) {
-            hash<string, string> rv;
+            # an empty hash for a directory with no schema files, so that the caller reports that no file was found
+            hash<string, string> rv = {};
             Dir d();
             d.chdir(dir);
             foreach string file in (sort(d.listFiles())) {

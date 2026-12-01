@@ -96,6 +96,13 @@ covered the ast, ir and jit modes; in the aot modes, each layout's pads and dead
 executable (and the environment pad is in the executable's environment), but the aot modes' layouts have not been
 validated (the validated trees had no qcc).
 
+Some of these tables no longer depend on addresses: the IR interpreter's tables of the locals of a call (the locals that
+its caller instantiated, `QoreIRLocalProbeSet`; the function's own locals; and the locals that the call instantiated,
+`IRLocalVarSet`), which `ensureLocalInstantiated()` and `cleanupInstantiatedLocals()` look up for each local of a call,
+are keyed by the locals' declaration numbers (qore#7924), so their lookups cost the same in every layout; before, a
+collision of two locals' addresses cost 7 to 14 instructions per probe or chain step, which moved the ir rows between
+layouts.
+
 When a delta of a row in one mode decides something, check its per-layout values with `CGROW_VERBOSE=1`.
 
 ### Comparing two builds
@@ -155,7 +162,7 @@ A row is named by its script and loop (`bench-func.q:fc`); names repeat between 
 | `bench-pseudo.q` | `pv` `pl` `pt` `ps` `tr` `lw` `ix` `il` `jl` `jf` `jm` | pseudo-methods: without an intrinsic, `<string>::length()`, `<int>::typeCode()`; `<string>::split()` and `trim()` of a string local, which AOT code calls without an argument list (qore#5578); `<string>::lwr()` of a string local, a fast path, `index()` of a string local and of its `lwr()` (qore#7711); `<list>::join()` and `join()` of a `list<string>` local and `<list>::join()` of a map of it, a fused join (qore#7731) |
 | `bench-member.q` | `mr` `mw` `pr` `pi` | a public member read and write, a private member read in the class's method, a base class's private member read on a subclass object (qore#6760) |
 | `bench-cf.q` | `cf` `cfa` | `call_function()` of a call reference, `call_function_args()` with one argument (qore#6052) |
-| `bench-funcref.q` | `fr` `fr0` | a call through a reference to a function of one int parameter, of no parameter, given to the loop's function as a typed parameter (qore#5578) |
+| `bench-funcref.q` | `fr` `fr0` `cl` `clc` | a call through a reference to a function of one int parameter, of no parameter, given to the loop's function as a typed parameter (qore#5578); a call of a closure of one int parameter without captured variables, with one captured int, given the same way (qore#5578 A2) |
 | `bench-callref.q` | `fr` `fr0` `cr` `sm` `br` `cf` `cfa` `cl` `clc` `mpr` | calls of a function reference with and without an argument, of an object method reference, a static method reference and a builtin function reference, `call_function()` and `call_function_args()` of a function reference, calls of a closure and of a closure with a captured local, `map` with a function reference over one element (qore#7028) |
 | `bench-instanceof.q` | `io` `iom` | two, six `instanceof` checks of objects of as many classes; in aot modes a hit of the type cache of the AOT runtime (qore#7416) |
 | `bench-enum.q` | `ok` `osz` `ofk` `oel` | an object's keys, `size()`, `firstKey()`, `elements` (qore#7048) |
@@ -169,6 +176,7 @@ A row is named by its script and loop (`bench-func.q:fc`); names repeat between 
 | `bench-temporary.q` | `tl` `th` `thc` | a temporary `list<int>` pair read with an index of `(x & 1)`, a temporary `hash<string, int>` read with a key that a conditional chooses from two literals, and with a constant key (qore#5578) |
 | `bench-owning.q` | `sf_try_w` `s_try_w` `m_try_w` `mf_try_w` `sf_w` `sf_try_r` | a call that owns a temporary list argument that the method writes: a final static, a static, an instance and a final instance method in a try block, a final static method outside one, a final static method that only reads it (qore#7043, #6860) |
 | `bench-listmut.q` | `lm` `lms` `lp` | a `list<int>` local built with `push` and changed with `+=` and with `-=` on the element pushed, as in the `list_mutate` kernel of `bench/runtime-comparison`, and the same loop reading the element without changing it (qore#5578) |
+| `bench-args.q` | `one` `eight` `sixteen` `seventeen` `thirtytwo` | a call of a function of 1, 8, 16, 17 and 32 int parameters: the IR interpreter passes up to 8 arguments in its C++ frame and counts the slots of up to 16 by a scan, more in the thread's scratch storage (qore#5728) |
 | `bench-floatacc.q` | `fl` `fi` `fd` `fs` `fr` | `+=` on a `float` local (qore#5578) with a `float` local, an `int`, a `float` function's call and a `float` static method's call as operand, which native code adds natively, and a `code<float()>` call reference's result, which takes the lvalue path |
 
 A new bench script follows the same form, which `examples/test/runner/test_cgrows_tool.py` checks: its first line is

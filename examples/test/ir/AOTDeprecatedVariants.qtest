@@ -1,0 +1,185 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    A call to a deprecated function, constructor, method or static method of a user module gives the same DEPRECATED
+    warning whether the module is loaded from its source (.qm) or from its AOT image (.qmod), and
+    %disable-warning deprecated suppresses it in both (qore#7899)
+*/
+
+%modern
+%no-child-restrictions
+
+%requires QUnit
+%requires ../TestInterpreter.qm
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires FsUtil
+
+%exec-class AOTDeprecatedVariantsTest
+
+class AOTDeprecatedVariantsTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string qcc_bin;
+        string libqore_dir;
+        #! the execution mode of this test, given to its child interpreters
+        *string exec_mode;
+
+        #! the warnings that the calls of the script give, in the order of its lines
+        const Expected = (
+            "DEPRECATED: call to deprecated function depFunc()",
+            "DEPRECATED: call to deprecated method DepClass::constructor()",
+            "DEPRECATED: call to deprecated method DepClass::depMethod()",
+            "DEPRECATED: call to deprecated method DepClass::depStatic()",
+        );
+    }
+
+    constructor() : QUnit::Test("AOTDeprecatedVariantsTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qcc_bin = TestInterpreter::qcc_compiler() ?? libqore_dir + "/qcc";
+        exec_mode = TestInterpreter::exec_mode(get_script_path());
+
+        addTestCase("deprecated variants warn alike from source and AOT", \testDeprecatedVariants());
+
+        set_return_value(main());
+    }
+
+    private string moduleCode() {
+        return "%modern
+
+module AOTDeprecatedMod {
+    version = \"1.0\";
+    desc = \"AOT deprecated variant regression module\";
+    author = \"Qore\";
+    license = \"MIT\";
+}
+
+public namespace AOTDeprecatedMod {
+    # only the int variant is deprecated
+    public deprecated int sub depFunc(int i) {
+        return i;
+    }
+
+    public int sub depFunc(string s) {
+        return s.size();
+    }
+
+    public int sub plainFunc() {
+        return 1;
+    }
+
+    public class DepClass {
+        private {
+            int v;
+        }
+
+        deprecated constructor(int v) {
+            self.v = v;
+        }
+
+        constructor() {
+            v = 2;
+        }
+
+        deprecated int depMethod() {
+            return v;
+        }
+
+        int plainMethod() {
+            return v;
+        }
+
+        deprecated static int depStatic() {
+            return 3;
+        }
+
+        static int plainStatic() {
+            return 4;
+        }
+    }
+}
+";
+    }
+
+    #! returns a script that calls each deprecated variant on a line of its own, and the others
+    private string scriptCode(bool disable) {
+        return "%modern\n"
+            + (disable ? "%disable-warning deprecated\n" : "")
+            + "%requires AOTDeprecatedMod\n"
+            "int sub run() {\n"
+            "    int rv = AOTDeprecatedMod::depFunc(1);\n"
+            "    rv += AOTDeprecatedMod::depFunc(\"ab\") + AOTDeprecatedMod::plainFunc();\n"
+            "    AOTDeprecatedMod::DepClass d1 = new AOTDeprecatedMod::DepClass(10);\n"
+            "    AOTDeprecatedMod::DepClass d2 = new AOTDeprecatedMod::DepClass();\n"
+            "    rv += d1.depMethod();\n"
+            "    rv += d2.plainMethod();\n"
+            "    rv += AOTDeprecatedMod::DepClass::depStatic();\n"
+            "    rv += AOTDeprecatedMod::DepClass::plainStatic();\n"
+            "    return rv;\n"
+            "}\n"
+            "printf(\"result: %d\\n\", run());\n";
+    }
+
+    private writeFile(string path, string data) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(data);
+        f.close();
+    }
+
+    private string runScript(string module_dir, string script_path) {
+        return backquote(sprintf("LD_LIBRARY_PATH=%s QORE_MODULE_DIR=%s %s -b %s%s 2>&1",
+            libqore_dir, module_dir, qore_bin, exec_mode ? "--exec-mode=" + exec_mode + " " : "", script_path));
+    }
+
+    #! returns the DEPRECATED warnings of the output, without their locations and hints
+    private list<string> warnings(string out) {
+        list<string> rv = ();
+        foreach string line in (out.split("\n")) {
+            *string w = (line =~ x/warning: (DEPRECATED: [^;]*);/)[0];
+            if (w) {
+                rv += w;
+            }
+        }
+        return rv;
+    }
+
+    testDeprecatedVariants() {
+        TmpDir tmp("qore-aot-deprecated-");
+        string tmp_dir = tmp.path;
+        string src_dir = tmp_dir + "/src";
+        string qmod_dir = tmp_dir + "/qmod";
+        mkdir(src_dir);
+        mkdir(qmod_dir);
+
+        string qm_path = src_dir + "/AOTDeprecatedMod.qm";
+        writeFile(qm_path, moduleCode());
+        string warn_path = tmp_dir + "/warn.q";
+        writeFile(warn_path, scriptCode(False));
+        string quiet_path = tmp_dir + "/quiet.q";
+        writeFile(quiet_path, scriptCode(True));
+
+        string qmod_path = qmod_dir + "/AOTDeprecatedMod.qmod";
+        string compile_out = backquote(sprintf("QORE_LIBDIR=%s %s -m --strip-source -o %s %s 2>&1",
+            libqore_dir, qcc_bin, qmod_path, qm_path));
+        assertTrue(is_file(qmod_path), "compiled module: " + compile_out);
+
+        # 1 + 2 + 1 + 10 + 2 + 3 + 4
+        string result = "result: 23";
+        foreach hash<auto> form in (("label": "source", "dir": src_dir), ("label": "AOT", "dir": qmod_dir)) {
+            string out = runScript(form.dir, warn_path);
+            assertRegex(result, out, form.label + ": " + out);
+            assertEq(Expected, warnings(out), form.label + ": the deprecated calls warn: " + out);
+            # each warning is located at the line of its call
+            list<int> lines = map $1.toInt(), (out =~ x/warn\.q:([0-9]+):[0-9]+: warning: DEPRECATED/g);
+            assertEq((4, 6, 8, 10), lines, form.label + ": warning lines: " + out);
+
+            out = runScript(form.dir, quiet_path);
+            assertRegex(result, out, form.label + " (disabled): " + out);
+            assertEq((), warnings(out), form.label + ": %disable-warning deprecated: " + out);
+            assertNRegex("DEPRECATED", out, form.label + ": no warning: " + out);
+        }
+    }
+}

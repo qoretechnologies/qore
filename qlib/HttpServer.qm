@@ -25,7 +25,7 @@
 %requires qore >= 1.0
 # need mime definitions
 %requires Mime >= 1.0
-%requires Util >= 1.0
+%requires Util >= 3.0
 %requires(reexport) HttpServerUtil >= 1.0
 %requires FileLocationHandler
 %requires Logger
@@ -468,6 +468,9 @@ log("started listener on %s", lh.desc);
 
 
     @section http1_7 HttpServer 1.7
+    - the methods that add a listener raise \c PERMISSION-DENIED for code restricted from the network, also for
+      the code that a server is lent to (see @ref sandbox_caller_domains;
+      <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     - a listener on a UNIX socket path, whose file the listener removes and creates, and the \c cert_loc and
       \c key_loc locations of a listener are refused to code restricted from the file system, also for a lent server
       (@ref HttpServer::HttpServer::addListener() "addListener()";
@@ -2113,9 +2116,15 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @ref waitForAsyncIo() manually.
 
         @since HttpServer 0.3.13.1
+
+        @throw PERMISSION-DENIED the calling code (also the code that the server is lent to) is restricted from the
+            network (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
     list<hash<auto>> addListeners(string bind, hash<HttpListenerOptionInfo> info,
             *reference<hash<string, string>> errmap) {
+        # the server listens with the module's access: not for code restricted from the network (qore#6943)
+        check_caller_domain_access(DOM_NETWORK, "adding a listener");
         list<hash<auto>> rv = addListenersAsync(bind, info, \errmap).get();
         if (info.sync) {
             waitForAsyncIo();
@@ -2158,9 +2167,15 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @endcode
 
         @since HttpServer 1.6
+
+        @throw PERMISSION-DENIED the calling code (also the code that the server is lent to) is restricted from the
+            network (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
     Future addListenersAsync(string bind, hash<HttpListenerOptionInfo> info,
             *reference<hash<string, string>> errmap) {
+        # the server listens with the module's access: not for code restricted from the network (qore#6943)
+        check_caller_domain_access(DOM_NETWORK, "adding a listener");
         return addListenersInternAsync(bind, info, \errmap);
     }
 
@@ -2189,8 +2204,14 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @ref waitForAsyncIo() manually.
 
         @since HttpServer 0.3.13.1
+
+        @throw PERMISSION-DENIED the calling code (also the code that the server is lent to) is restricted from the
+            network (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
     list<hash<auto>> addListeners(hash<HttpListenerOptionInfo> info, *reference<hash<string, string>> errmap) {
+        # the server listens with the module's access: not for code restricted from the network (qore#6943)
+        check_caller_domain_access(DOM_NETWORK, "adding a listener");
         list<hash<auto>> rv = addListenersAsync(info, \errmap).get();
         if (info.sync) {
             waitForAsyncIo();
@@ -2231,8 +2252,14 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @endcode
 
         @since HttpServer 1.6
+
+        @throw PERMISSION-DENIED the calling code (also the code that the server is lent to) is restricted from the
+            network (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
     Future addListenersAsync(hash<HttpListenerOptionInfo> info, *reference<hash<string, string>> errmap) {
+        # the server listens with the module's access: not for code restricted from the network (qore#6943)
+        check_caller_domain_access(DOM_NETWORK, "adding a listener");
         return addListenersInternAsync(info, \errmap);
     }
 
@@ -2263,8 +2290,14 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         (port \c 0) is one that no IPv4 socket uses.  A program that later binds a specific address of the port, such
         as \c 127.0.0.1, is refused it, also with \c SO_REUSEADDR, on macOS as on Linux.  See
         @ref Qore::Socket::bindINET() "Socket::bindINET()"
+
+        @throw PERMISSION-DENIED the calling code (also the code that the server is lent to) is restricted from the
+            network (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
      */
     hash<auto> addListener(int port) {
+        # the server listens with the module's access: not for code restricted from the network (qore#6943)
+        check_caller_domain_access(DOM_NETWORK, "adding a listener");
         hash<auto> rv = addListenerAsync(port).get();
         # sync defaults to True, so wait for async I/O to be ready
         waitForAsyncIo();
@@ -2299,8 +2332,14 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @endcode
 
         @since HttpServer 1.6
+
+        @throw PERMISSION-DENIED the calling code (also the code that the server is lent to) is restricted from the
+            network (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
      */
     Future addListenerAsync(int port) {
+        # the server listens with the module's access: not for code restricted from the network (qore#6943)
+        check_caller_domain_access(DOM_NETWORK, "adding a listener");
         return addListenerInternAsync(<HttpListenerOptionInfo>{
             "service": port,
         });
@@ -2338,8 +2377,14 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         (port \c 0) is one that no IPv4 socket uses.  A program that later binds a specific address of the port, such
         as \c 127.0.0.1, is refused it, also with \c SO_REUSEADDR, on macOS as on Linux.  See
         @ref Qore::Socket::bindINET() "Socket::bindINET()"
+
+        @throw PERMISSION-DENIED the calling code (also the code that the server is lent to) is restricted from the
+            network (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
      */
     hash<auto> addListener(hash<HttpListenerOptionInfo> opts) {
+        # the server listens with the module's access: not for code restricted from the network (qore#6943)
+        check_caller_domain_access(DOM_NETWORK, "adding a listener");
         hash<auto> rv = addListenerAsync(opts).get();
         if (opts.sync) {
             waitForAsyncIo();
@@ -2378,8 +2423,14 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @endcode
 
         @since HttpServer 1.6
+
+        @throw PERMISSION-DENIED the calling code (also the code that the server is lent to) is restricted from the
+            network (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
      */
     Future addListenerAsync(hash<HttpListenerOptionInfo> opts) {
+        # the server listens with the module's access: not for code restricted from the network (qore#6943)
+        check_caller_domain_access(DOM_NETWORK, "adding a listener");
         return addListenerInternAsync(opts);
     }
 
@@ -2395,10 +2446,20 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @return a hash with \c port and \c name keys
 
         @throw HTTP3-ERROR if certificate/key missing
+        @throw PERMISSION-DENIED the calling code (also the code that the server is lent to) is restricted from the
+            network (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
 
         @since Qore 3.0
     */
     hash<auto> addQuicListener(hash<HttpListenerOptionInfo> opts, int port = 0) {
+        # the server listens with the module's access: not for code restricted from the network (qore#6943)
+        check_caller_domain_access(DOM_NETWORK, "adding a listener");
+        return addQuicListenerIntern(opts, port);
+    }
+
+    #! Adds a QUIC listener; the caller's network domain was checked
+    private:internal hash<auto> addQuicListenerIntern(hash<HttpListenerOptionInfo> opts, int port = 0) {
         if (!opts.cert || !opts.key) {
             throw "HTTP3-ERROR", "QUIC requires SSL certificate and private key for TLS 1.3";
         }
@@ -2923,7 +2984,16 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             }
         }
 
-        delete smap.(l.getAddress());
+        # the bind addresses of the listener: a listener added on a random port (service "0") is renamed to the port
+        # that it was given, which its own address (getAddress()) does not follow, so the entries are found by the ID
+        # that they map to; one that stayed in smap after the stop made the next listener on the port refuse to bind
+        # (qore#8055)
+        int stopped_id = l.getID();
+        foreach string bind_key in (keys smap) {
+            if (smap{bind_key} == stopped_id) {
+                remove smap{bind_key};
+            }
+        }
         remove listeners.(l.getID());
         remove nmap.(l.getName());
         #printf("stopped %s c=%y\n", l.getAddress(), c.getCount());
@@ -3164,12 +3234,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             lm.enter();
             on_exit lm.exit();
 
-            id = smap{bind};
-            if (!id) {
-                id = nmap{bind};
-            }
+            # the ID of the first listener is 0: it is tested for existence, not for truth (qore#8055)
+            id = smap{bind} ?? nmap{bind};
 
-            if (!id) {
+            if (!exists id) {
                 throw "INVALID-LISTENER-ERROR", sprintf("there is no listener with name or bind address %y", bind);
             }
             l = reserveListenerStopUnlocked(id, \in_progress);
@@ -3342,11 +3410,13 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @ref nothing to remove it; if it returns @ref True, the call does not wait; an exception that it raises is
         ignored
 
-        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
     static dbgSetListenerStopWaitHook(*code<*bool(HttpServer, int)> hook) [dom=PROCESS_CONTROL] {
-        SandboxManager::checkProcessWideRegistration("set the listener stop wait hook of HTTP servers");
+        SandboxManager::checkProcessWideRegistrationOf("set the listener stop wait hook of HTTP servers", hook);
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the listener stop wait hook of HTTP servers from a context with "
@@ -4696,12 +4766,13 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         server stops, so a stopped server's logger is not kept by the controller and the controller's logger is that
         of a server still running, or the one it had before the servers set theirs.
 
-        A server that code that is sandboxed or acts for sandboxed code creates does not set its logger there: the
+        A server that code that is restricted or acts for restricted code creates does not set its logger there, nor
+        a server that code that a sandbox governs creates with a logger that records the provenance of a sandbox: the
         controller's logger is process-wide (see @ref sandbox_process_wide_registries), and the server logs its own
-        messages through its own logger anyway.
+        messages through its own logger anyway (qore#7745).
     */
     private:internal setControllerLogger() {
-        if (!SandboxManager::isProcessWideRegistrationAllowed()) {
+        if (!SandboxManager::isProcessWideRegistrationAllowedFor(logger)) {
             return;
         }
         AutoLock al(controller_logger_lck);
@@ -4741,10 +4812,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     controller_loggers[i + 1].prev = info.prev;
                 }
             } else if (Qore::AsyncIoController::getLogger() == info.logger
-                && SandboxManager::isProcessWideRegistrationAllowed()) {
+                && SandboxManager::isProcessWideRegistrationAllowedFor(info.prev)) {
                 # this server's logger is replaced only if nothing else has replaced it on the controller since; a
-                # stop by code that is sandboxed or acts for sandboxed code cannot change the process-wide logger, so
-                # the controller keeps it until another server sets or restores its own
+                # stop by code that may not register the previous logger (qore#7745) cannot change the process-wide
+                # logger, so the controller keeps it until another server sets or restores its own
                 Qore::AsyncIoController::setLogger(info.prev);
             }
             splice controller_loggers, i, 1;
@@ -4910,8 +4981,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     /** @throw INVALID-LISTENER-ERROR invalid listener bind address
     */
     private int getListenerIdFromBindUnlocked(string bind) {
-        *int id;
-        if (!(id = (smap{bind} ?? nmap{bind}))){
+        # the ID of the first listener is 0: it is tested for existence, not for truth (qore#8055)
+        *int id = smap{bind} ?? nmap{bind};
+        if (!exists id) {
             throw "INVALID-LISTENER-ERROR", sprintf("there is no listener with name or bind address %y", bind);
         }
         return id;
@@ -4974,7 +5046,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         lm.enter();
         on_exit lm.exit();
 
-        if (smap{sock}) {
+        if (exists smap{sock}) {
             throw "HTTPSERVER-ADDLISTENER-ERROR", sprintf("cannot add listener on %y; there is already an existing listener with this bind address", sock);
         }
 
@@ -5002,7 +5074,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         int id = seqListeners.next();
         info.name = base_name + sprintf("-%d", id);
 
-        if (nmap{info.name}) {
+        if (exists nmap{info.name}) {
             throw "HTTPSERVER-ADDLISTENER-ERROR",
                 sprintf("there is already an active listener with name %y", info.name);
         }
@@ -5108,6 +5180,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     if (info.additional_info) {
                         quic_opts.additional_info = info.additional_info;
                     }
+                    # the public method, which a subclass can override; the caller's network domain was checked
                     hash<auto> quic_info = addQuicListener(quic_opts, linfo.port);
                     quic_port_map{id} = quic_info.port;
                     quic_alt_svc_max_age{id} = quic_info.alt_svc_max_age;
@@ -7477,12 +7550,16 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         refs.target @= asyncTarget;
         return sub (code<nothing()> c) {
             # work of the module cleanup that leaves the end to another thread hands itself over to it (qore#7239)
-            c = AsyncIoController::wrapModuleCleanupWork(c);
+            # the code is handed over to the wrapper, so that this frame keeps no reference to it
+            *code<nothing()> w = AsyncIoController::wrapModuleCleanupWork(remove c);
             *HttpServerAsyncIo::HttpAsyncSocketIoController ctrl = refs.ctrl;
             *HttpServerAsyncIo::HttpAsyncTarget target = refs.target;
             if (ctrl && target) {
+                # the code is handed over to the task that runs it, and given back only if the submission fails, so
+                # that it is released in the worker, not in this thread (qore#7986)
+                *code<nothing()> unsubmitted;
                 try {
-                    ctrl.submitToHandlerPool(target, c);
+                    ctrl.submitToHandlerPoolOrGiveBack(target, remove w, \unsubmitted);
                     return;
                 } catch (hash<ExceptionInfo> ex) {
                     # code that may not be run in another thread is refused, never run elsewhere (qore#7056)
@@ -7490,16 +7567,21 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         rethrow;
                     }
                     # the pool is stopping or refuses the task: run it on a thread of its own
+                    w = remove unsubmitted;
+                    if (!w) {
+                        # a task took the code: it runs there
+                        return;
+                    }
                 }
             }
             try {
-                background c();
+                background w();
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "PERMISSION-DENIED") {
                     rethrow;
                 }
                 # no thread can be started (a thread limit): the end must still run, so it runs here
-                c();
+                w();
             }
         };
     }
@@ -9259,8 +9341,11 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     /** False for a server that has been deleted, or that is being destroyed in another thread, which cannot be called
         then (qore#7509): the listener's stop logs after it released the server's destructor, as the other log methods
         do
+
+        private:internal, so that a call of it, which every log check of a request makes, is a direct call in AOT code
+        (qore#7798)
     */
-    private bool serverLogInfoEnabled() {
+    private:internal bool serverLogInfoEnabled() {
         if (!serv) {
             return False;
         }
@@ -9399,11 +9484,13 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
 
         @param hook the hook, called with the listener in the thread of the stop, or @ref nothing to remove it
 
-        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
     static dbgSetStoppingHook(*code<nothing(HttpListener)> hook) [dom=PROCESS_CONTROL] {
-        SandboxManager::checkProcessWideRegistration("set the stopping hook of HTTP listeners");
+        SandboxManager::checkProcessWideRegistrationOf("set the stopping hook of HTTP listeners", hook);
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the stopping hook of HTTP listeners from a context with restricted "
@@ -9420,11 +9507,13 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
 
         @param hook the hook, called with the listener in the thread of the request, or @ref nothing to remove it
 
-        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
     static dbgSetRequestHook(*code<nothing(HttpListener)> hook) [dom=PROCESS_CONTROL] {
-        SandboxManager::checkProcessWideRegistration("set the request hook of HTTP listeners");
+        SandboxManager::checkProcessWideRegistrationOf("set the request hook of HTTP listeners", hook);
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the request hook of HTTP listeners from a context with restricted "
@@ -9449,11 +9538,13 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
 
         @param hook the hook, or @ref nothing to remove it
 
-        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
     static dbgSetStopPhaseHook(*code<nothing(HttpListener, string)> hook) [dom=PROCESS_CONTROL] {
-        SandboxManager::checkProcessWideRegistration("set the stop phase hook of HTTP listeners");
+        SandboxManager::checkProcessWideRegistrationOf("set the stop phase hook of HTTP listeners", hook);
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the stop phase hook of HTTP listeners from a context with "
@@ -11224,26 +11315,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             phi.clear();
         }
 
-        # Some handlers report persistence that legitimately toggles
-        # per-request (e.g. a handler that pins a thread only for the
-        # duration of an open transaction) while the underlying client
-        # connection continues to carry further persistent requests
-        # multiplexed over the same HTTP/2 stream set or HTTP/3 QUIC
-        # session.  For such handlers, tearing the dedicated thread down
-        # (and deregistering the persistent queue) on every per-request
-        # persistence clear races the next in-flight request on the same
-        # multiplexed connection: it is dispatched to a fresh pool thread
-        # that has none of the dedicated thread's thread-local resources.
-        # When the handler asks to keep the connection dedicated for its
-        # full lifetime, the dedicated thread is released only on
-        # connection close, an explicit end-of-session request, or the
-        # idle TTL (the contract documented in the QUEUE-TIMEOUT branch
-        # below).  The persistent-queue filter (getPersistentQueueFilter())
-        # already restricts which requests are routed to the dedicated
-        # thread, so unrelated requests on the same connection are
-        # unaffected.  Default handler behaviour (one-shot persistence) is
-        # unchanged: the flag stays False and the dedicated thread is
-        # released as soon as persistence clears.
+        # An HTTP/1.x handler can retain thread affinity between transactions on this connection. All requests on
+        # the connection continue to use its queue while the thread is dedicated.
         bool keep_connection_dedicated =
             phi.handler && phi.handler.keepPersistentConnectionDedicated();
 

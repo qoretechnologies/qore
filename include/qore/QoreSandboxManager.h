@@ -1228,10 +1228,11 @@ static inline bool qore_isolation_domain_is_mixed(const std::string& domain) {
     for code that is not the creating %Program's own: the code of a module or builtin code), combined with the parse
     options of the %Program whose code it runs, if that is not a module's %Program (a closure, function or method of
     a restricted %Program is restricted by that %Program, which records nothing), and with those of the %Program that
-    created it, if that is not a module's %Program (an object of a builtin class, or of a class of the host that it
-    imported, which records nothing).  For a method reference, the code is that of the method's class; for an object,
-    that of its class.  An object of a builtin class that module code created for restricted code, and a copy that
-    restricted code made of an object of the host, have no restrictions yet (issue #7039).
+    created it, if that is not a module's %Program (an object of a class of the host that it imported, which records
+    nothing).  For a method reference, the code is that of the method's class; for an object, that of its class.  An
+    object of a builtin class (or of a class that inherits one) records the restrictions of the code that created it,
+    also module code that created it for restricted code; a copy of such an object records those of the code that
+    copied it as well (issue #7039).
 
     @param v a call reference, a closure or an object; any other value has no restrictions
 
@@ -1286,7 +1287,10 @@ DLLEXPORT bool qore_caller_may_read_external_info();
     qore_caller_may_read_external_info(); sandboxed callers are refused regardless.
     For sandboxed code that is not restricted from external information, the refusal protects only what such code
     cannot reach otherwise: it reads the host's environment itself, reaches a metadata endpoint if its network policy
-    allows it, and reads a file-backed Kerberos store if its file system policy allows it
+    allows it, and reads a file-backed Kerberos store if its file system policy allows it.
+    A sandbox or a restriction from @ref QDOM_EXTERNAL_INFO is the boundary for the host's secrets: code restricted
+    only from other functional domains (ex: PO_NO_FILESYSTEM, PO_NO_NETWORK) may receive them, and this returns true
+    for it
 
     @since %Qore 3.0
 */
@@ -1318,6 +1322,63 @@ DLLEXPORT int qore_check_process_wide_registration(const char* what, ExceptionSi
 
 //! defined if qore_check_process_wide_registration() is available
 #define QORE_HAVE_CHECK_PROCESS_WIDE_REGISTRATION 1
+
+//! Refuses a change to a process-wide registry or setting by restricted code, or the registration of values that
+//! bring a sandbox to every later user (qore#7745)
+/** The value-aware form of qore_check_process_wide_registration(), for a registry or setting that the library or a
+    module keeps for the whole process:
+    - code that is restricted or acts for restricted code (see \c SandboxManager::isRestricted()) is refused, whatever
+      it registers (also if the governing sandbox cannot be resolved: it fails closed)
+    - code that a sandbox with an isolation domain governs (or a mixed one, or one that cannot be resolved) is refused,
+      also a setting with no value: what it registers or changes would be shared with the code of other domains
+    - code that a trusted (governed) sandbox governs (one that allows uncontrolled APIs) is allowed only if no value
+      that it registers (also in lists and hashes, and in the members of objects at every access level, also of
+      nested objects; a value that is nested too deeply or too large to be checked, or whose members cannot be read
+      at the time of the call, is refused) records the provenance of a sandbox
+      or the restrictions of the code that created it, or runs the code of a sandboxed %Program (an object of one of
+      its classes, its closure, function or method): such a value would bring the interrupts, limits and accounting of
+      the sandbox to every later user of the registry.  Such code creates the values that it registers in
+      \c SandboxManager::callDetached()
+    - code that no sandbox governs is not affected
+
+    A registry or setting that stores no code or object (a flag, a number, a string) passes no values (\a count 0):
+    then restricted code and code under an isolation domain are refused.  The no-value form qore_check_process_wide_registration() still refuses code
+    that any sandbox governs, for registries that do not name the values they store.
+
+    @param what what the caller tried to do, for the exception (ex: \c "set a signal handler")
+    @param values the values that are registered, or nullptr if \a count is 0
+    @param count the number of values
+    @param xsink raises \c SANDBOX-REGISTRATION-ERROR if the change is refused
+
+    @return 0 if the change is allowed, -1 if an exception was raised
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int qore_check_process_wide_registration_of(const char* what, const QoreValue* values, size_t count,
+    ExceptionSink* xsink);
+
+//! defined if qore_check_process_wide_registration_of() is available
+#define QORE_HAVE_CHECK_PROCESS_WIDE_REGISTRATION_OF 1
+
+//! Returns the class that an object describes (an object of a reflection class), or nullptr if it describes none
+typedef const QoreClass* (*q_sandbox_described_class_t)(const QoreObject* obj);
+
+//! Registers the function that returns the class that the objects of a class describe (qore#7745)
+/** For a module whose objects describe classes, such as the reflection module's \c Reflection::AbstractClass: the
+    value-aware registration checks (qore_check_process_wide_registration_of()) refuse an object that describes a class
+    that a sandboxed %Program declared (or one of its base classes), whose code that %Program's sandbox governs for
+    every later user that creates objects of it.  One class can be registered; a later registration replaces it.
+
+    @param cid the class ID of the objects (also of subclasses)
+    @param fn the function that returns the class that an object describes; nullptr is refused (fails closed)
+
+    @since %Qore 3.0
+*/
+DLLEXPORT void qore_register_sandbox_class_descriptor(qore_classid_t cid, q_sandbox_described_class_t fn);
+
+//! defined if qore_register_sandbox_class_descriptor() is available
+#define QORE_HAVE_SANDBOX_CLASS_DESCRIPTOR 1
+
 
 //! Returns the ID of the caller Program: the Program whose code called the running code (qore#6852)
 /** The caller Program is the first Program, from the running code outward, that is not a module's Program: library
@@ -1526,6 +1587,25 @@ DLLEXPORT QoreSandboxManager* qore_program_get_creator_sandbox(const QoreProgram
 
 //! defined if qore_program_get_creator_sandbox() is available (qore#7028)
 #define _QORE_HAS_PROGRAM_CREATOR_SANDBOX 1
+
+//! defined if the library withholds the non-public state of a lent object from code restricted from a lent domain
+/** The formatting, serialization and deserialization of an object with lent state withhold the non-public state of
+    the classes that trusted code declared from code that is restricted from the file system, the network or external
+    information by its parse options, as from sandboxed code (qore#7983); before, only sandboxed code was refused it.
+    An object has lent state if code that is not restricted from a lent domain created it for code that it lends to
+    (see @ref sandbox_lent_objects): an object that the host lends, the objects that the methods of such an object
+    create (also of another module's class), the objects created under a host grant, and copies of them.  The rule
+    applies under the trusted serialization APIs as well: it is decided for the code that calls the API, so a module
+    that calls them for a restricted caller still gets the state withheld.
+
+    A binary module that relies on the rule (for example one that formats or serializes such objects for a restricted
+    caller and leaves the decision to the library) checks this macro, which is defined in
+    <tt>qore/QoreSandboxManager.h</tt> (not included by <tt>qore/Qore.h</tt>), not the macros of other features of
+    the same release.
+
+    @since %Qore 3.0
+*/
+#define _QORE_HAS_LENT_STATE_SERIALIZATION 1
 
 //! defined if the uncontrolled-API policy of sandboxes is available
 /** QoreSandboxManager::setUncontrolledApiPolicy(), QoreSandboxManager::getUncontrolledApiPolicy() and
@@ -1768,6 +1848,8 @@ private:
 
     // applies the sandbox of the caller of a parse or a module load in another Program
     friend class QoreCallerSandboxHelper;
+    // applies the origin that an object records for the calls of its builtin methods (qore#7039)
+    friend class QoreBuiltinOriginFrame;
 };
 
 //! The sandbox that governs the current thread, captured so that it can govern work run on another thread

@@ -106,7 +106,7 @@ static void TimeZone_deserializer(QoreObject& self, const QoreHashNode* sdata, Q
     a region that is not present on the target machine, and a TimeZone loaded from a zoneinfo file given as a path does
     not deserialize, as a deserialized name never opens a file (see @ref serializable_time_zones).
 */
-qclass TimeZone [arg=TimeZoneData* z; vparent=Serializable; serializer=reinterpret_cast<q_serializer_t>(TimeZone_serializer); deserializer=TimeZone_deserializer];
+qclass TimeZone [arg=TimeZoneData* z; vparent=Serializable; serializer=reinterpret_cast<q_serializer_t>(TimeZone_serializer); deserializer=TimeZone_deserializer; flags=noQoreValues];
 
 //! Creates the TimeZone object based on the region name (ex: \c "America/Chicago")
 /** @param region The region name for the time zone (ex: \c "America/Chicago"); if the zoneinfo file for the region cannot be found or parsed (on UNIX) or if the registry entry cannot be found (on Windows), then an exception is thrown

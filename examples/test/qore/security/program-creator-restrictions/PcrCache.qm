@@ -1,0 +1,56 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module of program-creator-restrictions.qtest: it keeps Programs for all of its callers and compiles the code of
+# its callers in them
+
+%modern
+
+module PcrCache {
+    version = "1.0";
+    desc = "compiles the code of its callers in Programs that it keeps (program-creator-restrictions.qtest)";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace PcrCache {
+#! the Programs kept for all callers, by name; the test calls the module from one thread at a time
+our hash<string, Program> cache;
+
+#! creates the Program with the given name for whoever calls first
+public nothing sub create(string name) {
+    cache{name} = new Program(PO_NEW_STYLE | PO_ALLOW_REPARSE);
+}
+
+#! parses a function of the caller in the Program with the given name and calls it
+public auto sub parse(string name, string func, string src) {
+    Program p = cache{name};
+    p.parse(src, "pcr-cache-" + func);
+    return p.callFunction(func);
+}
+
+#! parses a function of the caller in the Program with the given name in two steps and calls it
+public auto sub parse_pending(string name, string func, string src) {
+    Program p = cache{name};
+    p.parsePending(src, "pcr-cache-" + func);
+    p.parseCommit();
+    return p.callFunction(func);
+}
+
+#! evaluates an expression of the caller in the Program with the given name
+public auto sub expression(string name, string expr) {
+    Expression e(cache{name}, expr, "pcr-cache-expression");
+    return e.eval();
+}
+
+#! calls a function of the Program with the given name
+public auto sub call(string name, string func) {
+    return cache{name}.callFunction(func);
+}
+
+#! returns True if the Program with the given name has the restriction
+public bool sub restricted(string name, string option) {
+    return cache{name}.getFullParseOptions().hasAll(option);
+}
+}

@@ -1,0 +1,321 @@
+#!/usr/bin/env python3
+"""A call of a user function allocates nothing once warmed up (qore#5728)
+
+The IR interpreter and the native code that calls through it made heap allocations in every call: a hash map that
+counted the slots of the arguments (one allocation per argument and one for its buckets), and the array of the
+NaN-boxed arguments of a call of more than 8 arguments; so the cost of a call depended on the state of the allocator.
+They now take their arrays from storage of the thread that is kept between calls (IRCallScratch).
+
+These tests count the calls of the allocation functions (malloc() and the like, operator new) under callgrind in a
+loop of calls of a function of 1, 8, 12, 16, 17 and 32 int parameters (all given one local, or each a value of its
+own), in two runs of the loop of different lengths: the difference of the counts over the difference of the lengths is
+the number of allocations of a call, which must be 0 in the ir, tiered (QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1) and
+jit modes, with the loop in a function and, in jit mode, also at the top level (which jit mode compiles to native
+code).  QORE_JIT_SYNC_COMPILE=1 makes a compilation that a call starts end before the call goes on, so that the
+background compilation of the tiered mode is done before the loop's steady state and does not vary between the runs.
+The counts are counts of calls, which do not depend on the load of the host or on the layout of the heap.  A function
+that allocates in every call (it builds a string) shows that the count sees the allocations.
+
+A call of a function of two variants whose arguments have no type when it is parsed (an object, an int or a string
+read from a list<auto>) is matched at run time: the IR interpreter's generic call code and the
+native code's call helper built a new argument list for it, the generic call code also a copy of the call's node, and
+the helper an exception sink, in every call (3 calls of operator new and 5 of malloc).  They take the list from the
+thread's spare implicit argument lists now, which get it back when the called code kept no reference to it (qore#8056),
+and the call allocates nothing either.
+
+The qore tested is QORE_BINARY, else the one in QORE_TEST_BUILD_DIR, else build/qore in this tree, with the libqore of
+its directory; the tests are skipped without one or without valgrind.
+
+Copyright (C) 2026 Qore Technologies, s.r.o.
+"""
+
+from concurrent.futures import ThreadPoolExecutor
+import collections
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[3]
+
+#: the numbers of parameters of the functions called: up to 8 arguments are on the C++ stack and up to 16 are counted by
+#: a scan; more are in the thread's scratch storage
+ARG_COUNTS = (1, 8, 12, 16, 17, 32)
+
+#: the iterations of the two runs; the first ones warm the call up (the scratch storage, the frames, the promotion)
+N0 = 200
+N1 = 1200
+
+#: the allocation functions whose calls are counted (operator new and its variants are counted by their prefix)
+ALLOC_FUNCTIONS = {"malloc", "calloc", "realloc", "reallocarray", "aligned_alloc", "posix_memalign", "memalign",
+                   "valloc", "pvalloc", "__libc_malloc", "__libc_calloc", "__libc_realloc", "__libc_memalign",
+                   "__libc_valloc", "__libc_pvalloc"}
+
+
+def qore_binary():
+    """Returns the qore to test, or None"""
+    binary = os.environ.get("QORE_BINARY")
+    if binary:
+        return Path(binary)
+    build = os.environ.get("QORE_TEST_BUILD_DIR")
+    candidate = Path(build) / "qore" if build else ROOT / "build/qore"
+    return candidate if candidate.exists() else None
+
+
+#: the kinds of the arguments of the calls matched at run time (qore#8056)
+RUNTIME_MATCHED_KINDS = ("object", "int", "string")
+
+
+#: the numbers of arguments of the calls matched at run time: a spare list holds up to 15 (LIST_PAD) without growing
+RUNTIME_MATCHED_NARGS = (1, 2, 15)
+
+#: a call of more arguments grows its list, which is then freed instead of being kept as a spare list
+RUNTIME_MATCHED_GROWING_NARGS = 16
+
+
+def runtime_matched_script(kind, nargs=1):
+    """Returns a script that calls a function of nargs parameters ENV.N times with arguments read from a list<auto>,
+    whose values have no type when the call is parsed, of a function with two variants that differ in the type of
+    the first parameter, so that the variant of the call is matched at run time (qore#8056): objects, ints or
+    strings, in a function (L=fn) or at the top level (L=top)
+
+    A function of a single variant is not enough: its call is compiled as a direct call, which checks the types of
+    the arguments at run time and makes no argument list, so its cells would measure no call matched at run time"""
+    decl, param, body, other = {
+        "object": ("class T { public { int v = 1; } }\nlist<auto> l = (new T(), new T(), new T(), new T());",
+                   "T o", "return o.v;", "string"),
+        "int": ("list<auto> l = (1, 2, 3, 4);", "int x", "return x;", "string"),
+        "string": ('list<auto> l = ("a" + 1, "b" + 2, "c" + 3, "d" + 4);', "string s", "return s.size();", "bool"),
+    }[kind]
+    # the first parameter is the one that the body reads; the others take the same kind of value
+    ptype, pname = param.split()
+    rest = "".join(", %s %s%d" % (ptype, pname, k) for k in range(1, nargs))
+    params = param + rest
+    # the other variant, which the calls do not match: its first parameter takes another type
+    other_params = "%s %s%s" % (other, pname, rest)
+    args = ", ".join("l[(i + %d) %% 4]" % k if k else "l[i % 4]" for k in range(nargs))
+    return """%%modern
+%(decl)s
+int sub f(%(params)s) { %(body)s }
+int sub f(%(other_params)s) { return -1; }
+int sub run(int n) {
+    int t = 0;
+    for (int i = 0; i < n; ++i) {
+        t += f(%(args)s);
+    }
+    return t;
+}
+int n = ENV.N.toInt();
+if (ENV.L == "fn") {
+    run(n);
+} else {
+    int t = 0;
+    for (int i = 0; i < n; ++i) {
+        t += f(%(args)s);
+    }
+}
+""" % {"decl": decl, "params": params, "other_params": other_params, "body": body, "args": args}
+
+
+def call_script(nargs, allocating=False, distinct=False):
+    """Returns a script that calls a function of nargs int parameters ENV.N times, in a function (L=fn) or at the top
+    level (L=top); with distinct, each argument is a value of its own (i + k), otherwise all are the local i"""
+    params = ", ".join("int a%d" % i for i in range(nargs))
+    args = ", ".join(("i + %d" % k if k else "i") if distinct else "i" for k in range(nargs))
+    body = "return a0 + a%d;" % (nargs - 1)
+    if allocating:
+        # a string built in every call, which allocates
+        body = "string s = sprintf(\"%%d-%%d\", a0, a%d); return s.size();" % (nargs - 1)
+    return """%%modern
+int sub f(%(params)s) { %(body)s }
+int sub run(int n) {
+    int t = 0;
+    for (int i = 0; i < n; ++i) {
+        t += f(%(args)s);
+    }
+    return t;
+}
+int n = ENV.N.toInt();
+if (ENV.L == "fn") {
+    run(n);
+} else {
+    int t = 0;
+    for (int i = 0; i < n; ++i) {
+        t += f(%(args)s);
+    }
+}
+""" % {"params": params, "args": args, "body": body}
+
+
+def parse_alloc_calls(path):
+    """Returns the number of calls of the allocation functions in a callgrind output file, by kind (\"operator new\"
+    for operator new and its variants, \"malloc\" for the C allocation functions)"""
+    names = {}
+
+    def name(text):
+        # name compression: "(<id>) <name>" the first time, "(<id>)" afterwards
+        m = re.match(r"\((\d+)\)(?: (.*))?$", text)
+        if not m:
+            return text
+        if m.group(2) is not None:
+            names[m.group(1)] = m.group(2)
+        return names.get(m.group(1), text)
+
+    counts = collections.Counter()
+    callee = None
+    with open(path, errors="replace") as f:
+        for line in f:
+            if line.startswith("cfn="):
+                callee = name(line[4:].rstrip("\n"))
+            elif line.startswith("fn="):
+                # a function's name is compressed in fn= lines too
+                name(line[3:].rstrip("\n"))
+            elif line.startswith("calls=") and callee is not None:
+                n = int(line[6:].split()[0])
+                if callee.startswith("operator new"):
+                    counts["operator new"] += n
+                elif callee in ALLOC_FUNCTIONS:
+                    counts["malloc"] += n
+    return counts
+
+
+class CallAllocationTest(unittest.TestCase):
+    """The calls of the allocation functions per call of a user function"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.qore = qore_binary()
+        cls.valgrind = shutil.which("valgrind")
+
+    def setUp(self):
+        if not self.valgrind:
+            self.skipTest("valgrind is not installed")
+        if not self.qore:
+            self.skipTest("no qore: set QORE_BINARY or QORE_TEST_BUILD_DIR, or build build/qore")
+        self.tmp = Path(tempfile.mkdtemp(prefix="qore-call-alloc-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def env(self, mode, location, n):
+        env = {k: v for k, v in os.environ.items() if k not in ("QORE_MODULE_DIR", "QORE_INCLUDE_DIR")}
+        env.update(N="%05d" % n, L=location, QORE_JIT_SYNC_COMPILE="1",
+                   LD_LIBRARY_PATH=str(self.qore.resolve().parent))
+        if mode == "tiered":
+            env.update(QORE_IR_THRESHOLD="1", QORE_JIT_THRESHOLD="1")
+        else:
+            env.pop("QORE_IR_THRESHOLD", None)
+            env.pop("QORE_JIT_THRESHOLD", None)
+        return env
+
+    def count(self, script, mode, location, n, tag):
+        """Runs the script under callgrind and returns its allocation calls"""
+        out = self.tmp / ("cg-%s.out" % tag)
+        args = [self.valgrind, "--tool=callgrind", "--callgrind-out-file=%s" % out, str(self.qore), "-b"]
+        if mode != "tiered":
+            args.append("--exec-mode=%s" % mode)
+        args.append(str(script))
+        p = subprocess.run(args, env=self.env(mode, location, n), capture_output=True, text=True, timeout=600)
+        if p.returncode:
+            raise RuntimeError("%s exited with %d: %s" % (" ".join(args), p.returncode, p.stderr[-2000:]))
+        return parse_alloc_calls(out)
+
+    def per_call(self, nargs, mode, location, allocating=False, distinct=False):
+        """Returns the allocation calls of one call, by kind"""
+        name = "%d%s%s" % (nargs, "-alloc" if allocating else "", "-distinct" if distinct else "")
+        script = self.tmp / ("calls-%s.q" % name)
+        if not script.exists():
+            script.write_text(call_script(nargs, allocating, distinct))
+        tag = "%s-%s-%s" % (name, mode, location)
+        c0 = self.count(script, mode, location, N0, tag + "-0")
+        c1 = self.count(script, mode, location, N1, tag + "-1")
+        return {kind: (c1[kind] - c0[kind]) / (N1 - N0) for kind in ("operator new", "malloc")}
+
+    def per_runtime_matched_call(self, kind, mode, location, nargs=1):
+        """Returns the allocation calls of one call matched at run time (qore#8056), by kind of allocation"""
+        script = self.tmp / ("runtime-matched-%s-%d.q" % (kind, nargs))
+        if not script.exists():
+            script.write_text(runtime_matched_script(kind, nargs))
+        tag = "runtime-matched-%s-%d-%s-%s" % (kind, nargs, mode, location)
+        c0 = self.count(script, mode, location, N0, tag + "-0")
+        c1 = self.count(script, mode, location, N1, tag + "-1")
+        return {kind: (c1[kind] - c0[kind]) / (N1 - N0) for kind in ("operator new", "malloc")}
+
+    def run_cells(self, cells, allocating=False, distinct=False):
+        """Returns the allocations per call of the cells (nargs, mode, location), run side by side"""
+        # the CPUs that the process may use (a CI pod's), at most 4 runs at a time
+        cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 2)
+        workers = max(1, min(4, cpus // 2))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = {cell: pool.submit(self.per_call, *cell, allocating, distinct) for cell in cells}
+            return {cell: f.result() for cell, f in futures.items()}
+
+    def test_calls_allocate_nothing(self):
+        cells = [(nargs, mode, "fn") for mode in ("ir", "tiered", "jit") for nargs in ARG_COUNTS]
+        cells += [(nargs, "jit", "top") for nargs in ARG_COUNTS]
+        for (nargs, mode, location), counts in self.run_cells(cells).items():
+            with self.subTest(nargs=nargs, mode=mode, location=location):
+                self.assertEqual({"operator new": 0, "malloc": 0}, counts)
+
+    def test_calls_of_distinct_arguments_allocate_nothing(self):
+        # each argument in a slot of its own: the counts of a call of more than 16 have an entry for each
+        cells = [(nargs, mode, "fn") for mode in ("ir", "tiered") for nargs in (12, 17, 32)]
+        for (nargs, mode, location), counts in self.run_cells(cells, distinct=True).items():
+            with self.subTest(nargs=nargs, mode=mode, location=location):
+                self.assertEqual({"operator new": 0, "malloc": 0}, counts)
+
+    def run_runtime_matched_cells(self, cells):
+        """Returns the allocations per call of the cells (kind, mode, location, nargs), run side by side"""
+        cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 2)
+        with ThreadPoolExecutor(max_workers=max(1, min(4, cpus // 2))) as pool:
+            futures = {cell: pool.submit(self.per_runtime_matched_call, *cell) for cell in cells}
+            return {cell: f.result() for cell, f in futures.items()}
+
+    def test_runtime_matched_calls_allocate_nothing(self):
+        # calls whose variant is matched at run time take their argument list from the thread's spare lists (qore#8056)
+        cells = [(kind, mode, location, 1) for mode in ("ir", "tiered", "jit") for location in ("fn", "top")
+                 for kind in RUNTIME_MATCHED_KINDS]
+        # the numbers of arguments that a spare list holds without growing
+        cells += [("object", mode, "fn", nargs) for mode in ("ir", "tiered", "jit")
+                  for nargs in RUNTIME_MATCHED_NARGS if nargs != 1]
+        for (kind, mode, location, nargs), counts in self.run_runtime_matched_cells(cells).items():
+            with self.subTest(kind=kind, mode=mode, location=location, nargs=nargs):
+                self.assertEqual({"operator new": 0, "malloc": 0}, counts)
+
+    def test_runtime_matched_calls_of_many_arguments_allocate(self):
+        # negative test: a call of more arguments than a spare list holds grows its list, which is freed when the call
+        # returns, so it allocates in every call
+        cells = [("object", mode, "fn", RUNTIME_MATCHED_GROWING_NARGS) for mode in ("ir", "jit")]
+        for (kind, mode, location, nargs), counts in self.run_runtime_matched_cells(cells).items():
+            with self.subTest(mode=mode, nargs=nargs):
+                self.assertGreaterEqual(counts["malloc"], 1)
+
+    def test_allocations_are_counted(self):
+        # negative test: a call that allocates is seen, in each mode
+        cells = [(nargs, mode, "fn") for mode in ("ir", "tiered", "jit") for nargs in (1, 17)]
+        for (nargs, mode, location), counts in self.run_cells(cells, True).items():
+            with self.subTest(nargs=nargs, mode=mode, location=location):
+                self.assertGreaterEqual(counts["malloc"], 1)
+
+
+class ParseAllocCallsTest(unittest.TestCase):
+    """The count of the allocation calls in a callgrind output file"""
+
+    def test_parse_alloc_calls(self):
+        # the name compression of callgrind's output: a name is given once with its id, then by its id alone
+        out = Path(tempfile.mkdtemp(prefix="qore-call-alloc-parse-")) / "cg.out"
+        self.addCleanup(shutil.rmtree, out.parent, True)
+        out.write_text("fn=(1) main\n"
+                       "cfn=(2) malloc\ncalls=3 0\n0 10\n"
+                       "cfn=(3) operator new(unsigned long)\ncalls=2 0\n0 10\n"
+                       "fn=(4) other\n"
+                       "cfn=(2)\ncalls=4 0\n0 10\n"
+                       "cfn=(5) free\ncalls=7 0\n0 10\n"
+                       "cfn=(3)\ncalls=1 0\n0 10\n")
+        self.assertEqual({"malloc": 7, "operator new": 3}, dict(parse_alloc_calls(out)))
+
+
+if __name__ == "__main__":
+    unittest.main()
