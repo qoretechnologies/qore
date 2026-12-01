@@ -40,6 +40,8 @@ REMOVED_MACROS = (
 DEAD_CONDITION_MACROS = (
     "OPENSSL_NO_SHA", "OPENSSL_NO_SHA0", "OPENSSL_NO_SHA1", "OPENSSL_NO_SHA256", "OPENSSL_NO_SHA512",
     "OPENSSL_NO_RSA", "NO_MD2", "SSL_OP_IGNORE_UNEXPECTED_EOF",
+    # LibreSSL and BoringSSL are not supported (the configuration rejects them), so their macros are never defined
+    "LIBRESSL_VERSION_NUMBER", "OPENSSL_IS_BORINGSSL",
 )
 
 # the lowest supported value of each version macro
@@ -50,7 +52,7 @@ _INT = r"(0[xX][0-9a-fA-F]+|\d+)(?:[uU](?:ll|LL|[lL])?|(?:ll|LL|[lL])[uU]?)?\b"
 _OP = r"(<=|>=|==|!=|<|>)"
 _COMPARISON = re.compile(r"\b" + _MACRO + r"\s*" + _OP + r"\s*" + _INT + r"|\b" + _INT + r"\s*" + _OP + r"\s*" + _MACRO
                          + r"\b")
-_PREREQ = re.compile(r"\bOPENSSL_VERSION_PREREQ\s*\(\s*(\d+)[uUlL]*\s*,\s*(\d+)[uUlL]*\s*\)")
+_PREREQ = re.compile(r"\bOPENSSL_VERSION_PREREQ\s*\(\s*(0[xX][0-9a-fA-F]+|\d+)[uUlL]*\s*,\s*(0[xX][0-9a-fA-F]+|\d+)[uUlL]*\s*\)")
 # the minor and patch versions only mean something together with the major version
 _PARTIAL = re.compile(r"\bOPENSSL_VERSION_(MINOR|PATCH)\b")
 # OpenSSL 3.5 and later define all of these, so a test for them has a fixed result
@@ -64,6 +66,15 @@ _SWAPPED = {"<": ">", ">": "<", "<=": ">=", ">=": "<=", "==": "==", "!=": "!="}
 # a single token in parentheses (ex: (0x30000000L) or (OPENSSL_VERSION_MAJOR)), which the preprocessor reads as the
 # token itself
 _PARENTHESIZED = re.compile(r"\(\s*([A-Za-z_]\w*|(?:0[xX][0-9a-fA-F]+|\d+)[uUlL]*)\s*\)")
+
+
+_COMMENT = re.compile(r"/\*.*?\*/|//.*")
+
+
+def _strip_comments(line):
+    """Returns the line with its comments replaced by a space, as the preprocessor reads it (a comment between tokens
+    must not hide a check)"""
+    return _COMMENT.sub(" ", line)
 
 
 def _unparenthesize(line):
@@ -103,7 +114,7 @@ def dead_version_checks(line):
     has to check (or which are written with OPENSSL_VERSION_NUMBER or OPENSSL_VERSION_PREREQ()); checks that tell
     supported versions apart (ex: OpenSSL 4) are allowed"""
     found = []
-    line = _unparenthesize(line)
+    line = _unparenthesize(_strip_comments(line))
     for m in _COMPARISON.finditer(line):
         if m.group(1):
             macro, op, value = m.group(1), m.group(2), _int(m.group(3))
@@ -261,7 +272,11 @@ class OpenSslMinimumSourceTest(unittest.TestCase):
                      "#if defined(OPENSSL_VERSION_MAJOR)", "#ifdef OPENSSL_VERSION_NUMBER",
                      "#elif !defined OPENSSL_VERSION_PREREQ", "#ifndef OPENSSL_VERSION_NUMBER",
                      "#if defined(OPENSSL_VERSION_MINOR)", "#if defined(OPENSSL_VERSION_PATCH) && X",
-                     "#if OPENSSL_VERSION_PREREQ(3, 08)",
+                     "#if OPENSSL_VERSION_PREREQ(3, 08)", "#if OPENSSL_VERSION_PREREQ(0x3, 0)",
+                     "#if OPENSSL_VERSION_PREREQ(3, 0x5)", "#elifdef OPENSSL_VERSION_MAJOR",
+                     "#elifndef OPENSSL_VERSION_PREREQ",
+                     # comments between tokens
+                     "#if OPENSSL_VERSION_NUMBER /* 1.1.1 */ >= 0x10101000L", "#if defined/**/OPENSSL_VERSION_NUMBER",
                      # the minor and patch versions only mean something with the major version: they are reported
                      # for a human to check, or to be written with OPENSSL_VERSION_NUMBER or OPENSSL_VERSION_PREREQ()
                      "#if OPENSSL_VERSION_MAJOR == 3 && OPENSSL_VERSION_MINOR < 5", "#if OPENSSL_VERSION_MINOR >= 5",
@@ -301,9 +316,13 @@ class OpenSslMinimumSourceTest(unittest.TestCase):
             "    && !defined(OPENSSL_NO_MD2)",                    # 11
             "#  ifndef  OPENSSL_NO_SHA512",                       # 12: flagged
             "// OPENSSL_NO_RSA cannot be defined",                # 13: a comment
-            "#endif",                                             # 14
+            "#ifdef LIBRESSL_VERSION_NUMBER",                     # 14: flagged: LibreSSL is not supported
+            "#if defined(OPENSSL_IS_BORINGSSL)",                  # 15: flagged: BoringSSL is not supported
+            "// LibreSSL and BoringSSL are rejected",             # 16: a comment
+            "#if OPENSSL_VERSION_NUMBER >= 0x40000000L // was >= 0x10101000L",  # 17: the comment is no check
+            "#endif",                                             # 18
         ))
-        self.assertEqual([2, 3, 5, 7, 12], [number for number, _ in scan_source(source)])
+        self.assertEqual([2, 3, 5, 7, 12, 14, 15], [number for number, _ in scan_source(source)])
 
 
 if __name__ == "__main__":
