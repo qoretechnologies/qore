@@ -24492,6 +24492,48 @@ void SocketHttp2ClientMultiplexPollOperation::takeResponseHeaderEvents(
     }
 }
 
+void SocketHttp2ClientMultiplexPollOperation::queueStreamingUndelivered(int32_t stream_id, ExceptionSink* xsink) {
+    assert(h2_session);
+    std::unique_ptr<Http2StreamInfo> hdr_stream;
+    std::vector<char> body;
+    if (!h2_session->takeStreamingUndelivered(stream_id, hdr_stream, body)) {
+        return;
+    }
+    // the outputs are made before they are queued, so that they are queued together and in order
+    ReferenceHolder<QoreHashNode> hdr_resp(xsink);
+    if (hdr_stream) {
+        // a headers-only event, as made by the read pass (see continuePoll())
+        hdr_resp = new QoreHashNode(autoTypeInfo);
+        hdr_resp->setKeyValue("stream_id", (int64)stream_id, xsink);
+        hdr_resp->setKeyValue("status_code", (int64)hdr_stream->status_code, xsink);
+        if (!hdr_stream->headers.empty()) {
+            hdr_resp->setKeyValue("headers", httpMultiHeadersToQoreHash(hdr_stream->headers), xsink);
+        }
+    }
+    ReferenceHolder<QoreHashNode> body_resp(xsink);
+    if (!body.empty()) {
+        // intermediate data, as delivered by the read pass: no end_stream
+        SimpleRefHolder<BinaryNode> b(new BinaryNode);
+        b->append(body.data(), body.size());
+        body_resp = new QoreHashNode(autoTypeInfo);
+        body_resp->setKeyValue("stream_id", (int64)stream_id, xsink);
+        body_resp->setKeyValue("body", b.release(), xsink);
+    }
+    if (*xsink) {
+        return;
+    }
+    AutoLocker al(response_lock);
+    // a reference is released only once the queue has taken it (push_back() changes nothing if it throws)
+    if (hdr_resp) {
+        completed_responses.push_back(*hdr_resp);
+        hdr_resp.release();
+    }
+    if (body_resp) {
+        completed_responses.push_back(*body_resp);
+        body_resp.release();
+    }
+}
+
 void SocketHttp2ClientMultiplexPollOperation::onStreamComplete(int32_t stream_id, Http2StreamInfo* stream,
         ExceptionSink* xsink) {
     // Build response hash from stream info
@@ -24524,6 +24566,15 @@ void SocketHttp2ClientMultiplexPollOperation::onStreamComplete(int32_t stream_id
             completed_responses.push_back(response.release());
         }
         return;
+    }
+
+    // a streaming response that the peer reset before its END_STREAM gets what it received before the reset, ahead
+    // of the error below: the reset closes the stream in the read that received it, before the read pass delivers
+    // the stream's header and data (see continuePoll()), and the record of the closed stream, which holds them, is
+    // removed then; a stream that the peer refused was not processed (qore#8130)
+    if (stream->streaming && stream->state == Http2StreamState::Closed && !stream->end_stream_received
+            && stream->error_code != NGHTTP2_REFUSED_STREAM) {
+        queueStreamingUndelivered(stream_id, xsink);
     }
 
     // If the stream was reset by the peer (RST_STREAM with non-zero error
