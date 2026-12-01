@@ -18,9 +18,9 @@
     the pseudo-methods of \<object\> (and those of \<value\> that it inherits) called by name on an object of a user
     class of a Program of another isolation domain give what they give outside the build, as the operators on the
     object do, on the first (uncached) call of a call site and on the following ones; the methods of the class, a
-    method with the name of a pseudo-method, a member with such a name that holds code, methodGate(), the builtin
-    methods of a user subclass of a builtin class, and the call reference that \<object\>::getCallReference()
-    returns, are still refused.  The checks are in isolation-pseudo-methods/isolation-pseudo-methods-worker.q, which
+    method with the name of a pseudo-method, a member with such a name that the class declares, methodGate(), the
+    builtin methods of a user subclass of a builtin class, copy code, and the call references that
+    \<object\>::getCallReference() returns, are still refused.  The checks are in isolation-pseudo-methods/isolation-pseudo-methods-worker.q, which
     is run in each execution mode and as a program compiled with qcc.
 */
 class IsolationPseudoMethodsTest inherits QUnit::Test {
@@ -32,7 +32,8 @@ class IsolationPseudoMethodsTest inherits QUnit::Test {
             "className", "isSystem", "val", "intp", "strp", "callp", "lsize", "toString", "toInt", "toFloat",
             "toBool", "toNumber", "iterator", "keyIterator", "pairIterator", "hasCallableMethod",
             "hasCallableNormalMethod", "hasCallableStaticMethod", "sizep", "uniqueHash", "getCallReference",
-            "auto-className", "call_object_method-className", "call_object_method_args-keys",
+            "auto-className", "call_object_method-className", "call_object_method_args-keys", "reference-className",
+            "class-context-className",
         );
 
         #! the expected output of the worker after the pseudo-method cases
@@ -55,6 +56,9 @@ member-code-size=refused(accessing a Program),refused(accessing a Program),refus
 methodGate=refused(accessing a Program),refused(accessing a Program),refused(accessing a Program) host: \"gate nosuch\"
 subclass-getCount=refused(accessing a Program),refused(accessing a Program),refused(accessing a Program) host: 5
 getCallReference-call=refused(calling a method),refused(calling a method),refused(calling a method) host: \"made\"
+getCallReference-static-call=refused(entering a Program),refused(entering a Program),refused(entering a Program) host: \"smade\"
+copy=refused(call),refused(call),refused(call) host: \"copied\"
+member-int-size=refused(accessing a Program),refused(accessing a Program),refused(accessing a Program) host: 1
 gate-className=\"Gated\",\"Gated\",\"Gated\" host: \"Gated\"
 promoted=ok
 ";

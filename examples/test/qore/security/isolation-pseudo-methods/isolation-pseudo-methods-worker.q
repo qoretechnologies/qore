@@ -38,6 +38,21 @@ class Holder {
         code size = int sub () { return 42; };
     }
 }
+# a class with copy code
+class Copier {
+    public {
+        int copies;
+    }
+    copy() {
+        ++copies;
+    }
+}
+# a member with the name of a pseudo-method that holds no code
+class Sized {
+    public {
+        int size = 3;
+    }
+}
 class Gated {
     auto methodGate(string m) {
         return \"gate \" + m;
@@ -54,6 +69,8 @@ object sub mk_maker() { return new Maker(); }
 object sub mk_overrider() { return new Overrider(); }
 object sub mk_holder() { return new Holder(); }
 object sub mk_gate() { return new Gated(); }
+object sub mk_sized() { return new Sized(); }
+object sub mk_copier() { return new Copier(); }
 object sub mk_mycounter() { return new MyCounter(); }
 auto sub call(code c, *softlist<auto> args) {
     return call_function_args(c, args);
@@ -110,6 +127,8 @@ hash<string, object> objs = {
     "overrider": b.callFunction("mk_overrider"),
     "holder": b.callFunction("mk_holder"),
     "gate": b.callFunction("mk_gate"),
+    "sized": b.callFunction("mk_sized"),
+    "copier": b.callFunction("mk_copier"),
     "mycounter": b.callFunction("mk_mycounter"),
 };
 
@@ -162,6 +181,10 @@ hash<string, code> pseudo = {
     "auto-className": auto sub (auto o) { return o.className(); },
     "call_object_method-className": auto sub (object o) { return call_object_method(o, "className"); },
     "call_object_method_args-keys": auto sub (object o) { return call_object_method_args(o, "keys"); },
+    # a call reference to the pseudo-method made and called in the build
+    "reference-className": auto sub (object o) { code c = \o.className(); return c(); },
+    # call_object_method() from the code of a class (the lookup of a caller with a class context)
+    "class-context-className": auto sub (object o) { return HostCaller::className(o); },
 };
 
 # the operators that read the same data as pseudo-methods: allowed in the build before and after qore#8174
@@ -194,8 +217,15 @@ hash<string, list<auto>> refused = {
     "methodGate": (auto sub (object o) { return o.nosuch(); }, "gate"),
     # a builtin method of a user subclass of a builtin class
     "subclass-getCount": (auto sub (Counter c) { return c.getCount(); }, "mycounter"),
-    # the call reference that the pseudo-method returns
+    # the call reference that the pseudo-method returns, to a method and to a static method
     "getCallReference-call": (auto sub (object o) { code c = o.getCallReference("make"); return c(); }, "maker"),
+    "getCallReference-static-call": (auto sub (object o) { code c = o.getCallReference("smake"); return c(); },
+        "maker"),
+    # a copy of the object, which runs the copy code of the class
+    "copy": (auto sub (object o) { o.copy(); return "copied"; }, "copier"),
+    # a member with the name of a pseudo-method that the class declares is refused whatever it holds: the lookup
+    # does not read the object
+    "member-int-size": (auto sub (object o) { return o.size(); }, "sized"),
 };
 
 #! runs every case; returns the output lines
@@ -259,9 +289,19 @@ try {
     call_function("dbg_wait_bg_compile_idle");
 } catch (hash<ExceptionInfo> ex) {
     # not a debug library: no promotion to wait for
+    if (ex.err != "NO-FUNCTION") {
+        rethrow;
+    }
 }
 list<string> second = run_cases();
 printf("promoted=%s\n", second == first ? "ok" : sprintf("MISMATCH %y", second));
+
+#! calls a pseudo-method by name from the code of a class
+class HostCaller {
+    static auto className(object o) {
+        return call_object_method(o, "className");
+    }
+}
 
 #! a class of this Program
 class Maker {

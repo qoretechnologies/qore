@@ -1506,14 +1506,14 @@ authenticate();
 
     An object of a class of another domain's %Program that such a build is given is refused in the same way when a
     method of its class would run: a method called directly or by name (including a method with the name of a
-    pseudo-method, a static method called through the object and a builtin method that the class inherits), a member
-    of the name of the call that holds code, and \c methodGate() raise \c SANDBOX-ISOLATION-ERROR, on every call.  The
-    pseudo-methods of @ref Qore::zzz8objectzzz9 "<object>" and of @ref Qore::zzz8valuezzz9 "<value>" called on such an
-    object are not refused, whether the call is resolved when the code is parsed or by name at run time (through a
-    receiver typed \c object or \c auto, or @ref Qore::call_object_method() "call_object_method()"): they are builtin
-    code of no %Program that runs in the context of the calling code, changes nothing and reads only what the
-    operators on the object read (its class, its public members, whether a method exists), as the operators do,
-    which are not refused either.  A call reference that @ref Qore::zzz8objectzzz9::getCallReference()
+    pseudo-method, a static method called through the object and a builtin method that the class inherits), a call
+    of the name of a member that the class declares (which calls the member if it holds code), and \c methodGate()
+    raise \c SANDBOX-ISOLATION-ERROR, on every call.  The pseudo-methods of @ref Qore::zzz8objectzzz9 "<object>" and
+    of @ref Qore::zzz8valuezzz9 "<value>" called on such an object are not refused, whether the call is resolved
+    when the code is parsed or by name at run time (through a receiver typed \c object or \c auto, or
+    @ref Qore::call_object_method() "call_object_method()"): they are builtin code of no %Program that runs in the
+    context of the calling code, changes nothing and reads only what the operators on the object read (its class, its
+    public members, whether a method exists), as the operators do, which are not refused either.  A call reference that @ref Qore::zzz8objectzzz9::getCallReference()
     "<object>::getCallReference()" returns for a method of the class is refused when it is called.
 
     A build that trusted code calls may run the code of any domain: the host can orchestrate across tenants.  A host

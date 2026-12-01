@@ -10112,9 +10112,10 @@ const QoreMethod* qore_class_private::raiseIsolatedMethodLookup(const char* nme,
         const qore_class_private* class_ctx, bool found, ExceptionSink* xsink) const {
     assert(lookup_pgm);
     // a call by name that goes to a pseudo-method of <object>: no method of the name, and no member of the name
-    // that the call would call instead (qore_eval_missing_method()); the pseudo-methods are builtin code of no
-    // Program that runs in the caller's context and reads what the operators on the object read, which no isolation
-    // refuses, so the call is made as the same call outside the build makes it (qore#8174)
+    // declared in the class, which the call could call instead if it holds code (qore_eval_missing_method(); the
+    // member's value is not read here, so a member of the name is refused whatever it holds); the pseudo-methods are
+    // builtin code of no Program that runs in the caller's context and reads what the operators on the object read,
+    // which no isolation refuses, so the call is made as the same call outside the build makes it (qore#8174)
     if (!found) {
         QoreClass* qc = nullptr;
         const qore_class_private* member_class_ctx = class_ctx;
@@ -10123,9 +10124,12 @@ const QoreMethod* qore_class_private::raiseIsolatedMethodLookup(const char* nme,
         }
     }
     // anything else (a method of the class, a member of the name, methodGate() or no target) is refused as the
-    // entry into the Program refuses it (qore#6536)
-    qore_sandbox_check_program_isolation(lookup_pgm, xsink, "accessing a Program");
-    assert(*xsink);
+    // entry into the Program refuses it (qore#6536); it is refused also if the isolation of the Program no longer
+    // refuses it now, as the lookup was made without its context
+    if (!qore_sandbox_check_program_isolation(lookup_pgm, xsink, "accessing a Program")) {
+        xsink->raiseException("SANDBOX-ISOLATION-ERROR", "accessing a Program: a Program of another isolation "
+            "domain cannot be used in a trusted build that sandboxed code called");
+    }
     return nullptr;
 }
 

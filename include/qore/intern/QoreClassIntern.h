@@ -6918,8 +6918,8 @@ public:
     //! refuses, and returns nullptr
     /** Not inlined: called only in a trusted build that a tenant called, for an object of a class of another tenant.
         Raises the isolation error unless the call goes to a pseudo-method of \c <object> (no method was found and no
-        member of the name would be called instead), which runs in the caller's context as the operators on the
-        object do (qore#8174).
+        member of the name is declared in the class, which the call could call instead), which runs in the caller's
+        context as the operators on the object do (qore#8174).
 
         @param nme the method name
         @param lookup_pgm the Program refused
