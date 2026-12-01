@@ -1743,7 +1743,14 @@ public:
 
     DLLLOCAL ~LValueHelper();
 
-    DLLLOCAL int set(const ReferenceNode& ref, bool for_remove = false);
+    //! resolves the lvalue of a reference to read or assign it
+    /** Its callers store or change a value through a reference: QoreTypeSafeReferenceHelper::set(),
+        qore_add_assign_through_reference() and the retries of a store (qore#7391).  A path for delete or remove is
+        resolved by the constructors that take for_remove or WeakSourceAccess, navigatePath() and
+        QoreTypeSafeReferenceHelper::moveToHashObjKey(), which set up the removal path that the typed container rules
+        need (startRemovalPath(), qore#6435), so this takes no for_remove (qore#6630).
+    */
+    DLLLOCAL int set(const ReferenceNode& ref);
 
     DLLLOCAL void setClosure(RObject* c) {
         robj = c;

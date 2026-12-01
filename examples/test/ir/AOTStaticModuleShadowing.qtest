@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
 # test-platform: macos - .qo modules statically linked into a C++ host by the system linker, the module path trust
 
 # Copyright 2026 Qore Technologies, s.r.o.
@@ -10,6 +11,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires QUnit
 %requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
 %requires FsUtil
 %requires Util
 
@@ -30,6 +32,10 @@
     - a library module of the name that is already loaded is attached instead;
     - a module registered while a library module that sandboxed code loaded is initialized is governed by the
       sandbox of that code: it is not initialized as library code, and gets the modules that the code chose;
+    - the module path directives compiled into a module that such code registers are its choice before the module is
+      mapped as well: a dependency found in a directory of the module path that a directive prepends, which is not the
+      first directory with the dependency's name, cannot take the library module's name; in the same-spelled first
+      directory, it is the library module (qore#7908);
     and a registration for trusted code is not restricted, as for a file load.
 
     The registrations are made by a C++ host (aot-static-shadowing/host.cpp), directly or from the code of its
@@ -94,6 +100,8 @@ public string sub value() {
         *string skip_reason;
         #! the directory of the library modules
         string lib_dir;
+        #! a second directory of the module path, after lib_dir
+        string lib2_dir;
         #! the directory of the .qmod files of the modules
         string qmod_dir;
     }
@@ -128,6 +136,12 @@ public string sub value() {
             \nativeSandboxedTest());
         addTestCase("a module registered while a library module is initialized has the loader's sandbox",
             \liftSandboxedTest());
+        addTestCase("restricted code registers a module whose directive prepends a later library directory",
+            \dirShadowRestrictedTest());
+        addTestCase("sandboxed code registers a module whose directive prepends a later library directory",
+            \dirShadowSandboxedTest());
+        addTestCase("restricted code registers a module whose directive prepends the first library directory",
+            \dirLibraryRestrictedTest());
         set_return_value(main());
     }
 
@@ -180,8 +194,10 @@ public string sub value() {
         return "'" + replace(value, "'", "'\\''") + "'";
     }
 
+    #! runs a command in its default environment; returns its output on stdout and stderr apart from the warnings of
+    #! the module loader and the native compilation trace, which are not output of the command
     private string run(string cmd) {
-        return backquote(cmd + " 2>&1");
+        return ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1").out;
     }
 
     private static write(string path, string contents) {
@@ -197,6 +213,14 @@ public string sub value() {
             "public string sub value() { return %y; } }\n", name, name, value));
     }
 
+    #! writes the source of a module that prepends a directory to its module path and requires a module there
+    private static writeDirModule(string dir, string name, string prepend, string dep) {
+        AOTStaticModuleShadowingTest::write(sprintf("%s/%s.qm", dir, name), sprintf("%%modern\n%%prepend-module-path "
+            "%s\n%%requires %s\nmodule %s { version = \"1.0\"; desc = \"test\"; author = \"Qore\"; license = "
+            "\"MIT\"; }\npublic namespace %s { public string sub value() { return \"dep=\" + %s::value(); } }\n",
+            prepend, dep, name, name, dep));
+    }
+
     #! builds the modules and the host once; returns the host, or skips the test case if it cannot be built
     private string getHost() {
         if (exe) {
@@ -208,9 +232,11 @@ public string sub value() {
         tmp = new TmpDir("qore-aot-static-shadow-");
         string src_dir = tmp.path + "/src";
         lib_dir = tmp.path + "/lib";
+        lib2_dir = tmp.path + "/lib2";
         qmod_dir = tmp.path + "/qmod";
         mkdir(src_dir);
         mkdir(lib_dir);
+        mkdir(lib2_dir);
         mkdir(qmod_dir);
         # the library module, in the module path of the host
         AOTStaticModuleShadowingTest::writeModule(lib_dir, "ShadowLib", "library");
@@ -221,15 +247,23 @@ public string sub value() {
         AOTStaticModuleShadowingTest::writeModule(src_dir, "TenantMod", "own");
         AOTStaticModuleShadowingTest::write(src_dir + "/ProbeMod.qm", ProbeModSource);
         AOTStaticModuleShadowingTest::write(src_dir + "/LiftMod.qm", LiftModSource);
+        # the dependencies of the modules with a module path directive: one in both directories of the module path,
+        # one only in the first
+        AOTStaticModuleShadowingTest::writeModule(lib_dir, "DirDep", "library");
+        AOTStaticModuleShadowingTest::writeModule(lib2_dir, "DirDep", "lib2");
+        AOTStaticModuleShadowingTest::writeModule(lib_dir, "DirDepA", "library");
+        AOTStaticModuleShadowingTest::writeDirModule(src_dir, "DirOuterB", lib2_dir, "DirDep");
+        AOTStaticModuleShadowingTest::writeDirModule(src_dir, "DirOuterA", lib_dir, "DirDepA");
         list<string> objs;
-        foreach string name in ("ShadowLib", "TenantMod", "ProbeMod", "LiftMod") {
+        string compile_path = src_dir + ":" + lib_dir + ":" + lib2_dir;
+        foreach string name in ("ShadowLib", "TenantMod", "ProbeMod", "LiftMod", "DirOuterB", "DirOuterA") {
             string obj = sprintf("%s/%s.qo", tmp.path, name);
-            string out = run(sprintf("%s QORE_MODULE_DIR=%s %s -c -o %s %s/%s.qm", env, src_dir, qcc_bin, obj,
+            string out = run(sprintf("%s QORE_MODULE_DIR=%s %s -c -o %s %s/%s.qm", env, compile_path, qcc_bin, obj,
                 src_dir, name));
             assertTrue(is_file(obj), "compiled the module object: " + out);
             objs += obj;
             string qmod = sprintf("%s/%s.qmod", qmod_dir, name);
-            out = run(sprintf("%s QORE_MODULE_DIR=%s %s -m -o %s %s/%s.qm", env, src_dir, qcc_bin, qmod, src_dir,
+            out = run(sprintf("%s QORE_MODULE_DIR=%s %s -m -o %s %s/%s.qm", env, compile_path, qcc_bin, qmod, src_dir,
                 name));
             assertTrue(is_file(qmod), "compiled the module: " + out);
         }
@@ -279,8 +313,11 @@ public string sub value() {
         string host = getHost();
         hash<auto> rv;
         foreach string mode in (static_only ? ("static",) : ("static", "file")) {
-            string out = trim(run(sprintf("%s QORE_MODULE_DIR=%s %s %s %s %s 2>&1; echo \"exit: $?\"", env, lib_dir,
-                host, mode, scenario, qmod_dir)));
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
+                sprintf("%s QORE_MODULE_DIR=%s:%s %s %s %s %s", env, lib_dir, lib2_dir, host, mode, scenario,
+                qmod_dir), NOTHING,
+                "QORE_JIT_TIMING=1");
+            string out = trim(r.out + sprintf("exit: %d\n", r.rc));
             # the host ended normally, also its cleanup
             assertRegex("\nexit: 0$", out, mode + ": " + out);
             rv{mode} = out;
@@ -400,5 +437,30 @@ public string sub value() {
         # initialized as library code, which would not get the module that the sandboxed code chose
         checkTenantRefused(runScenario("lift-sandboxed"), ("dep-register: loaded", "register: loaded",
             "use: value=dep=own", "other-sandbox-register: refused"), "LiftMod", 1);
+    }
+
+    #! the dependency is refused under the library module's name, in the static and in the file mode
+    private checkDirShadowRefused(hash<auto> out) {
+        foreach string mode in (out.keyIterator()) {
+            assertEq(("register: refused", "library: value=library"), AOTStaticModuleShadowingTest::steps(out{mode}),
+                mode + ": " + out{mode});
+            assertRegex("LOAD-MODULE-ERROR: cannot load module 'DirDep' from path '[^']*/lib2/DirDep\\.qm': code that "
+                "a sandbox governs or whose functional domains are restricted cannot load a module from a module "
+                "directory that it added to its module path itself under the name of module '[^']*/lib/DirDep\\.qm' "
+                "in the module path", out{mode}, mode + ": " + out{mode});
+        }
+    }
+
+    dirShadowRestrictedTest() {
+        checkDirShadowRefused(runScenario("dir-shadow-restricted"));
+    }
+
+    dirShadowSandboxedTest() {
+        checkDirShadowRefused(runScenario("dir-shadow-sandboxed"));
+    }
+
+    dirLibraryRestrictedTest() {
+        checkSteps(runScenario("dir-library-restricted"), ("register: loaded", "use: value=dep=library",
+            "library: value=library"));
     }
 }

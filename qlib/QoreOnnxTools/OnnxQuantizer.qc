@@ -70,6 +70,13 @@ public hashdecl OnnxQuantizationOptions {
     bool dry_run = False;
     #! Allow overwriting the output file
     bool force = False;
+    #! Optional directory that the inspection of the source and the quantized model is confined to (qore#6943)
+    /** The models are opened with a file-system root of the directory (see
+        @ref Qore::SandboxManager::callWithFilesystemRoot() "SandboxManager::callWithFilesystemRoot()"), so that the
+        external data that a model names is read only from it; the model registry confines it to the scratch directory
+        of its operation
+    */
+    *string inspection_root;
     #! Load the produced model with ML::OnnxModel after quantization
     bool validate = True;
 }
@@ -125,6 +132,19 @@ public hashdecl OnnxQuantizationResult {
     use the same quantized artifacts accepted by other ONNX tooling.
 */
 public class OnnxQuantizer {
+    private:internal {
+        #! The capability that writes the quantizer's script for code restricted from the file system (qore#6980)
+        /** The script is a scratch file of the module with a fixed content, not a path of the caller: a caller
+            restricted from the file system (also through a @ref QoreModelRegistry::ModelRegistry "ModelRegistry")
+            gets it, while FsUtil's temporary files are in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional
+            domain that it may not call.  The capability is created in the trusted initialization of the module with
+            @ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()"; without it
+            (the module was loaded first by code that may not create it), the quantization is refused for such a
+            caller (fails closed)
+        */
+        static *code temp_script = OnnxQuantizer::initTempScript();
+    }
+
     private {
         const DependencyCheckCode =
             "import onnxruntime, onnxruntime.quantization\n"
@@ -146,11 +166,18 @@ public class OnnxQuantizer {
         @return dependency status including the selected executable, ONNX
         Runtime version when available, captured diagnostics, and an
         installation hint when dependencies are missing
+
+        @throw PERMISSION-DENIED the calling code is restricted from running external processes (the Python program
+            runs with the module's access; see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
     static hash<OnnxPythonDependencyInfo> checkPythonDependencies(
             *hash<OnnxQuantizationOptions> options) {
         hash<OnnxQuantizationOptions> opts = normalizeOptions(options);
         string python = resolvePython(opts);
+        # the program runs with the module's access: not for code restricted from running external processes
+        # (qore#6943)
+        check_caller_domain_access(DOM_EXTERNAL_PROCESS, sprintf("running the Python program %y", python));
         int rc;
         string out = backquote(sprintf("%s -c %s 2>&1",
             shellQuote(python), shellQuote(DependencyCheckCode)), \rc);
@@ -179,9 +206,17 @@ public class OnnxQuantizer {
         model metadata
         @throw QORE-ONNX-TOOLS-ERROR if input paths or quantization options are
         invalid
+
+        @throw PERMISSION-DENIED the calling code is restricted from the file system (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     static hash<OnnxQuantizationResult> plan(string input_path, string output_path,
             *hash<OnnxQuantizationOptions> options) {
+        # the paths are the caller's input (qore#6980)
+        check_caller_file_access(sprintf("the ONNX model %y", input_path));
+        check_caller_file_access(sprintf("the output file %y", output_path));
+        map check_caller_file_access(sprintf("the file %y of option %y", options{$1}, $1)),
+            ("calibration_data_json_path", "extra_options_json_path"), options{$1}.val();
         return quantize(input_path, output_path, withDryRun(options));
     }
 
@@ -198,9 +233,21 @@ public class OnnxQuantizer {
         @throw QORE-ONNX-TOOLS-ERROR if paths/options are invalid, required
         Python dependencies are missing, ONNX Runtime quantization fails, or the
         expected output model is not produced
+
+        @throw PERMISSION-DENIED the calling code is restricted from the file system (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
+
+        @throw PERMISSION-DENIED the calling code is restricted from running external processes (the Python program
+            runs with the module's access; see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
     static hash<OnnxQuantizationResult> quantize(string input_path, string output_path,
             *hash<OnnxQuantizationOptions> options) {
+        # the paths are the caller's input (qore#6980)
+        check_caller_file_access(sprintf("the ONNX model %y", input_path));
+        check_caller_file_access(sprintf("the output file %y", output_path));
+        map check_caller_file_access(sprintf("the file %y of option %y", options{$1}, $1)),
+            ("calibration_data_json_path", "extra_options_json_path"), options{$1}.val();
         hash<OnnxQuantizationOptions> opts = normalizeOptions(options);
         validatePaths(input_path, output_path, opts);
         validateOptions(opts);
@@ -223,7 +270,7 @@ public class OnnxQuantizer {
             "command": command,
             "dependency": dep,
             "calibration_fingerprint": makeCalibrationFingerprint(opts),
-            "source_model": inspectModel(input_path),
+            "source_model": inspectModel(input_path, opts.inspection_root),
         };
 
         if (opts.dry_run) {
@@ -246,6 +293,8 @@ public class OnnxQuantizer {
         result.shell_command = shell_command;
 
         int rc;
+        check_caller_domain_access(DOM_EXTERNAL_PROCESS, sprintf("running the Python program %y",
+            resolvePython(opts)));
         string out = backquote(shell_command, \rc);
         result.executed = True;
         result.rc = rc;
@@ -261,7 +310,7 @@ public class OnnxQuantizer {
         }
 
         if (opts.validate) {
-            result.quantized_model = inspectModel(output_path);
+            result.quantized_model = inspectModel(output_path, opts.inspection_root);
         }
         return result;
     }
@@ -407,7 +456,32 @@ public class OnnxQuantizer {
         push cmd, value;
     }
 
-    private static string writeTempScript() {
+    #! Creates the capability of temp_script, in the trusted initialization of the module (qore#6980)
+    /** The method is called by name, so that the module can be loaded by any %Program
+
+        @return the capability, or @ref nothing if it cannot be created
+    */
+    private:internal static *code initTempScript() {
+        try {
+            return call_static_method("SandboxManager", "createSystemPolicyCall",
+                \OnnxQuantizer::writeTempScriptIntern());
+        } catch (hash<ExceptionInfo> ex) {
+            # no capability: the quantization of a caller restricted from the file system is refused
+        }
+    }
+
+    #! Writes the quantizer's script to a temporary file; a caller restricted from the file system that no sandbox
+    #! governs gets it through @ref temp_script (qore#6980)
+    private:internal static string writeTempScript() {
+        *code write = temp_script;
+        if (write && SandboxManager::isCallerRestricted(DOM_FILESYSTEM) && !SandboxManager::isSandboxed()) {
+            return write();
+        }
+        return OnnxQuantizer::writeTempScriptIntern();
+    }
+
+    #! The operation of temp_script: writes the script with its fixed content to a temporary file
+    private:internal static string writeTempScriptIntern() {
         hash<FsUtil::TmpFileHash> tmp = FsUtil::make_tmp_file("qore-onnx-quantize-", ".py");
         tmp.file.write(makePythonScript());
         tmp.file.close();
@@ -512,7 +586,15 @@ public class OnnxQuantizer {
         return join("\n", lines) + "\n";
     }
 
-    private static hash<auto> inspectModel(string path) {
+    private static hash<auto> inspectModel(string path, *string root) {
+        if (root) {
+            return SandboxManager::callWithFilesystemRoot(root, QSEC_READ, \OnnxQuantizer::inspectModelIntern(),
+                (path,));
+        }
+        return OnnxQuantizer::inspectModelIntern(path);
+    }
+
+    private static hash<auto> inspectModelIntern(string path) {
         hash<auto> rv = {
             "path": path,
             "size": hstat(path).size,

@@ -64,6 +64,20 @@ public const string CCS_CUSTOMIZED = "customized";
 #! Abstract base class for connections
 /** this class can be specialized to provide for user-defined connection types
 
+    @par Lending a Connection
+    A connection object that trusted code lends to restricted or sandboxed code (see @ref sandbox_lent_connections)
+    lends its configuration with it: the code that holds the object can read its URL, options and credentials, as it can
+    use its clients (see @ref sandbox_lent_ownership).  Code that may not receive the host's secrets (sandboxed code,
+    and code restricted from external information) gets connection objects from lookup functions such as
+    @ref ConnectionProvider::get_connection() "get_connection()" only from modules that resolve names for it (see
+    @ref connectionprovider_caller_scoped), and other connection objects only when trusted code lends or grants them or
+    when it creates them itself.  A host that wants restricted code to use a connection without its credentials lends it
+    a data provider or a client created from the connection instead: a data provider does not give restricted code that
+    it is lent the connection object that it was created from, nor credentials that it keeps itself, while restricted
+    code that created the data provider itself gets them (see checkCallerMayReceiveConnection()), and a client, also
+    the client that a data provider uses and returns, keeps its credentials from restricted code only where its class
+    documents it.
+
     @deprecated use AbstractConnectionWithInfo instead
 */
 public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapper, OptionHelper {
@@ -625,6 +639,91 @@ conn.checkSandboxAccess(True);
         return ConnectionPostProcessing::callback ?? post_processing;
     }
 
+    #! Checks if the calling code may receive a connection or its credentials from an object holding it
+    /** A client or data provider that holds a connection, or credentials taken from one, calls this method in each
+        public method that returns them, with the program id of the code that created the object (its owner, recorded
+        with @ref Qore::SandboxManager::getCallerProgramId() "SandboxManager::getCallerProgramId()" when the object is
+        created), and if it returns @ref True, calls
+        @ref Qore::SandboxManager::checkSecretAccess() "SandboxManager::checkSecretAccess()" with the owner too: a host
+        that lends restricted code such an object grants it the use of the connection, but not the connection object
+        itself, which would lend it the connection's configuration and credentials as well (see
+        @ref sandbox_lent_connections), while restricted code that created the object itself, from a connection of its
+        own or one that it was lent, reads what the object holds.
+
+        The calling code is restricted here if it may not receive the host's secrets
+        (@ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()":
+        code that a sandbox governs, or code restricted from external information), or if it is restricted from a
+        functional domain of connections (\c NETWORK, \c FILESYSTEM or \c DATABASE), as
+        @ref Qore::SandboxManager::isLentToRestricted() "SandboxManager::isLentToRestricted()" judges it: in a method
+        of an object that the host lent, the code that the object was lent to counts, and the methods of an object
+        that restricted code created run as that code's, so unrestricted code that did not create such an object is
+        refused as well.  Code that is not restricted is not checked, and the method returns @ref False for it.  The
+        host's own code that restricted code calls answers for itself: a host that hands restricted code such a
+        function or method of its own grants what it returns.
+
+        For restricted code, the method returns @ref True after refusing the code that a sandbox does not restrict as
+        @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()" judges it (code that parse options
+        restrict, and code that a sandbox governs that trusts it with uncontrolled APIs), unless its program is the
+        owner, as @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()" lets such code through; it
+        fails closed: an object whose owner is unknown refuses such code.  The
+        @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()" call that follows decides for the code
+        that a sandbox restricts and for tenants (also for the library code that acts for them, and for a class that
+        they declared, which it refuses): it must be made by the method that returns the secret itself, as its
+        decision reads the frame of the method that calls it, so this method cannot make it.
+
+        A copy of the object keeps the owner of the object that it copies, a deserialized object is owned by the code
+        that deserializes it (which holds what was serialized), and an object that the object creates to share what it
+        holds (a child data provider) is given its owner where the class says so; a class whose child takes a secret
+        from a client, which can be lent, gives the child no owner, so that it refuses all restricted code.
+
+        @param owner the program id of the code that created the object, or @ref nothing if it is unknown
+        @param what what the method returns, for the exception's message (ex: \c "connection")
+
+        @return @ref True if the calling code is restricted, and the method that returns the secret must call
+        @ref Qore::SandboxManager::checkSecretAccess() "SandboxManager::checkSecretAccess()" itself; @ref False if
+        the calling code is not restricted
+
+        @throw PERMISSION-DENIED the calling code is restricted, a sandbox does not restrict it, and its program is not
+        \a owner
+
+        @par Example:
+        @code{.py}
+class MyDataProvider inherits AbstractDataProvider {
+    private:internal {
+        transient *int owner = SandboxManager::getCallerProgramId();
+    }
+
+    ...
+
+    *MyRestConnection getConnection() {
+        if (AbstractConnection::checkCallerMayReceiveConnection(owner, "connection")) {
+            SandboxManager::checkSecretAccess(owner, "connection");
+        }
+        return conn;
+    }
+}
+        @endcode
+
+        @since ConnectionProvider 3.1
+    */
+    static bool checkCallerMayReceiveConnection(*int owner, string what) {
+        if (SandboxManager::callerMayReceiveHostSecrets()
+            && !SandboxManager::isLentToRestricted(DOM_NETWORK | DOM_FILESYSTEM | DOM_DATABASE)) {
+            return False;
+        }
+        # code that a sandbox restricts is checked by SandboxManager::checkSecretAccess() in the method that returns
+        # the secret, which lets other code through; such code gets the secret only from an object that it created
+        if (!SandboxManager::isRestricted()) {
+            *int caller = SandboxManager::getCallerProgramId();
+            if (!exists owner || !exists caller || caller != owner) {
+                throw "PERMISSION-DENIED", sprintf("restricted code cannot take the %s of an object that it does not "
+                    "own: a client or data provider that is lent grants the use of its connection, but not the "
+                    "connection object or its credentials", what);
+            }
+        }
+        return True;
+    }
+
     #! Resolves a file location path against a connection base path, rejecting any result outside the base
     /** @param conn_name the connection name; used in error messages
         @param base the connection's base path; use \c "/" for no confinement
@@ -1060,9 +1159,12 @@ conn.checkSandboxAccess(True);
         (the base class implementation throws this; subclasses override @ref getAsyncImpl()
         to provide the async variant)
         @throw PERMISSION-DENIED the async client is, or creates, an \c HttpClientIo connection manager (the async
-        clients of HTTP and REST connections, for example), and the calling code is restricted from the \c NETWORK
-        functional domain: the manager is created for the calling code, also with a connection that unrestricted code
-        created (see the \c HttpClientIo module's restricted callers section)
+        clients of HTTP and REST connections, for example), and the calling code is a restricted borrower of the
+        connection, that is it is restricted from the \c NETWORK functional domain, or a sandbox that refuses
+        uncontrolled APIs governs it and it is not the program of the connection's creator: the manager is the
+        creator's, bound to the creator's target, so the borrower never owns what the connection's options give it
+        (the proxy credentials, the cookies, the client's options), and the connection's current target and proxy must
+        be the creator's (qore#7262, qore#7862)
 
         @since ConnectionProvider 2.2
 
@@ -1077,8 +1179,14 @@ conn.checkSandboxAccess(True);
         # creator's, bound to its target (qore#7262); a caller that is not restricted takes a proof of its own, so no
         # restricted code that runs while it calls (a callback, for example) can take the connection's
         *HttpClientIo::HttpClientCreatorProofGrant grant;
-        if (SandboxManager::isLentToRestricted(DOM_NETWORK) && creator_proof) {
-            grant = creator_proof.grantNext();
+        if (isRestrictedBorrower()) {
+            # the connection's members, which the borrower can change, name the target that the async client is created
+            # for: it is the creator's, or the borrower would build its own client for another target with the
+            # connection's options and own it (qore#7862)
+            checkLentAsyncTarget();
+            if (creator_proof) {
+                grant = creator_proof.grantNext();
+            }
         }
         # the client is created from the connection's members, which restricted code that was lent the connection can
         # change: for such code, from a private copy with its creator's target (see getLentTargetSource(); qore#7327)
@@ -1415,6 +1523,19 @@ conn.checkSandboxAccess(True);
     private checkLentClientTarget() {
     }
 
+    #! Called by getAsync() for a restricted borrower before the connection's async client is created (qore#7862)
+    /** A connection class whose async client is, or creates, an @ref HttpClientIo::HttpClientConnectionManager
+        "HttpClientConnectionManager" checks with checkLentNetworkTarget() the target and the proxy that the client is
+        created for from the connection's members, which a restricted borrower can change; this implementation checks
+        nothing
+
+        @throw PERMISSION-DENIED the target or the proxy is not the one that the connection's creator gave
+
+        @since %ConnectionProvider 3.1
+    */
+    private checkLentAsyncTarget() {
+    }
+
     #! Returns @ref True if the clients of the connection are bound to its creator's target by a rule of their own
     /** The clients of an HTTP-based connection are bound to the target of the connection's creator by its creator
         proof (see checkLentClientTarget()): restricted code that is lent the connection may change the members of
@@ -1446,6 +1567,38 @@ conn.checkSandboxAccess(True);
         # a location option can also name a remote location, which the connection's module code reads apart from its
         # bound clients, so they are confined for code restricted from the NETWORK domain as well
         return hasCreatorBoundClients() && SandboxManager::isLentToRestricted(DOM_FILESYSTEM | DOM_NETWORK);
+    }
+
+    #! Returns @ref True if the calling code is a restricted borrower of the connection (qore#7862)
+    /** That is if it is restricted from the \c NETWORK functional domain, or if a sandbox that refuses uncontrolled APIs
+        governs it (see @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()") and it is not the
+        program of the connection's creator: restricted code that created the connection uses it as its own.  The client or
+        the connection manager that the connection creates for a restricted borrower is the creator's, bound to the
+        creator's target (see getAsync() and HttpClientIo::HttpClientCreatorProof), so the borrower never becomes the
+        owner of the connection's secrets (the options of its client, the proxy credentials and the cookies of its
+        manager)
+
+        @since %ConnectionProvider 3.1
+    */
+    final private bool isRestrictedBorrower() {
+        if (SandboxManager::isLentToRestricted(DOM_NETWORK)) {
+            return True;
+        }
+        if (!SandboxManager::isRestricted()) {
+            return False;
+        }
+        *int caller = SandboxManager::getCallerProgramId();
+        return !creator_proof || !exists caller || caller != creator_proof.getOwnerProgramId();
+    }
+
+    #! Returns the program id of the code that created the connection, if known (qore#7864)
+    /** For the classes of the connection's own module family that hand the secrets of a client that they create for a
+        restricted borrower to the creator (see isRestrictedBorrower())
+
+        @since %ConnectionProvider 3.1
+    */
+    final private:hierarchy *int getCreatorProgramId() {
+        return creator_proof ? creator_proof.getOwnerProgramId() : NOTHING;
     }
 
     #! Returns the functional domains that the code that is lent the connection is confined for
@@ -1792,6 +1945,22 @@ conn.checkSandboxAccess(True);
         if (!SandboxManager::isLentToRestricted(DOM_NETWORK)) {
             return;
         }
+        checkBorrowerTarget(url, proxy_url);
+    }
+
+    #! Raises an exception if the target or the proxy is not the one that the connection's creator gave (qore#7862)
+    /** For the code that checks the target that a client is created for for a restricted borrower of the connection
+        (see isRestrictedBorrower() and checkLentAsyncTarget()); checkLentNetworkTarget() does it for code restricted
+        from the \c NETWORK domain
+
+        @param url the URL that the client connects to (an \c http or \c https URL)
+        @param proxy_url the URL of the client's proxy, if any
+
+        @throw PERMISSION-DENIED the connection's creator proof does not allow the target or the proxy
+
+        @since %ConnectionProvider 3.1
+    */
+    final private checkBorrowerTarget(string url, *string proxy_url) {
         # the origin (TLS or not, canonical host, port; the schemes that are mapped to HTTP, such as ws and rest, as
         # their clients map them) and the proxy are derived as for the proof itself; an invalid URL allows nothing
         if (!creator_proof || !creator_proof.allowsUrl(url, proxy_url)) {

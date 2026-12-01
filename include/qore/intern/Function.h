@@ -1255,6 +1255,13 @@ protected:
     //! true while the variant's evaluation has borrowed module_po_override; see borrowPoOverride()
     bool po_override_borrowed = false;
     bool restore_call_program_context = false;
+    //! the builtin origin of the receiver of a builtin method (qore#7039): one byte, which a frame is allocated for
+    //! only when it is needed; destroyed before the receiver's frame (a base class), also when a constructor exits
+    //! with a C++ exception
+    QoreBuiltinOriginFrame builtin_origin_frame;
+    //! true if the call entered a Program that is not a module's from module code and suspended the replacement of
+    //! the options that module code takes from its own Program (see runtime_suspend_module_own_access_override())
+    bool resume_module_own_access = false;
     //! QCEF_DEFER_DOMAIN_PO and the QRFV_* filter of the variants that the call can select (see
     //! QoreFunction::runtimeFindVariant()); with QCEF_DEFER_DOMAIN_PO, the switch of the runtime parse options to
     //! the called Program is deferred until *after* argument evaluation, variant resolution and the
@@ -1660,6 +1667,26 @@ DLLLOCAL inline int64 qore_get_variant_denied_domains(const AbstractQoreFunction
         : QDOM_DEFAULT;
 }
 
+//! Checks the functional domains of a variant that a call fixes before it is made, as for one selected at run time
+/** Raises \c INVALID-FUNCTION-ACCESS for the domains that a run-time variant search of a call from \a caller_pgm that
+    runs in \a pgm would not allow (see QoreFunction::runtimeFindVariant()): the domains not allowed by \a ppo, the
+    runtime parse options that the call runs with, and those of a builtin method that \a caller_po does not allow if
+    the call enters another Program.
+
+    @param func the function or method of the variant
+    @param variant the variant
+    @param ppo the runtime parse options of the call
+    @param caller_po the runtime parse options of the code making the call
+    @param caller_pgm the Program of the code making the call
+    @param pgm the Program that the call runs in (\a caller_pgm for a call that enters no other Program)
+    @param xsink for the exception
+
+    @return 0 if the call is allowed, -1 if not (exception raised)
+*/
+DLLLOCAL int qore_check_fixed_call_variant_domains(const QoreFunction* func, const AbstractQoreFunctionVariant* variant,
+        const QoreParseOptions& ppo, const QoreParseOptions& caller_po, const QoreProgram* caller_pgm,
+        const QoreProgram* pgm, ExceptionSink* xsink);
+
 class VRMutex;
 //! returns the runtime parse options that code from another Program is restricted with in the Program it runs in
 /** A user variant that runs in a Program other than the one that defined it (a module function called from a
@@ -1846,10 +1873,29 @@ protected:
     mutable std::atomic<QoreAOTContext*> cached_aot_ctx{nullptr};
     mutable std::once_flag ir_lower_once;
     //! JIT compilation state: 0=not started, 1=submitted, 2=done (success or failure)
+    /** A compile whose lowered code is over QORE_JIT_MAX_LLVM_INSTRUCTIONS goes back from 1 to 0 once, with
+        jit_split_next set, instead of to 2 (see retryJITCompilationSplit(), qore#7994)
+    */
     mutable std::atomic<int> jit_compile_state{0};
+    //! the next promotion attempt splits the function (attemptJITCompilation()): its whole native compilation was over
+    //! QORE_JIT_MAX_LLVM_INSTRUCTIONS (qore#7994); set by the thread that held the claim before it released it
+    mutable std::atomic<bool> jit_split_next{false};
     mutable std::atomic_bool ir_lower_failed{false};
     //! True when native JIT compilation is permanently unavailable for this variant
     mutable std::atomic<bool> jit_compile_failed{false};
+
+    //! Releases the claim of a compile whose lowered code was over QORE_JIT_MAX_LLVM_INSTRUCTIONS for a split at the
+    //! next promotion attempt (qore#7994)
+    /** Called by the thread that holds the claim (jit_compile_state 1), after the compile of the whole function, or
+        of the batch of which it is the root, failed on that budget only.  Returns false, changing nothing, when the
+        function cannot be split (the split is disabled, or the function is over QORE_JIT_MAX_SPLIT_IR_INSTRUCTIONS),
+        or when the compile no longer holds the claim (another function's batch promoted it); the caller then fails
+        the variant as before.  Otherwise it sets jit_split_next and only then releases the claim (state 0, with a
+        compare-exchange), so the thread that claims it next sees the flag.  A variant is released at most once
+        (asserted): the compile of a variant released for a split is the split's, which reports no such failure.
+        @param instructions the size of the IR that was compiled
+    */
+    DLLLOCAL bool retryJITCompilationSplit(size_t instructions) const;
     bool is_closure = false;  //!< true for closure variants
     //! true for a closure parsed in a member default of a generic hashdecl, which names the type parameters of the
     //! hashdecl and runs with an instantiation of it as the receiver; a call of it with such a receiver runs the IR
@@ -1968,10 +2014,13 @@ protected:
     */
     DLLLOCAL void attemptIRLowering(const char* name, bool raise_on_failure = false,
             bool promote_to_ir = true) const;
+    //! @param enable_licm false for the private copy of a function that the JIT splits (qore#6379): hoisted values make
+    //! regions of the outliner fail
     DLLLOCAL QoreIRFunction* lowerIRFunction(const char* name, const std::string& unique_name,
             const QoreTypeInfo* specialization_receiver_type_info,
             const QoreTypeParamInstantiation* specialization_type_param_instantiation,
-            bool mark_failure, bool raise_on_failure) const;
+            bool mark_failure, bool raise_on_failure, bool native_throw_terminates = false,
+            bool enable_licm = true) const;
     DLLLOCAL QoreSpecializedIRRef getOrCreateSpecializedIR(const char* name,
             const QoreTypeInfo* receiver_type_info,
             const QoreTypeParamInstantiation* type_param_instantiation,
@@ -2248,7 +2297,23 @@ public:
         @param xsink exception sink; may be null for speculative direct-call lookup
         @return true when the context is ready
     */
-    DLLLOCAL bool ensureAOTContext(const char* name, ExceptionSink* xsink) const;
+    DLLLOCAL bool ensureAOTContext(const char* name, ExceptionSink* xsink) const {
+        // the context, once materialized, stays until the function is registered again: the check of each call is
+        // inline, without the frame of the materialization (qore#7936)
+        return cached_aot_ctx.load(std::memory_order_acquire) || materializeAOTContext(name, xsink);
+    }
+
+    //! Materializes the context of a lazily registered native AOT function; see ensureAOTContext()
+    DLLLOCAL bool materializeAOTContext(const char* name, ExceptionSink* xsink) const;
+
+    //! Materializes the context of a lazily registered native AOT function for execCachedFunction() and returns it
+    /** @return the context, or nullptr if it cannot be materialized (with an exception in \a xsink)
+
+        Out of line and cold: execCachedFunction() is inlined into the method dispatchers, whose inline budget a call
+        with its arguments there exceeded, which made them call execCachedFunction() out of line (qore#7936)
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD QoreAOTContext* materializeAOTContextForCall(ExceptionSink* xsink)
+            const;
 
     //! Returns true if the variant has a cached JIT or AOT function ready for fast dispatch
     //! always inlined: it is called on the fast path of every compiled method call
@@ -2265,10 +2330,14 @@ public:
     DLLLOCAL uint64_t execCachedFunction(ExceptionSink* xsink, bool& invalidated) const {
         invalidated = false;
         if (cached_aot_fn) {
-            if (!ensureAOTContext(nullptr, xsink)) {
-                return 0;
-            }
+            // the context, once materialized, stays until the function is registered again: only its load is inline
             QoreAOTContext* ctx = cached_aot_ctx.load(std::memory_order_acquire);
+            if (__builtin_expect(!ctx, 0)) {
+                ctx = materializeAOTContextForCall(xsink);
+                if (!ctx) {
+                    return 0;
+                }
+            }
             // C++ EH prototype: the AOT code body is now emitted with
             // invoke/landingpad EH under QORE_AOT_EH=1. Per-function landing
             // pads resume the in-flight exception so it propagates up through
@@ -2301,10 +2370,6 @@ public:
 
     //! Returns true if all body locals are IR-only (can skip instantiation in fast call path)
     DLLLOCAL bool areAllBodyLocalsIROnly() const;
-
-    //! Returns the AST-visible (filtered) body locals for JIT fast call path
-    //! (excludes IR-only locals that are never accessed by AST callbacks)
-    DLLLOCAL const std::vector<LocalVar*>& getASTVisibleBodyLocals() const;
 
     //! Returns true if this variant has a cached AOT function
     DLLLOCAL bool hasCachedAOT() const {
@@ -2367,6 +2432,11 @@ public:
     */
     DLLLOCAL const QoreIRFunction* getCachedIR() const {
         return cached_ir.load(std::memory_order_acquire);
+    }
+
+    //! Returns true if the next promotion attempt splits the function (see jit_split_next, qore#7994)
+    DLLLOCAL bool isJITSplitNext() const {
+        return jit_split_next.load(std::memory_order_acquire);
     }
 
     //! Set cached IR for a variant reconstructed from AOT binary.

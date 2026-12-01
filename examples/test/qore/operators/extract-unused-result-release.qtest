@@ -1,0 +1,211 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: parent - runs Programs of every execution mode in its own process, and programs compiled with qcc
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The values that extract removes when its result is not used are released after the lock of the lvalue is released
+# (issue #8034): the destructor of a value removed reads the lvalue, which aborted a debug build on an assertion of
+# the lvalue's lock (and could deadlock a release build) in ast, jit and qcc-compiled code, as for -=, += and delete.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+%requires FsUtil
+
+%exec-class ExtractUnusedResultReleaseTest
+
+#! the execution modes, by name
+const ExecModes = {
+    "ast": EM_AST,
+    "ir": EM_IR,
+    "jit": EM_JIT,
+    "tiered": EM_TIERED,
+};
+
+#! the code checked in every execution mode and compiled with qcc
+/** Each function returns the messages of the destructors of the values that it removes, which read the lvalue that
+    they were removed from, and "done" when the statement after the extract runs
+*/
+const Code = "%modern
+our list<string> msgs;
+
+class Reader {
+    private {
+        code size;
+    }
+
+    constructor(code size) {
+        self.size = size;
+    }
+
+    destructor() {
+        push msgs, sprintf(\"dtor: %d\", size());
+    }
+}
+
+class Holder {
+    public {
+        list<auto> l;
+    }
+}
+
+our list<auto> gl;
+our hash<auto> gh;
+our Holder holder;
+
+int sub gl_size() {
+    return gl.size();
+}
+
+sub extract_ref(reference<auto> r) {
+    extract r, 0, 1;
+}
+
+list<string> sub done() {
+    push msgs, \"done\";
+    list<string> rv = msgs;
+    msgs = ();
+    return rv;
+}
+
+# the issue's reproduction: an element with a length
+list<string> sub global_length() {
+    gl = (new Reader(\\gl_size()), 1);
+    extract gl, 0, 1;
+    return done();
+}
+
+# the elements from an offset
+list<string> sub global_offset() {
+    gl = (1, new Reader(\\gl_size()), new Reader(\\gl_size()));
+    extract gl, 1;
+    return done();
+}
+
+# with a replacement
+list<string> sub global_replacement() {
+    gl = (new Reader(\\gl_size()), 1);
+    extract gl, 0, 1, (2, 3);
+    return done();
+}
+
+# through a reference parameter
+list<string> sub reference_param() {
+    gl = (new Reader(\\gl_size()), 1);
+    extract_ref(\\gl);
+    return done();
+}
+
+# a member of a hash
+list<string> sub hash_member() {
+    gh.l = (new Reader(int sub () { return gh.l.size(); }), 1);
+    extract gh.l, 0, 1;
+    return done();
+}
+
+# a member of an object
+list<string> sub object_member() {
+    holder = new Holder();
+    holder.l = (new Reader(int sub () { return holder.l.size(); }), 1);
+    extract holder.l, 0, 1;
+    return done();
+}
+
+# a local variable that a closure captured
+list<string> sub closure_local() {
+    list<auto> l;
+    code size = int sub () { return l.size(); };
+    l = (new Reader(size), 1);
+    extract l, 0, 1;
+    return done();
+}
+
+# the result used: the values are released when the result is
+list<string> sub result_used() {
+    gl = (new Reader(\\gl_size()), 1);
+    {
+        list<auto> rv = extract gl, 0, 1;
+        push msgs, sprintf(\"result: %d\", rv.size());
+    }
+    return done();
+}
+";
+
+#! the messages of each function of the code
+const Expected = {
+    "global_length": ("dtor: 1", "done"),
+    "global_offset": ("dtor: 1", "dtor: 1", "done"),
+    "global_replacement": ("dtor: 3", "done"),
+    "reference_param": ("dtor: 1", "done"),
+    "hash_member": ("dtor: 1", "done"),
+    "object_member": ("dtor: 1", "done"),
+    "closure_local": ("dtor: 1", "done"),
+    "result_used": ("result: 1", "dtor: 1", "done"),
+};
+
+public class ExtractUnusedResultReleaseTest inherits QUnit::Test {
+    constructor() : Test("extract unused result release", "1.0", \ARGV) {
+        foreach hash<auto> mode in (ExecModes.pairIterator()) {
+            string name = mode.key;
+            ExecMode em = mode.value;
+            addTestCase("extract: " + name, sub () { checkMode(name, em); });
+        }
+        addTestCase("extract: qcc", \checkQcc());
+        set_return_value(main());
+    }
+
+    private checkMode(string mode, ExecMode em) {
+        Program p(PO_NEW_STYLE | PO_NO_TOP_LEVEL_STATEMENTS);
+        p.setExecMode(em);
+        p.parse(Code, "extract-unused-" + mode);
+        # twice: the second call runs native code in the tiered mode
+        for (int i = 0; i < 2; ++i) {
+            foreach hash<auto> c in (Expected.pairIterator()) {
+                assertEq(c.value, p.callFunction(c.key), sprintf("%s: %s (%d)", mode, c.key, i));
+            }
+        }
+    }
+
+    private checkQcc() {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
+        if (!is_file(qcc_bin)) {
+            qcc_bin = "qcc";
+        }
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        string src = dir + "/extract.q";
+        File f();
+        f.open2(src, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Code);
+        foreach string func in (keys Expected) {
+            f.printf("printf(\"%%s: %%y\\n\", %y, %s());\n", func, func);
+        }
+        f.close();
+        string expected;
+        foreach hash<auto> i in (Expected.pairIterator()) {
+            expected += sprintf("%s: %y\n", i.key, i.value);
+        }
+        foreach int opt in ((0, 3)) {
+            string program = sprintf("%s/extract-O%d", dir, opt);
+            string output = backquote(sprintf("%s -O%d -o %s %s 2>&1", shellQuote(qcc_bin), opt,
+                shellQuote(program), shellQuote(src)));
+            assertTrue(is_file(program), sprintf("-O%d: compiled: %s", opt, output));
+            # the program runs in its default environment; a warning of the module loader on stderr is not its output
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(shellQuote(program), NOTHING,
+                "QORE_JIT_TIMING=1");
+            assertEq(0, r.rc, sprintf("qcc -O%d", opt) + ": exit status: " + r.out);
+            assertEq(expected, r.stdout, sprintf("qcc -O%d", opt));
+            assertEq("", r.stderr, sprintf("qcc -O%d", opt) + ": stderr");
+        }
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}

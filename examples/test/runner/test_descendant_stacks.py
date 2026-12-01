@@ -16,10 +16,13 @@ this tree.
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
 
+from contextlib import ExitStack, contextmanager
 import os
 from pathlib import Path
 import re
+import select
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -28,7 +31,8 @@ import time
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_watchdog import HAVE_TIMEOUT, ROOT, RunnerTree, end_session, start_in_session  # noqa: E402
+from test_watchdog import (HAVE_TIMEOUT, ROOT, RUN_TESTS, RunnerTree, end_session, session_processes,  # noqa: E402
+                           start_in_session, wait_for_exit)
 
 # the root helper of the CI jobs (see examples/test/docker_test/ci-stack-capture.sh)
 HELPER = ROOT / "examples/test/docker_test/ci-stack-capture.sh"
@@ -45,14 +49,23 @@ except ImportError:
 # the tools that run_tests.sh tries by default
 DEFAULT_TOOLS = ["sample", "lldb"] if sys.platform == "darwin" else ["gdb", "eu-stack"]
 
-# A child that blocks on its latch: a read of a FIFO that it holds open for writing as well, so that the read never
-# ends; it reports its process ID first through the test's output
+# Only the unittest process holds the writer. A child already reading, or one whose startup was delayed until
+# after the harness died, gets EOF. It never keeps itself (or another child) alive by holding a write descriptor.
 CHILD = """\
 import os
 import sys
-latch = os.open(sys.argv[1], os.O_RDWR)
-print("child %d started" % os.getpid(), flush=True)
-os.read(latch, 1)
+
+def wait_on_latch(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        os.set_blocking(fd, True)
+        os.read(fd, 1)
+    finally:
+        os.close(fd)
+
+if __name__ == "__main__":
+    print("child %d started" % os.getpid(), flush=True)
+    wait_on_latch(sys.argv[1])
 """
 
 # The time limit of the tests: long enough for a test to have started its children (Python processes) under load
@@ -71,15 +84,18 @@ import os
 import subprocess
 import sys
 here = os.path.dirname(os.path.abspath(sys.argv[0]))
-latch = os.path.join(here, "latch")
-child = [sys.executable, "-B", os.path.join(here, "stuck_child.py"), latch]
+def latch(index):
+    return os.path.join(here, "latch-%d" % index)
+child = [sys.executable, "-B", os.path.join(here, "stuck_child.py")]
 if {detached}:
     # each child is started by a shell that ends at once, so that it is adopted by another process (init, launchd);
     # the test then blocks on the latch itself
     for i in range({children}):
-        subprocess.run(["sh", "-c", '"$@" &', "sh"] + child, check=True)
-    os.read(os.open(latch, os.O_RDWR), 1)
-children = [subprocess.Popen(child) for i in range({children})]
+        subprocess.run(["sh", "-c", '"$@" &', "sh"] + child + [latch(i)], check=True)
+    from stuck_child import wait_on_latch
+    wait_on_latch(latch({children}))
+    sys.exit(0)
+children = [subprocess.Popen(child + [latch(i)]) for i in range({children})]
 for child in children:
     child.wait()
 """
@@ -117,6 +133,33 @@ def ptrace_attach_works(tool):
         target.wait()
 
 
+def make_stuck_test(tree, children, limit, detached):
+    test = tree.add_test("hangs.qtest", TEST.format(children=children, limit=limit, detached=detached))
+    (test.parent / "stuck_child.py").write_text(CHILD)
+    # On macOS, closing the last writer can leave one of two simultaneous readers blocked in read().
+    # Give every reader its own FIFO, including the test process when its children are detached.
+    latches = [test.parent / f"latch-{i}" for i in range(children + int(detached))]
+    for path in latches:
+        os.mkfifo(path)
+    return latches
+
+
+@contextmanager
+def stack_runner(tree, latches, **variables):
+    """Keep the fixture alive until the runner or the harness exits, even on SIGKILL (#8084)."""
+    with ExitStack() as writers:
+        for path in latches:
+            writers.callback(os.close, os.open(path, os.O_RDWR))
+        # A descendant can outlive the runner and keep an output pipe open. Wait on the runner itself.
+        with (tree.root / "runner-output").open("w+") as output:
+            with start_in_session(["sh", str(RUN_TESTS)], cwd=tree.root, env=tree.env(**variables),
+                                  stdout=output, stderr=subprocess.STDOUT) as runner:
+                try:
+                    yield runner, output
+                finally:
+                    end_session(runner)
+
+
 class StacksCase(unittest.TestCase):
     """What the cases have in common: a run of TEST, and the parts of its output"""
 
@@ -131,9 +174,7 @@ class StacksCase(unittest.TestCase):
         directory = tempfile.TemporaryDirectory(prefix="qore-runner-stacks-")
         self.addCleanup(directory.cleanup)
         tree = RunnerTree(directory.name)
-        test = tree.add_test("hangs.qtest", TEST.format(children=children, limit=LIMIT, detached=detached))
-        (test.parent / "stuck_child.py").write_text(CHILD)
-        os.mkfifo(test.parent / "latch")
+        latches = make_stuck_test(tree, children, LIMIT, detached)
         tool_latch = tree.root / "tool-latch"
         os.mkfifo(tool_latch)
         calls = tree.root / "calls"
@@ -142,19 +183,23 @@ class StacksCase(unittest.TestCase):
         if jobs > 1:
             variables["QORE_TEST_JOBS"] = str(jobs)
         start = time.monotonic()
-        result = tree.run(timeout=harness_limit, **variables)
-        result.root = tree.root
-        elapsed = time.monotonic() - start
-        sections = RunnerTree.sections(result.output)
-        self.assertEqual(["hangs.qtest"], sorted(sections), result.output)
-        output = sections["hangs.qtest"]
-        pids = [int(pid) for pid in re.findall(r"^child (\d+) started$", output, re.M)]
-        self.assertEqual(children, len(pids), output)
-        self.assertIn("TIMEOUT: test exceeded %ds limit" % LIMIT, output)
-        self.assertEqual(1, result.returncode, result.output)
-        # the children were ended with the test's process group
-        for pid in pids:
-            self.assertFalse(self.process_runs(pid), "child %d was left running" % pid)
+        with stack_runner(tree, latches, **variables) as (runner, log):
+            runner.wait(timeout=harness_limit)
+            log.seek(0)
+            result = subprocess.CompletedProcess(runner.args, runner.returncode)
+            result.output = log.read()
+            result.root = tree.root
+            elapsed = time.monotonic() - start
+            sections = RunnerTree.sections(result.output)
+            self.assertEqual(["hangs.qtest"], sorted(sections), result.output)
+            output = sections["hangs.qtest"]
+            pids = [int(pid) for pid in re.findall(r"^child (\d+) started$", output, re.M)]
+            self.assertEqual(children, len(pids), output)
+            self.assertIn("TIMEOUT: test exceeded %ds limit" % LIMIT, output)
+            self.assertEqual(1, result.returncode, result.output)
+            # the children were ended with the test's process group
+            for pid in pids:
+                self.assertFalse(self.process_runs(pid), "child %d was left running" % pid)
         return output, pids, result, elapsed, tree.root
 
     @staticmethod
@@ -190,6 +235,61 @@ class StacksCase(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_TIMEOUT, "run_tests.sh runs a test without its watchdog without a timeout command")
 class DescendantStacksTest(StacksCase):
+
+    def test_killed_runner_or_harness_releases_adopted_child(self):
+        # The fixture shell that spawned the child has already exited. Only the harness owns the latch writer.
+        driver = textwrap.dedent("""
+            from test_descendant_stacks import RunnerTree, make_stuck_test, stack_runner
+            import sys
+            tree = RunnerTree(sys.argv[1])
+            latches = make_stuck_test(tree, 1, 300, True)
+            with stack_runner(tree, latches) as (runner, output):
+                print(runner.pid, flush=True)
+                runner.wait()
+        """)
+        for killed in ("runner", "harness"):
+            with self.subTest(killed=killed), tempfile.TemporaryDirectory(prefix="qore-stacks-interrupt-") as root:
+                with subprocess.Popen([sys.executable, "-B", "-c", driver, root], cwd=Path(__file__).resolve().parent,
+                                      stdout=subprocess.PIPE, text=True) as harness:
+                    runner_pid = child_pid = None
+                    try:
+                        readable, _, _ = select.select([harness.stdout], [], [], 60)
+                        self.assertTrue(readable, "the fixture runner did not start")
+                        runner_pid = int(harness.stdout.readline())
+                        deadline = time.monotonic() + 60
+                        while time.monotonic() < deadline:
+                            match = re.search(r"^child (\d+) started$", (Path(root) / "runner-output").read_text(), re.M)
+                            if match:
+                                child_pid = int(match.group(1))
+                                break
+                            time.sleep(0.05)
+                        self.assertIsNotNone(child_pid, "the adopted child did not reach its latch")
+                        os.kill(runner_pid if killed == "runner" else harness.pid, signal.SIGKILL)
+                        harness.wait(timeout=30)
+                        for pid in (child_pid, runner_pid):
+                            wait_for_exit(pid, 15)
+                            self.assertFalse(self.process_runs(pid), f"process {pid} survived the {killed}")
+                        self.assertEqual([], session_processes(runner_pid))
+                    finally:
+                        # A regression still leaves the machine clean, including a child outside the runner's session.
+                        harness.kill()
+                        if child_pid and self.process_runs(child_pid):
+                            # Release a self-held read/write latch too, if that regression is reintroduced.
+                            latch = Path(root) / "examples/test/tests/latch-0"
+                            try:
+                                fd = os.open(latch, os.O_WRONLY | os.O_NONBLOCK)
+                            except OSError:
+                                pass
+                            else:
+                                try:
+                                    os.write(fd, b"x")
+                                finally:
+                                    os.close(fd)
+                        for pid in session_processes(runner_pid) if runner_pid else ():
+                            try:
+                                os.kill(pid, signal.SIGKILL)
+                            except ProcessLookupError:
+                                pass
 
     def check_real_tool(self, jobs=1, detached=False):
         tools = [tool for tool in DEFAULT_TOOLS if shutil.which(tool)]
@@ -369,22 +469,11 @@ class DescendantStacksTest(StacksCase):
         self.assertIn("*** process %d: no tool could capture its call stacks ***" % pids[0], stacks)
 
     def test_a_test_without_children_has_no_captures(self):
-        directory = tempfile.TemporaryDirectory(prefix="qore-runner-stacks-")
-        self.addCleanup(directory.cleanup)
-        tree = RunnerTree(directory.name)
-        latch = tree.root / "latch"
-        os.mkfifo(latch)
-        tree.add_test("hangs.qtest", f"""\
-            # test-timeout: 3
-            import os
-            os.read(os.open({str(latch)!r}, os.O_RDWR), 1)
-            """)
-        # a tool that would be run reports it
-        tree.write_script("reporting-tool", '#!/bin/sh\necho "reporting-tool was run"\n')
-        result = tree.run(QORE_TEST_STACK_TOOLS="reporting-tool")
-        self.assertIn("TIMEOUT: test exceeded 3s limit", result.output)
-        self.assertNotIn("native call stacks", result.output)
-        self.assertNotIn("reporting-tool was run", result.output)
+        output, _, _, _, _ = self.run_test(children=0, detached=True,
+            scripts={"reporting-tool": '#!/bin/sh\necho "reporting-tool was run"\n'},
+            QORE_TEST_STACK_TOOLS="reporting-tool")
+        self.assertNotIn("native call stacks", output)
+        self.assertNotIn("reporting-tool was run", output)
 
 
 @unittest.skipUnless(HAVE_TIMEOUT and LINUX, "the scan of /proc and the CI helper are Linux's")
@@ -432,8 +521,11 @@ class LinuxScanAndHelperTest(StacksCase):
         reply = Path(directory) / ("reply%d" % time.monotonic_ns())
         os.mkfifo(reply, 0o600)
         self.send(fifo, request.replace("{reply}", str(reply)))
-        # the helper opens the reply for writing once it answers; the read ends when it has written all of it
-        result = subprocess.run(["timeout", "30", "cat", str(reply)], capture_output=True, text=True)
+        # the helper opens the reply for writing once it answers; the read ends on the status line that ends the
+        # answer, as the runner's does, not on the end of the FIFO, which a read that waits when the helper closes it
+        # can miss on macOS (#8000)
+        result = subprocess.run(["timeout", "30", "awk", "{ print } /^qore-stack-capture-status: / { exit }",
+                                 str(reply)], capture_output=True, text=True)
         return result.stdout
 
     def test_a_capture_runs_through_the_helper(self):

@@ -62,6 +62,15 @@ LoggerAppenderQueue::constructor() {
     self->setValue("q", q.release(), xsink);
 }
 
+//! Destroys the object
+/** An appender that uses the queue processes its events synchronously from now on; the events still in the queue are
+    discarded (qore#7881)
+*/
+LoggerAppenderQueue::destructor() {
+    q->destructor(xsink);
+    q->deref(xsink);
+}
+
 //! Creates the object with a memory limit for backpressure
 /** @param max_bytes maximum bytes allowed in the queue:
     - -1 = unlimited (no backpressure)

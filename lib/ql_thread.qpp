@@ -34,6 +34,7 @@
 #include <qore/Qore.h>
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/ql_thread.h"
+#include "qore/intern/QoreCancelScope.h"
 #include "qore/intern/QoreHashKeyHelper.h"
 #include "qore/intern/QC_TimeZone.h"
 #include "qore/intern/qore_program_private.h"
@@ -218,8 +219,8 @@ static QoreHashNode* remove_thread_data_intern(const QoreListNode* args, Excepti
     call expression in the calling code, such as <tt>g(2)</tt> in <tt>r = f(1) + g(2);</tt>, with its lines and
     columns, in every @ref exec_mode_overview "execution mode"; the location of the innermost frame is where the
     current code is.  A frame of code that is called without a call expression, such as a destructor or a
-    \c memberGate() method, is located where the code that runs it is: at its statement in the AST interpreter, and
-    at a location of its line in the other execution modes
+    \c memberGate() method, is located at the statement that runs it, with the same lines in every execution mode;
+    its columns can differ between the modes (see @ref exception_location), and AOT-compiled code gives none
     (<a href="https://github.com/qoretechnologies/qore/issues/5746">issue 5746</a>).
 
     Code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" is given the \c file and \c source of
@@ -277,6 +278,35 @@ hashdecl CallStackInfo {
 
     //! related statement id (since 0.8.13.7)
     *int statementid;
+}
+
+//! The cancellation request of a thread: the \c arg of a \c THREAD-CANCELLED exception
+/** Given as the \c arg of every \c THREAD-CANCELLED exception and returned by
+    @ref Qore::thread_cancel_info() "thread_cancel_info()"; see @ref cancel_scopes
+
+    @since %Qore 3.0
+*/
+hashdecl ThreadCancelInfo {
+    //! the kind of request: \c "thread" for an external request, \c "scope" for the request of a scope
+    /** An external request is made with @ref Qore::cancel_thread() "cancel_thread()" or
+        @ref Qore::Program::cancelThread() "Program::cancelThread()"; the request of a scope by a
+        @ref Qore::Thread::CancellationScope "CancellationScope"
+    */
+    string source;
+
+    //! the reason of the request, if any
+    *string reason;
+
+    //! the ID of the @ref Qore::Thread::CancellationScope "CancellationScope" for a request of a scope
+    /** @see @ref Qore::Thread::CancellationScope::isOwn() "CancellationScope::isOwn()"
+    */
+    *int scope_id;
+
+    //! @ref True if the request was made by the deadline of a scope
+    bool expired = False;
+
+    //! the TID of the cancelled thread
+    int tid;
 }
 
 /** @defgroup threading_functions Threading Functions
@@ -417,7 +447,8 @@ save_thread_data(h);
     can save data in it; nothing can be saved while the values saved by those destructors are freed then (this
     function raises \c DESTRUCTOR-ERROR), so that the release ends.  At the end of a task of a thread pool, the
     release is repeated while data is left, and data saved during its last repetition is not saved (without an
-    exception)
+    exception), so that no data of a task reaches the next task of the worker thread, also when the task's %Program
+    family had been released before (since %Qore 3.0; issue #7398)
 
     @throw DESTRUCTOR-ERROR the function was called while the values saved during the release of thread-local data
     are freed
@@ -452,7 +483,8 @@ save_thread_data("key1", value);
     can save data in it; nothing can be saved while the values saved by those destructors are freed then (this
     function raises \c DESTRUCTOR-ERROR), so that the release ends.  At the end of a task of a thread pool, the
     release is repeated while data is left, and data saved during its last repetition is not saved (without an
-    exception)
+    exception), so that no data of a task reaches the next task of the worker thread, also when the task's %Program
+    family had been released before (since %Qore 3.0; issue #7398)
 
     @throw HASH-KEY-ERROR a key has a NUL character, which a hash key cannot contain
     @throw DESTRUCTOR-ERROR the function was called while the values saved during the release of thread-local data
@@ -1270,10 +1302,19 @@ int size = get_stack_size();
 
     @return the current thread's stack size in bytes
 
-    @note on Linux, this always returns 8MB for TID 1 (the initial thread) even if the actual stack
-    size is smaller, as Linux automatically extends the initial thread's stack when there is a stack
-    overflow; once a runtime that enforces the initial thread's stack size, such as a JVM, has been started, this
-    returns the stack size that the runtime lets the thread use
+    @note for TID 1 (the initial thread) on Linux and macOS, this returns the stack size limit of the process
+    (\c RLIMIT_STACK, <tt>ulimit -s</tt>), or 8MB if the stack has no size limit, even if less of the stack is mapped
+    so far, as the initial thread's stack is extended automatically up to that limit; it is less if the stack cannot
+    grow that far (a mapping lies below it, or the system reports a smaller stack); once a runtime that enforces
+    the initial thread's stack size, such as a JVM, has been started, this returns the stack size that the runtime
+    lets the thread use
+
+    @note the arguments, the environment and the auxiliary vector of the process are at the top of the initial
+    thread's stack and count against its size limit, so the initial thread's stack limit, at which
+    \c STACK-LIMIT-EXCEEDED is raised, lies the stack size (less the stack guard) below the top of the stack: a large
+    environment leaves less stack to the thread's code (on Linux and macOS; elsewhere, where the top of the stack
+    cannot be determined, the stack limit leaves room for the largest arguments and environment that the system
+    accepts, \c ARG_MAX)
 
     @since %Qore 0.9.0
  */
@@ -1447,6 +1488,16 @@ bool active_exception() [dom=PROCESS;flags=CURRENT_THREAD_ONLY] {
     return value of @ref True means the request was delivered, not that it was necessarily
     honored; an out-of-scope request is dropped by the target thread and has no effect.
 
+    Requests are kept per requester: a request never changes or removes the pending request of another requester,
+    so every pending request is honored at the next cancellation check point of code it applies to, whatever the
+    order of the requests.  A repeat request of the same requester replaces its reason if it gives one.
+
+    The \c THREAD-CANCELLED exception's \c arg is a @ref Qore::ThreadCancelInfo "ThreadCancelInfo" hash whose
+    \c source is \c "thread".  The request stays pending until @ref Qore::clear_thread_cancel() "clear_thread_cancel()"
+    is called or the thread (or the @ref Qore::Thread::ThreadPool "ThreadPool" task) ends; to make a request that
+    only you can withdraw, request a @ref Qore::Thread::CancellationScope "CancellationScope" instead (see
+    @ref cancel_scopes).
+
     A thread can be cancelled with the TID returned by the \c background operator as soon as it is returned, also
     if the new thread has not begun running yet: the request is kept and takes effect at the thread's first
     cancellation check point.
@@ -1486,6 +1537,7 @@ bool active_exception() [dom=PROCESS;flags=CURRENT_THREAD_ONLY] {
 
     @see thread_cancelled()
     @see clear_thread_cancel()
+    @see @ref Qore::Thread::CancellationScope "CancellationScope"
 */
 bool cancel_thread(int thread_id, *string reason) [flags=NAMED_ARGS;dom=THREAD_CONTROL] {
     if (thread_id == q_gettid()) {
@@ -1509,6 +1561,10 @@ bool cancel_thread(int thread_id, *string reason) [flags=NAMED_ARGS;dom=THREAD_C
     clear_thread_cancel() or the thread exits. After catching a \c THREAD-CANCELLED
     exception, the flag is still set, so any subsequent cancellation check point
     will throw again unless clear_thread_cancel() is called first.
+
+    @note Also returns @ref True while an active @ref Qore::Thread::CancellationScope "CancellationScope" of the
+    thread has been requested, until the scope is released (see @ref cancel_scopes); a sandbox limit or a program
+    interrupt is not reported
 
     @note Returns @ref False for a pending request that is out of scope for this thread (see
     cancel_thread()); such a request is dropped when observed and never takes effect
@@ -1544,15 +1600,49 @@ bool cancel_thread(int thread_id, *string reason) [flags=NAMED_ARGS;dom=THREAD_C
 
     @see cancel_thread()
     @see clear_thread_cancel()
+    @see thread_cancel_info()
 */
 bool thread_cancelled() [dom=THREAD_INFO;flags=CONSTANT] {
     return qore_is_thread_cancel_requested();
 }
 
-//! Clears the cancellation flag for the current thread
+//! Returns the cancellation request that the next cancellation check point of the current thread would raise as \c THREAD-CANCELLED
+/** The request is the same as the \c arg of the \c THREAD-CANCELLED exception that it raises: an external request
+    (@ref Qore::cancel_thread() "cancel_thread()") is given before the request of a
+    @ref Qore::Thread::CancellationScope "CancellationScope", and of several requested scopes the outermost.  As for
+    @ref Qore::thread_cancelled() "thread_cancelled()", an active deferral does not change the result, and a sandbox
+    limit or a program interrupt is not reported.
+
+    @return the request, or @ref nothing if @ref Qore::thread_cancelled() "thread_cancelled()" would return
+    @ref False
+
+    @par Example:
+    @code{.py}
+*hash<ThreadCancelInfo> info = thread_cancel_info();
+if (info.source == "scope") {
+    # the request of a scope: withdrawn when the scope is released
+}
+    @endcode
+
+    @since %Qore 3.0
+
+    @see @ref cancel_scopes
+*/
+*hash<ThreadCancelInfo> thread_cancel_info() [dom=THREAD_INFO;flags=CONSTANT] {
+    return qore_thread_cancel_info();
+}
+
+//! Discards the pending external cancellation requests of the current thread
 /** Call this after catching a \c THREAD-CANCELLED exception if the thread
     should continue running (e.g., to complete cleanup operations that involve
     cancellation check points without re-triggering the exception).
+
+    External requests are those made with @ref Qore::cancel_thread() "cancel_thread()" and
+    @ref Qore::Program::cancelThread() "Program::cancelThread()" (\c source \c "thread" in the exception's
+    @ref Qore::ThreadCancelInfo "ThreadCancelInfo" argument).  This function discards every one of them, also those
+    of other requesters.  It never withdraws the request of a @ref Qore::Thread::CancellationScope "CancellationScope"
+    (only the scope's release does), a sandbox limit or a program interrupt: to withdraw only your own request, make
+    it through a cancellation scope (see @ref cancel_scopes).
 
     This function is safe to call even if no cancellation is pending (it is a no-op
     in that case).
@@ -1560,6 +1650,12 @@ bool thread_cancelled() [dom=THREAD_INFO;flags=CONSTANT] {
     @note After clearing, the thread can be cancelled again by another call to
     cancel_thread(). The flag can be set and cleared multiple times during a
     thread's lifetime.
+
+    @note Called by code of a sandboxed @ref Qore::Program "Program" (one whose cancellation requests are scoped to
+    it; see @ref Qore::cancel_thread() "cancel_thread()"), this function discards only the pending request of that
+    \c Program: a request of unrestricted code and the requests of other programs stay pending and are raised at
+    the next cancellation check point of code they apply to.  Called by unrestricted code, it discards every
+    pending request.
 
     @par Security Note
     This function requires the \c THREAD_CONTROL functional domain. Without it
@@ -2725,6 +2821,68 @@ bool qore_test_thread_pool_hold_dispatch(ThreadPool[ThreadPool] pool, bool hold)
 #else
     // only a debug build holds the dispatch
     static_cast<void>(hold);
+    return false;
+#endif
+}
+
+//! Test support (not documented as API): makes the worker starts of a thread pool fail
+/** In a debug build, the next \a count worker starts of the pool fail (\c THREAD-CREATION-FAILURE), as a thread or
+    stack limit does, so that the handling of a failed start can be tested (qore#8063); 0 ends the failures
+
+    Making the starts of a pool's workers fail controls its threads: code that may not control threads
+    (\c THREAD_CONTROL) cannot reference it
+
+    @return True in a debug build, False otherwise (where it does nothing)
+*/
+bool qore_test_thread_pool_fail_worker_starts(ThreadPool[ThreadPool] pool, int count) [dom=THREAD_CONTROL] {
+#ifdef DEBUG
+    pool->dbgFailWorkerStarts((int)count);
+    return true;
+#else
+    // only a debug build makes the starts fail
+    static_cast<void>(count);
+    return false;
+#endif
+}
+
+//! Test support (not documented as API): waits for worker starts of a thread pool to fail
+/** In a debug build, the call waits until \a count worker starts of the pool have failed since
+    qore_test_thread_pool_fail_worker_starts() was called, or until \a ms has passed; the failures have then been
+    reported (qore#8063)
+
+    Waiting for the worker starts of a pool controls its threads: code that may not control threads
+    (\c THREAD_CONTROL) cannot reference it
+
+    @return True in a debug build if they failed, False at the timeout or otherwise (where it does nothing)
+*/
+bool qore_test_thread_pool_wait_worker_start_failures(ThreadPool[ThreadPool] pool, int count, timeout ms) [dom=THREAD_CONTROL] {
+#ifdef DEBUG
+    return pool->dbgWaitWorkerStartFailures((int)count, ms);
+#else
+    // only a debug build waits
+    static_cast<void>(count);
+    static_cast<void>(ms);
+    return false;
+#endif
+}
+
+//! Test support (not documented as API): waits for the threads that wait for the stop of a thread pool
+/** In a debug build, the call waits until \a count threads that stop or delete a pool with a task cancel callback
+    (ThreadPool::setTaskCancelCallback()) wait for its own thread to run the cancel callbacks of its canceled tasks,
+    or until \a ms has passed (qore#7784)
+
+    Waiting for the stops of a pool controls its threads: code that may not control threads (\c THREAD_CONTROL) cannot
+    reference it
+
+    @return True in a debug build if they wait, False at the timeout or otherwise (where it does nothing)
+*/
+bool qore_test_thread_pool_wait_stop_waiters(ThreadPool[ThreadPool] pool, int count, timeout ms) [dom=THREAD_CONTROL] {
+#ifdef DEBUG
+    return pool->dbgWaitForStopWaiters((int)count, ms);
+#else
+    // only a debug build waits
+    static_cast<void>(count);
+    static_cast<void>(ms);
     return false;
 #endif
 }

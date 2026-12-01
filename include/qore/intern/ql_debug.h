@@ -221,7 +221,17 @@ DLLLOCAL void qore_dbg_fs_swap_on_open(const char* fn);
 //! the stateless resets that the QUIC listeners of the process sent and that its QUIC clients received (qore#6931);
 //! see dbg_quic_stateless_reset_counts()
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_stateless_resets_sent;
+
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_stateless_resets_received;
+
+//! Adds to the bytes that bounded CONNECT stream Queues had no room for (negative to remove them; issue #5877)
+/** Tells the Queue that dbg_quic_connect_queue_watch() gave, once, when the bytes reach its threshold
+*/
+DLLLOCAL void qore_dbg_quic_connect_queue_pending_add(int64_t delta);
+
+//! Tells the Queue that dbg_quic_client_stream_blocked_watch() gave, once, that a QUIC client's stream has no
+//! flow-control credit for its data (issue #5877)
+DLLLOCAL void qore_dbg_quic_client_stream_blocked(int64_t stream_id);
 
 //! the responses that the HTTP/3 servers of the process were given for streams that had closed before them, and
 //! did not send (qore#7803); see dbg_quic_responses_on_closed_streams()
@@ -322,6 +332,9 @@ DLLLOCAL extern std::atomic<int64_t> qore_dbg_h2_connection_window_updates[2];
 DLLLOCAL extern std::atomic<bool> qore_dbg_h2_default_connection_window;
 //! Use equally small connection and request-stream windows for new QUIC clients in receive-credit tests.
 DLLLOCAL extern std::atomic<bool> qore_dbg_quic_small_client_stream_window;
+//! the TLS writes of HTTP/2 client sessions still to be refused as when a TLS read retry is pending: the write waits
+//! for SOCK_POLLIN without writing (qore#8058); see dbg_http2_client_tls_write_waits_read()
+DLLLOCAL extern std::atomic<int> qore_dbg_h2_client_tls_write_waits_read;
 
 //! adds received bytes whose stream credit was deferred, and wakes dbg_http_stream_credit_wait_deferred()
 DLLLOCAL void qore_dbg_stream_credit_deferred(int64_t bytes);
@@ -565,6 +578,10 @@ struct QoreDbgCaresQueryOptions {
     int ndots = -1;
     //! false to make the channels keep no answer in their query cache
     bool query_cache = true;
+    //! if > 0, the channels use a new UDP socket after this many queries (1: each query has a socket of its own)
+    int udp_max_queries = 0;
+    //! true to make the channels send their queries over TCP
+    bool use_vc = false;
 };
 
 //! Sets the query options of the c-ares channels made from now on that ask the servers of
@@ -584,6 +601,11 @@ struct QoreDbgCaresLocalTransport {
     //! the argument of @ref peer
     void* arg = nullptr;
 };
+
+//! Returns the sends of c-ares on a TCP socket whose connection was not made yet, which are not to happen (qore#7918)
+/** @param reset true to set the count to 0 after it is read
+*/
+DLLLOCAL int64 qore_dbg_cares_get_unconnected_sends(bool reset);
 
 //! Sets the transport of the c-ares channels made from now on that ask the servers of qore_dbg_cares_set_servers()
 /** @param transport the transport; one with no @ref QoreDbgCaresLocalTransport::peer "peer" for UDP sockets

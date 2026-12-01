@@ -8,14 +8,19 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires FsUtil
+%requires ../../TestInterpreter.qm
 
 %exec-class SandboxDetachedModuleLoadTest
 
-#! A module that code which a trusted (governed) sandbox governs loads is loaded as library code (qore#7745)
-/** Also by path under the name of a module of the module path, which it then replaces for every later user: the
-    module is initialized behind the module initialization barrier and gets no sandbox of the loader, so the loader's
-    interrupts and limits do not reach its later users.  Restricted loaders, and loaders under a sandbox with an
-    isolation domain, are still refused.
+#! A module of the module path that code which a trusted (governed) sandbox governs loads is loaded as library code;
+#! a module that such code chooses is not (qore#7745)
+/** A module of the module path that such a loader loads by name is library code: it is initialized behind the module
+    initialization barrier and gets no sandbox of the loader, so the loader's interrupts and limits do not reach its
+    later users.  Choosing a module for later users is a process-wide registration, which code that any sandbox
+    governs cannot make: such a loader cannot load a module from outside the module path under the name of a module of
+    the module path, which would replace it for every later user, and a module that it loads by path under a name of
+    its own is governed by its sandbox and kept for code with that sandbox.  Restricted loaders, and loaders under a
+    sandbox with an isolation domain, are refused as well.
 */
 
 class SandboxDetachedModuleLoadTest inherits QUnit::Test {
@@ -123,6 +128,144 @@ auto sub call(string f) {
     return call_function(f);
 }
 ";
+
+        #! a module of the module path of the child process of libraryModuleTest()
+        const LibModSource = "%new-style
+module Q7745Lib {
+    version = \"1.0\";
+    desc = \"library module\";
+    author = \"test\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+    init = sub () {
+        init_sandboxed = SandboxManager::isSandboxed();
+    };
+}
+
+#! True if a sandbox governed the initialization of the module
+our bool init_sandboxed;
+
+public namespace Q7745Lib {
+    public class Box {}
+
+    public Box sub q7745_box() {
+        return new Box();
+    }
+
+    public string sub q7745_block() {
+        Mutex m();
+        m.lock();
+        m.unlock();
+        return \"ran\";
+    }
+
+    public bool sub q7745_init_sandboxed() {
+        return init_sandboxed;
+    }
+}
+";
+
+        #! the child process of libraryModuleTest(): a trusted (governed) loader loads Q7745Lib by name, then the host's
+        #! code uses it
+        const LibChildSource = "%new-style
+%no-child-restrictions
+SandboxManager sm();
+sm.setFilesystemDefaultPolicy(True);
+sm.setNetworkDefaultPolicy(True);
+sm.setUncontrolledApiPolicy(True);
+Program p(PO_NEW_STYLE);
+p.setSandboxManager(sm);
+p.parse(\"string sub load() { load_module('Q7745Lib'); return 'loaded'; }\", \"loader\");
+printf(\"load: %s\\n\", p.callFunction(\"load\"));
+Program user(PO_NEW_STYLE);
+user.parse(\"%requires Q7745Lib\\n\"
+    \"string sub block() { return Q7745Lib::q7745_block(); }\\n\"
+    \"bool sub init_sandboxed() { return Q7745Lib::q7745_init_sandboxed(); }\\n\"
+    \"object sub box() { return Q7745Lib::q7745_box(); }\\n\", \"user\");
+printf(\"init-sandboxed: %y\\n\", user.callFunction(\"init_sandboxed\"));
+printf(\"box-sandboxed: %y\\n\", SandboxManager::isFromSandboxedProgram(user.callFunction(\"box\")));
+sm.requestInterrupt();
+printf(\"user-block: %s\\n\", user.callFunction(\"block\"));
+sm.clearInterrupt();
+";
+
+        #! a module of the module path of the child process of injectionTest(), whose class is injected
+        const InjModSource = "%new-style
+module Q7745Inj {
+    version = '1.0';
+    desc = 'injection target';
+    author = 'test';
+    url = 'https://qore.org';
+    license = 'MIT';
+}
+
+public namespace Q7745Inj {
+    public class Tag {
+        string tag() {
+            return 'orig';
+        }
+    }
+
+    public string sub get_tag() {
+        return (new Tag()).tag();
+    }
+}
+";
+
+        #! the tenant code of the child process of injectionTest(): it injects a class of its own into Q7745Inj
+        const InjTenantSource = "string sub inject() {
+    try {
+        Program p(PO_NO_USER_API | PO_NO_CHILD_PO_RESTRICTIONS | PO_ALLOW_INJECTION | PO_NEW_STYLE);
+        p.importClass('TenantTag', 'Q7745Inj::Tag', True);
+        p.loadApplyToUserModule('Q7745Inj', True);
+        return 'injected';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+class TenantTag {
+    string tag() {
+        return 'tenant';
+    }
+}
+";
+
+        #! the child process of injectionTest(): tenants with each kind of sandbox, then the host, inject a class into
+        #! Q7745Inj and load it again for later users (Program::loadApplyToUserModule() with reinjection); the tenant
+        #! code is read from the file given as the argument
+        const InjChildSource = "%new-style
+%no-child-restrictions
+%allow-injection
+
+class HostTag {
+    string tag() {
+        return 'injected';
+    }
+}
+
+string tenant_src = File::readTextFile(ARGV[0]);
+foreach string mode in (('governed', 'restricted')) {
+    SandboxManager sm();
+    sm.setFilesystemDefaultPolicy(True);
+    sm.setNetworkDefaultPolicy(True);
+    sm.setUncontrolledApiPolicy(mode == 'governed');
+    Program t(PO_NEW_STYLE | PO_ALLOW_INJECTION);
+    t.setSandboxManager(sm);
+    t.parse(tenant_src, mode);
+    printf(\"%s: %s\\n\", mode, t.callFunction('inject'));
+}
+Program before(PO_NEW_STYLE);
+before.parse(\"%requires Q7745Inj\\nstring sub tag() { return Q7745Inj::get_tag(); }\\n\", 'before');
+printf(\"before-host: %s\\n\", before.callFunction('tag'));
+Program p(PO_NO_USER_API | PO_NO_CHILD_PO_RESTRICTIONS | PO_ALLOW_INJECTION | PO_NEW_STYLE);
+p.importClass('HostTag', 'Q7745Inj::Tag', True);
+p.loadApplyToUserModule('Q7745Inj', True);
+printf(\"host: injected\\n\");
+Program user(PO_NEW_STYLE);
+user.parse(\"%requires Q7745Inj\\nstring sub tag() { return Q7745Inj::get_tag(); }\\n\", 'user');
+printf(\"after-host: %s\\n\", user.callFunction('tag'));
+";
     }
 
     private {
@@ -134,7 +277,14 @@ auto sub call(string f) {
         addTestCase("a restricted loader is refused", \restrictedTest());
         addTestCase("a module that a restricted loader chooses is governed by its sandbox", \restrictedTenantTest());
         addTestCase("a loader under an isolation domain is refused", \isolationDomainTest());
-        addTestCase("a trusted (governed) loader loads as library code", \trustedTest());
+        addTestCase("a trusted (governed) loader cannot replace a module of the module path", \governedReplaceTest());
+        addTestCase("a module that a trusted (governed) loader chooses is governed by its sandbox",
+            \governedTenantTest());
+        addTestCase("a trusted (governed) loader loads a module of the module path as library code",
+            \libraryModuleTest());
+        addTestCase("trusted code replaces a module of the module path", \trustedTest());
+        addTestCase("only trusted code injects a class into a module of the module path for later users",
+            \injectionTest());
         set_return_value(main());
     }
 
@@ -152,17 +302,26 @@ auto sub call(string f) {
 
     #! a module that a restricted loader chooses by path is initialized governed by the loader's sandbox
     restrictedTenantTest() {
-        string tpath = tmp.path + DirSep + "Q7745Tenant.qm";
-        write(tpath, TenantModSource);
-        SandboxManager sm = manager(False);
+        checkTenant(manager(False), "Q7745Tenant");
+    }
+
+    #! a module that a trusted (governed) loader chooses by path is initialized governed by the loader's sandbox
+    governedTenantTest() {
+        checkTenant(manager(True), "Q7745GovTenant");
+    }
+
+    #! checks that a module that the loader of \a sm chooses by path is governed by its sandbox
+    private checkTenant(SandboxManager sm, string name) {
+        string tpath = tmp.path + DirSep + name + ".qm";
+        write(tpath, replace(TenantModSource, "Q7745Tenant", name));
         Program p = loader(sm);
         assertEq("loaded", p.callFunction("load", tpath));
-        assertTrue(p.callFunction("call", "Q7745Tenant::q7745_init_sandboxed"));
+        assertTrue(p.callFunction("call", name + "::q7745_init_sandboxed"));
         # the module's code is the code of a sandboxed Program: its classes are
-        assertTrue(SandboxManager::isFromSandboxedProgram(p.callFunction("call", "Q7745Tenant::q7745_box")));
+        assertTrue(SandboxManager::isFromSandboxedProgram(p.callFunction("call", name + "::q7745_box")));
         # the initialization of the module ran governed by the loader's sandbox: what it created stays governed by it,
-        # so the loader's interrupt reaches the host's use of it (a restricted loader does not load as library code)
-        object box = p.callFunction("call", "Q7745Tenant::q7745_init_box");
+        # so the loader's interrupt reaches the host's use of it (a module that the loader chooses is not library code)
+        object box = p.callFunction("call", name + "::q7745_init_box");
         sm.requestInterrupt();
         on_exit sm.clearInterrupt();
         assertThrows("PROGRAM-INTERRUPTED", \box.block());
@@ -200,26 +359,63 @@ auto sub call(string f) {
         assertFalse(exists get_module_hash(){ModName} && get_module_hash(){ModName}.version == "99.0");
     }
 
-    trustedTest() {
+    governedReplaceTest() {
         SandboxManager sm = manager(True);
-        Program p = loader(sm);
+        assertEq("LOAD-MODULE-ERROR", loader(sm).callFunction("load", path));
+        assertFalse(exists get_module_hash(){ModName} && get_module_hash(){ModName}.version == "99.0");
+    }
+
+    #! a module of the module path that a trusted (governed) loader loads by name is library code; in a child
+    #! process, whose module path has the module
+    libraryModuleTest() {
+        string lib_dir = tmp.path + DirSep + "lib";
+        mkdir(lib_dir);
+        write(lib_dir + DirSep + "Q7745Lib.qm", LibModSource);
+        string child = tmp.path + DirSep + "lib-child.q";
+        write(child, LibChildSource);
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string out = backquote(sprintf("QORE_MODULE_DIR=%s LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -b %s 2>&1",
+            lib_dir, libqore_dir, libqore_dir, qore_bin, child));
+        # the module has no sandbox of the loader, and its initialization was not governed by it; its code is library
+        # code, and the loader's interrupt does not reach the later user
+        assertEq(("load: loaded", "init-sandboxed: False", "box-sandboxed: False", "user-block: ran"),
+            (select out.split("\n"), $1), out);
+    }
+
+    #! dependency injection: trusted code injects a class into a module of the module path and loads it again for
+    #! later users; a tenant with a trusted (governed) or a restricting sandbox cannot, also with the injection domain
+    #! allowed; in a child process, whose module path has the module
+    injectionTest() {
+        string lib_dir = tmp.path + DirSep + "inj-lib";
+        mkdir(lib_dir);
+        write(lib_dir + DirSep + "Q7745Inj.qm", InjModSource);
+        string tenant = tmp.path + DirSep + "inj-tenant.q";
+        write(tenant, InjTenantSource);
+        string child = tmp.path + DirSep + "inj-child.q";
+        write(child, InjChildSource);
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string out = backquote(sprintf("QORE_MODULE_DIR=%s LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -b %s %s 2>&1",
+            lib_dir, libqore_dir, libqore_dir, qore_bin, child, tenant));
+        assertEq(("governed: LOAD-MODULE-ERROR", "restricted: LOAD-MODULE-ERROR", "before-host: orig",
+            "host: injected", "after-host: injected"), (select out.split("\n"), $1), out);
+    }
+
+    #! trusted code replaces a module of the module path
+    trustedTest() {
+        Program p(PO_NEW_STYLE);
+        p.parse(LoaderSource, "loader");
         assertEq("loaded", p.callFunction("load", path));
         assertEq("99.0", get_module_hash(){ModName}.version);
-        # a later user: the host's code in a Program without a sandbox
+        # a later user: the host's code in another Program
         Program user(PO_NEW_STYLE);
         user.parse("%requires " + ModName + "\n"
-            "string sub block() { return TelnetClient::q7745_block(); }\n"
             "bool sub sandboxed() { return TelnetClient::q7745_sandboxed(); }\n"
             "bool sub init_sandboxed() { return TelnetClient::q7745_init_sandboxed(); }\n"
             "object sub box() { return TelnetClient::q7745_box(); }\n", "user");
-        # the module has no sandbox of the loader, and its initialization was not governed by it
         assertFalse(user.callFunction("sandboxed"));
         assertFalse(user.callFunction("init_sandboxed"));
-        # the module's code is library code
         assertFalse(SandboxManager::isFromSandboxedProgram(user.callFunction("box")));
-        # the loader's interrupt does not reach the later user
-        sm.requestInterrupt();
-        assertEq("ran", user.callFunction("block"));
-        sm.clearInterrupt();
     }
 }

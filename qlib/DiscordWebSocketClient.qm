@@ -82,6 +82,8 @@ module DiscordWebSocketClient {
     @section discordwebsocketclientrelnotes Release Notes
 
     @subsection discordwebsocketclientv1_2 DiscordWebSocketClient v1.2
+    - the debug log of the client no longer shows its token: the \c IDENTIFY and \c RESUME messages are logged with
+      the token masked (<a href="https://github.com/qoretechnologies/qore/issues/7887">issue 7887</a>)
     - declares the \c THREAD_CONTROL domain in its module header, so that its threads start for a caller restricted with
       @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL" and run under the caller's sandbox
       (<a href="https://github.com/qoretechnologies/qorus/issues/867">qorus issue 867</a>)
@@ -488,6 +490,9 @@ public class DiscordWebSocketClient inherits WebSocketClientWithSerialization {
 
         #! Default API version
         const DefaultApi = 10;
+
+        #! The value that the debug log shows for the token of the IDENTIFY and RESUME messages (qore#7887)
+        const MaskedToken = "<masked>";
 
         #! Default option values
         const DefaultOptions = {
@@ -1400,7 +1405,7 @@ hash<auto> h = ws.getInfo();
     #! Send an Identify message
     private sendIdentify() {
         # send Indentify message
-        sendData({
+        hash<auto> msg = {
             "op": DOP_IDENTIFY,
             "d": {
                 "token": token,
@@ -1411,19 +1416,23 @@ hash<auto> h = ws.getInfo();
                 },
                 "intents": intents,
             },
-        });
+        };
+        # the token is not logged (qore#7887)
+        sendSensitiveData(msg, msg + {"d": msg.d + {"token": MaskedToken}});
     }
 
     #! Send a resume message
     private sendResume() {
-        sendData({
+        hash<auto> msg = {
             "op": DOP_RESUME,
             "d": {
                 "token": token,
                 "session_id": session_id,
                 "seq": last_sequence,
             },
-        });
+        };
+        # the token is not logged (qore#7887)
+        sendSensitiveData(msg, msg + {"d": msg.d + {"token": MaskedToken}});
     }
 
     #! Starts the heartbeat thread of the heartbeat record in @ref hb

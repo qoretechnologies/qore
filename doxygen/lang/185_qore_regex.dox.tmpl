@@ -50,6 +50,20 @@
     Named group identifiers become ordinary hash keys in the process encoding. A name that cannot be represented
     in that encoding raises \c ENCODING-CONVERSION-ERROR when the named-group hash is built.
 
+    @section qore_regex_subject_encoding Subject Strings Not Valid in Their Encoding
+
+    Every regular expression match (the @ref regex_match_operator "=~", @ref regex_no_match_operator "!~" and
+    @ref regex_extract_operator "=~ x//" operators, @ref Qore::regex() "regex()",
+    @ref Qore::regex_extract() "regex_extract()", @ref Qore::Regex "Regex",
+    @ref Qore::RegexMatchIterator "RegexMatchIterator" and @ref Qore::StringRegexSplitIterator "StringRegexSplitIterator")
+    raises an \c INVALID-ENCODING exception for a subject string that is not valid in its encoding, which cannot be
+    matched; it is not taken as a string that does not match, so that a check that rejects matching strings cannot
+    accept it (since %Qore 3.0).  @ref Qore::<string>::isEncodingValid() "<string>::isEncodingValid()" tests a string
+    without an exception.
+
+    A pattern with \c \\C, which matches one byte and so can match a part of a character, raises
+    \c REGEX-COMPILATION-ERROR (since %Qore 3.0).
+
     @section qore_regex_nul Embedded NUL Characters in Substitution
 
     Substitution processes the full byte length of patterns, subjects and replacements, including embedded NUL

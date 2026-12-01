@@ -3275,6 +3275,7 @@ struct QoreAOTDebugMetadata {
     // Borrowed input: the open of the reader that this object is made from, whose decompressed metadata getReader()
     // reads instead of opening the input again while it is alive (qore#6702)
     QoreAOTBinaryReaderRef open_ref;
+    const std::optional<const AbstractQoreZoneInfo*> ambient_literal_zone;
 
     // the sections that the reader of this object reads
     static constexpr QoreAOTSectionType retained_types[] = {
@@ -3284,7 +3285,8 @@ struct QoreAOTDebugMetadata {
     };
 
     QoreAOTDebugMetadata(const QoreAOTBinaryReader& reader, const uint8_t* data, uint32_t size,
-            AOTMetadataStorage storage = AOTMetadataStorage::Copy, bool keep_decoded = false) {
+            AOTMetadataStorage storage = AOTMetadataStorage::Copy, bool keep_decoded = false)
+            : ambient_literal_zone(reader.ambient_literal_zone) {
         if (!data || !size) {
             return;
         }
@@ -3375,6 +3377,7 @@ struct QoreAOTDebugMetadata {
         std::string open_error;
         // the copy is made from metadata that the reader of the module checked against its checksum (qore#6451)
         if (retained_reader->open(metadata.data(), static_cast<uint32_t>(metadata.size()), open_error, false)) {
+            retained_reader->ambient_literal_zone = ambient_literal_zone;
             this->reader = std::move(retained_reader);
         }
     }
@@ -3395,6 +3398,7 @@ struct QoreAOTDebugMetadata {
                 return nullptr;
             }
         }
+        retained_reader->ambient_literal_zone = ambient_literal_zone;
         // Force retained sections to decode before publishing the reader for
         // concurrent immutable access.
         for (QoreAOTSectionType type : retained_types) {
@@ -7981,6 +7985,21 @@ static bool qore_aot_check_ir_value_ids(const QoreIRFunction& func, std::string&
                     }
                 }
             }
+            // the values that the frame's exit releases before an iterator (qore#7930), and the temporaries of a
+            // fold's expression, which it releases before them (qore#7976)
+            if (const auto* create = qore_ir_inst_cast<const QoreIRIteratorCreateInstruction*>(inst.get())) {
+                for (const QoreIRValue& v : create->exit_release_values) {
+                    if (!checkRequiredId(v.id, *inst, "an exit-released")) {
+                        return false;
+                    }
+                }
+                // an invalid value (id 0) separates their temp scopes
+                for (const QoreIRValue& v : create->exit_release_temps) {
+                    if (v.id && !checkRequiredId(v.id, *inst, "an exit-released temporary")) {
+                        return false;
+                    }
+                }
+            }
             if (const auto* path = qore_ir_inst_cast<const QoreIRLValuePathInstruction*>(inst.get())) {
                 for (const LVPathStep& step : path->path) {
                     if (!checkId(step.operand_idx, *inst, "a path", true)) {
@@ -8106,6 +8125,78 @@ bool qore_aot_read_ir_catch_tables(const uint8_t*& ptr, const uint8_t* end, Qore
                 return false;
             }
         }
+    }
+    // the values that the frame's exit releases before the iterator of a fold (see
+    // QORE_AOT_EXIT_RELEASE_VALUES_VERSION, qore#7930), which the reader requires: only for an iterator that the exit
+    // releases before the handlers; their ids are checked with those of the instructions (qore_aot_check_ir_value_ids())
+    static_assert(QORE_AOT_EXIT_RELEASE_VALUES_VERSION <= QORE_AOT_BINARY_MIN_VERSION,
+        "the reader requires the exit releases of a serialized IR function");
+    if (!need(4, "exit release", "count")) {
+        return false;
+    }
+    uint32_t count = QoreAOTBinaryReader::readU32(ptr);
+    if (count > total) {
+        error = "the exit release table has more entries than the function has instructions";
+        return false;
+    }
+    std::unordered_set<const QoreIRInstruction*> released;
+    for (uint32_t i = 0; i < count; ++i) {
+        // a u16 block, a u16 instruction and a u16 value count, then the values, and a u16 count of the temporaries
+        // of a fold's expression, then the temporaries (qore#7976)
+        if (!need(6, "exit release", "entry")) {
+            return false;
+        }
+        uint16_t block = QoreAOTBinaryReader::readU16(ptr);
+        uint16_t inst = QoreAOTBinaryReader::readU16(ptr);
+        uint16_t nvalues = QoreAOTBinaryReader::readU16(ptr);
+        if (block >= func.blocks.size() || inst >= func.blocks[block]->instructions.size()) {
+            error = "an entry of the exit release table is beyond the instructions of the function";
+            return false;
+        }
+        auto* create = qore_ir_inst_cast<QoreIRIteratorCreateInstruction*>(
+            func.blocks[block]->instructions[inst].get());
+        if (!create || create->restore_on_exception_exit != QoreIRExceptionExitRestore::BeforeHandlers) {
+            error = "an entry of the exit release table is not an iterator that the frame's exit releases";
+            return false;
+        }
+        if (!released.insert(create).second) {
+            error = "the exit release table gives an iterator twice";
+            return false;
+        }
+        if (!need(static_cast<size_t>(nvalues) * 4 + 2, "exit release", "values")) {
+            return false;
+        }
+        create->exit_release_values.reserve(nvalues);
+        for (uint16_t v = 0; v < nvalues; ++v) {
+            create->exit_release_values.push_back(QoreIRValue(QoreAOTBinaryReader::readU32(ptr)));
+        }
+        uint16_t ntemps = QoreAOTBinaryReader::readU16(ptr);
+        if (!nvalues && !ntemps) {
+            error = "the exit release table gives an iterator with no values";
+            return false;
+        }
+        if (!need(static_cast<size_t>(ntemps) * 4, "exit release", "temporaries")) {
+            return false;
+        }
+        create->exit_release_temps.reserve(ntemps);
+        for (uint16_t v = 0; v < ntemps; ++v) {
+            create->exit_release_temps.push_back(QoreIRValue(QoreAOTBinaryReader::readU32(ptr)));
+        }
+    }
+    // the releases of the exception cleanup of functional operators (see QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION,
+    // qore#7975), which the reader requires: only a ReleaseOwnedTemp
+    static_assert(QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION <= QORE_AOT_BINARY_MIN_VERSION,
+        "the reader requires the exception cleanup releases of a serialized IR function");
+    std::unordered_map<const QoreIRInstruction*, uint32_t> cleanup_releases;
+    if (!readTable(cleanup_releases, "exception cleanup release")) {
+        return false;
+    }
+    for (const auto& i : cleanup_releases) {
+        if (i.first->opcode != QoreIROpcode::ReleaseOwnedTemp || i.second != 1) {
+            error = "an entry of the exception cleanup release table is not a release of a temporary";
+            return false;
+        }
+        const_cast<QoreIRInstruction*>(i.first)->exception_cleanup_release = true;
     }
     return true;
 }
@@ -10380,9 +10471,12 @@ static bool applyAOTTimeZoneToProgram(QoreProgram* pgm, const QoreAOTBinaryReade
     restrictions that the header's domains leave; -1 if it is the same as \a ignore_time_zone
 */
 static bool applyAOTModuleCommandsToProgram(QoreProgram* pgm,
-        const QoreAOTBinaryReader& reader,
+        QoreAOTBinaryReader& reader,
         const char* label, std::string& error, bool ignore_time_zone = false,
         int ignore_time_zone_after_header = -1) {
+    // A literal before the first directive uses the zone inherited by this image, even if its value is read
+    // from a lazy function context after the directive has changed the Program.
+    reader.ambient_literal_zone = pgm->currentTZ();
     // the directives of the image also set the Program's time zone (qore#6270)
     if (!applyAOTTimeZoneToProgram(pgm, reader, label, error, ignore_time_zone,
             ignore_time_zone_after_header < 0 ? ignore_time_zone : static_cast<bool>(ignore_time_zone_after_header))) {
@@ -10770,6 +10864,9 @@ static thread_local QoreProgram* aot_module_init_loader_pgm = nullptr;
     The codes:
     - \c AOT-MODULE-RESTRICTED: the module uses functionality that the restrictions inherited from the Program loading
       it do not allow (see design/module-parse-option-masks.md)
+    - \c PARSE-EXCEPTION: the module, which is not library code, sets parse options that give capabilities, and code
+      with restrictions loads it (qore#8119)
+    - \c PROGRAM-ERROR: the restrictions of the code that loads the module could not be resolved (qore#8119)
     - \c PARSE-STACK-LIMIT-EXCEEDED and \c STACK-LIMIT-EXCEEDED: a module that the module loads could not be loaded
       within the stack of this thread (see aotThreadStackInitError())
 */
@@ -10893,15 +10990,42 @@ static void inheritAOTModulePathLists(QoreProgram* local_pgm, QoreProgram* paren
     // with the directories of the AOT modules whose dependencies this thread is loading for it (this module is
     // loaded as one of them; see QoreModulePathScope)
     std::vector<std::string> parent_prepended, parent_appended;
+    // the directories that code that is not trusted added that the module's Program takes
+    std::set<std::string> local_tenant;
     if (parent_pgm && parent_pgm != local_pgm) {
         // library code does not resolve its own dependencies and child modules through the module paths of code that
         // is not trusted that loads it, nor through the directories of the modules found with them; a library
         // module's own Program has only library code's own
         const qore_program_private* parent_priv = qore_program_private::get(*parent_pgm);
+        qore_program_private::getEffectiveModulePathLists(parent_pgm, parent_prepended, parent_appended);
+        // a copy taken after the lists: a parse in the parent can add to them meanwhile, and a directory is marked
+        // before it is added
+        const std::set<std::string> tenant = qore_program_private::getEffectiveTenantModulePaths(parent_pgm);
         if (!qore_module_init_untrusted_loader() || parent_priv->library_module) {
-            qore_program_private::getEffectiveModulePathLists(parent_pgm, parent_prepended, parent_appended);
+            // the directories that code that is not trusted added stay its choice in the module's Program
+            // (qore#7908); marked before they are added
+            local_tenant = tenant;
+        } else {
+            // library code that code that is not trusted loads takes only the directories that the host added, not
+            // those that that code added (qore#7908)
+            auto is_tenant = [&tenant] (const std::string& dir) -> bool {
+                return tenant.find(dir) != tenant.end();
+            };
+            parent_prepended.erase(std::remove_if(parent_prepended.begin(), parent_prepended.end(), is_tenant),
+                parent_prepended.end());
+            parent_appended.erase(std::remove_if(parent_appended.begin(), parent_appended.end(), is_tenant),
+                parent_appended.end());
         }
     }
+    // the module's own compiled directives, as applyModulePathDirective() records them for a source module: those of
+    // a Program whose code is not trusted are that code's choice (qore#7908); marked before they are added
+    if (!local_priv->library_module && qore_program_code_is_untrusted(local_pgm)) {
+        local_tenant.insert(module_prepended.begin(), module_prepended.end());
+        local_tenant.insert(module_appended.begin(), module_appended.end());
+    }
+
+    AutoLocker al(local_priv->module_path_lock);
+    local_priv->tenant_module_paths.insert(local_tenant.begin(), local_tenant.end());
 
     // Source modules inherit the importing Program's path lists, then apply
     // their own directives while parsing. Recreate the equivalent qmod search
@@ -14360,6 +14484,12 @@ int qore_aot_run_pending_constant_init(ConstantEntry* ce, ExceptionSink* xsink) 
         // Initializers can load further modules; mark this thread as being inside a module load so the
         // module-lock-ordering debug net sees the same state it sees during module-load initialization.
         QoreModuleLoadLockHelper aot_init_al;
+        // the constant of a module is the module's state, also when the code that reads it first runs its
+        // initializer: what the initializer creates is not lent (qore#7870); a script's constant is its own Program's
+        std::optional<QoreModuleStateInitMarker> module_state;
+        if (rec->pgm) {
+            module_state.emplace();
+        }
 
         std::unique_ptr<ProgramThreadCountContextHelper> shadow_ctx;
         std::unique_ptr<ProgramCallContextHelper> shadow_call_ctx;
@@ -15684,7 +15814,7 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v3(
     // the module is loaded in the stack of the code that loads it, as a source module is parsed in it, and loads its
     // dependencies in turn: the load stops while the parse stack reserve remains (issue #6047; see
     // QoreModuleManager::parseLoadModule())
-    if (q_thread_stack_reserve_exceeded(QORE_PARSE_STACK_RESERVE)) {
+    if (q_thread_parse_stack_reserve_exceeded()) {
         AOTThreadStackError e;
         e.err = QORE_PARSE_STACK_ERR;
         e.desc = QORE_PARSE_STACK_DESC;
@@ -15705,6 +15835,39 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v3(
         QoreProgram* loader_pgm = aot_module_init_loader_pgm ? aot_module_init_loader_pgm : parent_pgm;
         inherited_po = qore_get_masked_module_parse_options(loader_pgm, PO_REQUIRE_TYPES | PO_NO_GLOBAL_VARS,
             QMM.getLoadParseOptionMask()) & ~QoreParseOptions(PO_ENABLE_DEBUG);
+    }
+    // a module that is not library code that code with restrictions loads gets none of the capabilities of the
+    // Program that loads it that that code lacks, and its own options give it none, as for its source module, whose
+    // capability directives are refused (qore#8119, qore#7860; see q_module_strip_caller_capabilities() in
+    // ModuleManager.cpp); fails closed if the restrictions of the calling code cannot be resolved
+    if (!qore_module_load_is_trusted()) {
+        QoreParseOptions caller_restrictions;
+        QoreParseOptions caller_positive;
+        bool caller_lock;
+        if (qore_caller_program_creation_restrictions(caller_restrictions, caller_lock, caller_positive)) {
+            QoreStringNode* err = new QoreStringNodeMaker("AOT module init error: module '%s' (%s): the "
+                "restrictions of the code that loads the module could not be resolved, so the module cannot be loaded",
+                mod_name ? mod_name : "<unknown>", module_context_desc.c_str());
+            aot_module_init_error.desc = err;
+            aot_module_init_error.err = "PROGRAM-ERROR";
+            return err;
+        }
+        if (caller_restrictions) {
+            const QoreParseOptions capabilities = QoreParseOptions::POSITIVE_OPTIONS
+                & ~qore_program_private::moduleLockMaySet();
+            QoreParseOptions own = parse_options & capabilities;
+            if (own) {
+                QoreStringNode* err = new QoreStringNodeMaker("AOT module '%s' (%s) sets parse options that give "
+                    "capabilities that the code that loads it may not have (options: 0x%llx:0x%llx)",
+                    mod_name ? mod_name : "<unknown>", module_context_desc.c_str(),
+                    static_cast<unsigned long long>(own.getHi()), static_cast<unsigned long long>(own.getLo()));
+                // the refusal has the error code of the refused directive of its source module
+                aot_module_init_error.desc = err;
+                aot_module_init_error.err = "PARSE-EXCEPTION";
+                return err;
+            }
+            inherited_po &= ~(capabilities & ~caller_positive);
+        }
     }
     parse_options |= inherited_po;
     // the time zone that the module sets is ignored if its Program inherits PO_NO_LOCALE_CONTROL, as the parser ignores

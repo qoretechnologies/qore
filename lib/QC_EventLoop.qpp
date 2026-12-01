@@ -135,7 +135,7 @@ hashdecl Qore::TimerEventInfo {
     //! Timer ID
     int id;
 
-    //! User data provided when the timer was added
+    //! User data provided when the timer was added, of any type (not set for a timer added without data)
     auto udata;
 }
 
@@ -395,7 +395,8 @@ if (events) {
 
     Each hash in the returned list has:
     - \c events: Bitmask of events that occurred (SOCK_POLLIN, SOCK_POLLOUT, SOCK_POLLERR, SOCK_POLLTIMER)
-    - \c socket: The Socket or ReadOnlyFile object that has events (NOTHING for timer events)
+    - \c socket: The Socket or ReadOnlyFile object that has events (NOTHING for timer events); an object deleted
+      by another thread while it is polled has no entry (see @ref type_deleted_values)
     - \c timer_id: Timer ID (only set for timer events)
     - \c timer_udata: Timer user data (only set for timer events)
 
@@ -439,6 +440,11 @@ if (events) {
             if (!obj) {
                 continue;
             }
+            // an object deleted (or being deleted) by another thread has no entry: a deleted object is no value for
+            // the socket member, and an entry without a socket is a timer event (qore#7779)
+            if (!obj->isCurrent()) [[unlikely]] {
+                continue;
+            }
 
             // Convert internal event flags back to SOCK_POLLIN/SOCK_POLLOUT
             int ev = 0;
@@ -457,7 +463,8 @@ if (events) {
                 return QoreValue();
             }
             entry->setKeyValue("events", ev, xsink);
-            entry->setKeyValue("socket", obj->refSelf(), xsink);
+            // stored as it is: another thread can delete it after the check above
+            qore_hash_private::setKeyValueAsStored(**entry, "socket", obj->refSelf(), xsink);
             if (*xsink) {
                 return QoreValue();
             }

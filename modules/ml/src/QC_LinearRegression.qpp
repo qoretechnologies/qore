@@ -29,6 +29,9 @@
 #include "QC_LinearRegression.h"
 #include "QC_SparseMatrix.h"
 
+#include <new>
+#include <stdexcept>
+
 // Extern declarations for hashdecls (defined in ml-module.cpp)
 extern const TypedHashDecl* hashdeclLinearRegressionResult;
 extern const TypedHashDecl* hashdeclLinearRegressionModelInfo;
@@ -176,9 +179,7 @@ nothing LinearRegression::fit(list<hash<auto>> data, string target_field) {
         y(i) = target_v.getAsFloat();
     }
 
-    lr->setFieldNames(feat_names);
-    lr->setTargetField(target);
-    lr->fit(X, y, xsink);
+    lr->fit(X, y, xsink, &feat_names, &target);
 }
 
 //! Trains the model on a numeric feature matrix and target vector
@@ -221,40 +222,16 @@ lr.update(new_batch, 0.01);
     @throw ML-DATA-ERROR data format errors
 */
 nothing LinearRegression::update(list<hash<auto>> data, float learning_rate) {
-    const std::vector<std::string>& feat_names = lr->getFieldNames();
-    const std::string& target_name = lr->getTargetField();
-    if (feat_names.empty() || target_name.empty()) {
-        xsink->raiseException("ML-LINEAR-REGRESSION-ERROR",
-            "model was fitted with fitMatrix(); use updateMatrix() or fit() with hash records first");
+    // the records are mapped with the field names and the target of the fit that they update, under one
+    // lock (qore#7895)
+    QoreMLModel::StateLock lk(*lr);
+    MatrixXd X;
+    VectorXd y;
+    if (lr->getRecordMatrix(lk, data, X, y, "ML-LINEAR-REGRESSION-ERROR",
+            "model was fitted with fitMatrix(); use updateMatrix() or fit() with hash records first", xsink)) {
         return QoreValue();
     }
-
-    if (!data || data->empty()) {
-        xsink->raiseException("ML-DATA-ERROR", "empty data list provided");
-        return QoreValue();
-    }
-
-    size_t n_rows = data->size();
-    size_t n_cols = feat_names.size();
-    MatrixXd X(n_rows, n_cols);
-    VectorXd y(n_rows);
-
-    for (size_t i = 0; i < n_rows; ++i) {
-        QoreValue row_val = data->retrieveEntry(i);
-        if (row_val.getType() != NT_HASH) {
-            xsink->raiseException("ML-DATA-ERROR", "data element %zu is not a hash", i);
-            return QoreValue();
-        }
-        const QoreHashNode* row = row_val.get<const QoreHashNode>();
-        for (size_t j = 0; j < n_cols; ++j) {
-            QoreValue v = mlRecordField(row, feat_names[j]);
-            X(i, j) = v.getAsFloat();
-        }
-        QoreValue target_v = mlRecordField(row, target_name);
-        y(i) = target_v.getAsFloat();
-    }
-
-    lr->update(X, y, learning_rate, xsink);
+    lr->updateLocked(lk, X, y, learning_rate, xsink);
 }
 
 //! Performs a SGD online update with a numeric matrix and target vector
@@ -295,17 +272,14 @@ hash<LinearRegressionResult> result = lr.predict({"x1": 4.0, "x2": 5.0});
     @throw ML-LINEAR-REGRESSION-ERROR if the model has not been fitted or input dimensions mismatch
 */
 hash<LinearRegressionResult> LinearRegression::predict(hash<auto> record) {
-    const std::vector<std::string>& feat_names = lr->getFieldNames();
-    if (feat_names.empty()) {
-        xsink->raiseException("ML-LINEAR-REGRESSION-ERROR",
-            "model was fitted with fitMatrix(); use predictMatrix() or fit() with hash records");
+    // the record is mapped with the field names of the fit that uses it, under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*lr);
+    RowVectorXd point;
+    if (lr->getRecordRow(lk, record, point, "ML-LINEAR-REGRESSION-ERROR",
+            "model was fitted with fitMatrix(); use predictMatrix() or fit() with hash records", xsink)) {
         return QoreValue();
     }
-    RowVectorXd point = qoreHashToRowVector(record, feat_names, xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
-    return lr->predict(point, xsink);
+    return lr->predictLocked(lk, point, xsink);
 }
 
 //! Predicts target values for multiple rows in matrix form
@@ -444,5 +418,12 @@ nothing LinearRegression::fitMatrixSparse(SparseMatrix[QoreSparseMatrix] X, list
     if (*xsink) {
         return QoreValue();
     }
-    lr->fitSparse(X->getMatrix(), target, xsink);
+    // the memory that fitting needs grows with the dimensions of the data
+    try {
+        lr->fitSparse(X->getMatrix(), target, xsink);
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-LINEAR-REGRESSION-ERROR", "not enough memory to fit the model to data of this size");
+    } catch (const std::length_error&) {
+        xsink->raiseException("ML-LINEAR-REGRESSION-ERROR", "not enough memory to fit the model to data of this size");
+    }
 }

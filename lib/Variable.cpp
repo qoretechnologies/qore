@@ -63,6 +63,7 @@
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/typed_hash_decl_private.h"
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/BackgroundLValueRootNode.h"
 #include "qore/intern/QoreIR.h"
 #include "qore/intern/QoreClosureNode.h"
@@ -2355,12 +2356,12 @@ bool LValueHelper::removalKeptGraph() const {
     return false;
 }
 
-int LValueHelper::set(const ReferenceNode& ref, bool for_remove) {
+int LValueHelper::set(const ReferenceNode& ref) {
     assert(!val);
     assert(!qv);
     assert(!typeInfo);
     RuntimeReferenceHelper rh(ref, vl.xsink);
-    if (!*vl.xsink && !doLValue(lvalue_ref::get(&ref)->vexp, for_remove)) {
+    if (!*vl.xsink && !doLValue(lvalue_ref::get(&ref)->vexp, /* for_remove */ false)) {
         // see LValueHelper(const ReferenceNode&, ExceptionSink*, bool, bool)
         adoptReferenceProgram(rh.takeProgramEntry());
     }
@@ -2662,6 +2663,13 @@ void LValueHelper::saveTemp(QoreValue val) {
     if (!val.isReferenceCounted()) {
         return;
     }
+#ifdef DEBUG
+    // the node is taken from the value before the vector grows: a failure leaves it with no owner (qore#8034)
+    if (qore_dbg_lvalue_temp_save_fails()) {
+        val.takeNode();
+        throw std::bad_alloc();
+    }
+#endif
     // save for dereferencing later
     tvec.push_back(val.takeNode());
 }
@@ -5446,6 +5454,13 @@ int LValueHelper::assignImpl(QoreValue n, const char* desc, bool check_types, As
     assert(!weak_target_view);
     member_lvalue_modified = true;
     assert(!*vl.xsink);
+    // An ordinary assignment creates an edge the collector follows. A value read through @= can
+    // arrive tagged here even when no type conversion is needed.
+    if constexpr (!WeakOrOpaque) {
+        if (n.isOpaque() && mode == AssignmentMode::Normal) [[unlikely]] {
+            n = QoreValue(n.takeNode());
+        }
+    }
     if (n.hasNode() && n.getInternalNode() == &Nothing) {
         n.set(static_cast<AbstractQoreNode*>(nullptr));
     }

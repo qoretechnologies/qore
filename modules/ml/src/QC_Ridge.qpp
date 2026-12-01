@@ -29,6 +29,9 @@
 #include "QC_Ridge.h"
 #include "QC_SparseMatrix.h"
 
+#include <new>
+#include <stdexcept>
+
 // Extern declarations for hashdecls (defined in ml-module.cpp)
 extern const TypedHashDecl* hashdeclRidgeResult;
 extern const TypedHashDecl* hashdeclRidgeModelInfo;
@@ -180,9 +183,14 @@ nothing Ridge::fit(list<hash<auto>> data, string target_field) {
         y(i) = target_v.getAsFloat();
     }
 
-    ridge->setFieldNames(feat_names);
-    ridge->setTargetField(target);
-    ridge->fit(X, y, xsink);
+    // the memory that fitting needs grows with the dimensions of the data
+    try {
+        ridge->fit(X, y, xsink, &feat_names, &target);
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-RIDGE-ERROR", "not enough memory to fit the model to data of this size");
+    } catch (const std::length_error&) {
+        xsink->raiseException("ML-RIDGE-ERROR", "not enough memory to fit the model to data of this size");
+    }
 }
 
 //! Trains the model on a numeric feature matrix and target vector
@@ -201,7 +209,14 @@ nothing Ridge::fitMatrix(list<list<float>> X, list<float> y) {
     if (*xsink) {
         return QoreValue();
     }
-    ridge->fit(mat, target, xsink);
+    // the memory that fitting needs grows with the dimensions of the data
+    try {
+        ridge->fit(mat, target, xsink);
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-RIDGE-ERROR", "not enough memory to fit the model to data of this size");
+    } catch (const std::length_error&) {
+        xsink->raiseException("ML-RIDGE-ERROR", "not enough memory to fit the model to data of this size");
+    }
 }
 
 //! Performs a SGD online update with new hash-based data
@@ -212,40 +227,16 @@ nothing Ridge::fitMatrix(list<list<float>> X, list<float> y) {
     @throw ML-DATA-ERROR data format errors
 */
 nothing Ridge::update(list<hash<auto>> data, float learning_rate) {
-    const std::vector<std::string>& feat_names = ridge->getFieldNames();
-    const std::string& target_name = ridge->getTargetField();
-    if (feat_names.empty() || target_name.empty()) {
-        xsink->raiseException("ML-RIDGE-ERROR",
-            "model was fitted with fitMatrix(); use updateMatrix() or fit() with hash records first");
+    // the records are mapped with the field names and the target of the fit that they update, under one
+    // lock (qore#7895)
+    QoreMLModel::StateLock lk(*ridge);
+    MatrixXd X;
+    VectorXd y;
+    if (ridge->getRecordMatrix(lk, data, X, y, "ML-RIDGE-ERROR",
+            "model was fitted with fitMatrix(); use updateMatrix() or fit() with hash records first", xsink)) {
         return QoreValue();
     }
-
-    if (!data || data->empty()) {
-        xsink->raiseException("ML-DATA-ERROR", "empty data list provided");
-        return QoreValue();
-    }
-
-    size_t n_rows = data->size();
-    size_t n_cols = feat_names.size();
-    MatrixXd X(n_rows, n_cols);
-    VectorXd y(n_rows);
-
-    for (size_t i = 0; i < n_rows; ++i) {
-        QoreValue row_val = data->retrieveEntry(i);
-        if (row_val.getType() != NT_HASH) {
-            xsink->raiseException("ML-DATA-ERROR", "data element %zu is not a hash", i);
-            return QoreValue();
-        }
-        const QoreHashNode* row = row_val.get<const QoreHashNode>();
-        for (size_t j = 0; j < n_cols; ++j) {
-            QoreValue v = mlRecordField(row, feat_names[j]);
-            X(i, j) = v.getAsFloat();
-        }
-        QoreValue target_v = mlRecordField(row, target_name);
-        y(i) = target_v.getAsFloat();
-    }
-
-    ridge->update(X, y, learning_rate, xsink);
+    ridge->updateLocked(lk, X, y, learning_rate, xsink);
 }
 
 //! Performs a SGD online update with a numeric matrix and target vector
@@ -276,17 +267,14 @@ nothing Ridge::updateMatrix(list<list<float>> matrix, list<float> target, float 
     @throw ML-RIDGE-ERROR if the model has not been fitted or input dimensions mismatch
 */
 hash<RidgeResult> Ridge::predict(hash<auto> record) {
-    const std::vector<std::string>& feat_names = ridge->getFieldNames();
-    if (feat_names.empty()) {
-        xsink->raiseException("ML-RIDGE-ERROR",
-            "model was fitted with fitMatrix(); use predictMatrix() or fit() with hash records");
+    // the record is mapped with the field names of the fit that uses it, under one lock (qore#7895)
+    QoreMLModel::StateLock lk(*ridge);
+    RowVectorXd point;
+    if (ridge->getRecordRow(lk, record, point, "ML-RIDGE-ERROR",
+            "model was fitted with fitMatrix(); use predictMatrix() or fit() with hash records", xsink)) {
         return QoreValue();
     }
-    RowVectorXd point = qoreHashToRowVector(record, feat_names, xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
-    return ridge->predict(point, xsink);
+    return ridge->predictLocked(lk, point, xsink);
 }
 
 //! Predicts target values for multiple rows in matrix form
@@ -401,5 +389,12 @@ nothing Ridge::fitMatrixSparse(SparseMatrix[QoreSparseMatrix] X, list<float> y) 
     if (*xsink) {
         return QoreValue();
     }
-    ridge->fitSparse(X->getMatrix(), target, xsink);
+    // the memory that fitting needs grows with the dimensions of the data
+    try {
+        ridge->fitSparse(X->getMatrix(), target, xsink);
+    } catch (const std::bad_alloc&) {
+        xsink->raiseException("ML-RIDGE-ERROR", "not enough memory to fit the model to data of this size");
+    } catch (const std::length_error&) {
+        xsink->raiseException("ML-RIDGE-ERROR", "not enough memory to fit the model to data of this size");
+    }
 }

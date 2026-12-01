@@ -488,10 +488,24 @@ private:
 //! returns -1 = error, 0 = OK
 DLLLOCAL int parse_init_value(QoreValue& val, QoreParseContext& parse_context);
 
-//! The stack that parse initialization keeps free above the thread's stack limit
-/** Parse initialization recurses with the nesting of the code; each check leaves room for a few levels of nesting
+//! The largest stack that parse initialization keeps free above a thread's stack limit: its parse stack reserve
+/** Parse initialization recurses with the nesting of the code; each check leaves room for a few levels of nesting.
+    A thread's parse stack reserve depends on the stack that the thread can use (see qore_parse_stack_reserve())
 */
 constexpr size_t QORE_PARSE_STACK_RESERVE = 64 * 1024;
+
+//! The smallest parse stack reserve of a thread
+/** The stack of a level of parse initialization and of the parse error raised when the reserve is reached; a thread
+    that cannot use this much stack above its stack limit parses no code
+*/
+constexpr size_t QORE_PARSE_STACK_MIN_RESERVE = 8 * 1024;
+
+//! The least stack below the position where a parse stops: the parse stack reserve and the stack guard together
+/** The stack that the native code that runs between two checks of a parse (a module's initialization, for example)
+    can use; where the stack guard is smaller than this less QORE_PARSE_STACK_MIN_RESERVE, the reserve is larger (see
+    qore_parse_stack_reserve())
+*/
+constexpr size_t QORE_PARSE_STACK_MIN_MARGIN = 88 * 1024;
 
 //! The error code of the parse error raised for code that cannot be parsed within the stack of the parsing thread
 /** Distinct from the other parse errors, as it depends on the thread that parses the code and not on the code: a
@@ -503,12 +517,12 @@ constexpr size_t QORE_PARSE_STACK_RESERVE = 64 * 1024;
 //! The description of the parse error QORE_PARSE_STACK_ERR
 #define QORE_PARSE_STACK_DESC "the code is nested too deeply to be parsed within the stack of this thread"
 
-//! Raises a parse error and returns -1 if the thread's stack has reached QORE_PARSE_STACK_RESERVE, otherwise 0
+//! Raises a parse error and returns -1 if the thread's stack has reached its parse stack reserve, otherwise 0
 /** Called before parse initialization recurses into a nested expression or statement: the parser accepts nesting
     that a thread with a small stack cannot initialize, which would otherwise overflow the stack
 
     The error is QORE_PARSE_STACK_ERR.  Inline, so that the common case, with enough stack, is a comparison (see
-    q_thread_stack_reserve_exceeded()); defined after qore_thread_intern.h is included below.
+    q_thread_parse_stack_reserve_exceeded()); defined after qore_thread_intern.h is included below.
 
     @param loc the location of the code being initialized, if known
 */
@@ -566,6 +580,12 @@ DLLLOCAL bool needs_scan(const AbstractQoreNode* n);
 DLLLOCAL bool needs_scan(const QoreValue& v);
 //! returns true if the list or hash \a n gives a new holder a copy (out of line; see qore_weak_shared())
 DLLLOCAL bool qore_weak_shared_container(const AbstractQoreNode* n);
+//! Fills the layout of the fields that JIT and AOT code test inline (qore_rt_value_layout, JITRuntime.h); called once
+//! by qore_init(), before any code runs (qore#7850)
+/** In a debug build of the library, the environment variable \c QORE_DEBUG_VALUE_LAYOUT_UNKNOWN leaves it unknown, so
+    that the tests can check the code that takes the runtime helpers then.
+*/
+DLLLOCAL void qore_init_value_layout();
 //! returns true if the list or hash \a n gives a local variable that it is stored in a copy (out of line; see
 //! qore_weak_shared_local())
 DLLLOCAL bool qore_weak_shared_local_container(const AbstractQoreNode* n);
@@ -1216,6 +1236,12 @@ DLLLOCAL QoreValue qore_value_with_copy(const QoreValue& v, AbstractQoreNode* co
 */
 DLLLOCAL QoreValue qore_value_copy_on_write(QoreValue& v);
 
+//! Returns a borrowed RHS for an ordinary hash key or list element assignment
+/** The source keeps its reference and registration. The store takes its own reference to the target. */
+inline QoreValue qore_ordinary_assignment_source(QoreValue value) {
+    return value.isOpaque() ? QoreValue(value.getInternalNode()) : value;
+}
+
 //! Returns the value that a weak assignment holds of its source while it resolves its target (qore#7405)
 /** A list or a hash, which an lvalue holds, is held through a weak reference: a strong reference of the assignment's
     own would make the container shared, so that a copy-on-write step of the target's path, which can pass through it
@@ -1492,6 +1518,10 @@ static inline bool q_yaml_block_value(qore_type_t t) {
     return t == NT_HASH || t == NT_LIST || t == NT_OBJECT;
 }
 
+//! returns true if the given value is an empty hash or an empty list, which the YAML long format (\c "%Y") writes
+//! inline (\c "{}", \c "[]") wherever it is, also as a list element or the value of a hash in a list (qore#7997)
+DLLLOCAL bool q_yaml_empty_container(const QoreValue v);
+
 //! concatenates the value of a YAML long format (\c "%Y") block-mapping entry to the given string
 /** the key and its \c ':' must already have been written to \a str; container values are written on their own
     indented lines, all other values are written inline after a space in the YAML short format
@@ -1627,7 +1657,7 @@ public:
 #include "qore/intern/qore_thread_intern.h"
 
 DLLLOCAL inline int parse_check_stack(const QoreProgramLocation* loc) {
-    return q_thread_stack_reserve_exceeded(QORE_PARSE_STACK_RESERVE) ? parse_raise_stack_error(loc) : 0;
+    return q_thread_parse_stack_reserve_exceeded() ? parse_raise_stack_error(loc) : 0;
 }
 #include "qore/intern/Function.h"
 #include "qore/intern/CallReferenceCallNode.h"

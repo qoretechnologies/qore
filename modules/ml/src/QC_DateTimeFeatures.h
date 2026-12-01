@@ -47,15 +47,8 @@ public:
     //! Returns the number of output features
     DLLLOCAL int getNumOutputFeatures() const { return (int)features.size(); }
 
-    //! Always true (stateless transformer)
-    DLLLOCAL bool isFitted() const override { return true; }
-
     DLLLOCAL std::string getAlgorithmName() const override { return "DateTimeFeatures"; }
 
-    //! Returns the feature names as a vector (for serialization)
-    DLLLOCAL const std::vector<std::string>& getFeatures() const { return features; }
-
-    DLLLOCAL std::vector<uint8_t> serializeState() const override;
     DLLLOCAL static QoreDateTimeFeatures* deserializeState(const uint8_t* data,
         size_t len, ExceptionSink* xsink);
 
@@ -63,12 +56,18 @@ public:
     DLLLOCAL static bool validateFeatures(const std::vector<std::string>& features,
         ExceptionSink* xsink);
 
+protected:
+    DLLLOCAL bool isFittedLocked() const override {
+        return true;
+    }
+
+    DLLLOCAL std::vector<uint8_t> serializeStateLocked(ExceptionSink* xsink) const override;
+
 private:
     //! Extract a single feature value from a DateTimeNode
     DLLLOCAL double extractFeature(const DateTimeNode* dt, const std::string& feature) const;
 
     std::vector<std::string> features;
-    mutable std::mutex mtx;
 };
 
 #endif

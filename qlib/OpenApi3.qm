@@ -611,6 +611,10 @@ public class OpenApi3Loader {
 
         @note a tenant that calls it owns the new schema (see
         @ref RestSchemaValidator::AbstractObjectBase::transferToCaller() "AbstractObjectBase::transferToCaller()")
+
+        @throw PERMISSION-DENIED the calling code is restricted from the file system and gives a local file (or names
+            one in an external reference), also when the object was lent to it (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     static OpenApi3Schema fromString(string openapi3Specification, *bool json, *hash<auto> opts) {
         string ser;
@@ -645,8 +649,13 @@ public class OpenApi3Loader {
 
         @note a tenant that calls it owns the new schema (see
         @ref RestSchemaValidator::AbstractObjectBase::transferToCaller() "AbstractObjectBase::transferToCaller()")
+
+        @throw PERMISSION-DENIED the calling code is restricted from the file system and gives a local file (or names
+            one in an external reference), also when the object was lent to it (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     static OpenApi3Schema fromFile(string filepath, *hash<auto> opts) {
+        check_caller_file_access(sprintf("the OpenAPI file %y", filepath));
         string file_data = ReadOnlyFile::readTextFile(filepath);
         OpenApi3Schema rv(file_data, OpenApi3Loader::parseSchemaContent(filepath, file_data), opts);
         if (!SandboxManager::createsSharedObjects()) {
@@ -854,6 +863,46 @@ public hashdecl ComponentInfo {
 
 #! This is the root document object for the API specification. It combines what previously was the Resource Listing and API Declaration (version 1.2 and earlier) together into one document.
 public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
+    private:internal {
+        #! True if the code that created the schema may read local files (qore#6980): the files of the external
+        #! references of the schema are read only then, also when a reference is resolved later for other code, such
+        #! as the code that the host lends the schema to; transient: the code that deserializes the schema decides
+        transient bool ext_files_allowed = !SandboxManager::isCallerRestricted(DOM_FILESYSTEM);
+
+        #! The external references that the document itself names (qore#6980), also in the files of its external
+        #! references: only they are read with the access of the code that created the schema; a reference that
+        #! other code gives to a method of the schema is read only if that code may read the file itself; serialized
+        #! with the document, which a deserialized schema does not parse again
+        hash<string, bool> own_ext_refs = {};
+    }
+
+    #! Adds the external references and discriminator mappings that a parsed document names (qore#6980)
+    private:internal static addExtRefs(auto v, reference<hash<string, bool>> refs) {
+        switch (v.typeCode()) {
+            case NT_HASH:
+                foreach hash<auto> i in (v.pairIterator()) {
+                    if (i.key == "$ref") {
+                        if (i.value.typeCode() == NT_STRING && i.value !~ /^#/) {
+                            refs{i.value} = True;
+                        }
+                    } else {
+                        # a mapping value that is a reference (a bare name is a schema of the document); the key may
+                        # also be the name of a property
+                        if (i.key == "discriminator" && i.value.typeCode() == NT_HASH
+                            && i.value.mapping.typeCode() == NT_HASH) {
+                            map refs{$1} = True, i.value.mapping.iterator(),
+                                $1.typeCode() == NT_STRING && $1 =~ /[\/#:]/ && $1 !~ /^#/;
+                        }
+                        OpenApi3Schema::addExtRefs(i.value, \refs);
+                    }
+                }
+                break;
+            case NT_LIST:
+                map OpenApi3Schema::addExtRefs($1, \refs), v;
+                break;
+        }
+    }
+
     private {
         #! The number of types built from a sandboxed caller's data that a shared document keeps for a Program
         /** see getType() */
@@ -1082,6 +1131,11 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
 
     #! common constructor implementation
     private constructorIntern(string schema_source, hash<auto> oh, *hash<auto> opts) {
+        {
+            hash<string, bool> refs = {};
+            OpenApi3Schema::addExtRefs(oh, \refs);
+            own_ext_refs = refs;
+        }
         hash_str = schema_source.toSHA256();
 
         # process options
@@ -1907,6 +1961,13 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         #! get file content
         string content;
 
+        # a reference that the document does not name is the calling code's input (qore#6980), also for an
+        # import callback, which reads it with the access of the code that gave the callback
+        bool own_ref = own_ext_refs{refstr} ?? False;
+        if (!own_ref) {
+            check_caller_file_access(sprintf("the external reference %y", refstr));
+        }
+
         if (try_import)
             content = call_function(try_import, ext_ref);
         else {
@@ -1918,10 +1979,23 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
             # derive target file name if def_path is set and the reference is not an absolute path
             if (def_path && !absolute_path(ext_ref))
                 ext_ref = def_path + DirSep + ext_ref;
+            # the code that created the schema decides (qore#6980): its content may come from the calling code
+            # through other library code, and a schema that the host created and lent reads its own references
+            if (!ext_files_allowed) {
+                throw "PERMISSION-DENIED", sprintf("the file %y of the external reference cannot be read: the code "
+                    "that created the schema is restricted from the FILESYSTEM functional domain", ext_ref);
+            }
             content = ReadOnlyFile::readTextFile(ext_ref);
         }
 
         hash<auto> h = OpenApi3Loader::parseSchemaContent(ext_ref, content);
+        # the references of the file of a reference of the document are the document's as well
+        if (own_ref) {
+            hash<string, bool> refs = {};
+            OpenApi3Schema::addExtRefs(h, \refs);
+            # one key at a time: a concurrent resolution adds its own
+            map own_ext_refs{$1} = True, keys refs;
+        }
         if (int_ref) {
             if (!h.hasKey(int_ref))
                 throw "INVALID-REFERENCE", sprintf("%y: external reference %y loaded (%d bytes) and parsed, but "
@@ -2182,6 +2256,9 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
     */
     private:internal deserializeMembers(*hash<auto> members) {
         self += members;
+        # a transient member is initialized here, after the members, as this method is defined: the code that
+        # deserializes the schema decides whether the files of its references are read (qore#6980)
+        ext_files_allowed = !SandboxManager::isCallerRestricted(DOM_FILESYSTEM);
         if (SandboxManager::createsSharedObjects()) {
             remove typemap;
         }
@@ -8742,8 +8819,13 @@ public class OpenApi3SchemaTokenizer {
     #! Parse all \@SCHEMA blocks from a source file
     /** @param filepath path to the Qore source file
         @return list of REST method info with parsed schemas
+
+        @throw PERMISSION-DENIED the calling code is restricted from the file system and gives a local file, also when
+            the object was lent to it (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     static list<hash<RestMethodInfo>> parseSourceFile(string filepath) {
+        check_caller_file_access(sprintf("the source file %y", filepath));
         string content = File::readTextFile(filepath);
         return parseSourceContent(content);
     }

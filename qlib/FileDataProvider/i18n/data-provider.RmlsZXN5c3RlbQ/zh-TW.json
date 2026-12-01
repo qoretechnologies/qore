@@ -111,6 +111,18 @@
           "source": "The string or binary data for the file",
           "message": "檔案的字串或二進位資料"
         },
+        "app.RmlsZXN5c3RlbQ.action.Y3JlYXRl.option.ZXhjbHVzaXZl.display_name": {
+          "source": "Exclusive",
+          "message": "獨佔"
+        },
+        "app.RmlsZXN5c3RlbQ.action.Y3JlYXRl.option.ZXhjbHVzaXZl.short_desc": {
+          "source": "Fail if the file exists",
+          "message": "若檔案已存在則失敗"
+        },
+        "app.RmlsZXN5c3RlbQ.action.Y3JlYXRl.option.ZXhjbHVzaXZl.desc": {
+          "source": "Fail if the file exists. If True, the file is created exclusively, and the request fails with `PATH-EXISTS-ERROR` if it exists; otherwise an existing file is replaced",
+          "message": "若檔案已存在則失敗。若為 True，檔案會以獨佔方式建立，檔案已存在時要求會以 `PATH-EXISTS-ERROR` 失敗；否則會取代現有檔案"
+        },
         "app.RmlsZXN5c3RlbQ.action.Y3JlYXRl.option.bW9kZQ.display_name": {
           "source": "Mode",
           "message": "模式"
@@ -278,6 +290,18 @@
         "app.RmlsZXN5c3RlbQ.action.bWtkaXI.option.bW9kZQ.desc": {
           "source": "The mode for the new file (default `0775`)",
           "message": "新檔案的權限模式（預設為 `0775`）"
+        },
+        "app.RmlsZXN5c3RlbQ.action.bWtkaXI.option.ZXhjbHVzaXZl.display_name": {
+          "source": "Exclusive",
+          "message": "獨佔"
+        },
+        "app.RmlsZXN5c3RlbQ.action.bWtkaXI.option.ZXhjbHVzaXZl.short_desc": {
+          "source": "Fail if the directory exists",
+          "message": "若目錄已存在則失敗"
+        },
+        "app.RmlsZXN5c3RlbQ.action.bWtkaXI.option.ZXhjbHVzaXZl.desc": {
+          "source": "Fail if the directory exists. If True, the directory is created exclusively, and the request fails with `PATH-EXISTS-ERROR` if it exists",
+          "message": "若目錄已存在則失敗。若為 True，目錄會以獨佔方式建立，目錄已存在時要求會以 `PATH-EXISTS-ERROR` 失敗"
         },
         "app.RmlsZXN5c3RlbQ.action.bW92ZQ.display_name": {
           "source": "Move file",

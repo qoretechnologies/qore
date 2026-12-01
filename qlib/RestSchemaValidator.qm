@@ -44,6 +44,7 @@
 
 # supports loading files from URLs
 %requires(reexport) FileLocationHandler
+%requires Util
 
 # supports logging with the Logger module
 %requires(reexport) Logger
@@ -101,6 +102,9 @@ module RestSchemaValidator {
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
 
     @subsection restschemavalidator_2_5 RestSchemaValidator v2.5
+    - @ref RestSchemaValidator::RestSchemaLoader::fromFile() "RestSchemaLoader::fromFile()" raises
+      \c PERMISSION-DENIED for a file of code restricted from the file system (see @ref sandbox_caller_domains;
+      <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     - a response body of the media type \c application/x-ndjson (newline-delimited JSON) is returned as text, which
       the caller splits into its records, as it is a sequence of JSON values and not one JSON document
       (<a href="https://github.com/qoretechnologies/qore/issues/6503">issue 6503</a>)
@@ -4869,8 +4873,13 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             @throws JSON-MODULE-MISSING trying to parse a JSON schema with the json module unavailable
             @throws XML-MODULE-MISSING trying to parse an XML schema with the xml module unavailable
             @throws UNKNOWN-SCHEMA-TYPE unable to detect schema type from parsed content
+
+            @throw PERMISSION-DENIED the calling code is restricted from the file system and gives a local file (or
+                names one in an external reference), also when the object was lent to it (see @ref
+                sandbox_caller_domains, <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
         */
         static AbstractRestSchemaValidator fromFile(string filepath, *hash<auto> opts) {
+            check_caller_file_access(sprintf("the schema file %y", filepath));
             string file_data = ReadOnlyFile::readTextFile(filepath);
             if (!file_data) {
                 throw "EMPTY-SCHEMA-FILE", sprintf("%y: file is empty", filepath);

@@ -222,8 +222,13 @@ log(LL_INFO, "active provider: %s", info.provider_report.active_provider);
 log(LL_INFO, "recommended actions: %y",
     info.diagnostics.recommended_actions);
         @endcode
+
+        @throw PERMISSION-DENIED the calling code is restricted from the file system (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     static hash<auto> inspect(string path, *hash<ML::OnnxSessionConfig> session_config) {
+        # the paths are the caller's input (qore#6980)
+        check_caller_file_access(sprintf("the ONNX model %y", path));
         validateModelPath(path);
         hash<ML::OnnxSessionConfig> cfg = normalizeSessionConfig(session_config);
         ML::OnnxModel model(path, cfg);
@@ -258,9 +263,14 @@ if (!result.valid) {
     throw "DEPLOYMENT-ERROR", result.diagnostics.recommended_actions;
 }
         @endcode
+
+        @throw PERMISSION-DENIED the calling code is restricted from the file system (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     static hash<OnnxValidationResult> validate(string path,
             *hash<ML::OnnxSessionConfig> session_config) {
+        # the paths are the caller's input (qore#6980)
+        check_caller_file_access(sprintf("the ONNX model %y", path));
         list<hash<OnnxValidationIssue>> issues = ();
         hash<OnnxValidationResult> rv = <OnnxValidationResult>{
             "path": path,
@@ -315,9 +325,15 @@ if (!result.valid) {
         details when requested
         @throw QORE-ONNX-TOOLS-ERROR if paths/options are invalid
         @throw ML-ONNX-ERROR if ONNX Runtime cannot write the optimized artifact
+
+        @throw PERMISSION-DENIED the calling code is restricted from the file system (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     static hash<OnnxOptimizationResult> optimize(string input_path, string output_path,
             *hash<OnnxOptimizationOptions> options) {
+        # the paths are the caller's input (qore#6980)
+        check_caller_file_access(sprintf("the ONNX model %y", input_path));
+        check_caller_file_access(sprintf("the output file %y", output_path));
         hash<OnnxOptimizationOptions> opts = options ?? <OnnxOptimizationOptions>{};
         validateModelPath(input_path);
         if (!output_path.val()) {
@@ -362,9 +378,14 @@ if (!result.valid) {
         @throw QORE-ONNX-TOOLS-ERROR if run counts or model input metadata are
         invalid
         @throw ML-ONNX-ERROR if ONNX Runtime cannot load or execute the model
+
+        @throw PERMISSION-DENIED the calling code is restricted from the file system (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     static hash<OnnxBenchmarkResult> benchmark(string path,
             *hash<OnnxBenchmarkOptions> options) {
+        # the paths are the caller's input (qore#6980)
+        check_caller_file_access(sprintf("the ONNX model %y", path));
         validateModelPath(path);
         hash<OnnxBenchmarkOptions> opts = options ?? <OnnxBenchmarkOptions>{};
         if (opts.warmup_runs < 0) {
@@ -433,9 +454,15 @@ if (!result.valid) {
 
         @throw QORE-ONNX-TOOLS-ERROR if paths/options are invalid
         @throw ML-ONNX-ERROR if either model cannot load or execute
+
+        @throw PERMISSION-DENIED the calling code is restricted from the file system (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     static hash<OnnxCompareResult> compare(string source_path, string candidate_path,
             *hash<OnnxCompareOptions> options) {
+        # the paths are the caller's input (qore#6980)
+        check_caller_file_access(sprintf("the ONNX model %y", source_path));
+        check_caller_file_access(sprintf("the ONNX model %y", candidate_path));
         validateModelPath(source_path);
         validateModelPath(candidate_path);
         hash<OnnxCompareOptions> opts = options ?? <OnnxCompareOptions>{};

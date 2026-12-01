@@ -339,8 +339,13 @@ QoreListNode* QoreLoggerAppender::getFilters() {
 bool QoreLoggerAppender::pushEvent(ExceptionSink* xsink, int64 type, QoreValue params) {
     {
         QoreAutoRWReadLocker awl(lock);
-        if (queue) {
-            return pushQueueLocked(xsink, type, params);
+        // a queue whose object was destroyed is processed by nobody: the event is processed synchronously (qore#7881)
+        if (queue && !(qqueue && qqueue->isClosed())) {
+            bool rv = pushQueueLocked(xsink, type, params);
+            // also when the queue was closed while the event was pushed
+            if (rv || *xsink || !qqueue || !qqueue->isClosed()) {
+                return rv;
+            }
         }
     }
 
@@ -353,8 +358,8 @@ bool QoreLoggerAppender::pushQueueLocked(ExceptionSink* xsink, int64 type, const
     assert(queue);
     //printd(5, "QoreLoggerAppender::pushQueueLocked() queue: %p qqueue: %p type: %d\n", queue, qqueue, type);
     if (qqueue) {
-        qqueue->push(xsink, self, type, params);
-        return true;
+        // false if the event was not queued: also when the queue was closed (qore#7881)
+        return qqueue->push(xsink, self, type, params);
     }
 
     ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
@@ -376,8 +381,12 @@ bool QoreLoggerAppender::pushQueueLocked(ExceptionSink* xsink, int64 type, const
     @see @ref processEvent()
 */
 bool QoreLoggerAppender::pushEventLocked(ExceptionSink* xsink, int64 type, QoreValue params) {
-    if (queue) {
-        return pushQueueLocked(xsink, type, params);
+    // see pushEvent() (qore#7881)
+    if (queue && !(qqueue && qqueue->isClosed())) {
+        bool rv = pushQueueLocked(xsink, type, params);
+        if (rv || *xsink || !qqueue || !qqueue->isClosed()) {
+            return rv;
+        }
     }
 
     processEvent(type, params, xsink);

@@ -423,6 +423,9 @@ public:
     */
     DLLLOCAL int watchQuicResponseSend(int64_t session_id, int64_t stream_id, ExceptionSink* xsink);
 
+    //! Configures the receive limit of the WebSocket on this QUIC stream before CONNECT is accepted.
+    DLLLOCAL void setQuicWebSocketMessageLimit(int64_t session_id, int64_t stream_id, size_t size);
+
     //! Returns true if the given QUIC session of the socket is closed or no longer exists
     /** Takes the socket's lock and its QUIC session lock; it does not wait for the I/O thread.
 
@@ -637,6 +640,10 @@ public:
     //! Debug-only: the next TLS write stages its ciphertext, as with a full socket buffer, and the drain of it fails as
     //! when the peer reset the connection
     DLLLOCAL void dbgForceStagedWriteFailure();
+
+    //! Debug-only: the TLS writes wait for the socket to be readable without writing until a TLS read returns data,
+    //! as while the read of a partly received TLS record must be retried first (qore#8065)
+    DLLLOCAL void dbgTlsWriteWaitsRead();
 
     //! Debug-only: returns the number of records that a session of the socket keeps for its streams, by kind
     /** Called via the @c dbg_socket_stream_records() debug builtin in @ref lib/ql_debug.cpp, so tests can show that

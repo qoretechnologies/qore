@@ -1,0 +1,318 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# functions that a forced split (qore#6379) divides into a coordinator and helpers of a few statements: their output
+# in JIT and tiered execution is that of the AST: exceptions through handlers and the call stack, try/catch/rethrow,
+# early returns with the order of destructors, loops, closures, references and the locals that the parts share
+
+class Obj {
+    private {
+        string n;
+    }
+    constructor(string n) {
+        self.n = n;
+    }
+    destructor() {
+        printf("dtor %s\n", n);
+    }
+}
+
+sub thrower(int i) {
+    if (i > 2) {
+        throw "ERR", sprintf("i=%d", i);
+    }
+}
+
+# f_exc(), f_trycatch() and f_loops() are not split: the IR keeps their scalar locals in SSA values, and a throwing
+# call outside a try statement has an exception edge to the function's cleanup of its locals, which the regions of the
+# outliner cannot cross; the functions from g_try() on are split
+
+#! an exception from the code after a loop leaves the function through its handlers
+int sub f_exc(int n) {
+    int r = 0;
+    on_exit {
+        printf("f_exc on_exit r=%d\n", r);
+    }
+    on_error {
+        printf("f_exc on_error\n");
+    }
+    for (int i = 0; i < n; ++i) {
+        r += i;
+        string s = sprintf("%d", i);
+        r += s.size();
+    }
+    thrower(n);
+    return r;
+}
+
+#! try, catch and rethrow
+int sub f_trycatch(int n) {
+    int r = 0;
+    for (int i = 0; i < n; ++i) {
+        try {
+            thrower(i);
+            r += i;
+        } catch (hash<ExceptionInfo> ex) {
+            r += 100;
+            if (i == n - 1) {
+                try {
+                    rethrow;
+                } catch (hash<ExceptionInfo> ex2) {
+                    r += 1000 + ex2.desc.size();
+                }
+            }
+        }
+    }
+    return r;
+}
+
+#! an early return releases the objects of the function in their order
+string sub f_return(int n) {
+    Obj a("a");
+    Obj b("b");
+    string out = "";
+    for (int i = 0; i < n; ++i) {
+        Obj c("c" + i);
+        out += i;
+        if (i == 3) {
+            return out + ":early";
+        }
+    }
+    return out;
+}
+
+#! loops with continue, break and switch
+int sub f_loops(int n) {
+    int r = 0;
+    for (int i = 0; i < n; ++i) {
+        if (i % 3 == 0) {
+            continue;
+        }
+        if (i > 20) {
+            break;
+        }
+        r += i * 2;
+        switch (i % 4) {
+            case 1: r += 1; break;
+            case 2: r -= 1; break;
+            default: r += 7;
+        }
+    }
+    int j = 0;
+    while (j < n) {
+        j += 2;
+        r ^= j;
+    }
+    return r;
+}
+
+#! a closure, a reference and containers
+list<auto> sub f_refs(int n) {
+    list<int> l = ();
+    int acc = 0;
+    code add = sub (int x) {
+        acc += x;
+    };
+    for (int i = 0; i < n; ++i) {
+        push l, i;
+        add(i);
+    }
+    hash<string, int> h = {};
+    for (int i = 0; i < n; ++i) {
+        h{"k" + i} = i * i;
+    }
+    reference<int> rf = \acc;
+    rf += 5;
+    int total = 0;
+    foreach int v in (h.iterator()) {
+        total += v;
+    }
+    return (l.size(), acc, h.size(), total);
+}
+
+#! many locals that the parts of the function share, as in a long generated function
+int sub f_locals(int n) {
+    int a = n;
+    string b = "b";
+    list<int> c = (1, 2);
+    hash<string, int> d = {"x": 1};
+    a += 1;
+    b += "1";
+    push c, a;
+    d.y = a;
+    a *= 2;
+    b += sprintf("%d", a);
+    push c, a;
+    d.z = a;
+    a -= 3;
+    b += "3";
+    push c, a;
+    d.w = a;
+    return a + b.size() + c.size() + d.size() + d.y + d.z + d.w;
+}
+
+#! try statements complete in the helpers, with a rethrow
+int sub g_try(int n) {
+    int r = 0;
+    try {
+        thrower(n);
+        r += 1;
+    } catch (hash<ExceptionInfo> ex) {
+        r += 100 + ex.desc.size();
+    }
+    r *= 3;
+    try {
+        thrower(n - 1);
+        r += 2;
+    } catch (hash<ExceptionInfo> ex) {
+        try {
+            rethrow;
+        } catch (hash<ExceptionInfo> ex2) {
+            r += 1000;
+        }
+    }
+    r += n;
+    try {
+        thrower(n + 1);
+    } catch (hash<ExceptionInfo> ex) {
+        r += 7;
+    }
+    return r;
+}
+
+#! a catch block in a helper throws: the exception leaves the helper and the coordinator through its handlers
+int sub g_escape(int n) {
+    int r = 0;
+    on_exit {
+        printf("g_escape on_exit r=%d\n", r);
+    }
+    on_error {
+        printf("g_escape on_error\n");
+    }
+    try {
+        thrower(n);
+        r += 1;
+    } catch (hash<ExceptionInfo> ex) {
+        r += 100 + ex.desc.size();
+    }
+    r *= 3;
+    try {
+        thrower(n - 1);
+        r += 2;
+    } catch (hash<ExceptionInfo> ex) {
+        r += 1000;
+        if (n > 4) {
+            throw "OUT", sprintf("r=%d", r);
+        }
+    }
+    r += n;
+    try {
+        thrower(n + 1);
+    } catch (hash<ExceptionInfo> ex) {
+        r += 7;
+    }
+    return r;
+}
+
+#! the same with no handlers
+int sub g_escape2(int n) {
+    int r = 0;
+    try {
+        thrower(n);
+        r += 1;
+    } catch (hash<ExceptionInfo> ex) {
+        r += 100 + ex.desc.size();
+    }
+    r *= 3;
+    try {
+        thrower(n - 1);
+        r += 2;
+    } catch (hash<ExceptionInfo> ex) {
+        r += 1000;
+        if (n > 4) {
+            throw "OUT2", sprintf("r=%d", r);
+        }
+    }
+    r += n;
+    try {
+        thrower(n + 1);
+    } catch (hash<ExceptionInfo> ex) {
+        r += 7;
+    }
+    return r;
+}
+
+#! recursion of a split function whose shared locals are on the runtime stack, with exceptions leaving it at depth:
+#! the runtime stack stays balanced (a debug build asserts it at each call of native code)
+int sub g_rec(int n, int depth) {
+    int r = n;
+    string s = sprintf("%d", n);
+    try {
+        thrower(depth);
+        r += s.size();
+    } catch (hash<ExceptionInfo> ex) {
+        r += 100;
+    }
+    if (depth < 5) {
+        r += g_rec(n + 1, depth + 1);
+    }
+    try {
+        thrower(depth - 1);
+        r += 3;
+    } catch (hash<ExceptionInfo> ex) {
+        r += 7;
+    }
+    if (depth == 4 && n > 102) {
+        throw "REC", sprintf("r=%d", r);
+    }
+    return r + s.size();
+}
+
+#! the locals of the caller of the recursion are intact after the exceptions
+string sub rec_caller() {
+    int a = 7;
+    string b = "x";
+    list<int> results = ();
+    for (int i = 0; i < 4; ++i) {
+        try {
+            push results, g_rec(100 + i, 0);
+        } catch (hash<ExceptionInfo> ex) {
+            push results, -1;
+            b += ex.desc;
+        }
+    }
+    return sprintf("%d %s %y", a, b, results);
+}
+
+try {
+    f_exc(5);
+} catch (hash<ExceptionInfo> ex) {
+    printf("caught %s %s\n", ex.err, ex.desc);
+    foreach hash<CallStackInfo> frame in (ex.callstack) {
+        if (frame.type == "user") {
+            printf("frame %s:%d\n", frame.function, frame.line);
+        }
+    }
+}
+printf("f_exc(2) = %d\n", f_exc(2));
+printf("f_trycatch = %d\n", f_trycatch(6));
+printf("f_return(10) = %s\n", f_return(10));
+printf("f_return(2) = %s\n", f_return(2));
+printf("f_loops = %d\n", f_loops(30));
+printf("f_refs = %y\n", f_refs(8));
+printf("f_locals = %d\n", f_locals(7));
+printf("g_try = %d %d\n", g_try(2), g_try(5));
+printf("rec_caller = %s\n", rec_caller());
+foreach int n in ((2, 5)) {
+    try {
+        printf("g_escape(%d) = %d\n", n, g_escape(n));
+    } catch (hash<ExceptionInfo> ex) {
+        printf("caught %s %s at %s:%d\n", ex.err, ex.desc, ex.callstack[0].function, ex.line);
+    }
+    try {
+        printf("g_escape2(%d) = %d\n", n, g_escape2(n));
+    } catch (hash<ExceptionInfo> ex) {
+        printf("caught %s %s at %s:%d\n", ex.err, ex.desc, ex.callstack[0].function, ex.line);
+    }
+}

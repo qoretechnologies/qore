@@ -64,7 +64,7 @@ int sub run_loop(code f, code g, int n, int k, *Queue ready, *Queue go) {
 }
 
 int sub native_calls() {
-    return report ? call_function("dbg_function_reference_native_calls") : 0;
+    return (Option::HAVE_LIBRARY_DEBUGGING && report) ? call_function("dbg_function_reference_native_calls") : 0;
 }
 
 # the warm-up makes the calls through the closures' entries in a program compiled with qcc

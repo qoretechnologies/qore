@@ -590,7 +590,7 @@ bool qore_has_debug() {
 int parse_raise_stack_error(const QoreProgramLocation* loc) {
     // the library's initialization finalizes its builtin classes with no Program (qore_init()): there is no parse to
     // report the error to, and their hierarchies are fixed and shallow; with a small main thread stack (RLIMIT_STACK
-    // of 192K or less), whose limit leaves less than QORE_PARSE_STACK_RESERVE above the depth of the initialization,
+    // of 192K or less), whose limit leaves less than its parse stack reserve above the depth of the initialization,
     // the error crashed the process instead of letting the parse of the program's code fail (qore#7663)
     if (!getProgram()) {
         return 0;
@@ -695,7 +695,7 @@ int parse_init_value(QoreValue& val, QoreParseContext& parse_context) {
         AbstractQoreNode* n = val.getInternalNode();
         //printd(5, "parse_init_value() n: %p '%s'\n", n, get_type_name(n));
         // parse initialization recurses with the nesting of the code: it stops while enough stack remains
-        if (q_thread_stack_reserve_exceeded(QORE_PARSE_STACK_RESERVE)) {
+        if (q_thread_parse_stack_reserve_exceeded()) {
             return parse_init_value_stack_exceeded(n, val, parse_context);
         }
         // every nested expression is parse-initialized here, one level deeper than the expression containing it, so
@@ -5561,19 +5561,24 @@ QoreStringNode* q_fix_decimal(QoreStringNode* str, size_t offset) {
     return q_fix_decimal_tmpl<QoreStringNode>(str, offset);
 }
 
+bool q_yaml_empty_container(const QoreValue v) {
+    qore_type_t vtype = v.getType();
+    if (vtype == NT_HASH) {
+        const QoreHashNode* h = v.get<const QoreHashNode>();
+        return h && !h->size();
+    }
+    if (vtype == NT_LIST) {
+        const QoreListNode* l = v.get<const QoreListNode>();
+        return l && !l->size();
+    }
+    return false;
+}
+
 int q_yaml_block_entry_value(QoreString& str, const QoreValue v, int value_foff, ExceptionSink* xsink) {
     qore_type_t vtype = v.getType();
     if (q_yaml_block_value(vtype)) {
         // empty containers are rendered inline; objects render their own inline form for an empty member mapping
-        bool empty = false;
-        if (vtype == NT_HASH) {
-            const QoreHashNode* h = v.get<const QoreHashNode>();
-            empty = h && !h->size();
-        } else if (vtype == NT_LIST) {
-            const QoreListNode* l = v.get<const QoreListNode>();
-            empty = l && !l->size();
-        }
-        if (empty) {
+        if (q_yaml_empty_container(v)) {
             // Empty container: inline in YAML long format
             str.concat(' ');
             return v.getAsString(str, FMT_YAML_SHORT, xsink);
@@ -6076,5 +6081,16 @@ void qore_dbg_fail_hash_member(int64 n) {
 
 bool qore_dbg_hash_member_fails() {
     return qore_dbg_hash_member_fail_countdown && !--qore_dbg_hash_member_fail_countdown;
+}
+
+//! the values saved by lvalue helpers left in this thread before a save fails; 0: none fails
+static thread_local int64 qore_dbg_lvalue_temp_save_fail_countdown = 0;
+
+void qore_dbg_fail_lvalue_temp_save(int64 n) {
+    qore_dbg_lvalue_temp_save_fail_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_lvalue_temp_save_fails() {
+    return qore_dbg_lvalue_temp_save_fail_countdown && !--qore_dbg_lvalue_temp_save_fail_countdown;
 }
 #endif

@@ -1880,7 +1880,7 @@ if (errors) {
         # the names of the environment's modules only for a caller that could read the environment itself
         # (qore#7586)
         if (failures && !SandboxManager::callerMayReadExternalInfo()) {
-            list<string> mods = (getenv("QORE_DATA_PROVIDERS") ?? "").split(PathSep);
+            list<string> mods = DataProvider::envModuleList(DataProvider::envModulesLive());
             list<hash<DataProviderEnvironmentLoadFailureInfo>> hidden
                 = new list<hash<DataProviderEnvironmentLoadFailureInfo>>();
             foreach hash<DataProviderEnvironmentLoadFailureInfo> failure in (failures) {
@@ -2299,6 +2299,23 @@ if (action.data_provider_info) {
         }
     }
 
+    #! Returns True if the modules of QORE_DATA_PROVIDERS are read from the environment of the process as it is now
+    /** Only for code that may receive the host's secrets and that no sandbox governs: other code can change the
+        environment of the process (setenv()), so for it the modules are those of the environment that the process
+        started with (the module's \c ENV), which it cannot change; the code of the host can change the variable at
+        run time (ex: ProviderIndex's workers), and a module that it names only then is loaded by the host's code, not
+        by the trusted build of DataProviderEnvironmentProgramLoader (qore#7693)
+    */
+    private:internal static bool envModulesLive() {
+        return SandboxManager::callerMayReceiveHostSecrets() && !SandboxManager::isSandboxed();
+    }
+
+    #! Returns the modules of QORE_DATA_PROVIDERS for the current caller (see envModulesLive())
+    private:internal static list<string> envModuleList(bool live) {
+        *string prov = live ? getenv("QORE_DATA_PROVIDERS") : ENV.QORE_DATA_PROVIDERS;
+        return prov ? prov.split(PathSep) : ();
+    }
+
     #! Tries to load a module corresponding to the given factory
     private static *string tryGetFactoryModuleName(string name) {
         return DataProvider::tryGetModuleName(name, "get_data_provider_map", "data provider");
@@ -2311,13 +2328,12 @@ if (action.data_provider_info) {
 
     #! Tries to load a module corresponding to the given factory
     private static *string tryGetModuleName(string name, string func, string type) {
-        *string prov = getenv("QORE_DATA_PROVIDERS");
-        if (prov) {
-            list<string> pl = prov.split(PathSep);
+        list<string> pl = DataProvider::envModuleList(DataProvider::envModulesLive());
+        if (pl) {
             foreach string mod in (pl) {
-                Program p(PO_NO_USER_API);
+                *Program p;
                 try {
-                    p.loadModule(mod);
+                    p = DataProviderEnvironmentProgramLoader::load(mod);
                 } catch (hash<ExceptionInfo> ex) {
                     if (SandboxManager::isTerminalIoAllowed()) {
                         stderr.printf("ERROR: invalid QORE_DATA_PROVIDERS module %y %s: %s: %s\n", mod, get_ex_pos(ex),
@@ -2368,9 +2384,8 @@ if (action.data_provider_info) {
             *LoggerInterface logger,
             *code<nothing(hash<DataProviderEnvironmentLoadFailureInfo>)> failure_callback) {
         # load modules from the QORE_DATA_PROVIDERS environment variable
-        *string prov = getenv("QORE_DATA_PROVIDERS");
-        if (prov) {
-            list<string> pl = prov.split(PathSep);
+        list<string> pl = DataProvider::envModuleList(DataProvider::envModulesLive());
+        if (pl) {
             # true once the symbol has been looked up for the modules whose registration is complete
             bool registered_checked;
             foreach string mod in (pl) {
@@ -2393,9 +2408,9 @@ if (action.data_provider_info) {
                     }
                     continue;
                 }
-                Program p(PO_NO_USER_API);
+                *Program p;
                 try {
-                    p.loadModule(mod);
+                    p = DataProviderEnvironmentProgramLoader::load(mod);
                 } catch (hash<ExceptionInfo> ex) {
                     if (failure_callback) {
                         failure_callback(<DataProviderEnvironmentLoadFailureInfo>{
@@ -2835,6 +2850,86 @@ class DataProviderModuleLoader {
             }
         }
         return False;
+    }
+}
+
+#! Creates the Programs of the registration modules that the host configured with QORE_DATA_PROVIDERS (qore#7860)
+/** Not public: only the module's own code uses it.  A Program that module code creates while restricted code is on the
+    call stack takes the restrictions of that code: the Program is created, and the registration module loaded in it,
+    in a trusted build, as the host's Program.  The build does only that: the module is a module name (no path) that
+    \c QORE_DATA_PROVIDERS named when the process started, which it checks, and the registration maps are read
+    and the provider modules loaded after the build returns, by the caller's code, governed by the caller's sandbox
+    (the walk of the sandbox of the calling code, through the caller's Programs on the call stack); the
+    functional-domain checks of the registration module's code have the options of its Program, as for any Program of
+    the host.  Without the capability (the module was loaded first by code that may not use the \c UNCONTROLLED_API
+    domain), the Program is created by the caller's code, and has its restrictions.
+*/
+class DataProviderEnvironmentProgramLoader {
+    private:internal {
+        #! the module names that the process configured, from the environment that it started with
+        static list<string> modules = DataProviderEnvironmentProgramLoader::initModules();
+        #! the trusted build capability, or nothing if it could not be created
+        static *code build = DataProviderEnvironmentProgramLoader::initBuild();
+    }
+
+    #! returns a new Program with the data provider registration module loaded
+    static Program load(string mod) {
+        # another entry (a path, for example) is loaded by the caller's code: the Program, and a module that
+        # is not library code, have the restrictions of the caller
+        return (build && inlist(mod, modules))
+            ? call_function(build, mod)
+            : DataProviderEnvironmentProgramLoader::loadIntern(mod);
+    }
+
+    #! returns the module names that the process configured: those of the environment that the process started with
+    #! (the module's \c ENV, which setenv() does not change, also if the module is initialized only after code changed
+    #! the variable; qore#7693); the entries that are not module names (paths, for example) are left out: the
+    #! capability never loads them
+    private:internal static list<string> initModules() {
+        try {
+            *string v = ENV.QORE_DATA_PROVIDERS;
+            return v ? (select v.split(PathSep), DataProviderEnvironmentProgramLoader::isModuleName($1)) : ();
+        } catch (hash<ExceptionInfo> ex) {
+            # no modules: the capability loads none
+        }
+        return ();
+    }
+
+    #! returns True if the entry is a module name, which the module path resolves, and not a path
+    private:internal static bool isModuleName(string mod) {
+        return mod =~ /^[A-Za-z_][A-Za-z0-9_]*$/;
+    }
+
+    #! creates the capability; the method is called by name, so that the module can be loaded by any Program
+    private:internal static *code initBuild() {
+        try {
+            return call_static_method("SandboxManager", "createTrustedBuildCall",
+                \DataProviderEnvironmentProgramLoader::buildIntern());
+        } catch (hash<ExceptionInfo> ex) {
+            # no capability: the Program is created by the caller's code
+        }
+    }
+
+    #! the callback of the capability: only a module that the process configured when the module was
+    #! initialized
+    private:internal static Program buildIntern(string mod) {
+        if (!inlist(mod, modules)) {
+            throw "DATA-PROVIDER-ERROR", sprintf("%y is not a data provider registration module that the process "
+                "configured", mod);
+        }
+        # a module that is not library code is never loaded here (the trusted build refuses to load one), nor
+        # used if it is loaded already
+        Program p = DataProviderEnvironmentProgramLoader::loadIntern(mod);
+        if (!(get_module_hash(){mod}.library ?? False)) {
+            throw "DATA-PROVIDER-ERROR", sprintf("%y is not library code", mod);
+        }
+        return p;
+    }
+
+    private:internal static Program loadIntern(string mod) {
+        Program p(PO_NO_USER_API);
+        p.loadModule(mod);
+        return p;
     }
 }
 

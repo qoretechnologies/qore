@@ -1,0 +1,187 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - runs its code in child processes of every execution mode and qcc executables
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The values that extract removes when its result is not used are owned until they are released, also when the
+# memory to save them for the release after the lock of the lvalue cannot be allocated (issue #8034): the
+# dbg_fail_allocation() hook (debug builds of the library only) makes the save of a value by an lvalue helper
+# (LValueHelper::saveTemp()) fail as if its vector could not grow, which left the removed values with no owner when
+# extract saved them there; they are held by the caller of the lvalue helper instead, and released after its lock.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+%requires FsUtil
+
+%exec-class ExtractUnusedResultAllocFailureTest
+
+#! the code checked in every execution mode and compiled with qcc
+/** Each function returns the number of destructors of the removed values that ran, the size of the list that the
+    values were removed from and the exception of the extract, if any
+*/
+const Code = "%modern
+our int dtors;
+
+class Reader {
+    destructor() {
+        ++dtors;
+    }
+}
+
+our list<auto> gl;
+our hash<auto> gh;
+
+# makes the next save of a value by an lvalue helper in this thread fail
+sub arm() {
+    # debug-builtin-guard: the test skips without library debugging (Option::HAVE_LIBRARY_DEBUGGING)
+    call_function(\"dbg_fail_allocation\", 1, -2);
+}
+
+sub disarm() {
+    # debug-builtin-guard: the test skips without library debugging (Option::HAVE_LIBRARY_DEBUGGING)
+    call_function(\"dbg_fail_allocation\", 0, -2);
+}
+
+hash<auto> sub result(*string err, int size) {
+    return {\"dtors\": dtors, \"size\": size, \"err\": err};
+}
+
+hash<auto> sub global_length() {
+    dtors = 0;
+    gl = (new Reader(), 1);
+    *string err;
+    arm();
+    try {
+        extract gl, 0, 1;
+    } catch (hash<ExceptionInfo> ex) {
+        err = ex.err;
+    }
+    disarm();
+    return result(err, gl.size());
+}
+
+hash<auto> sub global_offset() {
+    dtors = 0;
+    gl = (1, new Reader(), new Reader());
+    *string err;
+    arm();
+    try {
+        extract gl, 1;
+    } catch (hash<ExceptionInfo> ex) {
+        err = ex.err;
+    }
+    disarm();
+    return result(err, gl.size());
+}
+
+hash<auto> sub hash_member() {
+    dtors = 0;
+    gh.l = (new Reader(), 1);
+    *string err;
+    arm();
+    try {
+        extract gh.l, 0, 1;
+    } catch (hash<ExceptionInfo> ex) {
+        err = ex.err;
+    }
+    disarm();
+    return result(err, gh.l.size());
+}
+";
+
+#! the result of each function of the code: every removed value released, once, and no exception
+const Expected = {
+    "global_length": {"dtors": 1, "size": 1, "err": NOTHING},
+    "global_offset": {"dtors": 2, "size": 1, "err": NOTHING},
+    "hash_member": {"dtors": 1, "size": 1, "err": NOTHING},
+};
+
+public class ExtractUnusedResultAllocFailureTest inherits QUnit::Test {
+    private {
+        string dir;
+        string src;
+        string expected;
+    }
+
+    constructor() : Test("extract unused result allocation failure", "1.0", \ARGV) {
+        foreach string m in (ExecModeHarness::ExecModes) {
+            # a variable of each iteration: the closure keeps it
+            string mode = m;
+            addTestCase("extract allocation failure: " + mode, sub () { checkMode(mode); });
+        }
+        addTestCase("extract allocation failure: qcc", \checkQcc());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        dir = make_tmp_dir();
+        src = dir + "/extract-alloc-failure.q";
+        File f();
+        f.open2(src, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Code);
+        # each function twice: the second call runs native code once it is compiled
+        for (int i = 0; i < 2; ++i) {
+            foreach string func in (keys Expected) {
+                f.printf("printf(\"%%s: %%y\\n\", %y, %s());\n", func, func);
+            }
+        }
+        f.close();
+        for (int i = 0; i < 2; ++i) {
+            foreach hash<auto> c in (Expected.pairIterator()) {
+                expected += sprintf("%s: %y\n", c.key, c.value);
+            }
+        }
+    }
+
+    globalTearDown() {
+        if (dir) {
+            remove_tree(dir);
+        }
+    }
+
+    private checkMode(string mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() is only in debug builds of the library");
+        }
+        # native compilation is synchronous with the harness's environment, so the functions run native code in the
+        # jit and tiered modes
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s --exec-mode=%s %s",
+            shellQuote(TestInterpreter::qore_interpreter()), mode, shellQuote(src)));
+        assertEq(0, r.rc, mode + ": exit status: " + r.out);
+        assertEq(expected, r.stdout, mode);
+        assertEq("", r.stderr, mode + ": stderr");
+    }
+
+    private checkQcc() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() is only in debug builds of the library");
+        }
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string qcc_bin = ENV.QCC_BIN ?? dirname(qore_bin) + "/qcc";
+        if (!is_file(qcc_bin)) {
+            qcc_bin = "qcc";
+        }
+        foreach int opt in ((0, 3)) {
+            string program = sprintf("%s/extract-alloc-failure-O%d", dir, opt);
+            string output = backquote(sprintf("%s -O%d -o %s %s 2>&1", shellQuote(qcc_bin), opt,
+                shellQuote(program), shellQuote(src)));
+            assertTrue(is_file(program), sprintf("-O%d: compiled: %s", opt, output));
+            # the program runs in its default environment; a warning of the module loader on stderr is not its output
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(shellQuote(program), NOTHING,
+                "QORE_JIT_TIMING=1");
+            assertEq(0, r.rc, sprintf("qcc -O%d", opt) + ": exit status: " + r.out);
+            assertEq(expected, r.stdout, sprintf("qcc -O%d", opt));
+            assertEq("", r.stderr, sprintf("qcc -O%d", opt) + ": stderr");
+        }
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}

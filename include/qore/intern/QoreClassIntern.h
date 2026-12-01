@@ -1645,6 +1645,30 @@ typedef std::map<const qore_class_private*, const qore_class_private*> cls_conte
 // list of inherited member info data structures for initialization
 typedef std::deque<const QoreMemberInfo*> member_info_list_t;
 
+//! Refuses the builtin code of a class with functional domains that serves a member access (qore#8026)
+/** The accessors of a declared member held in external storage (QoreClass::addBuiltinMemberWithAccessors()), the
+    member write gate of a class (QoreClass::setMemberWriteGate()) and the accessors of a static variable
+    (QoreClass::addBuiltinStaticVarWithAccessors()) are builtin code of the class that registered them, which a member
+    access runs as a method call runs a builtin method of the class; the access is decided as such a call is, by the
+    functional domains of that class (\a domain): against the effective parse options of the Program that a method
+    call of the class enters (qore_get_method_pgm_context(), with the override of a call of module code for a module's
+    Program entered from another one) and, for a Program entered from another one, the restrictions of the
+    code that makes the access, as for such a call (qore#7543); else against the runtime parse options of that code;
+    and against the restriction from external information of a host Program called for a borrower, and a sandbox
+    that governs the code and refuses uncontrolled APIs (as check_sandbox_restricted_builtin() in Function.cpp
+    decides for a method)
+
+    @param domain the functional domains of the class; must not be QDOM_DEFAULT (the callers test it first, so that
+    the accesses of the classes without domains cost a test)
+    @param cls the class, for the error message
+    @param member the name of the member, or nullptr for a static variable
+    @param xsink for the INVALID-FUNCTION-ACCESS exception that a refused access raises
+
+    @return 0 if the access may proceed, -1 if it is refused (an exception was raised)
+*/
+DLLLOCAL int qore_check_builtin_member_code_domain(int64 domain, const QoreClass& cls, const char* member,
+        ExceptionSink* xsink);
+
 //! the accessors of a declared member whose value is held in external storage owned by a module
 /** shared by the declaring class's member and every copy inherited by a subclass; the module data is released when
     the last of them is destroyed
@@ -1914,8 +1938,10 @@ DLLLOCAL extern std::atomic<void (*)(const void*)> qore_static_var_copy_hook;
 
 //! the test hook that the first-run initialization of a static variable calls (qore#7876)
 /** Called with the variable and the phase: 0 after the initializer is evaluated, before its value is stored, with no
-    lock of the variable held; 1 while the value is stored, with the write lock of the variable held.  See
-    qore_dbg_set_static_var_init_hook()
+    lock of the variable held; 1 while the value is stored, with the write lock of the variable held; 2 when a first
+    access is about to wait for the initializer that another thread runs, once it failed to enter the initialization
+    gate without blocking (qore#7880, qore#8138); 3 when the initializer starts,
+    with the variable's initialization gate held (qore#7880).  See qore_dbg_set_static_var_init_hook()
 */
 DLLLOCAL extern std::atomic<void (*)(const void*, int)> qore_static_var_init_hook;
 #endif
@@ -1931,6 +1957,21 @@ public:
         value; read without the lock by the fast path of an access, which then reads the value under the lock
     */
     std::atomic<bool> eval_init{false};
+    //! the gate of the first-run initialization (qore#7880)
+    /** Held by the thread that runs the initializer; a concurrent first access waits for it instead of running the
+        initializer itself, as for a C++ function-local static.  A recursive lock with deadlock detection: an
+        initializer that reads its own variable does not reach it (see evalInit()), and a cycle of initializers in
+        different threads raises THREAD-DEADLOCK instead of hanging
+    */
+    mutable VRMutex init_gate;
+    //! the number of runs of the initializer that ended, guarded by init_gate (qore#7880)
+    std::atomic<uint64_t> init_runs{0};
+    //! the exceptions of the last run of the initializer that failed, which a first access that waited for it gets;
+    //! guarded by init_gate (qore#7880)
+    /** Kept, with the values of the exceptions (their descriptions and arguments), until a later run succeeds or the
+        variable is destroyed
+    */
+    QoreException* init_failure = nullptr;
     // flag telling if the initial value was provided by a builtin class rather than a Qore initializer
     bool builtin_value = false;
     //! set when the variable's value is held in external storage owned by a module
@@ -1992,8 +2033,12 @@ public:
 
     DLLLOCAL ~QoreVarInfo() {
         assert(!val.hasValue());
+        setInitFailure(nullptr);
         delete trusted_module.load(std::memory_order_relaxed);
     }
+
+    //! Replaces the exceptions of the last failed run of the initializer (qore#7880); \a e is taken over
+    DLLLOCAL void setInitFailure(QoreException* e);
 
     //! Records that the variable belongs to a class of a trusted module; the first record is kept
     /** @param pgm_id the ID of the module's Program
@@ -2225,6 +2270,10 @@ public:
     //! reads the value from external storage; returns a new reference
     DLLLOCAL QoreValue getAccessorValue(ExceptionSink* xsink) const {
         assert(get_cb && cb_cls);
+        // the accessor is builtin code of the class: refused as a builtin static method of the class is (qore#8026)
+        if (checkAccessorDomain(xsink)) {
+            return QoreValue();
+        }
         ValueHolder rv(get_cb(*cb_cls, cb_data, xsink), xsink);
         if (*xsink) {
             return QoreValue();
@@ -2242,7 +2291,20 @@ public:
     //! writes the value to external storage, taking ownership of \a v
     DLLLOCAL void setAccessorValue(QoreValue v, ExceptionSink* xsink) const {
         assert(set_cb && cb_cls);
+        // the accessor takes ownership of the value, which a refused write releases (qore#8026)
+        if (checkAccessorDomain(xsink)) {
+            v.discard(xsink);
+            return;
+        }
         set_cb(*cb_cls, cb_data, v, xsink);
+    }
+
+    //! refuses the accessors to code that may not run the builtin code of the class (qore#8026)
+    /** see qore_check_builtin_member_code_domain(); @return 0 for OK, -1 if refused (an exception was raised)
+    */
+    DLLLOCAL int checkAccessorDomain(ExceptionSink* xsink) const {
+        int64 domain = cb_cls->getDomain();
+        return domain ? qore_check_builtin_member_code_domain(domain, *cb_cls, nullptr, xsink) : 0;
     }
 
     //! returns the value without raising exceptions: NOTHING if the calling Program cannot access the variable
@@ -3395,8 +3457,12 @@ public:
     //! substituted in \a v's signature (issue #5773)
     //! @param access the access of the variant returned in the method of the class that has it (qore#7277)
     //! a private:internal edge of a parent class is not followed: the class does not reach that class (qore#7316)
+    //! @param implementer the class whose abstract variant is implemented: a private variant that it cannot use (one
+    //! of a class that trusted code declared, for a class that sandboxed code declared; see
+    //! qore_class_private::sandboxDeniesPrivateAccess()) does not implement it (qore#7651)
     DLLLOCAL MethodVariantBase* matchNonAbstractVariant(const std::string& name, MethodVariantBase* v,
-            ClassAccess& access, const QoreTypeInfo* receiver = nullptr) const;
+            ClassAccess& access, const QoreTypeInfo* receiver = nullptr,
+            const qore_class_private* implementer = nullptr) const;
 
     // runtime version for dynamically-created classes (e.g., JNI classes)
     DLLLOCAL MethodVariantBase* runtimeMatchNonAbstractVariant(const std::string& name, MethodVariantBase* v,
@@ -3736,6 +3802,9 @@ public:
     */
     qore_ns_private* ns = nullptr;
     BCList* scl = nullptr;          // base class list
+    //! whether a base class of the class, at any level, is a builtin class: -1 not known yet, 0 no, 1 yes; known once
+    //! the class is committed, when its hierarchy no longer changes (see hasBuiltinAncestor(); qore#7039)
+    mutable std::atomic<signed char> builtin_ancestor_state{-1};
     //! whether a base class has the code of another Program (see spansPrograms()): 0 if not known yet, 1 if not, 2 if
     //! so; the hierarchy does not change once objects of the class exist
     mutable std::atomic<signed char> spans_programs_cache{0};
@@ -3811,6 +3880,25 @@ public:
 
     DLLLOCAL QoreValue evalMemberWriteGate(QoreObject* self, const char* member, QoreValue value,
         QoreMemberWriteOp operation, ExceptionSink* xsink) const;
+
+    //! returns the class that registered the member write gate of the class: the class or one of its base classes
+    /** @return the class, or nullptr if it is not found (never expected)
+    */
+    DLLLOCAL const qore_class_private* getMemberWriteGateClass() const;
+
+    //! refuses the builtin code of \a code_cls that serves a member access as a builtin method call is refused
+    /** The isolation of the tenants of a trusted build for the provenance of the object (applied by \a provenance)
+        and the functional domains of \a code_cls (see qore_check_builtin_member_code_domain(); qore#8026)
+
+        @param code_cls the class that declares the accessors or registered the write gate
+        @param provenance the object's provenance, applied for the access
+        @param mem the name of the member
+        @param xsink for the exception of a refused access
+
+        @return 0 if the access may proceed, -1 if it is refused (an exception was raised)
+    */
+    DLLLOCAL static int checkExternalMemberCode(const qore_class_private& code_cls,
+            const QoreSandboxProvenanceHelper& provenance, const char* mem, ExceptionSink* xsink);
 
     //! returns the declaration of a member whose value is held in external storage, or nullptr
     DLLLOCAL const QoreMemberInfo* findAccessorMember(const char* mem) const {
@@ -6360,6 +6448,13 @@ public:
     */
     DLLLOCAL void markMultiPathAncestors() const;
 
+    //! returns true if the class is a builtin class or a base class of it, at any level, is one (qore#7039)
+    /** The methods that the class inherits from a builtin class run builtin code where the code that created the
+        object is not on the stack, as those of an object of a builtin class do; the answer is cached once the class
+        is committed
+    */
+    DLLLOCAL bool isOrHasBuiltinAncestor() const;
+
     //! initializes the members of an object with the source Programs of their classes entered; see initMembers()
     DLLLOCAL int initMembersEntered(QoreObject& o, bool& need_scan, const QoreClassSourceProgramInfo& spgm_info,
             ExceptionSink* xsink) const;
@@ -6457,6 +6552,35 @@ public:
 
     DLLLOCAL const QoreMethod* getMethodForEval(const char* nme, QoreProgram* pgm,
         const qore_class_private* class_ctx, ExceptionSink* xsink) const;
+
+    //! Returns true if a call of a method through an object of this class can be made without further checks
+    /** True for a class held by its source Program (one pointer test) and for a class with a namespace that no source
+        Program has released (two more); otherwise runtimeCheckObjectCallOwner() decides the call.  A source Program
+        that is being deleted in another thread is not checked here (a direct call checks it while it holds the Program
+        for the lookup).
+    */
+    DLLLOCAL bool runtimeObjectCallOwnerLive() const {
+        // as getMethodForEval(): a source Program first, then a released class before the namespace
+        return spgm.load(std::memory_order_acquire) || (ns && !released_spgm_id.load(std::memory_order_acquire));
+    }
+
+    //! Decides a call of method \a m through an object of this class, as getMethodForEval() decides a direct call
+    /** A direct call through the object is refused once the Program that owns the class has been deleted (qore#8098);
+        called when runtimeObjectCallOwnerLive() is false
+
+        @return 0 if the call can be made, -1 if not, with PROGRAM-ERROR raised
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE int runtimeCheckObjectCallOwner(const QoreMethod& m, ExceptionSink* xsink) const;
+
+    //! Decides a call of the method named \a nme through an object of this class, as getMethodForEval() decides a
+    //! direct call; called when runtimeObjectCallOwnerLive() is false
+    /** @return 0 if the call can be made, -1 if not, with PROGRAM-ERROR raised
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE int runtimeCheckObjectCallOwner(const char* nme, ExceptionSink* xsink) const;
+
+    //! raises the PROGRAM-ERROR of a call of method \a nme once the Program that owns the class has been deleted
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD void raiseDeletedOwnerMethodCall(const char* nme,
+            ExceptionSink* xsink) const;
 
     // allow_abstract = true if only for other languages that have inherited this class and have implemented
     // the abstract methods
@@ -7868,6 +7992,10 @@ private:
     const uint64_t allocation_id = qore_class_next_allocation_id();
 };
 
+//! The tag of the constructor of QoreSourceProgramHolder that always inlines the lookup of the source Program
+struct QoreSourceProgramInlineTag {
+};
+
 //! Holds the Program that user code runs in while the calling thread runs it: the source Program of a class or the
 //! Program that defined a function
 /** User code belongs to the Program that defines it, and runs in that Program when another Program calls it: the
@@ -7889,6 +8017,16 @@ public:
         set(c);
     }
 
+    //! takes the source Program of the class with the lookup always inlined (see setInline())
+    /** For the method calls of the interpreter (executeInterpreterInlineIRMethodTarget() and
+        tryExecuteInterpreterInlineIRStaticMethod()), where an out-of-line call of set() costs every call; the other
+        callers use the constructor above, so that their code (qore_get_method_pgm_context(), for one) is not grown
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreSourceProgramHolder(const qore_class_private* c, ExceptionSink* xsink,
+            QoreSourceProgramInlineTag) : xsink(xsink) {
+        setInline(c);
+    }
+
     DLLLOCAL QORE_INTERN_ALWAYS_INLINE ~QoreSourceProgramHolder() {
         // a call within the Program, or into a module's Program, takes no reference
         if (referenced) {
@@ -7901,6 +8039,11 @@ public:
 
     //! takes the source Program of the class; may be called once
     DLLLOCAL void set(const qore_class_private* c) {
+        setInline(c);
+    }
+
+    //! takes the source Program of the class, always inlined; may be called once
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE void setInline(const qore_class_private* c) {
         assert(!pgm);
         pgm = c ? c->getSourceProgramForCall(referenced, &deleted) : nullptr;
     }
@@ -7983,6 +8126,42 @@ DLLLOCAL bool qore_direct_object_calls_disabled();
 
 DLLLOCAL QoreProgram* qore_get_method_pgm_context(const QoreClass& cls, QoreSourceProgramHolder& holder,
         QoreProgram* explicit_pgm = nullptr);
+
+//! Returns true if a method call of the class decides the Program that it runs in itself
+/** Its source Program or the Program of its namespace, which a call from code of another Program enters (see
+    qore_get_method_pgm_context()); for a class that its source Program has released, the Program of the calling code;
+    for a class whose owning Program has been deleted, none (the call is refused)
+*/
+DLLLOCAL bool qore_method_call_has_pgm_context(const QoreClass& cls);
+
+//! Refuses a call of a method, whose variant is selected for the arguments, of a class whose owning Program has been
+//! deleted if any of its variants has a functional domain (see qore_class_check_deleted_owner())
+/** @return 0 if the call is not refused, -1 if it is (\c PROGRAM-ERROR raised)
+*/
+DLLLOCAL int qore_check_method_deleted_owner(const QoreMethod& m, ExceptionSink* xsink);
+
+//! Returns the runtime parse options that a call from the code of \a caller_pgm runs with once it entered \a pgm
+/** As CodeEvaluationHelper::initImpl() sets them: the options of \a pgm with the runtime override of the thread
+    applied; when \a pgm is not a module's and the calling code runs in another Program, module code does not take the
+    options of its own Program for the call (see runtime_suspend_module_own_access_override())
+*/
+DLLLOCAL QoreParseOptions qore_get_entered_call_parse_options(const QoreProgram* pgm, const QoreProgram* caller_pgm);
+
+//! Checks a method variant that a call through the C++ API fixes before the call (qore#8086)
+/** The variant is decided as the run-time variant search of a direct call of the method from the calling code
+    decides it (see QoreFunction::runtimeFindVariant()): against the options of the Program that the method call
+    enters (qore_get_method_pgm_context()) and, for a builtin method, against those of the calling code if that is
+    another Program; for a class whose method call enters no other Program, against the options of the calling code.
+
+    @param func the method
+    @param cls the class of the method
+    @param variant the variant, which belongs to \a func
+    @param xsink for the exception
+
+    @return 0 if the call is allowed, -1 if not (\c INVALID-FUNCTION-ACCESS or \c PROGRAM-ERROR raised)
+*/
+DLLLOCAL int qore_check_external_fixed_method_variant(const QoreFunction* func, const QoreClass& cls,
+        const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink);
 
 //! Returns the Program that a call of a function runs in; \a holder keeps that Program for the call
 /** A user function runs in the Program that defined it, as a method runs in the source Program of its class (see

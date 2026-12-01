@@ -56,6 +56,16 @@ hashdecl FtpResponseInfo {
     string msg;
 }
 
+//! One machine-readable directory entry reported by an FTP server (RFC 3659)
+/** @since %Qore 3.0 */
+hashdecl FtpEntryInfo {
+    //! Pathname exactly as returned by the server
+    string name;
+
+    //! Lowercase fact names mapped to their original string values, including server-specific facts
+    hash<string, string> facts;
+}
+
 //! The FtpClient class allows %Qore code to communicate with FTP servers with the FTP and FTPS protocols
 /** The constructor takes an optional URL with the following format:\n
     <tt>[(ftp|ftps)://][</tt><em>username</em><tt>[:</tt><em>password</em><tt>]@]</tt><em>hostname</em><tt>[:</tt><em>port</em><tt>]</tt>
@@ -306,6 +316,44 @@ nothing FtpClient::disconnect() {
         return QoreValue();
     }
     return f->list(path->c_str(), false, xsink);
+}
+
+//! Returns advertised FEAT names in uppercase mapped to their parameter text (RFC 2389)
+/** Features without parameters map to an empty string. A server that does not implement FEAT gives an empty hash.
+    Other error replies raise FTP-FEAT-ERROR.
+
+    @since %Qore 3.0
+*/
+hash<string, string> FtpClient::getFeatures() {
+    return f->getFeatures(xsink);
+}
+
+//! Lists the entries of a directory using MLSD (RFC 3659), in passive or active transfer mode
+/** An omitted path lists the current working directory. Each entry includes its pathname and the facts the server
+    supplied, such as type, size, modify and perm. An empty directory gives an empty list. Invalid entries raise
+    FTP-FACTS-ERROR. Server refusals raise a transfer error.
+
+    @since %Qore 3.0
+*/
+list<hash<FtpEntryInfo>> FtpClient::mlsd(*string path) [flags=NAMED_ARGS] {
+    if (path && ftp_check_remote_path(path, "FTP-LIST-ERROR", xsink)) {
+        return QoreValue();
+    }
+    return f->mlsd(path ? path->c_str() : nullptr, xsink);
+}
+
+//! Returns the facts for one pathname using MLST on the control connection (RFC 3659)
+/** An omitted path describes the current working directory. Normally there is one entry. A server can return more
+    than one description of a pathname with multiple types. A refused request raises FTP-MLST-ERROR and a malformed
+    reply raises FTP-FACTS-ERROR.
+
+    @since %Qore 3.0
+*/
+list<hash<FtpEntryInfo>> FtpClient::mlst(*string path) [flags=NAMED_ARGS] {
+    if (path && ftp_check_remote_path(path, "FTP-MLST-ERROR", xsink)) {
+        return QoreValue();
+    }
+    return f->mlst(path ? path->c_str() : nullptr, xsink);
 }
 
 //! Returns the server-side current working directory

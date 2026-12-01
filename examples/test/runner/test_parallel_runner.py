@@ -69,6 +69,9 @@ class ParallelRunnerTest(unittest.TestCase):
         self.directory.cleanup()
 
     def fifo(self, name):
+        """Makes a FIFO in the shared directory; a stand-in test that meets another through it reads the line that the
+        other writes, not up to the end of the FIFO, which a read that waits when the writer closes can miss on macOS
+        (#8000)"""
         path = self.shared / name
         os.mkfifo(path)
         return path
@@ -89,22 +92,52 @@ class ParallelRunnerTest(unittest.TestCase):
             "QORE_TEST_JOBS": str(jobs),
         }
 
+    @staticmethod
+    def session_snapshot(sid):
+        """Record parentage, CPU time and wait state before the timeout cleanup ends the runner session."""
+        columns = "pid=,ppid=,etime=,time=,stat=,wchan=,comm="
+        try:
+            listing = subprocess.run(["ps", "-A", "-o", columns], capture_output=True, text=True, errors="replace", timeout=3)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return f"ps unavailable: {exc}"
+        if listing.returncode:
+            return f"ps failed: {listing.stderr.strip()}"
+        rows = ["PID PPID ELAPSED CPU STAT WCHAN COMMAND"]
+        for line in listing.stdout.splitlines():
+            try:
+                if os.getsid(int(line.split()[0])) == sid:
+                    rows.append(line)
+            except OSError:
+                continue  # exited between ps and getsid, or outside our visibility
+        return "\n".join(rows)
+
     def run_runner(self, jobs, extra=None, timeout=60, path=None, preexec_fn=None, end_left=False):
         """Runs the runner in a session of its own; every process of the session that is left is ended if the run
         fails or times out, or with end_left once it has ended: a case that kills a shell of the run leaves that
         shell's watchdog, orphaned, until the test's time limit (#6875)"""
         env = self.runner_env(jobs, path)
         env.update(extra or {})
-        process = subprocess.Popen(["sh", str(ROOT / "run_tests.sh")], cwd=self.root, env=env, stdout=subprocess.PIPE,
-                                   stderr=subprocess.PIPE, text=True, start_new_session=True, preexec_fn=preexec_fn)
-        try:
-            stdout, stderr = process.communicate(timeout=timeout)
-        except BaseException:
-            end_session(process)
-            raise
-        if end_left:
-            end_session(process)
-        return subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
+        with subprocess.Popen(["sh", str(ROOT / "run_tests.sh")], cwd=self.root, env=env, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True, start_new_session=True, preexec_fn=preexec_fn) as process:
+            try:
+                stdout, stderr = process.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired as exc:
+                try:
+                    first = self.session_snapshot(process.pid)
+                    time.sleep(1)
+                    second = self.session_snapshot(process.pid)
+                    stdout = (exc.stdout or b"").decode(errors="replace")
+                    stderr = (exc.stderr or b"").decode(errors="replace")
+                    self.fail(f"runner timed out after {timeout}s\nsession at timeout:\n{first}\n"
+                              f"session one second later:\n{second}\nrunner stdout:\n{stdout}\nrunner stderr:\n{stderr}")
+                finally:
+                    end_session(process)
+            except BaseException:
+                end_session(process)
+                raise
+            if end_left:
+                end_session(process)
+            return subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
 
     def blocks(self, output):
         """Returns {test name: the lines of its block} and checks that each block is whole"""
@@ -133,7 +166,7 @@ class ParallelRunnerTest(unittest.TestCase):
     def test_tests_run_at_the_same_time_and_print_whole(self):
         # a and b meet: each blocks until the other one runs
         self.fifo("ab")
-        self.make_test("a.qtest", 'echo "out a.qtest: 1"\ncat "$SHARED/ab" > /dev/null\necho "out a.qtest: 2"\n')
+        self.make_test("a.qtest", 'echo "out a.qtest: 1"\nread -r line < "$SHARED/ab"\necho "out a.qtest: 2"\n')
         self.make_test("b.qtest", 'echo "out b.qtest: 1"\necho met > "$SHARED/ab"\necho "out b.qtest: 2"\n'
                                   'echo "out b.qtest: err" >&2\n')
         self.make_test("c.qtest", 'echo "out c.qtest: 1"\nexit 3\n')
@@ -175,7 +208,7 @@ class ParallelRunnerTest(unittest.TestCase):
         lock = ('mkdir "$SHARED/lock" || { echo "out $T: the lock is taken"; exit 1; }\n'
                 '%s\nrmdir "$SHARED/lock"\n')
         self.fifo("s1f")
-        self.make_test("s1.qtest", lock % 'cat "$SHARED/s1f" > /dev/null', serial)
+        self.make_test("s1.qtest", lock % 'read -r line < "$SHARED/s1f"', serial)
         self.make_test("s2.qtest", lock % "sleep 0", serial)
         self.make_test("s3.qtest", lock % "sleep 0", serial)
         self.make_test("f.qtest", 'echo met > "$SHARED/s1f"\n')
@@ -191,7 +224,7 @@ class ParallelRunnerTest(unittest.TestCase):
         alone = ('n=$(ls "$SHARED" | grep -c "^running\\.")\n'
                  '[ "$n" = 1 ] || { echo "out x: $n tests run"; exit 1; }\n')
         self.fifo("ab")
-        self.make_test("a.qtest", running % 'cat "$SHARED/ab" > /dev/null')
+        self.make_test("a.qtest", running % 'read -r line < "$SHARED/ab"')
         self.make_test("b.qtest", running % 'echo met > "$SHARED/ab"')
         self.make_test("x1.qtest", running % alone, exclusive)
         self.make_test("x2.qtest", running % alone, exclusive)
@@ -203,22 +236,39 @@ class ParallelRunnerTest(unittest.TestCase):
         order = re.findall(r"Running test \(\d+/\d+\): \./examples/test/(\S+)", result.stdout)
         self.assertEqual({"x1.qtest", "x2.qtest"}, set(order[:2]))
 
-    def test_longest_first(self):
+    def run_duration_order(self, header=""):
         names = ["a.qtest", "b.qtest", "c.qtest", "d.qtest"]
         for name in names:
-            # each test records that it started
-            self.make_test(name, 'echo "%s" >> "$SHARED/order"\n' % name)
+            self.make_test(name, "exit 0\n", header)
         (self.tests / "docker_test/test-durations.tsv").write_text(
             "test\ttest-ubuntu-amd64\nexamples/test/a.qtest\t1\nexamples/test/b.qtest\t40\n"
             "examples/test/c.qtest\t5\nexamples/test/d.qtest\t30\n")
-        result = self.run_runner(2, {"QORE_TEST_EXTRA_DIRS": ""})
+        test_timeout = 60
+        build_check_wait = 60
+        result = self.run_runner(2, {"QORE_TEST_EXTRA_DIRS": "", "TMPDIR": str(self.shared.resolve()),
+                                     "TEST_TIMEOUT": str(test_timeout), "QORE_TEST_BUILD_CHECK_WAIT": str(build_check_wait)},
+                                 timeout=build_check_wait + len(names) * test_timeout)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        started = (self.shared / "order").read_text().split()
-        # b and d start first (in either order), then c and a as slots free up
-        self.assertEqual({"b.qtest", "d.qtest"}, set(started[:2]))
-        self.assertEqual({"a.qtest", "c.qtest"}, set(started[2:]))
-        # the headers keep the numbers of the tests in the order of their names
-        self.assertIn("Running test (2/4): ./examples/test/b.qtest", result.stdout)
+        return result.stdout
+
+    def test_longest_first(self):
+        # The scheduler creates each numbered job directory before it launches the worker. Record that
+        # parent-side order so the assertion is independent of when each worker gets CPU time (#8083).
+        mkdir = self.bin / "mkdir"
+        mkdir.write_text('#!/bin/sh\n'
+                         'case "$1" in "$TMPDIR"/qore-run-tests.*/[1-4]) echo "${1##*/}" >> "$SHARED/order";; esac\n'
+                         'command -p mkdir "$@"\n')
+        mkdir.chmod(0o755)
+        output = self.run_duration_order()
+        # The job numbers follow the names a, b, c, d; the durations order them b, d, c, a.
+        self.assertEqual(["2", "4", "3", "1"], (self.shared / "order").read_text().splitlines())
+        self.assertIn("Running test (2/4): ./examples/test/b.qtest", output)
+
+    def test_longest_first_in_serial_lane(self):
+        # With only the serial lane populated, each result header is printed before the next test starts.
+        output = self.run_duration_order("# test-parallel: serial - observes the dispatch order\n")
+        headers = re.findall(r"^Running test \((\d+)/4\): \./examples/test/(\S+)$", output, re.MULTILINE)
+        self.assertEqual([("2", "b.qtest"), ("4", "d.qtest"), ("3", "c.qtest"), ("1", "a.qtest")], headers)
 
     def test_shell_that_dies_is_a_failure(self):
         # the shell that runs a test is killed (here by the test itself): the run counts the test as failed and goes
@@ -278,8 +328,8 @@ kill -9 $shells
         self.fifo("ab")
         self.fifo("ba")
         # each core is written before either test crashes
-        self.make_test("a/x.qtest", crash % ("1", 'echo met > "$SHARED/ab"\ncat "$SHARED/ba" > /dev/null'))
-        self.make_test("b/x.qtest", crash % ("2", 'cat "$SHARED/ab" > /dev/null\necho met > "$SHARED/ba"'))
+        self.make_test("a/x.qtest", crash % ("1", 'echo met > "$SHARED/ab"\nread -r line < "$SHARED/ba"'))
+        self.make_test("b/x.qtest", crash % ("2", 'read -r line < "$SHARED/ab"\necho met > "$SHARED/ba"'))
         result = self.run_runner(2, {"CORE_DIR": str(cores)})
         self.assertEqual(2, result.returncode, result.stdout + result.stderr)
         blocks = self.blocks(result.stdout)

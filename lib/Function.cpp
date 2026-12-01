@@ -1755,6 +1755,10 @@ CodeEvaluationHelper::~CodeEvaluationHelper() {
         rc.setParseOptions(old_rc_po);
         update_runtime_statement_location(old_runtime_stmt, old_runtime_ctx_loc, old_runtime_po);
     }
+    // after the runtime parse options of the caller have been restored, which were computed with the replacement
+    if (resume_module_own_access) {
+        runtime_resume_module_own_access_override();
+    }
     if (restore_rtflags) {
         QoreRuntimeFlags::set(rc, old_rtflags);
     }
@@ -1938,6 +1942,103 @@ static QORE_INTERN_ALWAYS_INLINE int check_sandbox_uncontrolled_api(const QoreFu
     return check_sandbox_restricted_builtin(func, variant, functionality, xsink);
 }
 
+// returns the domain bits of \a dom that the parse options \a po do not allow (QDOM_DEFAULT if all are allowed)
+static int64 qore_denied_domains(int64 dom, const QoreParseOptions& po);
+
+int qore_check_builtin_member_code_domain(int64 domain, const QoreClass& cls, const char* member,
+        ExceptionSink* xsink) {
+    assert(domain);
+    assert(xsink);
+    // decided as for a builtin method of the class whose variant is found when the call is made: the call enters the
+    // Program of the class (qore_get_method_pgm_context()), whose parse options it takes for the functional-domain
+    // check of the variant (CodeEvaluationHelper::initImpl(), QoreFunction::runtimeFindVariantImpl()), and a call
+    // that entered it from another Program is also checked against the restrictions of the caller, except for the
+    // uncontrolled API domain of a class that the entered Program owns, whose objects that the caller holds are
+    // capabilities of that Program (qore_get_entered_builtin_method_denied_domains(), qore#7543); a call that enters
+    // no Program is checked against the runtime parse options of the caller.  A sandbox that governs the code refuses
+    // uncontrolled APIs in any case (below)
+    const QoreProgram* code_pgm;
+    QoreParseOptions caller_po = runtime_get_call_caller_parse_options(code_pgm);
+    QoreSourceProgramHolder holder(xsink);
+    QoreProgram* owner = qore_get_method_pgm_context(cls, holder);
+    if (*xsink) {
+        return -1;
+    }
+    int64 denied;
+    // the Program that the decision is made in: the Program entered, or the current one
+    const QoreProgram* pgm;
+    if (owner) {
+        if (qore_program_is_module_inline(owner)) {
+            // the override of a call of module code from another Program, which the options of the entered Program
+            // take (CodeEvaluationHelper::initImpl()): for a sandboxed caller, its restrictions are the module code's
+            // too
+            RuntimeParseOptionsOverrideHelper module_po_override;
+            QoreProgram* call_pgm = qore_get_call_program_context();
+            QoreProgram* caller_pgm = (call_pgm && call_pgm != owner) ? call_pgm : getProgram();
+            if (caller_pgm && caller_pgm != owner) {
+                module_po_override.set(qore_get_module_call_runtime_po_override(owner, caller_po, caller_pgm));
+            }
+            denied = qore_denied_domains(domain, runtime_get_effective_parse_options_for(owner));
+        } else {
+            // a Program that is not a module's keeps its own restrictions of the options that module code takes from
+            // its own Program, as when a method call of the class enters it from module code
+            // (CodeEvaluationHelper::initImpl(), qore#8053); suspended whatever the caller is, as module code can also
+            // make the access while the owner is the current Program or the Program context of the call (when C++ code
+            // that module code calls enters the owner with QoreExternalProgramContextHelper, as the reflection module
+            // does for a Class object that names it), and the replacement only ever lifts restrictions of the owner
+            RuntimeModuleOwnAccessSuspendHelper own_access;
+            denied = qore_denied_domains(domain, runtime_get_effective_parse_options_for(owner));
+        }
+        pgm = owner;
+    } else {
+        denied = qore_denied_domains(domain, runtime_get_parse_options());
+        pgm = getProgram();
+    }
+    // a call that entered another Program is also checked against the restrictions of the caller
+    // (qore_get_runtime_variant_denied_domains())
+    if (pgm && code_pgm != pgm) {
+        int64 caller_domain = domain;
+        if ((caller_domain & QDOM_UNCONTROLLED_API) && qore_class_private::get(cls)->ownedByProgramForCall(pgm)) {
+            caller_domain &= ~QDOM_UNCONTROLLED_API;
+        }
+        if (caller_domain) {
+            denied |= code_pgm
+                ? qore_denied_domains(caller_domain, qore_relieve_module_declared_domains(caller_po, code_pgm))
+                : qore_denied_domains(caller_domain, caller_po);
+        }
+    }
+    if (denied) {
+        std::string class_path = cls.getNamespacePath(true);
+        if (member) {
+            xsink->raiseException("INVALID-FUNCTION-ACCESS", "parse options do not allow access to builtin member "
+                "'%s::%s'; functional domain: %s", class_path.c_str(), member,
+                qore_describe_source_domains(denied).c_str());
+        } else {
+            xsink->raiseException("INVALID-FUNCTION-ACCESS", "parse options do not allow access to a builtin static "
+                "variable of class '%s'; functional domain: %s", class_path.c_str(),
+                qore_describe_source_domains(denied).c_str());
+        }
+        return -1;
+    }
+    // as check_sandbox_restricted_builtin() for a builtin method of the class
+    if ((domain & QDOM_EXTERNAL_INFO) && qore_lent_program_refuses_external_info_builtin()) {
+        std::string class_path = cls.getNamespacePath(true);
+        xsink->raiseException("INVALID-FUNCTION-ACCESS", "the code of a Program called for code restricted from "
+            "external information cannot access %s%s%s of builtin class '%s'; functional domain: EXTERNAL_INFO",
+            member ? "member '" : "a static variable", member ? member : "", member ? "'" : "", class_path.c_str());
+        return -1;
+    }
+    if ((domain & QDOM_UNCONTROLLED_API)
+            && !qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Policy)) {
+        std::string class_path = cls.getNamespacePath(true);
+        xsink->raiseException("INVALID-FUNCTION-ACCESS", "the sandbox that governs the calling code does not allow "
+            "access to %s%s%s of uncontrolled API class '%s' (see SandboxManager::setUncontrolledApiPolicy())",
+            member ? "member '" : "a static variable", member ? member : "", member ? "'" : "", class_path.c_str());
+        return -1;
+    }
+    return 0;
+}
+
 #ifdef DEBUG
 thread_local bool qore_dbg_runtime_chosen_variant = false;
 #endif
@@ -2040,8 +2141,21 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImpl(const QoreFunction
     if (getContext()) [[unlikely]] {
         // the receiver's provenance does not count for a builtin method that serializes it (qore#7146)
         qore_mark_serializing_receiver_call(static_cast<const QoreSandboxProvenanceHelper&>(*this), func);
+        // the receiver frame of a builtin method's call: a method of a builtin class (qore#7039)
+        const QoreClass* method_class = func ? func->getClass() : nullptr;
+        if (method_class && method_class->isSystem()) {
+            qore_mark_builtin_receiver_frame(static_cast<const QoreSandboxProvenanceHelper&>(*this));
+        }
         // the receiver's code is of another tenant than the trusted build that a tenant called (qore#6536)
         if (qore_sandbox_check_isolation(xsink, "calling a method")) {
+            return;
+        }
+    }
+    // the restrictions that an object of a class that inherits a builtin class records for the builtin methods that it
+    // inherits (qore#7039)
+    if (self && qore_object_private::get(*self)->builtin_origin) [[unlikely]] {
+        const QoreClass* method_class = func ? func->getClass() : nullptr;
+        if (method_class && method_class->isSystem() && builtin_origin_frame.push(self, xsink)) {
             return;
         }
     }
@@ -2080,8 +2194,17 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImpl(const QoreFunction
         // of the call and its body see.  The caller is the call's Program context, unless that names the module's
         // Program already, otherwise the Program running on the thread
         QoreProgram* caller_pgm = (old_pgm && old_pgm != pgm_ctx) ? old_pgm : ::getProgram();
-        if (caller_pgm && caller_pgm != pgm_ctx && qore_program_is_module_inline(pgm_ctx)) {
-            module_po_override.set(qore_get_module_call_runtime_po_override(pgm_ctx, caller_runtime_po, caller_pgm));
+        if (caller_pgm && caller_pgm != pgm_ctx) {
+            if (qore_program_is_module_inline(pgm_ctx)) {
+                module_po_override.set(qore_get_module_call_runtime_po_override(pgm_ctx, caller_runtime_po,
+                    caller_pgm));
+            } else {
+                // a Program that is not a module's keeps its own restrictions of the options that module code takes
+                // from its own Program when module code calls into it: a method of a class that it owns, called
+                // directly or through a call reference, is decided against its options as for any other caller
+                // (qore#8053)
+                resume_module_own_access = runtime_suspend_module_own_access_override();
+            }
         }
         set(xsink, pgm_ctx, true, self);
         if (*xsink) {
@@ -2298,9 +2421,8 @@ CodeEvaluationHelper::PreparedCall CodeEvaluationHelper::prepareCallArgumentsImp
         const AbstractQoreFunctionVariant* v = variant;
         ExceptionSink xsink2;
         CodeEvaluationArgRestoreHelper saved(xsink);
-        // A parse-time commitment may fail because a value is NOTHING (a deleted object keeps its class, issue #6159),
-        // or is no value for a type (a list or hash freed under a weak reference, or a deleted object for a type that
-        // is not a class type: qore#7760).
+        // A parse-time commitment may fail because a value is NOTHING, or is no value for a type (a deleted object,
+        // or a list or hash freed under a weak reference: qore#7760, qore#7779).
         // Retry with the caller's original arguments; the newly selected variant supplies its own argument-binding
         // entry.
         if (prepareDefaultArgsImpl<ARG_OTHER>(&xsink2, sig, variant, is_copy, self, &saved.args, policy)) {
@@ -4167,7 +4289,11 @@ static int qore_bind_runtime_named_args(const AbstractFunctionSignature* sig, co
         }
         supplied[target] = true;
         source_to_param[i] = target;
-        qore_list_private::get(**bound_args)->initEntry(target, args->retrieveEntry(i).refSelf());
+        // the slot is made before the argument's reference is taken: a slot whose storage cannot be allocated fails
+        // the call with std::bad_alloc, and the reference would be lost (qore#7466)
+        qore_list_private* bound = qore_list_private::get(**bound_args);
+        bound->getEntryReference(target);
+        bound->initEntry(target, args->retrieveEntry(i).refSelf());
     }
     return 0;
 }
@@ -4915,6 +5041,25 @@ static void raise_invalid_function_access(ExceptionSink* xsink, const QoreFuncti
         "functional domain: %s", variant->isUser() ? "" : "builtin ", !class_path.empty() ? "method" : "function",
         !class_path.empty() ? class_path.c_str() : "", !class_path.empty() ? "::" : "", func->getName(),
         variant->getSignature()->getSignatureText(), qore_describe_source_domains(denied).c_str());
+}
+
+int qore_check_fixed_call_variant_domains(const QoreFunction* func, const AbstractQoreFunctionVariant* variant,
+        const QoreParseOptions& ppo, const QoreParseOptions& caller_po, const QoreProgram* caller_pgm,
+        const QoreProgram* pgm, ExceptionSink* xsink) {
+    int64 vflags = variant->getFunctionality();
+    if (!vflags) {
+        return 0;
+    }
+    // as in a run-time variant search (see qore_get_runtime_variant_denied_domains()), whose call has a Program
+    int64 denied = qore_get_variant_denied_domains_intern(variant, vflags, ppo, &caller_po, caller_pgm);
+    if (pgm && caller_pgm != pgm) {
+        denied |= qore_get_entered_builtin_method_denied_domains(variant, vflags, caller_po, caller_pgm, pgm);
+    }
+    if (denied) {
+        raise_invalid_function_access(xsink, func, variant, denied);
+        return -1;
+    }
+    return 0;
 }
 
 const AbstractQoreFunctionVariant* QoreFunction::runtimeFindVariantNamed(ExceptionSink* xsink,
@@ -6893,8 +7038,8 @@ const AbstractQoreFunctionVariant* QoreFunction::parseNamedBindingConflict(
     };
     // for a committed variant, the positions where an argument can make it resolved again: an argument without a
     // value that it does not accept; another variant is selected then only if it accepts that argument there.  An
-    // object for a typed parameter is counted as well, though a deleted object keeps its class for the selection of
-    // a variant (issue #6159): it can only keep a named call from being bound at parse time
+    // object for a typed parameter is counted as well: a deleted object is no value for the selection of a variant
+    // (qore#7760)
     std::vector<bool> nothing_trigger(supplied.size(), false), object_trigger(supplied.size(), false);
     if (committed) {
         bool may_reresolve = false;
@@ -7008,9 +7153,8 @@ const AbstractQoreFunctionVariant* QoreFunction::parseNamedBindingConflict(
 // args_with_value tells which arguments always have a value (parse_arg_always_has_value()), so that a literal, a
 // call or a definitely assigned local variable does not keep the call from being committed.  The arguments can then
 // not match the committed variant only because of the state of a value (no value in an unassigned member or
-// variable), which CodeEvaluationHelper::init() handles by resolving the variant again (issue #5686), as for a list or
-// hash freed under a weak reference, which is no value for a type (qore#7760); a deleted object keeps its class for
-// the selection of a variant, at parse time and at run time (issue #6159).
+// variable), which CodeEvaluationHelper::init() handles by resolving the variant again (issue #5686), as for a deleted
+// object, or a list or hash freed under a weak reference, which are no value for a type (qore#7760).
 const AbstractQoreFunctionVariant* QoreFunction::parseFindVariant(const QoreProgramLocation* loc,
         const type_vec_t& argTypeInfo, const qore_class_private* class_ctx, int& err,
         const QoreTypeInfo* receiver_type_info, QoreTypeParamInstantiation* type_param_inst,
@@ -8272,10 +8416,11 @@ const QoreAOTCallRefEntry* UserVariantBase::lookupAOTCallRefEntry() const {
     return entry;
 }
 
-bool UserVariantBase::ensureAOTContext(const char* name, ExceptionSink* xsink) const {
-    if (cached_aot_ctx.load(std::memory_order_acquire)) {
-        return true;
-    }
+QoreAOTContext* UserVariantBase::materializeAOTContextForCall(ExceptionSink* xsink) const {
+    return materializeAOTContext(nullptr, xsink) ? cached_aot_ctx.load(std::memory_order_acquire) : nullptr;
+}
+
+bool UserVariantBase::materializeAOTContext(const char* name, ExceptionSink* xsink) const {
     std::lock_guard<std::mutex> lock(aot_lazy_function_ir_mutex);
     if (cached_aot_ctx.load(std::memory_order_relaxed)) {
         return true;
@@ -8352,15 +8497,6 @@ void UserVariantBase::publishIRContextFlags(const IRContextFlags& flags) const {
     all_body_locals_ir_only.store(flags.all_body_locals_ir_only, std::memory_order_release);
     uses_argv.store(flags.uses_argv, std::memory_order_release);
     uses_self.store(flags.uses_self, std::memory_order_release);
-}
-
-const std::vector<LocalVar*>& UserVariantBase::getASTVisibleBodyLocals() const {
-    if (QoreAOTContext* ctx = cached_aot_ctx.load(std::memory_order_acquire)) {
-        return ctx->runtime_body_locals;
-    }
-    const QoreIRFunction* ir = getCachedIR();
-    assert(ir);
-    return ir->ast_visible_body_locals;
 }
 
 void UserVariantBase::setCachedIR(QoreIRFunction* ir, bool promote_to_ir) const {
@@ -8644,12 +8780,11 @@ int UserVariantBase::setupCall(CodeEvaluationHelper *ceh, ReferenceHolder<QoreLi
                     : signature.getParamTypeInfo(i);
             // the value's type is read once for the checks below (QoreValue::getType() is not inlined)
             qore_type_t val_type = val.getType();
-            // Apply type filtering for complex hash parameters, and strip the complex type of a list passed to an
-            // untyped parameter (`any`), as the IR engines do (instantiateFastCallParams()); a typed list parameter
-            // was filtered with the arguments (qore#6032)
-            if (paramTypeInfo && (val_type == NT_HASH
-                    || (val_type == NT_LIST && !QoreTypeInfo::hasType(paramTypeInfo)
-                        && QoreTypeInfo::mayRequireFilter(paramTypeInfo, val)))) {
+            // strip the complex type of a list or hash passed to an untyped parameter (`any`), as the IR engines do
+            // (instantiateFastCallParams()); a typed parameter was filtered with the arguments
+            // (CodeEvaluationHelper::prepareDefaultArgsImpl(), qore#6032), and is accepted once per call (qore#7850)
+            if (paramTypeInfo && (val_type == NT_HASH || val_type == NT_LIST) && !QoreTypeInfo::hasType(paramTypeInfo)
+                    && QoreTypeInfo::mayRequireFilter(paramTypeInfo, val)) {
                 QoreTypeInfo::acceptInputParam(paramTypeInfo, i, signature.getName(i), val, xsink);
                 if (*xsink) {
                     return -1;
@@ -8885,7 +9020,7 @@ void UserVariantBase::buildCallName() const {
 QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::string& unique_name,
         const QoreTypeInfo* specialization_receiver_type_info,
         const QoreTypeParamInstantiation* specialization_type_param_instantiation,
-        bool mark_failure, bool raise_on_failure) const {
+        bool mark_failure, bool raise_on_failure, bool native_throw_terminates, bool enable_licm) const {
     assert(pgm);
     assert(statements);
 
@@ -8895,6 +9030,7 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
     const char* class_name = variant ? variant->className() : nullptr;
     QoreIRFunction* func = new QoreIRFunction(unique_name.c_str(),
         class_name ? std::string(class_name) + "::" + name : std::string());
+    func->native_throw_terminates = native_throw_terminates;
     func->source_qf = source_qf;
     func->source_variant = variant;
     // the parse-time type checks of the lowering and of the analysis of its IR are made in the class context of the
@@ -9133,7 +9269,7 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
     QoreIRFoldContext fold_context;
     fold_context.target = QoreIRFoldTarget::Runtime;
     fold_context.pgm = func->pgm;
-    qore_ir_optimize(*func, &optimization_stats, /*enable_licm=*/true, fold_context);
+    qore_ir_optimize(*func, &optimization_stats, enable_licm, fold_context);
     if (!QoreIRVerifier::verify(*func, error)) {
         if (mark_failure) {
             ir_lower_failed = true;
@@ -9157,6 +9293,7 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
     qore_ir_fold_debug_statements(*func);
     // the interpreter makes the check of a call's target in the load of the target (issue #5784)
     qore_ir_fuse_call_target_checks(*func);
+    qore_ir_compact_source_statement_ends(*func);
     if (QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
         fprintf(stderr, "IR-OPT: %s: loops=%zu hoisted=%zu scalar-loads=%zu local-value-facts=%zu dense-list-facts=%zu dense-joins=%zu native-local-loads=%zu native-local-stores=%zu scalar-cse=%zu scalar-lists=%zu scalar-hashes=%zu literal-list-queries=%zu typed-foreach=%zu branches=%zu unreachable=%zu borrowed-list=%zu bounded-list=%zu boxed-direct=%zu inplace-push=%zu inplace-string=%zu pure-calls=%zu pure-cse=%zu phi-elided=%zu return-checks-elided=%zu constant-loads=%zu\n",
             name,
@@ -9263,6 +9400,14 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
         && all_params_direct_safe && !signature.argvid;
     qore_ir_compute_param_take_over(*func, signature.lv.data(), signature.numParams());
 
+    if (func->has_throw_dismissal) {
+        func->native_throw_body.reset(lowerIRFunction(name, unique_name, specialization_receiver_type_info,
+            specialization_type_param_instantiation, mark_failure, raise_on_failure, true, enable_licm));
+        if (!func->native_throw_body) {
+            delete func;
+            return nullptr;
+        }
+    }
     printd(3, "UserVariantBase::lowerIRFunction() '%s' lowered to IR (%d guards)\n", name, func->num_guards);
     return func;
 }
@@ -9583,6 +9728,29 @@ bool QoreProgramCodeHolds::holdVariant(const AbstractQoreFunctionVariant* varian
 // Collect direct and transitive callees from an IR function's direct calls and
 // eligible nonmethod closure definitions.
 // Returns a vector of BatchCallee entries for callees that have cached IR.
+//! Returns true if the function \a ir is split into bounded functions for its native compilation (qore#6379)
+/** By default the functions that the budgets keep on the IR tier: those of at least
+    QoreJIT::getSplitMinIRInstructions() IR instructions, and those over QoreJIT::getMaxJITHandlerCost(); none over
+    QoreJIT::getMaxSplitIRInstructions().  The same predicate keeps such a function out of the batches of its callers
+    (collectBatchCallees())
+*/
+static bool jit_split_candidate(const QoreIRFunction& ir) {
+    const size_t split_min = static_cast<size_t>(QoreJIT::getSplitMinIRInstructions());
+    if (!split_min) {
+        return false;
+    }
+    const size_t count = ir.getInstructionCount();
+    const size_t split_max = static_cast<size_t>(QoreJIT::getMaxSplitIRInstructions());
+    if (split_max && count > split_max) {
+        return false;
+    }
+    if (count >= split_min) {
+        return true;
+    }
+    const size_t handler_budget = static_cast<size_t>(QoreJIT::getMaxJITHandlerCost());
+    return handler_budget && ir.getHandlerCostEstimate() > handler_budget;
+}
+
 static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunction& func,
         QoreProgram* root_pgm, QoreProgramCodeHolds& callee_pgms) {
     constexpr size_t MAX_TRANSITIVE_BATCH_CALLEES = 64;
@@ -9695,6 +9863,7 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
                     continue;
                 }
 
+                callee_ir = &callee_ir->nativeBody();
                 std::vector<const LocalVar*> capture_locals;
                 if (batch_only && closure_captures && !closure_captures->empty()
                         && !qore_ir_get_readonly_scalar_closure_captures(
@@ -9704,6 +9873,12 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
 
                 // Skip self-recursion (the root function is already being compiled)
                 if (callee_ir->name == func.name) {
+                    continue;
+                }
+
+                // a function that is split is compiled alone (qore#6379): folded into a batch, it would be compiled
+                // whole
+                if (jit_split_candidate(*callee_ir) || uvb->isJITSplitNext()) {
                     continue;
                 }
 
@@ -9738,10 +9913,38 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
     return callees;
 }
 
+// documented in Function.h
+bool UserVariantBase::retryJITCompilationSplit(size_t instructions) const {
+    // released for a split once at most: the compile of a variant released for a split is the split's, which does not
+    // report the LLVM budget (only the compile of a whole function does), or the variant fails before its compile
+    // (attemptJITCompilation()), so a variant marked so never comes back here
+    assert(!jit_split_next.load(std::memory_order_acquire));
+    if (!statements || jit_split_next.load(std::memory_order_acquire) || !QoreJIT::getSplitMinIRInstructions()) {
+        return false;
+    }
+    const size_t split_max = static_cast<size_t>(QoreJIT::getMaxSplitIRInstructions());
+    if (split_max && instructions > split_max) {
+        return false;
+    }
+    // the flag before the release of the claim: the thread whose compare-exchange takes the claim next sees it.  The
+    // claim is released only if this compile still holds it: a function that the batch of another function promoted
+    // meanwhile (state 2, registerPrecompiledFunction()) is not released, and its flag is taken back
+    jit_split_next.store(true, std::memory_order_release);
+    int expected = 1;
+    if (!jit_compile_state.compare_exchange_strong(expected, 0, std::memory_order_acq_rel)) {
+        jit_split_next.store(false, std::memory_order_release);
+        return false;
+    }
+    return true;
+}
+
 void UserVariantBase::attemptJITCompilation() const {
     // One acquire load for the whole function: the published body never changes.
     QoreIRFunction* ir = cached_ir.load(std::memory_order_acquire);
     assert(ir);
+    if (ir->native_throw_body) {
+        ir = ir->native_throw_body.get();
+    }
 
     // --exec-mode=ir executes code with the IR interpreter only: its functions are never compiled to native code,
     // whatever their execution count or the hot loops the interpreter detects.  Every native promotion of a
@@ -9761,6 +9964,52 @@ void UserVariantBase::attemptJITCompilation() const {
     // compilation work that costs far more than it returns; see QoreJIT::getMaxJITIRInstructions().
     const size_t jit_ir_budget = static_cast<size_t>(QoreJIT::getMaxJITIRInstructions());
     const size_t instruction_count = ir->getInstructionCount();
+
+    // a large function is compiled alone, split into bounded functions (qore#6379): its private copy of the IR, which
+    // the split transforms, is lowered here, as the private IR of a batch is; the budgets apply to the functions of
+    // the split when it is compiled (QoreJIT::compileFunctionInternal()).  By default the functions that the budgets
+    // below keep on the IR tier are split: those over the IR budget, and those over the handler budget (qore#6104)
+    std::shared_ptr<QoreIRFunction> split_ir;
+    // released for a split by a compile over QORE_JIT_MAX_LLVM_INSTRUCTIONS (retryJITCompilationSplit(), qore#7994): the
+    // flag was set before the claim was released, so the compare-exchange above sees it
+    const bool split_next = jit_split_next.load(std::memory_order_acquire);
+    if (statements && (split_next || jit_split_candidate(*ir))) {
+        // without loop-invariant code motion, which hoists values that a region cannot take in, as for the
+        // candidates of the outlining of qcc; lowered as the body that native code is compiled from (ir is the
+        // native body of a function with a throw-dismissal fallthrough), so that the copy has no native body of its
+        // own, which QoreJIT::compileFunctionInternal() would compile instead of the split copy
+        split_ir.reset(lowerIRFunction(ir->getDisplayName().c_str(), ir->name, nullptr, nullptr, false, false,
+            /*native_throw_terminates=*/ir->native_throw_terminates, /*enable_licm=*/false));
+        assert(!split_ir || !split_ir->native_throw_body);
+        if (split_ir) {
+            // the body locals that the wrapper of the native code instantiates: those of the published IR's list,
+            // whose body is the one that the calls of the native code read (see evalTiered()), not the native body's
+            // (qore#7994)
+            split_ir->jit_wrapper_body_locals = cached_ir.load(std::memory_order_acquire)->ast_visible_body_locals;
+        }
+    }
+    if (split_next && !split_ir) {
+        // the function was released for a split, which cannot be lowered: it is not compiled whole again
+        jit_compile_failed.store(true, std::memory_order_release);
+        jit_compile_state.store(2, std::memory_order_release);
+        return;
+    }
+    if (split_ir) {
+        const AbstractQoreFunctionVariant* split_variant = dynamic_cast<const AbstractQoreFunctionVariant*>(this);
+        if (!split_variant) {
+            jit_compile_state.store(2, std::memory_order_release);
+            jit_compile_failed.store(true, std::memory_order_release);
+            return;
+        }
+        if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
+            fprintf(stderr, "[BG-JIT] splitting '%s' (%zu IR instructions%s)\n", ir->name.c_str(), instruction_count,
+                split_next ? "; over the LLVM budget whole" : "");
+        }
+        QoreJIT::instance().enqueueBgCompile(split_variant, ir, getDeoptCounterPtr(), nullptr, std::move(split_ir),
+            std::function<void()>(), true);
+        return;
+    }
+
     if (jit_ir_budget && instruction_count > jit_ir_budget) {
         // Mark the decision complete so OSR and invocation thresholds cannot repeatedly resubmit
         // the same oversized function.
@@ -9836,7 +10085,7 @@ void UserVariantBase::attemptJITCompilation() const {
         if (statements && !QORE_ENV_IS_SET("QORE_DISABLE_JIT_INTERPROCEDURAL_REWRITES")) {
             compile_ir.reset(lowerIRFunction(
                 ir->getDisplayName().c_str(), ir->name,
-                nullptr, nullptr, false, false));
+                nullptr, nullptr, false, false, true));
         }
         if (QORE_ENV_IS_SET("QORE_BATCH_DEBUG")) {
             printd(5, "BATCH: '%s' enqueued with %d callees:",
@@ -10061,12 +10310,18 @@ QoreSpecializedIRRef UserVariantBase::getOrCreateSpecializedIR(const char* name,
     QoreSpecializedIR* entry = new QoreSpecializedIR(ir.get());
     // the native code compiled from the specialization is its own, and is removed when it is freed (qore#5772)
     ir->jit_owner = entry;
+    if (ir->native_throw_body) {
+        ir->native_throw_body->jit_owner = entry;
+    }
     ir.release();
     QoreSpecializedIRRef rv(entry);
     // a thread that runs a background helper of the specialization takes a reference to it
     {
         std::unordered_set<const QoreIRFunction*> visited_handlers;
         qore_mark_specialization_helpers(*rv.get(), rv.getEntry(), visited_handlers);
+        if (rv.get()->native_throw_body) {
+            qore_mark_specialization_helpers(*rv.get()->native_throw_body, rv.getEntry(), visited_handlers);
+        }
     }
     SpecializedIRCache* registration;
     {

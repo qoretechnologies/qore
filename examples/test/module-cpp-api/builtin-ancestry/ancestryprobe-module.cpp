@@ -91,7 +91,10 @@
 
 #include <dlfcn.h>
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <vector>
 #include <cassert>
 #include <condition_variable>
 #include <functional>
@@ -1274,6 +1277,10 @@ void static_var_init_hook(const void* var, int phase) {
         }
         return;
     }
+    // the phases of the wait for another thread's initializer (qore#7880) are not this probe's
+    if (phase != 1) {
+        return;
+    }
     ++static_var_init.phase1;
     if (static_var_init.write_locked(var)) {
         ++static_var_init.phase1_locked;
@@ -1372,6 +1379,133 @@ QoreValue f_static_var_init(const QoreListNode* args, RuntimeConfig&, ExceptionS
     rv->setKeyValue("phase1", static_cast<int64>(static_var_init.phase1), xsink);
     rv->setKeyValue("phase1_locked", static_cast<int64>(static_var_init.phase1_locked), xsink);
     rv->setKeyValue("result", result.release(), xsink);
+    return rv.release();
+}
+
+//! the state of staticVarWaitArm(): the variables whose initializers the hook holds at their start (qore#7880)
+struct StaticVarWaitState {
+    std::mutex m;
+    std::condition_variable cond;
+    std::vector<const void*> vars;
+    //! false: an initializer that starts waits until another thread waits for an initializer of the variables;
+    //! true: until the initializers of all the variables have started
+    bool barrier = false;
+    //! the number of accesses that must wait before an initializer that starts goes on (without \c barrier)
+    int min_waits = 1;
+    int starts = 0;
+    int waits = 0;
+    int timeouts = 0;
+};
+
+StaticVarWaitState static_var_wait;
+
+//! the initialization hook of staticVarWaitArm()
+void static_var_wait_hook(const void* var, int phase) {
+    if (phase != 2 && phase != 3) {
+        return;
+    }
+    std::unique_lock<std::mutex> l(static_var_wait.m);
+    if (std::find(static_var_wait.vars.begin(), static_var_wait.vars.end(), var) == static_var_wait.vars.end()) {
+        return;
+    }
+    if (phase == 2) {
+        ++static_var_wait.waits;
+        static_var_wait.cond.notify_all();
+        return;
+    }
+    ++static_var_wait.starts;
+    static_var_wait.cond.notify_all();
+    // the initializer goes on when the other thread waits, or when all the initializers started; a library that does
+    // not wait never gets there, and the timeout is reported
+    auto ready = [] () {
+        return static_var_wait.barrier
+            ? static_var_wait.starts >= static_cast<int>(static_var_wait.vars.size())
+            : static_var_wait.waits >= static_var_wait.min_waits;
+    };
+    if (!static_var_wait.cond.wait_for(l, std::chrono::seconds(10), ready)) {
+        ++static_var_wait.timeouts;
+    }
+}
+
+//! AncestryProbe::staticVarWaitArm(Program pgm, string path, list<string> vars, bool barrier, int waiters = 1): arms
+//! the initialization hook for the static variables \a vars of class \a path in \a pgm: an initializer of one of them
+//! that starts waits until \a waiters accesses in other threads wait for it (or, with \a barrier, until the
+//! initializers of all of them started), at most 10 seconds (qore#7880); returns True if armed, or nothing in a release
+//! build
+QoreValue f_static_var_wait_arm(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    auto set_hook = reinterpret_cast<static_var_init_hook_setter_t>(dlsym(RTLD_DEFAULT,
+        "qore_dbg_set_static_var_init_hook"));
+    auto find_var = reinterpret_cast<class_static_var_t>(dlsym(RTLD_DEFAULT, "qore_dbg_class_static_var"));
+    if (!set_hook || !find_var) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreProgram> pgm(get_program(HARD_QORE_VALUE_OBJECT(args, 0), xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    HARD_QORE_VALUE_PARAM(path, const QoreStringNode, args, 1);
+    HARD_QORE_VALUE_PARAM(names, const QoreListNode, args, 2);
+    const QoreClass* qc = pgm->findClass(path->c_str(), xsink);
+    if (!qc) {
+        if (!*xsink) {
+            xsink->raiseException("STATIC-VAR-WAIT-ERROR", "class '%s' not found", path->c_str());
+        }
+        return QoreValue();
+    }
+    std::vector<const void*> vars;
+    ConstListIterator i(names);
+    while (i.next()) {
+        QoreStringValueHelper name(i.getValue());
+        const void* var = find_var(qc, name->c_str());
+        if (!var) {
+            xsink->raiseException("STATIC-VAR-WAIT-ERROR", "class '%s' has no static variable '%s'", path->c_str(),
+                name->c_str());
+            return QoreValue();
+        }
+        vars.push_back(var);
+    }
+    {
+        std::lock_guard<std::mutex> l(static_var_wait.m);
+        static_var_wait.vars = std::move(vars);
+        static_var_wait.barrier = HARD_QORE_VALUE_BOOL(args, 3);
+        static_var_wait.min_waits = static_cast<int>(HARD_QORE_VALUE_INT(args, 4));
+        static_var_wait.starts = 0;
+        static_var_wait.waits = 0;
+        static_var_wait.timeouts = 0;
+    }
+    set_hook(static_var_wait_hook);
+    return true;
+}
+
+//! AncestryProbe::staticVarFailNextCopies(int count): makes the next \a count copies of a failed initializer's
+//! exceptions for an access that waited for it fail as if no memory could be allocated, with the libqore debug function
+//! \c qore_dbg_fail_next_static_var_init_copies(); returns True, or nothing in a release build (qore#7880)
+QoreValue f_static_var_fail_next_copies(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    auto fail_copies = reinterpret_cast<void (*)(int)>(dlsym(RTLD_DEFAULT,
+        "qore_dbg_fail_next_static_var_init_copies"));
+    if (!fail_copies) {
+        return QoreValue();
+    }
+    fail_copies(static_cast<int>(HARD_QORE_VALUE_INT(args, 0)));
+    return true;
+}
+
+//! AncestryProbe::staticVarWaitDisarm(): disarms the hook of staticVarWaitArm() and returns a hash with \c starts (the
+//! initializers of the variables that started), \c waits (the accesses that waited for another thread's initializer)
+//! and \c timeouts (the initializers that the hook held 10 seconds), or nothing in a release build (qore#7880)
+QoreValue f_static_var_wait_disarm(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+    auto set_hook = reinterpret_cast<static_var_init_hook_setter_t>(dlsym(RTLD_DEFAULT,
+        "qore_dbg_set_static_var_init_hook"));
+    if (!set_hook) {
+        return QoreValue();
+    }
+    set_hook(nullptr);
+    std::lock_guard<std::mutex> l(static_var_wait.m);
+    static_var_wait.vars.clear();
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("starts", static_cast<int64>(static_var_wait.starts), xsink);
+    rv->setKeyValue("waits", static_cast<int64>(static_var_wait.waits), xsink);
+    rv->setKeyValue("timeouts", static_cast<int64>(static_var_wait.timeouts), xsink);
     return rv.release();
 }
 
@@ -1583,6 +1717,14 @@ static void ancestryprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink&
         autoHashOrNothingTypeInfo, 5, objectTypeInfo, QORE_PARAM_NO_ARG, "target", objectTypeInfo, QORE_PARAM_NO_ARG,
         "source", stringTypeInfo, QORE_PARAM_NO_ARG, "path", stringTypeInfo, QORE_PARAM_NO_ARG, "var",
         stringTypeInfo, QORE_PARAM_NO_ARG, "func");
+    module_ns->addBuiltinVariant("staticVarWaitArm", f_static_var_wait_arm, QCF_NO_FLAGS, QDOM_DEFAULT,
+        boolOrNothingTypeInfo, 5, objectTypeInfo, QORE_PARAM_NO_ARG, "pgm", stringTypeInfo, QORE_PARAM_NO_ARG, "path",
+        listTypeInfo, QORE_PARAM_NO_ARG, "vars", boolTypeInfo, QORE_PARAM_NO_ARG, "barrier", bigIntTypeInfo,
+        QoreSimpleValue(QoreValue(static_cast<int64>(1))), "waiters");
+    module_ns->addBuiltinVariant("staticVarFailNextCopies", f_static_var_fail_next_copies, QCF_NO_FLAGS, QDOM_DEFAULT,
+        boolOrNothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
+    module_ns->addBuiltinVariant("staticVarWaitDisarm", f_static_var_wait_disarm, QCF_NO_FLAGS, QDOM_DEFAULT,
+        autoHashOrNothingTypeInfo);
     module_ns->addBuiltinVariant("importReleasedFault", f_import_released_fault, QCF_NO_FLAGS, QDOM_DEFAULT,
         autoHashOrNothingTypeInfo, 4, objectTypeInfo, QORE_PARAM_NO_ARG, "target", objectTypeInfo, QORE_PARAM_NO_ARG,
         "source", stringTypeInfo, QORE_PARAM_NO_ARG, "path", bigIntTypeInfo, QORE_PARAM_NO_ARG, "step");

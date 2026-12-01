@@ -331,9 +331,9 @@ int qore_ir_verify_released_operand(const QoreIRInstruction& inst, QoreIRVerifyR
         case QoreIROpcode::ExceptionResume:
         // PopImplicitArg is not a release of its operand: it releases the arguments that the thread holds (those that the
         // push set) and makes the saved ones (its operand) current again without taking the reference of the operand's
-        // slot, which SetImplicitArgv gives the frame and a ReleaseOwnedTemp releases after the pop; a second restore
-        // from the same value, which would release the arguments that the first one restored, is refused by the stack
-        // of the implicit arguments (qore_ir_verify_stack_effect())
+        // slot (the push borrows them, except a SetImplicitArgv of a list, whose slot a ReleaseOwnedTemp releases after
+        // the pop); a second restore from the same value, which would release the arguments that the first one
+        // restored, is refused by the stack of the implicit arguments (qore_ir_verify_stack_effect())
         case QoreIROpcode::Decref:
         case QoreIROpcode::DecrefNoThrow:
             kind = QoreIRVerifyRelease::Object;
@@ -348,14 +348,19 @@ int qore_ir_verify_released_operand(const QoreIRInstruction& inst, QoreIRVerifyR
 //! interpreter or the JIT take the value as a container of that type without a check of its type; nullptr otherwise
 /** The lowering creates the list that it appends to, stores to or sets the length of, the list that it sets as the
     implicit arguments, and the hash that it sets keys of, with the instruction that creates it, in the same function
-    (QoreIRLowering: map, select, hash map and the implicit arguments of a fold or a call reference): the value is
-    the result of that instruction, never a phi or a value of another kind.
+    (QoreIRLowering: map, select, hash map and the implicit arguments of a call reference): the value is the result
+    of that instruction, never a phi or a value of another kind.  A SetImplicitArgv with two operands (the implicit
+    arguments of a fold) changes no container of the function (qore#5809).
 */
-const std::vector<QoreIROpcode>* qore_ir_verify_container_definers(QoreIROpcode opcode) {
+const std::vector<QoreIROpcode>* qore_ir_verify_container_definers(const QoreIRInstruction& inst) {
     static const std::vector<QoreIROpcode> lists = {QoreIROpcode::CreateEmptyList, QoreIROpcode::CreateSizedList,
         QoreIROpcode::MakeList};
     static const std::vector<QoreIROpcode> hashes = {QoreIROpcode::MakeHash};
-    switch (opcode) {
+    // a SetImplicitArgv with two operands sets the values themselves in a list of its own (qore#5809)
+    if (inst.opcode == QoreIROpcode::SetImplicitArgv && inst.operands.size() == 2) {
+        return nullptr;
+    }
+    switch (inst.opcode) {
         // QoreValue::get<QoreListNode>() without a check (the interpreter, qore_rt_list_append(),
         // qore_rt_set_implicit_argv(), qore_rt_list_set_length_unchecked()), and the stores of the JIT to the entries
         // of a typed list that it created
@@ -1683,7 +1688,7 @@ bool QoreIRVerifier::verifyModuleIR(const QoreIRFunction& func, std::string& err
             if (insts[pos]->result.isValid()) {
                 defs[insts[pos]->result.id] = {b, static_cast<uint32_t>(pos)};
             }
-            if (qore_ir_verify_container_definers(insts[pos]->opcode) && !insts[pos]->operands.empty()) {
+            if (qore_ir_verify_container_definers(*insts[pos]) && !insts[pos]->operands.empty()) {
                 changed_containers.insert(insts[pos]->operands[0].id);
             }
         }
@@ -1827,6 +1832,20 @@ bool QoreIRVerifier::verifyModuleIR(const QoreIRFunction& func, std::string& err
                         return false;
                     }
                 }
+            } else if (const auto* create = qore_ir_inst_cast<const QoreIRIteratorCreateInstruction*>(&inst)) {
+                // the values that the frame's exit releases before the iterator are those of the loop, which it
+                // defines after the iterator: they are released as ReleaseOwnedTemp releases its temporary (qore#7930)
+                for (const QoreIRValue& v : create->exit_release_values) {
+                    if (v.isValid() && !releasedMaybe(v.id)) {
+                        return false;
+                    }
+                }
+                // and the temporaries of a fold's expression, which the exit releases before them (qore#7976)
+                for (const QoreIRValue& v : create->exit_release_temps) {
+                    if (v.isValid() && !releasedMaybe(v.id)) {
+                        return false;
+                    }
+                }
             } else if (const auto* path = qore_ir_inst_cast<const QoreIRLValuePathInstruction*>(&inst)) {
                 for (const LVPathStep& step : path->path) {
                     use(step.operand_idx);
@@ -1840,7 +1859,13 @@ bool QoreIRVerifier::verifyModuleIR(const QoreIRFunction& func, std::string& err
             }
             // the container that the instruction changes is one that the function creates, of the type that the
             // interpreter and the JIT take it as without a check
-            if (const std::vector<QoreIROpcode>* definers = qore_ir_verify_container_definers(inst.opcode)) {
+            // a SetImplicitArgv sets a list (one operand) or the two values of a fold's argument list (qore#5809)
+            if (inst.opcode == QoreIROpcode::SetImplicitArgv && (inst.operands.empty() || inst.operands.size() > 2)) {
+                error = "malformed IR: SetImplicitArgv has " + std::to_string(inst.operands.size())
+                    + " operands, not 1 or 2" + where(b, pos);
+                return false;
+            }
+            if (const std::vector<QoreIROpcode>* definers = qore_ir_verify_container_definers(inst)) {
                 auto it = inst.operands.empty() ? defs.end() : defs.find(inst.operands[0].id);
                 const QoreIRInstruction* def = it == defs.end() ? nullptr
                     : func.blocks[it->second.block]->instructions[it->second.pos].get();

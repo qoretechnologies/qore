@@ -810,6 +810,39 @@ int QoreFile::sync(ExceptionSink* xsink) {
     return -1;
 }
 
+#ifdef DARWIN
+bool qore_qf_private::classifyReadWait() const {
+    assert(read_wait < 0);
+    struct stat st;
+    if (fstat(fd, &st)) {
+        return false;
+    }
+    // a named pipe (an anonymous pipe has no device) or a socket: the reads of both go through soreceive(); see
+    // read_wait
+    read_wait = qore_stat_poll_misses_hangup(st) || S_ISSOCK(st.st_mode) ? 1 : 0;
+    return read_wait;
+}
+
+int qore_qf_private::waitReadable(ExceptionSink* xsink) const {
+    if (fifo_end_read) {
+        int flags = fcntl(fd, F_GETFL, 0);
+        if (flags >= 0 && (flags & O_NONBLOCK)) {
+            return 1;
+        }
+        if (xsink && qore_check_cancel(xsink, "file read")) {
+            return -1;
+        }
+        return fifoEndReadReady();
+    }
+    // data that is there already, or the end of the input, is read without the cancellable wait
+    int ready = qore_fd_readable_now(fd);
+    if (ready) {
+        return ready;
+    }
+    return qore_fd_wait_ready(fd, true, xsink, "file read") ? -1 : 1;
+}
+#endif
+
 void qore_file_ops::makeSpecialImpl(QoreFile* b, int sfd) {
     b->priv->is_open = true;
     b->priv->filename.clear();
@@ -817,6 +850,7 @@ void qore_file_ops::makeSpecialImpl(QoreFile* b, int sfd) {
     b->priv->resetDecoder();
     b->priv->special_file = true;
     b->priv->fd = sfd;
+    b->priv->resetReadWait();
 }
 
 void qore_file_ops::makeOwnedSpecialImpl(QoreFile* b, int fd) {

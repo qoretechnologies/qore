@@ -519,6 +519,13 @@ public:
     QoreProgram* pgm;
     //! Immutable creation context; does not retain a Program or any Qore object
     QoreSandboxContext* sandbox_provenance = nullptr;
+    //! The restrictions of the code that created (or copied) an object of a class of a Program that is not a module's
+    //! that inherits a builtin class, applied for the calls of its builtin methods only (QoreBuiltinOriginFrame), or
+    //! nullptr (qore#7039)
+    /** The class's own methods run with its Program on the stack, which decides for them (they record nothing, see
+        qore_creation_origin_for()); the builtin methods that it inherits run where the creating code is not on the stack
+    */
+    QoreSandboxContext* builtin_origin = nullptr;
     //! The sandbox context that owns the object, or nullptr if no sandbox owns it (qore#6842)
     /** Set if sandboxed code created the object, or trusted class code directly in a method of an object that the
         sandbox that its caller is governed by owns (the object then also takes that object's provenance): then it
@@ -533,6 +540,12 @@ public:
     //! enters as a grant (see ProgramThreadCountContextHelper::set() and ThreadData::CapabilityFrame); read only when
     //! a call enters another Program, never by calls within one
     bool capability_origin = false;
+    //! true if the object's state is lent state (qore#7983): an object of module code that code not restricted from a
+    //! domain that a host grant lends created (a lent object, an object that such an object's method creates, also of
+    //! another module's class, or one created under a host grant), or a copy of such an object; the non-public state
+    //! of a class that trusted code declared is not formatted, serialized or set by deserialization for code
+    //! restricted from such a domain (see QoreSerializationCaller::restricts()); never read by calls
+    bool lent_state = false;
     cdmap_t* cdmap = nullptr;
 
     // used for garbage collection
@@ -1552,8 +1565,9 @@ public:
 
     //! Returns true if the calling code may read the non-public members of the object as a whole (qore#7033)
     /** For the reads of the whole object that do not depend on a class context (formatting with \c %%y,
-        serialization): trusted code, and sandboxed code whose sandbox created the object; a load and a branch while
-        no code in the process is sandboxed.  Must be called without the object's lock
+        serialization): trusted code (an object that a sandbox owns only for that sandbox), and sandboxed code whose
+        sandbox created the object; a load and a branch while no code in the process is sandboxed.  Must be called
+        without the object's lock
     */
     DLLLOCAL bool callerReadsNonPublicMembers() const {
         return !qore_sandboxed_code_active() || callerReadsNonPublicMembersIntern();
@@ -1561,9 +1575,6 @@ public:
 
     //! see callerReadsNonPublicMembers()
     DLLLOCAL bool callerReadsNonPublicMembersIntern() const;
-
-    //! Returns true if a sandbox governed the creation of the object (its provenance names a sandbox manager)
-    DLLLOCAL bool hasSandboxProvenance() const;
 
     //! Returns a copy of the members of the object that the calling code may read as a whole (qore#7033)
     /** As copyData(), but with the public members only if callerReadsNonPublicMembers() is false

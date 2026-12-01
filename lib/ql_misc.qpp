@@ -111,9 +111,9 @@ static QoreListNode* qore_take_call_function_args_list(const QoreListNode* args,
 // Returns the path of the module being loaded as the calling code may see it: the location of the module on the
 // host is external information, so code restricted with PO_NO_EXTERNAL_INFO (the code of a module loaded by such
 // code has its restrictions) gets the last component of the path, the file name of the module, which identifies it
-// as well while it is loaded
+// as well while it is loaded; also the code of a host Program called for a borrower restricted from it (qore#7693)
 static QoreStringNode* q_module_context_path_for_caller(const char* path) {
-    if (!(runtime_get_parse_options() & PO_NO_EXTERNAL_INFO)) {
+    if (!(runtime_get_parse_options() & PO_NO_EXTERNAL_INFO) && !runtime_no_external_info()) {
         return new QoreStringNode(path);
     }
     const char* end = path + strlen(path);
@@ -180,15 +180,23 @@ static const QoreFunction* get_builtin_func(const QoreStringNode* str, Exception
 
 static const char* tlist[] = { "OPTION", "ALGORITHM", "FUNCTION" };
 
-// raises an exception and returns -1 if code governed by a sandbox manager calls a module parse option mask API;
+// raises an exception and returns -1 if sandboxed code, or code acting for it, calls a module parse option mask API;
 // the APIs change what modules may do in the whole process: they carry the PROCESS functional domain, so code with
-// PO_NO_PROCESS_CONTROL cannot call them, and sandboxed code cannot call them either
+// PO_NO_PROCESS_CONTROL cannot call them, and sandboxed code cannot call them either: code that a sandbox manager
+// governs, and the code of a Program that is sandboxed without a manager (qore#7872), as qore_caller_is_sandboxed()
+// decides; a sandbox manager on the thread refuses the call also under a module initialization barrier
 static int q_check_module_parse_option_mask_caller(const char* func, ExceptionSink* xsink) {
-    QoreSandboxManager* sm = qore_find_thread_sandbox_manager_ref();
-    if (sm) {
-        sm->deref();
-        xsink->raiseException("MODULE-PARSE-OPTION-MASK-ERROR", "%s() cannot be called by code that has a sandbox "
-            "manager", func);
+    bool sandboxed = qore_caller_is_sandboxed();
+    if (!sandboxed) {
+        QoreSandboxManager* sm = qore_find_thread_sandbox_manager_ref();
+        if (sm) {
+            sm->deref();
+            sandboxed = true;
+        }
+    }
+    if (sandboxed) {
+        xsink->raiseException("MODULE-PARSE-OPTION-MASK-ERROR", "%s() cannot be called by code that is sandboxed or "
+            "acts for sandboxed code: the mask applies to the modules of every Program in the process", func);
         return -1;
     }
     return 0;
@@ -2199,7 +2207,10 @@ nothing parseURL() [flags=RUNTIME_NOOP] {
 //! Executes a process and returns a string of the output (stdout only)
 /**
     @param command The shell command to execute as a subprocess
-    @param return_code an optional reference to an integer to return the return code of the process
+    @param return_code an optional reference to an integer that receives the exit status of the command; for a command
+    that a signal ended, 128 + the number of the signal, as a shell reports it, whatever \c /bin/sh runs it (some
+    shells, such as busybox \c sh, run the last command in their own process, which the signal then ends); -1 if the
+    process could not be waited for, or if the wait was cancelled
 
     @return The stdout of the shell command that was executed
 
@@ -2232,6 +2243,8 @@ string files = backquote("ls", \rc);
     - %Qore 0.8.8 the \a rc argument was added
     - %Qore 3.0 a command with a NUL character raises \c BACKQUOTE-ERROR; previously the command was cut at the NUL
       character
+    - %Qore 3.0 a command that a signal ended gives 128 + the number of the signal in \a return_code also where
+      \c /bin/sh runs the last command in its own process (busybox \c sh); previously -1 there
 */
 string backquote(string command, *reference<int> return_code) [dom=EXTERNAL_PROCESS;flags=NAMED_ARGS] {
     // the command is passed to the shell as a C string, which would be cut at a NUL character
@@ -2715,6 +2728,9 @@ hash<string, hash<auto>> getModuleHash() [flags=DEPRECATED] {
     - \c api_minor: the minor number of the %Qore module API version the module support
     - \c url: the module's URL
     - \c license: the module's license
+    - \c library: (since %Qore 3.0) @ref True "True" if the module is library code: one found in a directory of
+      library code (see @ref module_parse_option_masks); a module loaded by its path from elsewhere, from source
+      text, or found in a directory added at run time is not
     - \c child-modules: (only present if the module declares child modules with
       @ref try-child-module "%try-child-module") a hash keyed by child module name in declaration order,
       where each value is a hash with the following keys:
@@ -3753,7 +3769,8 @@ set_module_parse_option_mask(new ParseOptions(("no-thread-control", "no-thread-c
     @endcode
 
     @throw MODULE-PARSE-OPTION-MASK-ERROR a mask contains an option that is not a restriction (an explicitly-allowed,
-    language, style or module option), or an option in both masks; the calling code has a sandbox manager
+    language, style or module option), or an option in both masks; the calling code is sandboxed or acts for
+    sandboxed code
     @throw PARSE-OPTION-ERROR a module loaded afterwards cannot be parsed because the restrictions that the mask adds
     complete @ref modern "%modern" while the module uses a compatibility option that %modern does not allow (the
     message names the restrictions that the mask adds)
