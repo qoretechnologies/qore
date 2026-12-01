@@ -742,6 +742,8 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_pop_native_call_frame", reinterpret_cast<void*>(&qore_rt_pop_native_call_frame) },
     { "qore_rt_push_native_function_context_v1",
         reinterpret_cast<void*>(&qore_rt_push_native_function_context_v1) },
+    { "qore_rt_push_native_static_method_context_v1",
+        reinterpret_cast<void*>(&qore_rt_push_native_static_method_context_v1) },
     { "qore_rt_pop_native_function_context_v1", reinterpret_cast<void*>(&qore_rt_pop_native_function_context_v1) },
     { "qore_rt_call_fast_with_target", reinterpret_cast<void*>(&qore_rt_call_fast_with_target) },
     { "qore_rt_bind_fast_entry_ref_params", reinterpret_cast<void*>(&qore_rt_bind_fast_entry_ref_params) },
@@ -3240,26 +3242,35 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_coerce_value_impl(const QoreTy
     if (weak_or_opaque && (val.getType() == NT_LIST || val.getType() == NT_HASH)) [[unlikely]] {
         weak_source = val.refSelf();
     }
-    // the conversion of a weak or opaque assignment refuses to wrap the value in a new list or to materialize an
-    // iterator to one, as LValueHelper::assign() refuses it (qore#7619)
-    if (weak_or_opaque) {
-        QoreTypeInfo::acceptAssignmentWeak(ti, desc, val, xsink, weak);
-    } else {
-        QoreTypeInfo::acceptAssignment(ti, desc, val, xsink);
-    }
-    if (!xsink || !*xsink) {
-        // Keep StoreLocal coercion aligned with LValueHelper::assign(): no-narrow
-        // lvalues store plain auto containers
-        q_apply_no_narrow_container_type(ti, val, xsink);
-    }
-    if (weak_source && (!xsink || !*xsink)) [[unlikely]] {
-        int rc = qore_weak_assignment_conversion(*weak_source, val, weak, ti, xsink);
-        if (rc) {
-            // a copy is refused, as LValueHelper::assign() refuses it (qore#7572): it is released, and nothing is
-            // assigned, or the container assigned takes the place of a copy that only tagged it
-            val.discard(xsink);
-            val = rc > 0 ? weak_source.release() : QoreValue();
+    // memory that the conversion cannot allocate raises MEMORY-ALLOCATION-ERROR here, at the boundary of the code that
+    // calls this helper (JIT and AOT code, the IR interpreter): the std::bad_alloc ended the process when it left
+    // native code, and the IR interpreter released the value that the cleanup slot held before the call, as the
+    // helper did not set it; the value has one owner then, as on any exception of the conversion (each element that
+    // the conversion took out of its container is back in it), and the caller's cleanup releases it (qore#8117)
+    try {
+        // the conversion of a weak or opaque assignment refuses to wrap the value in a new list or to materialize an
+        // iterator to one, as LValueHelper::assign() refuses it (qore#7619)
+        if (weak_or_opaque) {
+            QoreTypeInfo::acceptAssignmentWeak(ti, desc, val, xsink, weak);
+        } else {
+            QoreTypeInfo::acceptAssignment(ti, desc, val, xsink);
         }
+        if (!xsink || !*xsink) {
+            // Keep StoreLocal coercion aligned with LValueHelper::assign(): no-narrow
+            // lvalues store plain auto containers
+            q_apply_no_narrow_container_type(ti, val, xsink);
+        }
+        if (weak_source && (!xsink || !*xsink)) [[unlikely]] {
+            int rc = qore_weak_assignment_conversion(*weak_source, val, weak, ti, xsink);
+            if (rc) {
+                // a copy is refused, as LValueHelper::assign() refuses it (qore#7572): it is released, and nothing
+                // is assigned, or the container assigned takes the place of a copy that only tagged it
+                val.discard(xsink);
+                val = rc > 0 ? weak_source.release() : QoreValue();
+            }
+        }
+    } catch (const std::bad_alloc&) {
+        qore_rt_raise_allocation_failure(xsink);
     }
     uint64_t result = toBits(val);
     if (cleanup_ptr) {
@@ -5989,10 +6000,15 @@ static uint64_t qore_rt_cast_by_type_path_in_program(uint64_t inner_bits,
 template <bool Generic>
 static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_cast_by_type_path_dispatch(uint64_t inner_bits,
         const char* type_path, int64_t or_nothing, ExceptionSink* xsink, QoreProgram* pgm) {
-    if (or_nothing && type_path && *type_path == '*') {
-        return qore_rt_cast_by_type_path_in_program<Generic, true>(inner_bits, type_path, or_nothing, xsink, pgm);
-    }
-    return qore_rt_cast_by_type_path_in_program<Generic, false>(inner_bits, type_path, or_nothing, xsink, pgm);
+    // the copy or conversion of the cast can fail for lack of memory: MEMORY-ALLOCATION-ERROR, as for any error of the
+    // cast; the std::bad_alloc ended the process when it left native code (qore#8176)
+    try {
+        if (or_nothing && type_path && *type_path == '*') {
+            return qore_rt_cast_by_type_path_in_program<Generic, true>(inner_bits, type_path, or_nothing, xsink,
+                pgm);
+        }
+        return qore_rt_cast_by_type_path_in_program<Generic, false>(inner_bits, type_path, or_nothing, xsink, pgm);
+    } QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_cast_by_type_path(uint64_t inner_bits,
@@ -6773,6 +6789,49 @@ static T* qore_rt_thread_front_cache() {
     return cache.get();
 }
 
+//! The number of entries of a set of the front caches of the AOT path resolution (qore#8150)
+/** A front cache was direct-mapped by the address of the path: two paths of a request whose addresses gave the same
+    slot evicted each other at each use, so that the cost of a request depended on where the strings of unrelated code
+    were placed in the images (a class added to a module moved the rows of a request).  A set holds this many keys,
+    the most recently entered first, so that the paths that share a set do not evict each other
+*/
+static constexpr size_t QORE_RT_FRONT_CACHE_WAYS = 4;
+
+#ifdef DEBUG
+//! the lookups of the current thread that its front caches of the AOT path resolution did not answer (qore#8150)
+static thread_local uint64_t qore_rt_dbg_front_cache_miss_count = 0;
+
+//! Returns the number of the lookups of the current thread that its AOT path front caches did not answer (debug
+//! builds only; for tests, qore#8150)
+extern "C" DLLEXPORT uint64_t qore_rt_dbg_front_cache_misses() {
+    return qore_rt_dbg_front_cache_miss_count;
+}
+#endif
+
+//! Returns the first entry of the set of a key in a front cache of \a N entries (qore#8150)
+template <typename T, size_t N>
+static QORE_INTERN_ALWAYS_INLINE T* qore_rt_front_cache_set(T* cache, uintptr_t hash) {
+    static_assert(N % QORE_RT_FRONT_CACHE_WAYS == 0, "a front cache holds whole sets");
+    constexpr size_t sets = N / QORE_RT_FRONT_CACHE_WAYS;
+    static_assert(sets && !(sets & (sets - 1)), "the number of sets of a front cache is a power of two");
+    return cache + (hash & (sets - 1)) * QORE_RT_FRONT_CACHE_WAYS;
+}
+
+//! Returns the entry of a set that a new key takes (qore#8150)
+/** The entry of the same key (of an earlier generation or epoch) if \a same is not negative; else the set's entries
+    move down one place, the last one is dropped, and the first one is given
+*/
+template <typename T>
+static T* qore_rt_front_cache_take(T* set, int same) {
+    if (same >= 0) {
+        return set + same;
+    }
+    for (size_t i = QORE_RT_FRONT_CACHE_WAYS - 1; i > 0; --i) {
+        set[i] = std::move(set[i - 1]);
+    }
+    return set;
+}
+
 //! Resolves a hashdecl path of an AOT context for the receiver given, without the caches
 static const TypedHashDecl* qore_rt_resolve_hashdecl_path(QoreAOTContext* ctx, const char* hd_path,
         const QoreTypeInfo* receiver_type_info, ExceptionSink* xsink) {
@@ -6813,8 +6872,9 @@ static const TypedHashDecl* qore_rt_resolve_hashdecl_path_cached(QoreAOTContext*
         const QoreTypeInfo* receiver_type_info = nullptr;
         const TypedHashDecl* hd = nullptr;
     };
-    // large enough for the hashdecls that a request path uses, so that they do not evict each other (qore#7765)
-    static constexpr size_t HASHDECL_FRONT_CACHE_SIZE = 64;
+    // large enough for the hashdecls that a request path uses, so that they do not evict each other (qore#7765), in
+    // sets of QORE_RT_FRONT_CACHE_WAYS entries (qore#8150)
+    static constexpr size_t HASHDECL_FRONT_CACHE_SIZE = 32 * QORE_RT_FRONT_CACHE_WAYS;
     static constinit QoreEnvFlag disable_front_cache_env("QORE_DISABLE_AOT_HASHDECL_FRONT_CACHE");
     HashDeclFrontCacheEntry* front_cache = disable_front_cache_env.get()
         ? nullptr : qore_rt_thread_front_cache<HashDeclFrontCacheEntry, HASHDECL_FRONT_CACHE_SIZE>();
@@ -6822,18 +6882,30 @@ static const TypedHashDecl* qore_rt_resolve_hashdecl_path_cached(QoreAOTContext*
     hash ^= reinterpret_cast<uintptr_t>(receiver_type_info) >> 4;
     hash ^= ctx->hashdecl_cache_generation;
     // no front cache when it is disabled or cannot be allocated
-    HashDeclFrontCacheEntry* front_entry = front_cache
-        ? &front_cache[hash & (HASHDECL_FRONT_CACHE_SIZE - 1)] : nullptr;
-    const bool disable_front_cache = !front_entry;
-    if (!disable_front_cache
-            && front_entry->generation == ctx->hashdecl_cache_generation
-            && front_entry->epoch == epoch
-            && front_entry->path_address == hd_path
-            // Concrete paths come from AOT globals whose lifetime matches the context.
-            // Receiver-dependent debug/JIT paths also verify content across module reuse.
-            && (!receiver_dependent || front_entry->path == hd_path)
-            && front_entry->receiver_type_info == receiver_type_info) {
-        return front_entry->hd;
+    HashDeclFrontCacheEntry* front_set = front_cache
+        ? qore_rt_front_cache_set<HashDeclFrontCacheEntry, HASHDECL_FRONT_CACHE_SIZE>(front_cache, hash) : nullptr;
+    const bool disable_front_cache = !front_set;
+    // the entry of the same path and receiver that is out of date, which a new entry of the key replaces
+    int front_same = -1;
+    if (!disable_front_cache) {
+        for (size_t i = 0; i < QORE_RT_FRONT_CACHE_WAYS; ++i) {
+            const HashDeclFrontCacheEntry& e = front_set[i];
+            if (e.path_address != hd_path || e.receiver_type_info != receiver_type_info) {
+                continue;
+            }
+            if (e.generation == ctx->hashdecl_cache_generation
+                    && e.epoch == epoch
+                    // Concrete paths come from AOT globals whose lifetime matches the context.
+                    // Receiver-dependent debug/JIT paths also verify content across module reuse.
+                    && (!receiver_dependent || e.path == hd_path)) {
+                return e.hd;
+            }
+            front_same = static_cast<int>(i);
+            break;
+        }
+#ifdef DEBUG
+        ++qore_rt_dbg_front_cache_miss_count;
+#endif
     }
 
     // the context's map is keyed by the receiver's type and the serial of its class, which is never reused, so it
@@ -6853,6 +6925,7 @@ static const TypedHashDecl* qore_rt_resolve_hashdecl_path_cached(QoreAOTContext*
         auto i = ctx->hashdecl_path_cache.find(key);
         if (i != ctx->hashdecl_path_cache.end()) {
             if (!disable_front_cache) {
+                HashDeclFrontCacheEntry* front_entry = qore_rt_front_cache_take(front_set, front_same);
                 front_entry->generation = ctx->hashdecl_cache_generation;
                 front_entry->epoch = epoch;
                 front_entry->path_address = hd_path;
@@ -6880,6 +6953,7 @@ static const TypedHashDecl* qore_rt_resolve_hashdecl_path_cached(QoreAOTContext*
         qore_rt_aot_path_cache_add(ctx->hashdecl_path_cache, ctx->hashdecl_path_cache_order, std::move(key), hd);
     }
     if (!disable_front_cache) {
+        HashDeclFrontCacheEntry* front_entry = qore_rt_front_cache_take(front_set, front_same);
         front_entry->generation = ctx->hashdecl_cache_generation;
         front_entry->epoch = epoch;
         front_entry->path_address = hd_path;
@@ -7361,21 +7435,34 @@ static const QoreTypeInfo* qore_rt_resolve_full_type_path_cached(QoreAOTContext*
         const QoreTypeInfo* receiver_type_info = nullptr;
         const QoreTypeInfo* type_info = nullptr;
     };
-    // large enough for the types that a request path uses, so that they do not evict each other (qore#7765)
-    static constexpr size_t TYPE_PATH_FRONT_CACHE_SIZE = 64;
+    // large enough for the types that a request path uses, so that they do not evict each other (qore#7765), in sets
+    // of QORE_RT_FRONT_CACHE_WAYS entries (qore#8150)
+    static constexpr size_t TYPE_PATH_FRONT_CACHE_SIZE = 32 * QORE_RT_FRONT_CACHE_WAYS;
     TypePathFrontCacheEntry* front_cache =
         qore_rt_thread_front_cache<TypePathFrontCacheEntry, TYPE_PATH_FRONT_CACHE_SIZE>();
     uintptr_t hash = reinterpret_cast<uintptr_t>(type_path) >> 4;
     hash ^= reinterpret_cast<uintptr_t>(receiver_type_info) >> 4;
     hash ^= ctx->hashdecl_cache_generation;
     // no front cache when it cannot be allocated
-    TypePathFrontCacheEntry* front_entry = front_cache
-        ? &front_cache[hash & (TYPE_PATH_FRONT_CACHE_SIZE - 1)] : nullptr;
-    if (front_entry && front_entry->generation == ctx->hashdecl_cache_generation
-            && front_entry->epoch == epoch
-            && front_entry->path_address == type_path
-            && front_entry->receiver_type_info == receiver_type_info) {
-        return front_entry->type_info;
+    TypePathFrontCacheEntry* front_set = front_cache
+        ? qore_rt_front_cache_set<TypePathFrontCacheEntry, TYPE_PATH_FRONT_CACHE_SIZE>(front_cache, hash) : nullptr;
+    // the entry of the same path and receiver that is out of date, which a new entry of the key replaces
+    int front_same = -1;
+    if (front_set) {
+        for (size_t i = 0; i < QORE_RT_FRONT_CACHE_WAYS; ++i) {
+            const TypePathFrontCacheEntry& e = front_set[i];
+            if (e.path_address != type_path || e.receiver_type_info != receiver_type_info) {
+                continue;
+            }
+            if (e.generation == ctx->hashdecl_cache_generation && e.epoch == epoch) {
+                return e.type_info;
+            }
+            front_same = static_cast<int>(i);
+            break;
+        }
+#ifdef DEBUG
+        ++qore_rt_dbg_front_cache_miss_count;
+#endif
     }
 
     // the type of a signature type parameter depends on the instantiation of the current call, so it is not cached:
@@ -7395,8 +7482,9 @@ static const QoreTypeInfo* qore_rt_resolve_full_type_path_cached(QoreAOTContext*
         std::lock_guard<std::mutex> lock(ctx->type_path_cache_mutex);
         auto i = ctx->type_path_cache.find(key);
         if (i != ctx->type_path_cache.end()) {
-            if (front_entry) {
-                *front_entry = {ctx->hashdecl_cache_generation, epoch, type_path, receiver_type_info, i->second};
+            if (front_set) {
+                *qore_rt_front_cache_take(front_set, front_same) = {ctx->hashdecl_cache_generation, epoch, type_path,
+                    receiver_type_info, i->second};
             }
             return i->second;
         }
@@ -7411,8 +7499,9 @@ static const QoreTypeInfo* qore_rt_resolve_full_type_path_cached(QoreAOTContext*
         std::lock_guard<std::mutex> lock(ctx->type_path_cache_mutex);
         qore_rt_aot_path_cache_add(ctx->type_path_cache, ctx->type_path_cache_order, std::move(key), type_info);
     }
-    if (front_entry) {
-        *front_entry = {ctx->hashdecl_cache_generation, epoch, type_path, receiver_type_info, type_info};
+    if (front_set) {
+        *qore_rt_front_cache_take(front_set, front_same) = {ctx->hashdecl_cache_generation, epoch, type_path,
+            receiver_type_info, type_info};
     }
     // a builtin-only path is kept at its address, in a slot that is empty (a slot that another path holds is left
     // as it is, and that path keeps the slower cache)
@@ -7461,6 +7550,16 @@ static thread_local int64 missing_return_coercion_error_count = 0;
 //! thread (qore_rt_coerce_nothing_return_value()); for the tests that check that native code ran its fast entries
 int64 qore_rt_dbg_missing_return_coercion_error_count() {
     return missing_return_coercion_error_count;
+}
+
+//! Debug-only: the number of static method calls that this thread made through the runtime call helpers
+//! (qore_rt_call_static_method_direct_impl()), which build the full call context on every call (qore#5697)
+static thread_local int64 static_method_runtime_calls = 0;
+
+//! Debug-only: returns the number of static method calls that this thread made through the runtime call helpers
+//! instead of the fast entry of the method; for the tests that check that native code called the fast entry
+int64 qore_rt_dbg_static_method_runtime_call_count() {
+    return static_method_runtime_calls;
 }
 #endif
 
@@ -11235,6 +11334,13 @@ static uint64_t execClosureDirect(const QoreClosureBase* cb, const UserVariantBa
 
 // also used by the code of the calls that give the references of their arguments to the callee
 // (qore_rt_try_call_function_reference_t())
+/** @tparam AUTO_PARAMS true if a parameter of type \c auto takes any argument that is not NOTHING, not a reference and
+    needs no evaluation, as the guard of the native fast entries takes it (qore_ir_fast_entry_args_need_no_binding(),
+    which skips an untyped parameter): the calls through references (qore#5725); a value's type is never the type
+    \c auto, so acceptsInputUnchecked() refuses every argument of such a parameter.  The test is made only for an
+    argument that acceptsInputUnchecked() refuses, so that the arguments of typed parameters are checked as before
+*/
+template <bool AUTO_PARAMS = false>
 static bool closureDirectArgsNeedNoBinding(const UserVariantBase* uvb,
         const uint64_t* args, int nargs, ExceptionSink* xsink) {
     const UserSignature* sig = uvb ? uvb->getUserSignature() : nullptr;
@@ -11254,6 +11360,15 @@ static bool closureDirectArgsNeedNoBinding(const UserVariantBase* uvb,
                 // for isStaticallyFastCallEligible(): the local variables of the signature are freed with the code of
                 // the Program, which a closure stored in another Program outlives (qore#5822)
                 || QoreTypeInfo::isNoNarrowContainer(sig->getParamTypeInfo(i))) {
+            // an untyped parameter keeps the value as it is, with its complex type (unlike \c any or \c auto!,
+            // which strip it: q_type_strips_complex_type()); a reference is bound as a reference by the generic call
+            // path; NOTHING and a value that needs evaluation are refused as for any parameter
+            if constexpr (AUTO_PARAMS) {
+                if (sig->getParamTypeInfo(i) == autoTypeInfo && !value.isNothing() && !value.needsEval()
+                        && value.getType() != NT_REFERENCE) {
+                    continue;
+                }
+            }
             return false;
         }
     }
@@ -11276,8 +11391,8 @@ static bool tryExecClosureNativeLeaf(const AbstractQoreNode* node,
         uint64_t** arg_cleanups, uint64_t& result_bits) {
     static constinit QoreEnvFlag disabled_env("QORE_DISABLE_IR_NATIVE_CLOSURE_LEAF_INLINE");
     const bool disabled = disabled_env.get();
-    // the leaf runs without entering the closure's Program: once that Program is being deleted, the call path refuses
-    // the call (qore#5822)
+    // the leaf runs without switching to the closure's Program: the caller holds it if it is another Program
+    // (QoreNativeCallProgramPin), and once that Program is being deleted, the call path refuses the call (qore#5822)
     if (disabled || !uvb || arg_cleanups
             || uvb->hasLazyAOTClosureIR()
             || uvb->fastCallBlocked()
@@ -11366,9 +11481,14 @@ extern "C" DLLEXPORT uint64_t qore_rt_call_closure_0(uint64_t ref_bits, Exceptio
         const AbstractQoreFunctionVariant* variant = uf->first();
         const UserVariantBase* uvb = variant->getUserVariantBase();
         // a closure of a Program being deleted takes the call path, which refuses the call, before its signature,
-        // whose types can be those of the Program's classes, is read (qore#5822), and so does a closure that runs in
-        // another Program than the one that compiled it, which holds that Program first (qore#7202)
-        if (uvb && !uvb->fastCallBlocked() && !uvb->hasLazyAOTClosureIR()
+        // whose types can be those of the Program's classes, is read (qore#5822), and so do a closure that runs in
+        // another Program than the one that compiled it, which holds that Program first (qore#7202), and a
+        // synchronized closure whose call path acquires uvb->gate (qore#8235); a closure of another Program is held
+        // for the whole call before anything of its variant is read, so that the deletion of its Program waits for the
+        // call (see QoreNativeCallProgramPin); a Program whose deletion has started refuses the hold, and the call
+        // takes the call path, which refuses it
+        QoreNativeCallProgramPin pin;
+        if (uvb && !uvb->fastCallBlocked() && pin.pin(uvb->pgm, xsink) && !uvb->hasLazyAOTClosureIR()
                 && (uvb->hasCachedFunction() || uvb->getCachedIR())
                 && !qore_rt_debugger_attached(uvb)
                 && closureDirectArgsNeedNoBinding(uvb, nullptr, 0, xsink)) {
@@ -11428,9 +11548,14 @@ extern "C" DLLEXPORT uint64_t qore_rt_call_closure_1(uint64_t ref_bits, uint64_t
         const AbstractQoreFunctionVariant* variant = uf->first();
         const UserVariantBase* uvb = variant->getUserVariantBase();
         // a closure of a Program being deleted takes the call path, which refuses the call, before its signature,
-        // whose types can be those of the Program's classes, is read (qore#5822), and so does a closure that runs in
-        // another Program than the one that compiled it, which holds that Program first (qore#7202)
-        if (uvb && !uvb->fastCallBlocked() && !uvb->hasLazyAOTClosureIR()
+        // whose types can be those of the Program's classes, is read (qore#5822), and so do a closure that runs in
+        // another Program than the one that compiled it, which holds that Program first (qore#7202), and a
+        // synchronized closure whose call path acquires uvb->gate (qore#8235); a closure of another Program is held
+        // for the whole call before anything of its variant is read, so that the deletion of its Program waits for the
+        // call (see QoreNativeCallProgramPin); a Program whose deletion has started refuses the hold, and the call
+        // takes the call path, which refuses it
+        QoreNativeCallProgramPin pin;
+        if (uvb && !uvb->fastCallBlocked() && pin.pin(uvb->pgm, xsink) && !uvb->hasLazyAOTClosureIR()
                 && (uvb->hasCachedFunction() || uvb->getCachedIR())
                 && !qore_rt_debugger_attached(uvb)
                 && closureDirectArgsNeedNoBinding(uvb, &arg0_bits, 1, xsink)) {
@@ -11499,9 +11624,14 @@ static uint64_t qore_rt_call_closure_fast_impl(uint64_t ref_bits, uint64_t* args
         const AbstractQoreFunctionVariant* variant = uf->first();
         const UserVariantBase* uvb = variant->getUserVariantBase();
         // a closure of a Program being deleted takes the call path, which refuses the call, before its signature,
-        // whose types can be those of the Program's classes, is read (qore#5822), and so does a closure that runs in
-        // another Program than the one that compiled it, which holds that Program first (qore#7202)
-        if (uvb && !uvb->fastCallBlocked() && !uvb->hasLazyAOTClosureIR()
+        // whose types can be those of the Program's classes, is read (qore#5822), and so do a closure that runs in
+        // another Program than the one that compiled it, which holds that Program first (qore#7202), and a
+        // synchronized closure whose call path acquires uvb->gate (qore#8235); a closure of another Program is held
+        // for the whole call before anything of its variant is read, so that the deletion of its Program waits for the
+        // call (see QoreNativeCallProgramPin); a Program whose deletion has started refuses the hold, and the call
+        // takes the call path, which refuses it
+        QoreNativeCallProgramPin pin;
+        if (uvb && !uvb->fastCallBlocked() && pin.pin(uvb->pgm, xsink) && !uvb->hasLazyAOTClosureIR()
                 && (uvb->hasCachedFunction() || uvb->getCachedIR())
                 && !qore_rt_debugger_attached(uvb)
                 && closureDirectArgsNeedNoBinding(uvb, args, nargs, xsink)) {
@@ -14614,6 +14744,20 @@ extern "C" DLLEXPORT uint64_t qore_rt_call_function_direct_with_inst_consume_arg
 }
 #endif // QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 
+//! Returns a new argument list with storage for \a nargs arguments, or nullptr with MEMORY-ALLOCATION-ERROR raised if it
+//! cannot be allocated (qore#8176)
+/** For the call helper of AOT code below: the std::bad_alloc ended the process when it left native code.  Out of line,
+    so that the helper itself has no handler
+*/
+static QORE_INTERN_NOINLINE QoreListNode* qore_rt_new_call_arg_list(int nargs, ExceptionSink* xsink) {
+    ReferenceHolder<QoreListNode> l(xsink);
+    try {
+        l = new QoreListNode(autoTypeInfo);
+        qore_list_private::get(**l)->reserve(nargs);
+    } QORE_RT_CATCH_ALLOCATION_FAILURE(nullptr)
+    return l.release();
+}
+
 //! Call a function with dynamic variant resolution (no pre-resolved variant)
 /** Used when the variant could not be determined at AOT compile/load time
     (e.g., overloaded builtins like int() where the FunctionCallNode was
@@ -14626,10 +14770,13 @@ static uint64_t qore_rt_call_function_dynamic_impl(const QoreFunction* func,
     assert(func);
 
     // Build QoreListNode from the NaN-boxed args array
-    ReferenceHolder<QoreListNode> arg_list(nargs > 0 ? new QoreListNode(autoTypeInfo) : nullptr, xsink);
+    ReferenceHolder<QoreListNode> arg_list(nargs > 0 ? qore_rt_new_call_arg_list(nargs, xsink) : nullptr, xsink);
     if (nargs > 0) {
+        if (!arg_list) {
+            // the arguments are still the caller's, whose cleanup releases them
+            return toBits(QoreValue());
+        }
         qore_list_private* priv = qore_list_private::get(**arg_list);
-        priv->reserve(nargs);
         for (int i = 0; i < nargs; ++i) {
             QoreValue val = fromBits(args[i]);
             if (val.needsRef()) {
@@ -15053,7 +15200,9 @@ extern "C" DLLEXPORT void qore_rt_pop_native_call_frame(void* storage) {
 */
 class QoreNativeFunctionContext {
 public:
-    DLLLOCAL QoreNativeFunctionContext(void* thread_data) : context(thread_data) {
+    //! @param cls the class of a static method, or nullptr for a plain function
+    DLLLOCAL QoreNativeFunctionContext(void* thread_data, const qore_class_private* cls = nullptr)
+            : context(thread_data, cls) {
     }
 
 private:
@@ -15071,6 +15220,16 @@ size_t qore_rt_native_function_context_align() {
 extern "C" DLLEXPORT void qore_rt_push_native_function_context_v1(void* storage, void* thread_data) {
     assert(storage && thread_data);
     new (storage) QoreNativeFunctionContext(thread_data);
+}
+
+//! switches to the context of a static method for a direct call of its fast entry (qore#5697)
+/** the context is restored by qore_rt_pop_native_function_context_v1()
+    @param cls the class of the method (const qore_class_private*)
+*/
+extern "C" DLLEXPORT void qore_rt_push_native_static_method_context_v1(void* storage, void* thread_data,
+        const void* cls) {
+    assert(storage && thread_data && cls);
+    new (storage) QoreNativeFunctionContext(thread_data, static_cast<const qore_class_private*>(cls));
 }
 
 extern "C" DLLEXPORT void qore_rt_pop_native_function_context_v1(void* storage) {
@@ -16579,6 +16738,12 @@ extern "C" DLLEXPORT void qore_rt_unbind_fast_entry_ref_params_aot(QoreAOTContex
 //! the number of calls through references to user functions made without the generic call path (qore#5578), for
 //! the tests (dbg_function_reference_fast_calls()); defined in the single compilation unit
 extern DLLLOCAL std::atomic<int64_t> qore_dbg_function_reference_fast_calls;
+//! the number of calls through references to static user methods made without the generic call path (qore#5725), for
+//! the tests (dbg_static_method_reference_fast_calls())
+extern DLLLOCAL std::atomic<int64_t> qore_dbg_static_method_reference_fast_calls;
+//! the number of calls through references bound to an object and its user method made without the generic call path
+//! (qore#5725), for the tests (dbg_method_reference_fast_calls())
+extern DLLLOCAL std::atomic<int64_t> qore_dbg_method_reference_fast_calls;
 #endif
 
 //! the outcome of the admission of a call through a reference to a user function without the generic call path
@@ -16712,6 +16877,12 @@ static QORE_INTERN_ALWAYS_INLINE QoreFunctionReferenceAdmission qore_rt_admit_fu
     return Admission::Admitted;
 }
 
+//! calls a reference to a static user method or a reference bound to an object and its user method without the
+//! generic call path if the reference and the call allow it (qore#5725); defined below
+template <bool CONSUME>
+static bool qore_rt_try_call_method_reference_t(const AbstractQoreNode* node, uint64_t* args,
+        uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink, uint64_t& result);
+
 //! calls a reference to a user function without the generic call path if the reference and the call allow it
 /** The call through a reference whose class is exactly FunctionCallReferenceNode or LocalFunctionCallReferenceNode
     (qore_get_exact_function_call_reference(); never a subclass, such as a sandbox-bound reference) to a function with
@@ -16726,7 +16897,8 @@ static QORE_INTERN_ALWAYS_INLINE QoreFunctionReferenceAdmission qore_rt_admit_fu
       functional domain, not synchronized), and the function still has that variant only, which is checked on every
       call;
     - the variant has native code or IR, and the call gives an argument for each parameter, which the parameter
-      accepts as it is (closureDirectArgsNeedNoBinding());
+      accepts as it is (closureDirectArgsNeedNoBinding(); an untyped parameter takes any argument that is not NOTHING
+      or a reference, qore#5725);
     - the reference's Program, the explicit Program of its call (FunctionCallReferenceNode::dispatchValue()), is the
       thread's current Program, so the call needs no call Program (qore_rt_call_needs_call_program()); the reference's
       creator context is the current one (ResolvedCallReferenceNodeIntern::creatorContextIsCurrent()), so that the
@@ -16754,6 +16926,8 @@ static QORE_INTERN_ALWAYS_INLINE QoreFunctionReferenceAdmission qore_rt_admit_fu
     @param arg_cleanups (CONSUME) the caller's cleanup slots of the arguments whose references it gives to the call, as
     for qore_rt_call_fast_t(); nothing is done with them if the call is not made
 
+    Any other reference is tried as a reference to a method (qore_rt_try_call_method_reference_t()).
+
     @return true if the call was made (or refused with an exception, as the generic call path refuses it), with its
     value in \a result; false if nothing was done, and the caller makes the call through the generic call path
 */
@@ -16766,10 +16940,11 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_rt_try_call_function_reference_t(cons
     }
     QoreFunctionReferenceCall call;
     switch (qore_rt_admit_function_reference(node, nargs, true, [args, nargs, xsink](const UserVariantBase* uvb) {
-                return closureDirectArgsNeedNoBinding(uvb, args, nargs, xsink);
+                return closureDirectArgsNeedNoBinding<true>(uvb, args, nargs, xsink);
             }, call, xsink)) {
         case QoreFunctionReferenceAdmission::Miss:
-            return false;
+            // a reference to a static method or bound to an object and its method (qore#5725)
+            return qore_rt_try_call_method_reference_t<CONSUME>(node, args, arg_cleanups, nargs, xsink, result);
         case QoreFunctionReferenceAdmission::Refused:
             clearGivenArgCleanups<CONSUME>(arg_cleanups, nargs, xsink);
             result = toBits(QoreValue());
@@ -16810,6 +16985,8 @@ DLLLOCAL bool qore_rt_try_call_function_reference_consume(const AbstractQoreNode
 #ifndef QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 #ifdef DEBUG
 DLLLOCAL std::atomic<int64_t> qore_dbg_function_reference_fast_calls{0};
+DLLLOCAL std::atomic<int64_t> qore_dbg_static_method_reference_fast_calls{0};
+DLLLOCAL std::atomic<int64_t> qore_dbg_method_reference_fast_calls{0};
 #endif
 
 //! qore_rt_try_call_function_reference_t() for a call that gives nothing, or that gives the references of its
@@ -17687,8 +17864,10 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t execClosureDirect_t(const QoreClosureB
         int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups) {
     // a closure that runs in another Program than the one that compiled it is called through the call path, which
     // holds that Program before anything of the variant is read (UserVariantBase::FAST_CALL_BLOCK_RUNS_FOREIGN,
-    // qore#7202)
+    // qore#7202); a synchronized closure is likewise called through the call path so uvb->gate is acquired
+    // (UserVariantBase::FAST_CALL_BLOCK_SYNCHRONIZED, qore#8235)
     assert(!cb || !cb->getProgram() || !uvb->pgm || cb->getProgram() == uvb->pgm);
+    assert(!uvb->isSynchronized());
     QoreSandboxProvenanceHelper provenance(cb);
     const UserSignature* sig = uvb->getUserSignature();
     unsigned num_params = sig->numParams();
@@ -28312,6 +28491,9 @@ static uint64_t qore_rt_call_static_method_direct_impl(const QoreMethod* method,
         uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink,
         const QoreTypeInfo* receiver_type_info,
         const QoreTypeParamInstantiation* explicit_type_param_instantiation) {
+#if defined(DEBUG) && !defined(QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT)
+    ++static_method_runtime_calls;
+#endif
     // a call that gives the references of its temporary arguments releases them in the callee's frame (issue
     // #5882)
     if (arg_cleanups) {
@@ -28320,6 +28502,253 @@ static uint64_t qore_rt_call_static_method_direct_impl(const QoreMethod* method,
     }
     return qore_rt_call_static_method_direct_impl_t<false>(method, variant, args, arg_cleanups, nargs, xsink,
         receiver_type_info, explicit_type_param_instantiation);
+}
+
+//! the admission of a call through a reference to a user method without the generic call path (qore#5725)
+/** Makes the checks of the call that do not depend on the kind of reference, after the caller checked the
+    reference's own facts (its exact class; for a static method a reference that no Program object lent; for a
+    reference bound to an object, the object's class); see qore_rt_try_call_method_reference_t() for what they are.  A
+    miss leaves no trace: nothing is decided before it that the generic call path would not also decide, and no
+    Program is entered.
+
+    @param ref the reference
+    @param method the method of the reference
+    @param ref_pgm the Program that the reference gives the call (the Program of the code that created a reference to
+    a static method, the Program of the object of a reference bound to an object)
+    @param variant set to the variant of the call, if it is admitted
+
+    @tparam CHECK_BACKGROUND false if the caller made the background operator's refusal of the reference itself
+    (checkBackgroundCreator()), before the other refusals of the generic call
+*/
+template <bool CHECK_BACKGROUND, typename Ref>
+static QORE_INTERN_ALWAYS_INLINE QoreFunctionReferenceAdmission qore_rt_admit_method_reference(const Ref* ref,
+        const QoreMethod* method, const QoreProgram* ref_pgm, uint64_t* args, int nargs,
+        const AbstractQoreFunctionVariant*& variant, ExceptionSink* xsink) {
+    using Admission = QoreFunctionReferenceAdmission;
+    // a method of a generic class binds the type parameters of its class for the call
+    if (qore_class_private::get(*method->getClass())->hasTypeParams()) {
+        return Admission::Miss;
+    }
+    // the method's variants are checked on every call, as a later parse commit could add variants
+    const QoreFunction* func = qore_method_private::get(*method)->getFunction();
+    if (!func->hasSingleCallVariant()) {
+        return Admission::Miss;
+    }
+    const AbstractQoreFunctionVariant* v = func->first();
+    // a public variant only: the generic call path selects the variant in the class context that the reference
+    // recorded, which may not reach any other one; not synchronized, no default arguments, no type parameters, no
+    // declared functional domain, no no-narrow container parameter, no implicit arguments
+    // (MethodVariantBase::isStaticallyFastMethodCallEligible())
+    const MethodVariantBase* mvb = v->getMethodVariantBase();
+    if (!mvb || mvb->getAccess() != Public || mvb->isAbstract() || !mvb->isStaticallyFastMethodCallEligible()
+            // the class that the variant's body is of: also without type parameters
+            || mvb->getClassPriv()->hasTypeParams()) {
+        return Admission::Miss;
+    }
+    const UserVariantBase* uvb = v->getUserVariantBase();
+    // a callee that has neither native code nor IR (yet) is called through the generic call path, which runs it
+    if (!uvb || !uvb->pgm || (!uvb->hasCachedFunction() && !uvb->getCachedIR())) {
+        return Admission::Miss;
+    }
+    // the thread's data is taken once for the checks that read it
+    ThreadData* td = qore_get_thread_data();
+    QoreProgram* caller_pgm = runtime_get_program(td);
+    // the method's class is one of the caller's Program, which the reference gives the call too, and its variant is
+    // of the Program that is running (its ID tells it from a later Program at its address): the call enters no
+    // Program; the creator context of the reference is the current one (no creator restrictions, no sandbox
+    // provenance), and the call Program context is plain, so that the generic call path would change nothing of
+    // either
+    if (!caller_pgm || ref_pgm != caller_pgm || uvb->pgm != caller_pgm || caller_pgm->getProgramId() != uvb->pgm_id
+            || !ref->creatorContextIsCurrent(td, caller_pgm) || !runtime_call_context_is_plain(td, caller_pgm)) {
+        return Admission::Miss;
+    }
+    // the Program is being deleted, or the variant runs in another Program (qore#5822, qore#7202); a debugger is
+    // attached; thread entry handlers of the Program must run first, which the generic call path runs
+    if (uvb->fastCallBlocked() || qore_rt_debugger_attached(uvb)
+            || (qore_program_private::hasThreadEntryHandlers(*caller_pgm) && thread_entry_pending(caller_pgm))) {
+        return Admission::Miss;
+    }
+    // the body has the parse options of its Program: the same rule as for the fast entry of a static method
+    // (isStaticMethodFastEntryBodyEligible(), qore#5697)
+    {
+        QoreParseOptions pgm_po = qore_program_private::getParseOptions(*caller_pgm);
+        if (!(uvb->getParseOptions(pgm_po) == pgm_po)) {
+            return Admission::Miss;
+        }
+    }
+    // the arguments need no binding, with the guards of the calls through references to functions
+    if (!closureDirectArgsNeedNoBinding<true>(uvb, args, nargs, xsink)) {
+        return Admission::Miss;
+    }
+    // the generic call refuses a reference that code that may not control threads created, if the expression of the
+    // background operator makes the call itself (qore#7087), before anything else
+    if constexpr (CHECK_BACKGROUND) {
+        if (ref->checkBackgroundCreator(xsink)) {
+            return Admission::Refused;
+        }
+    }
+    variant = v;
+    return Admission::Admitted;
+}
+
+//! calls a reference to a static user method or a reference bound to an object and its user method without the
+//! generic call path if the reference and the call allow it (qore#5725)
+/** The call through a reference whose class is exactly StaticMethodCallReferenceNode (\\C::m()) or
+    RunTimeResolvedMethodReferenceNode (\\o.m(), a method of a class known when the reference was created) is made as a
+    direct call of the method from compiled code makes it, by the runtime's fast call of a static method
+    (qore_rt_call_static_method_direct_impl()) or of a method of an object (try_dispatch_method_fast()), which run the
+    callee's standard entry with its parameters bound on the stack of local variables, without an argument list,
+    without the reference's dispatch (ResolvedCallReferenceNode::invoke(), dispatchValue()) and without the variant
+    search and argument processing of the generic call path (CodeEvaluationHelper), if all of the following hold:
+    - a static method: a reference that no Program object lent (StaticMethodCallReferenceNode::isLentProgram()), with
+      no receiver of a generic class; a method of an object: not a static method, and the object's class is the class
+      of the method, so that the call is not virtual, as in the generic call path;
+    - the checks of qore_rt_admit_method_reference(): a class without type parameters; a single, public user variant
+      that needs nothing of the generic call path (MethodVariantBase::isStaticallyFastMethodCallEligible()), with
+      native code or IR; the class is of the caller's Program, which the reference gives the call too, so the call
+      enters no Program; the reference's creator context is the current one and the call Program context is plain;
+      no debugger, no thread entry handler to run first; a body with the parse options of its Program; arguments that
+      the parameters take as they are (closureDirectArgsNeedNoBinding()).
+
+    The refusals that the generic call path makes before the call are made in its order: the background operator's
+    refusal of a reference created by code that may not control threads (checkBackgroundCreator()), then, for a
+    reference bound to an object, the exceptions of its object (RunTimeResolvedMethodReferenceNode::checkObject(): a
+    deleted object, with the generic call's text).  The runtime's fast call then makes the checks of a direct call:
+    the background operator's refusal of code of a Program that may not control threads, the object's state (an
+    object being destroyed by another thread takes the generic call path), the sandbox's rule of non-public method
+    calls; the object and class context, the call's frame and the call Program context of the method's frame are those
+    of a direct call (ObjectSubstitutionHelper for a method of an object; CalleeProgramContextHelper, a
+    CalleeContextHelper, for a static method).
+
+    @return true if the call was made (or refused with an exception, as the generic call path refuses it), with its
+    value in \a result; false if nothing was done, and the caller makes the call through the generic call path
+*/
+template <bool CONSUME>
+static bool qore_rt_try_call_method_reference_t(const AbstractQoreNode* node, uint64_t* args,
+        uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink, uint64_t& result) {
+    assert(node->getType() == NT_FUNCREF);
+    const std::type_info* t = &typeid(*node);
+    if (t == &typeid(StaticMethodCallReferenceNode)) {
+        const StaticMethodCallReferenceNode* ref = static_cast<const StaticMethodCallReferenceNode*>(node);
+        assert(ref == dynamic_cast<const StaticMethodCallReferenceNode*>(node));
+        const QoreMethod* method = ref->getMethod();
+        if (ref->isLentProgram() || !method || !method->isStatic() || ref->getReceiverTypeInfo()) {
+            return false;
+        }
+        const AbstractQoreFunctionVariant* variant = nullptr;
+        switch (qore_rt_admit_method_reference<true>(ref, method, ref->StaticMethodCallReferenceNode::getProgram(),
+                args, nargs, variant, xsink)) {
+            case QoreFunctionReferenceAdmission::Miss:
+                return false;
+            case QoreFunctionReferenceAdmission::Refused:
+                clearGivenArgCleanups<CONSUME>(arg_cleanups, nargs, xsink);
+                result = toBits(QoreValue());
+                return true;
+            case QoreFunctionReferenceAdmission::Admitted:
+                break;
+        }
+        // none is recorded for the reference (creatorContextIsCurrent()), so this applies nothing; kept as for every
+        // call through a reference
+        QoreSandboxProvenanceHelper provenance(ref);
+#ifdef DEBUG
+        qore_dbg_static_method_reference_fast_calls.fetch_add(1, std::memory_order_relaxed);
+#endif
+        result = qore_rt_call_static_method_direct_impl(method, variant, args, arg_cleanups, nargs, xsink, nullptr,
+            nullptr);
+        return true;
+    }
+    if (t == &typeid(RunTimeResolvedMethodReferenceNode)) {
+        const RunTimeResolvedMethodReferenceNode* ref = static_cast<const RunTimeResolvedMethodReferenceNode*>(node);
+        assert(ref == dynamic_cast<const RunTimeResolvedMethodReferenceNode*>(node));
+        const QoreMethod* method = ref->getMethod();
+        QoreObject* obj = const_cast<QoreObject*>(ref->getObject());
+        if (!method || method->isStatic() || !obj) {
+            return false;
+        }
+        // the refusals that the generic call makes first, in its order: the background operator's refusal of a
+        // reference that code that may not control threads created (qore#7087), then the exceptions of the reference's
+        // object (a deleted object, and the checks of a direct call through the object: checkObject()), before
+        // anything of the object or its class is read; a refusal is the generic call's, so a later miss repeats
+        // nothing that it did not
+        if (ref->checkBackgroundCreator(xsink) || ref->checkObjectForFastCall(xsink)) {
+            clearGivenArgCleanups<CONSUME>(arg_cleanups, nargs, xsink);
+            result = toBits(QoreValue());
+            return true;
+        }
+        // the generic call runs the method of the reference on the object: the fast call takes an object of the
+        // method's class only, not of a generic class, and a user method, which runs in the Program of its class,
+        // which the reference gives the call (getMethodProgram())
+        if (obj->getClass() != method->getClass()
+                || QoreTypeInfo::getParameterizedClassType(qore_get_object_receiver_type_info(obj))) {
+            return false;
+        }
+        const AbstractQoreFunctionVariant* variant = nullptr;
+        switch (qore_rt_admit_method_reference<false>(ref, method, ref->getMethodProgram(), args, nargs, variant,
+                xsink)) {
+            case QoreFunctionReferenceAdmission::Miss:
+                return false;
+            case QoreFunctionReferenceAdmission::Refused:
+                clearGivenArgCleanups<CONSUME>(arg_cleanups, nargs, xsink);
+                result = toBits(QoreValue());
+                return true;
+            case QoreFunctionReferenceAdmission::Admitted:
+                break;
+        }
+        // the reference holds the object weakly: the call holds it while the method runs, as the generic call does
+        // (qore_object_private::startCall() in CodeContextHelper), so that a method that releases the last strong
+        // reference to its object, or another thread that does, does not destroy it during the call; a call that
+        // the object refuses (deleted or being destroyed by another thread meanwhile) raises the generic call's error.
+        // A call on the thread's current object takes no hold, as in the generic call, whose caller holds it; its
+        // deletion was checked above (checkObject(), as checkCurrentObjectCall())
+        qore_object_private* opriv = qore_object_private::get(*obj);
+        const bool hold_object = obj != runtime_get_stack_object();
+        if (hold_object && opriv->startCall(qore_class_private::get(*method->getClass()), method->getName(), xsink)) {
+            clearGivenArgCleanups<CONSUME>(arg_cleanups, nargs, xsink);
+            result = toBits(QoreValue());
+            return true;
+        }
+        // an exception that a caller has pending (code whose exceptions are checked later) is not the release's
+        const bool had_exception = static_cast<bool>(*xsink);
+        bool made;
+        {
+            //! releases the hold of the object when the call returns (or raised an exception)
+            struct ObjectCallHold {
+                qore_object_private* opriv;
+                ExceptionSink* xsink;
+                ~ObjectCallHold() {
+                    if (opriv) {
+                        opriv->endCall(xsink);
+                    }
+                }
+            } hold{hold_object ? opriv : nullptr, xsink};
+            QoreSandboxProvenanceHelper provenance(ref);
+#ifdef QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
+            // this unit makes only the calls that give the references of their temporary arguments
+            static_assert(CONSUME);
+            made = try_dispatch_method_fast_consume(obj, method, method->getClass(), variant, args, arg_cleanups,
+                nargs, xsink, result);
+#else
+            made = try_dispatch_method_fast(obj, method, method->getClass(), variant, args, arg_cleanups, nargs,
+                xsink, result);
+#endif
+        }
+        if (!made && *xsink && !had_exception) {
+            // the release of the hold destroyed the object (another thread released its last strong reference
+            // meanwhile), whose destructor raised an exception: the call is not made, and the generic call's error of
+            // a deleted object follows, as the generic call would refuse the call
+            ref->checkObjectForFastCall(xsink);
+            clearGivenArgCleanups<CONSUME>(arg_cleanups, nargs, xsink);
+            result = toBits(QoreValue());
+            return true;
+        }
+#ifdef DEBUG
+        if (made) {
+            qore_dbg_method_reference_fast_calls.fetch_add(1, std::memory_order_relaxed);
+        }
+#endif
+        return made;
+    }
+    return false;
 }
 
 #ifndef QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT

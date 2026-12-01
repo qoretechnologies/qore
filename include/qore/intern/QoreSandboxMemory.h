@@ -242,16 +242,23 @@ struct QoreSandboxChargeRecord {
     /** Storage without a charge that is not empty is charged to the current thread's call, if it has a memory limit;
         storage with a charge charges the difference to it (whichever thread changes it).  Empty storage does not
         keep a charge.
+
+        The test for storage that is not charged on a thread without a memory limit, the common case, is inlined
+        explicitly: GCC's decision to inline the function into the growth of a list depended on the size of the
+        libqore unit (qore#8024)
     */
-    DLLLOCAL void sync(size_t size) {
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE void sync(size_t size) {
+        if (!charge && (!size || !qore_sb_mem.charge)) {
+            return;
+        }
+        syncCharged(size);
+    }
+
+    //! sync() of storage that has a charge or is to get one
+    DLLLOCAL QORE_INTERN_NOINLINE void syncCharged(size_t size) {
         if (!charge) {
-            if (!size) {
-                return;
-            }
             QoreSandboxCharge* current = qore_sb_mem.charge;
-            if (!current) {
-                return;
-            }
+            assert(size && current);
             charge = current;
             charged = size;
             qore_sb_charge(current, size);

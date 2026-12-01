@@ -615,12 +615,34 @@ const QoreExternalVariant* QoreExternalFunction::getFirstVariant() const {
     return reinterpret_cast<const QoreExternalVariant*>(reinterpret_cast<const QoreFunction*>(this)->first());
 }
 
+static QoreParseOptions get_reflection_parse_options(const QoreFunction& f) {
+    if (const UserVariantBase* uvb = f.getProgramVariant()) {
+        if (uvb->pgm) {
+            return uvb->pgm->getParseOptions();
+        }
+    }
+    if (is_valid_qore_thread()) {
+        if (QoreProgram* pgm = getProgram()) {
+            return pgm->getParseOptions();
+        }
+    }
+    return QoreParseOptions();
+}
+
 int64 QoreExternalFunction::getDomain() const {
-    return reinterpret_cast<const QoreFunction*>(this)->parseGetUniqueFunctionality();
+    const QoreFunction* f = reinterpret_cast<const QoreFunction*>(this);
+    return f->getUniqueFunctionality(get_reflection_parse_options(*f));
 }
 
 int64 QoreExternalFunction::getCodeFlags() const {
-    return reinterpret_cast<const QoreFunction*>(this)->parseGetUniqueFlags();
+    const QoreFunction* f = reinterpret_cast<const QoreFunction*>(this);
+    return f->getUniqueFlags(get_reflection_parse_options(*f));
+}
+
+int64 QoreExternalFunction::getCodeFlags(const QoreProgram* pgm, const QoreReflectionCaller& caller) const {
+    const QoreFunction* f = reinterpret_cast<const QoreFunction*>(this);
+    unsigned filter = (!f->getClass() && caller.appliesModuleExports(pgm)) ? QRFV_EXPORTED_ONLY : 0;
+    return f->getUniqueFlags(pgm ? pgm->getParseOptions() : get_reflection_parse_options(*f), filter);
 }
 
 class qore_external_function_iterator_private {
@@ -757,6 +779,10 @@ int QoreExternalGlobalVar::setValue(const QoreValue val, ExceptionSink* xsink) c
             return lvh.assign(v, "<value arugment to GlobalVar::setValue()>");
         });
     return *xsink ? -1 : 0;
+}
+
+std::string qore_describe_functional_domains(int64 domain) {
+    return qore_describe_source_domains(domain);
 }
 
 bool qore_parse_options_allow_domain(const QoreParseOptions& po, int64 domain) {

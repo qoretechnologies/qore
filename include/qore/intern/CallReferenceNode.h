@@ -246,6 +246,11 @@ public:
         return scope_cls ? scope_cls : (method ? method->getClass() : nullptr);
     }
 
+    //! Returns the receiver of the calls of a static method of a generic class that the reference has, or nullptr
+    DLLLOCAL const QoreTypeInfo* getReceiverTypeInfo() const {
+        return receiver_type_info;
+    }
+
     //! Returns the receiver of the calls through a reference to the static method \a m created at run time
     /** For a method of a generic class, it is the specialization that \a scope_cls (the class that the reference
         names) inherits, if any, otherwise, in the code of a class that is or inherits the method's class
@@ -919,6 +924,14 @@ public:
     */
     DLLLOCAL int checkObject(ExceptionSink* xsink) const;
 
+    //! makes the checks of checkObject() for the runtime's fast call of the reference (qore#5725)
+    /** Out of line, in the file of checkObject(), so that the fast call, in another file, makes the same checks
+        however checkObject() is defined there
+
+        @return -1 if the exception was raised, 0 if not
+    */
+    DLLLOCAL int checkObjectForFastCall(ExceptionSink* xsink) const;
+
     //! creates the reference with the class context of the creating code
     DLLLOCAL RunTimeResolvedMethodReferenceNode(const QoreProgramLocation* loc, QoreObject* n_obj,
             const QoreMethod* n_method);
@@ -952,6 +965,13 @@ public:
     //! returns the object that the method is called on
     DLLLOCAL const QoreObject* getObject() const {
         return obj;
+    }
+
+    //! returns the Program that a call of the reference gives a user method (the Program of the object when the
+    //! reference was created), or nullptr if the reference runs its method in the Program of the code that created it
+    //! (see \c pgm_ref)
+    DLLLOCAL QoreProgram* getMethodProgram() const {
+        return pgm_ref & PGM_CREATOR ? nullptr : reinterpret_cast<QoreProgram*>(pgm_ref);
     }
 
 private:

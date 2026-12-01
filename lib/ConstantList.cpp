@@ -282,7 +282,8 @@ ConstantEntry::ConstantEntry(const ConstantEntry& old)
 QoreValue ConstantEntry::getParseValue(const QoreProgramLocation* consumer_loc) const {
     if (domain && parse_check_restriction(domain)) {
         parse_error(consumer_loc ? *consumer_loc : *loc, "parse options do not allow access to constant '%s' "
-            "(functional domain: %s)", getName(), qore_describe_source_domains(domain).c_str());
+            "(functional domain: %s)", getName(),
+            qore_describe_source_domains(qore_parse_options_denied_domains(parse_get_parse_options(), domain)).c_str());
         return QoreValue();
     }
     return runtime_ref ? QoreValue(static_cast<AbstractQoreNode*>(runtime_ref)) : val;
@@ -298,7 +299,8 @@ bool ConstantEntry::checkRuntimeDomain(ExceptionSink* xsink) const {
     }
     if (xsink) {
         xsink->raiseException("INVALID-CONSTANT-ACCESS", "parse options do not allow access to constant '%s' "
-            "(functional domain: %s)", getName(), qore_describe_source_domains(domain).c_str());
+            "(functional domain: %s)", getName(),
+            qore_describe_source_domains(qore_parse_options_denied_domains(runtime_get_parse_options(), domain)).c_str());
     }
     return false;
 }

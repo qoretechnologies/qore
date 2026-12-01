@@ -78,10 +78,22 @@ public class HmacTest inherits QUnit::Test {
     }
 
     mdc2Test() {
+        # issue #8217: HAVE_MDC2 and MDC2_hmac() reflect the OpenSSL support
         if (!HAVE_MDC2) {
-            testSkip("Missing MDC2 support");
+            # OpenSSL was built without MDC2
+            assertFalse(has_digest(CRYPTO_DIGEST_MDC2));
+            assertThrows("MISSING-FEATURE-ERROR", \MDC2_hmac(), (str, key));
+            return;
+        }
+        if (!has_digest(CRYPTO_DIGEST_MDC2)) {
+            # MDC2 is in OpenSSL's legacy provider, which is not available at runtime: the HMAC cannot be set up for
+            # an unknown digest
+            assertThrows("DIGEST-ERROR", \MDC2_hmac(), (str, key));
+            return;
         }
         testAssertion("MDC2 hmac", \MDC2_hmac(), (str, key), new TestResultValue("e0ef6a6803e58807c5db395e180a999c"));
+        assertEq("77c2fbd9c6076269146019ce2f13e681", MDC2_hmac("The quick brown fox jumps over the lazy dog", "key"));
+        assertEq("e0ef6a6803e58807c5db395e180a999c", MDC2_hmac(binary(str), binary(key)));
 
         assertEq(True, has_digest(CRYPTO_DIGEST_MDC2));
         assertEq(<e0ef6a6803e58807c5db395e180a999c>, hmac("mdc2", str, key));

@@ -1126,9 +1126,20 @@ DLLEXPORT QoreHashNode* q_get_thread_local_vars(int frame, ExceptionSink* xsink)
 DLLEXPORT int q_set_thread_var_value(int frame, const char* name, const QoreValue& val, ExceptionSink* xsink);
 
 //! returns the pointer and size for string or binary data (return 0); no change for other data (return -1)
+/** @warning the bytes of a short string held inline in \a data (a string of up to 6 bytes stored in the value itself,
+    with no string object) are copied into a single thread-local buffer, which the next call of this function in the
+    same thread overwrites: \a ptr may be used only until then.  A caller that needs the bytes of more than one value
+    at a time (for example two arguments of a function, or the frames of a message that are all read before they are
+    used) must use q_get_data(const QoreValue&, const char*&, size_t&, std::string&) with storage of its own for each
+    value (qore#8219)
+*/
 DLLEXPORT int q_get_data(const QoreValue& data, const char*& ptr, size_t& len);
 
-//! returns the pointer and size for string or binary data; string_storage backs inline short-string data
+//! returns the pointer and size for string or binary data (return 0); no change for other data (return -1)
+/** The bytes of a short string held inline in \a data are copied into \a string_storage, which then backs \a ptr;
+    \a ptr stays valid as long as \a data and \a string_storage are alive and unchanged.  Use a separate storage
+    string for each value whose bytes are used at the same time (qore#8219)
+*/
 DLLEXPORT int q_get_data(const QoreValue& data, const char*& ptr, size_t& len, std::string& string_storage);
 
 //! returns a list<string> of parse option strings for the given bitfield; a Qore-language exception is raised for invalid values

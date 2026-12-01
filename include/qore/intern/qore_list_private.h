@@ -228,7 +228,7 @@ struct qore_list_private {
     DLLLOCAL QoreListNode* copy(const QoreTypeInfo* newComplexTypeInfo) const {
         QoreListNode* l = new QoreListNode;
         l->priv->complexTypeInfo = newComplexTypeInfo;
-        copyIntern(*l->priv);
+        copyInternOwned(l);
         return l;
     }
 
@@ -253,14 +253,20 @@ struct qore_list_private {
         // issue #2791 perform type stripping at the source
         if (!strip || !complexTypeInfo) {
             QoreListNode* l = getCopy();
-            copyIntern(*l->priv);
+            copyInternOwned(l);
             copyFreedState(*l->priv);
             return l;
         }
         QoreListNode* l = new QoreListNode;
-        l->priv->reserve(length);
-        for (size_t i = 0; i < length; ++i) {
-            l->priv->pushIntern(copy_strip_complex_types(entry[i]));
+        try {
+            l->priv->reserve(length);
+            for (size_t i = 0; i < length; ++i) {
+                l->priv->pushIntern(copy_strip_complex_types(entry[i]));
+            }
+        } catch (const std::bad_alloc&) {
+            // the new list, and the values it took, are released (qore#8117)
+            l->deref(nullptr);
+            throw;
         }
         copyFreedState(*l->priv);
         return l;
@@ -270,8 +276,20 @@ struct qore_list_private {
     //! was freed (see copyFreedState())
     DLLLOCAL QoreListNode* copyValue() const {
         QoreListNode* l = getCopy();
-        copyIntern(*l->priv);
+        copyInternOwned(l);
         return l;
+    }
+
+    //! Copies the values into the new list \a l, which is released if the storage for them cannot be allocated
+    /** Without it, the new list had no owner when its storage could not be allocated (qore#8117)
+    */
+    DLLLOCAL void copyInternOwned(QoreListNode* l) const {
+        try {
+            copyIntern(*l->priv);
+        } catch (const std::bad_alloc&) {
+            l->deref(nullptr);
+            throw;
+        }
     }
 
     DLLLOCAL void copyIntern(qore_list_private& l) const {
@@ -849,7 +867,9 @@ struct qore_list_private {
         return rv;
     }
 
-    DLLLOCAL QoreValue& getEntryReference(size_t num) {
+    //! inlined explicitly: the IR interpreter's stores to list elements call it, and GCC's decision to inline it
+    //! there depended on the size of the libqore unit (qore#8024)
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreValue& getEntryReference(size_t num) {
         if (num >= length) {
             resize(num + 1);
         }

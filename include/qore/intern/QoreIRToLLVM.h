@@ -3183,8 +3183,8 @@ private:
         The function being lowered runs in that context when it is a plain function, as each call path into its body
         establishes it; methods, closures (which run in the context they were created in) and top-level code can run
         with an object or a class.  The callee of a closure runs in the caller's context, as it was created there; AOT
-        code calls the fast entries of methods with the context that they establish, and JIT batches take no method
-        callees.
+        code calls the fast entries of methods with the context that they establish, and JIT batches take the static
+        methods of their Program, which run in the context of their class (qore#5697).
     */
     bool nativeCallNeedsFunctionContext(const AbstractQoreFunctionVariant* callee) const;
     //! Emits the switch to the context of a plain function for a direct call of its fast entry
@@ -3193,7 +3193,23 @@ private:
         @return the call of the switch, which the caller removes if the call is replaced by a summary of the body
         that does not observe the context
     */
-    llvm::CallInst* emitPushNativeFunctionContext(llvm::Module& module, llvm::Function* llvm_func);
+    llvm::CallInst* emitPushNativeFunctionContext(llvm::Module& module, llvm::Function* llvm_func,
+            const qore_class_private* cls = nullptr);
+    //! Returns the batch callee that JIT code calls through its fast entry for a call of a static method, or nullptr
+    //! if the call is made through the runtime (qore#5697)
+    /** The call takes the fast entry only if the method is a user static method of a batch callee with a fast entry
+        whose arguments need no binding (qore_ir_fast_entry_args_need_no_binding(): the types of the arguments are
+        accepted unchecked by the parameters, so that neither a conversion, nor the widening of a container, nor a
+        check of a type, nor the marking of a real reference that the binding makes is skipped) and need no check for
+        NOTHING (fastEntryNativeArgsNeedNothingGuard()); every other call is made through the runtime, which binds the
+        arguments.
+        @param inst the call instruction, whose operands from \a arg_start are the arguments
+        @param variant the variant of the static method that the call resolves to
+        @param expr the expression of the call
+        @param call_gives_args true if the call gives temporary arguments to the callee (callGivesArgs())
+    */
+    const BatchCalleeInfo* jitStaticMethodFastEntry(const QoreIRInstruction* inst, int arg_start, int nargs,
+            const AbstractQoreFunctionVariant* variant, const QoreValue& expr, bool call_gives_args) const;
     //! Emits the restoration of the context replaced by emitPushNativeFunctionContext()
     void emitPopNativeFunctionContext(llvm::Module& module);
 

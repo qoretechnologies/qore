@@ -56,7 +56,7 @@ public class LspConnection {
     }
 
     #! Creates a connection on the process's standard input and output
-    constructor() {
+    constructor() [dom=TERMINAL_IO] {
     }
 
     #! Creates a connection on the given streams

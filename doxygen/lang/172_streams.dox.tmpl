@@ -1,0 +1,159 @@
+/** @page streams_guide Working with Streams
+
+    @tableofcontents
+
+    Use an @ref Qore::InputStream "InputStream" to pull bytes from a source or an
+    @ref Qore::OutputStream "OutputStream" to push bytes to a destination. A function
+    that takes either interface can work with files, in-memory data, and streams
+    supplied by its caller. It can begin processing before the entire input arrives.
+
+    @section streams_guide_text Reading lines and writing values
+
+    The source and destination handle the transport of bytes. A @ref Qore::StreamReader
+    "StreamReader" or @ref Qore::StreamWriter "StreamWriter" gives those bytes a format.
+    For example, a reader can split UTF-8 text into lines or read a fixed-width integer
+    in a specified byte order. Keeping these operations in adapters lets every stream
+    implementation share them. Choose the encoding at the point where the byte format
+    is known, and use the same reader for successive reads so it retains its decoding state.
+
+    @code{.py}
+BinaryOutputStream bytes();
+StreamWriter writer(bytes, "UTF-8");
+writer.write("one\n\nthree\n");
+BinaryInputStream input(bytes.getData());
+StreamReader reader(input, "UTF-8");
+while (True) {
+    *string line = reader.readLine();
+    if (!exists line) {
+        break;
+    }
+    printf("[%s]\n", line);
+}
+    @endcode
+
+    This prints three lines, including <tt>[]</tt> for the empty line.
+    @ref Qore::StreamReader::readLine() "readLine()" removes the line ending by default.
+    @ref Qore::BinaryOutputStream::getData() "getData()" takes the bytes accumulated so far
+    and clears the output buffer.
+
+    @section streams_guide_transform Compressing a file in chunks
+
+    @ref Qore::Transform "Transform" is a final class with a private constructor. A factory
+    such as @ref Qore::get_compressor() "get_compressor()" returns a transform with state
+    for one stream. Supply it to @ref Qore::TransformOutputStream "TransformOutputStream"
+    to transform bytes as you write, or to @ref Qore::TransformInputStream "TransformInputStream"
+    to transform bytes as you read.
+
+    This function reads an existing file and creates or truncates a separate gzip file.
+    Each read asks for at most 64 KiB. A short read can contain useful bytes, so the
+    loop continues until the source returns @ref NOTHING.
+
+    @code{.py}
+sub gzip_file(string source, string destination) {
+    FileInputStream input(source);
+    FileOutputStream file(destination);
+    TransformOutputStream gzip(file, get_compressor(COMPRESSION_ALG_GZIP));
+    *binary chunk;
+    while (chunk = input.read(65536)) {
+        gzip.write(chunk);
+    }
+    gzip.close();
+    file.close();
+}
+    @endcode
+
+    Close the transform stream first so it writes the final compressed bytes and trailer,
+    then close the file. To read the result as text, wrap the file with a fresh decompressor
+    before constructing the reader.
+
+    @code{.py}
+*string sub first_gzip_line(string path) {
+    FileInputStream file(path);
+    TransformInputStream plain(file, get_decompressor(COMPRESSION_ALG_GZIP));
+    StreamReader reader(plain, "UTF-8");
+    return reader.readLine();
+}
+    @endcode
+
+    @section streams_guide_input Implementing an input stream
+
+    Implement @ref Qore::InputStream::read() "read()" and @ref Qore::InputStream::peek()
+    "peek()". For a positive limit, return one to that many bytes, or @ref NOTHING at
+    end of input. Peeking returns the next byte as an integer without consuming it,
+    or -1 at end of input. This wrapper exposes the first few bytes of another stream
+    and leaves the following bytes available to the caller.
+
+    @code{.py}
+class PrefixInputStream inherits InputStream {
+    private {
+        InputStream source;
+        int remaining;
+    }
+
+    constructor(InputStream source, int length) {
+        self.source = source;
+        remaining = length;
+    }
+
+    *binary read(int limit) {
+        if (remaining <= 0 || limit <= 0) {
+            return NOTHING;
+        }
+        *binary chunk = source.read(min(limit, remaining));
+        if (exists chunk) {
+            remaining -= chunk.size();
+        }
+        return chunk;
+    }
+
+    int peek() {
+        return remaining > 0 ? source.peek() : -1;
+    }
+}
+
+BinaryInputStream source(<414243>);
+PrefixInputStream prefix(source, 2);
+StreamReader reader(prefix, "UTF-8");
+printf("%s\n", reader.readString());     # AB
+printf("%d\n", source.peek());           # 67 ('C')
+    @endcode
+
+    @section streams_guide_output Implementing an output transformation in Qore
+
+    To transform bytes in %Qore code, implement @ref Qore::OutputStream::write()
+    "write()" and @ref Qore::OutputStream::close() "close()" on an output stream that
+    wraps a destination. This example turns every input byte into two ASCII hex digits.
+    Each byte can be processed independently, so the caller can split writes anywhere.
+    A transformation that needs whole records would retain the partial record between
+    writes and finish it in @c close().
+
+    @code{.py}
+class HexOutputStream inherits OutputStream {
+    private {
+        OutputStream destination;
+    }
+
+    constructor(OutputStream destination) {
+        self.destination = destination;
+    }
+
+    nothing write(binary data) {
+        destination.write(binary(data.toHex()));
+    }
+
+    nothing close() {
+        destination.close();
+    }
+}
+
+BinaryOutputStream destination();
+HexOutputStream hex(destination);
+hex.write(<00>);
+hex.write(<4142>);
+printf("%s\n", destination.getData().toString("UTF-8"));  # 004142
+hex.close();
+    @endcode
+
+    Calling @c hex.close() also closes the destination. Later writes raise the destination's
+    closed-stream error.
+*/

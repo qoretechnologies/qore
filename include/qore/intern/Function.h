@@ -1801,6 +1801,10 @@ public:
     //! fast_call_blocks: a closure of the variant was created that runs in another Program than \a pgm: the call path
     //! holds \a pgm before anything of the variant (its parameter types) is read (qore#7202); never cleared
     static constexpr uint8_t FAST_CALL_BLOCK_RUNS_FOREIGN = 2;
+    //! fast_call_blocks: the variant is synchronized (\a gate != nullptr): the call path acquires \a gate
+    //! (UserVariantBase::evalTiered() / evalIntern()), so fast paths that bypass it (such as execClosureDirect())
+    //! fall through with no extra check for non-synchronized variants (qore#8235); never cleared
+    static constexpr uint8_t FAST_CALL_BLOCK_SYNCHRONIZED = 4;
 
     //! returns true once the deletion of \a pgm has started (see FAST_CALL_BLOCK_PGM_DELETED)
     DLLLOCAL bool pgmDeleted() const {
@@ -2889,9 +2893,10 @@ struct IList : public ilist_t {
         private:internal inheritance it is reached through (INode::owners), not to the code of the other classes of
         the hierarchy (qore#7410)
 
-        Defined inline in Function.cpp, its only user: the run-time variant search calls it for every call whose
-        variant was not resolved at parse time; an entry that the context can access without the search is taken
-        without a call, and the search past inaccessible ancestors is getNextFunction()
+        Defined inline in Function.cpp, its only translation unit (used by the parse-time and run-time variant
+        walks there): the run-time variant search calls it for every call whose variant was not resolved at parse
+        time, so an entry that the context can access without the search is taken without a call, and the search
+        past inaccessible ancestors is getNextFunction()
     */
     DLLLOCAL inline QoreFunction* getFunction(const qore_class_private* class_ctx,
         const qore_class_private*& last_class, const_iterator& aqfi, const_iterator aqfe, bool& internal_access) const;
@@ -2954,10 +2959,6 @@ public:
     // copy constructor (used by method functions when copied)
     DLLLOCAL QoreFunction(const QoreFunction& old, const QoreParseOptions& po = QoreParseOptions(), bool copy_all = false, bool n_inject = false)
         : name(old.name),
-            unique_functionality(old.unique_functionality),
-            unique_flags(old.unique_flags),
-            nn_unique_functionality(old.nn_unique_functionality),
-            nn_unique_flags(old.nn_unique_flags),
             nn_count(old.nn_count),
             same_return_type(old.same_return_type),
             nn_same_return_type(old.nn_same_return_type),
@@ -3018,11 +3019,7 @@ public:
     // copy constructor when importing public user variants from user modules into Program objects
     DLLLOCAL QoreFunction(bool ignore, const QoreFunction& old, qore_ns_private* nns)
         : name(old.name), ns(nns), same_return_type(old.same_return_type),
-            unique_functionality(old.unique_functionality),
-            unique_flags(old.unique_flags),
             nn_same_return_type(old.nn_same_return_type),
-            nn_unique_functionality(old.nn_unique_functionality),
-            nn_unique_flags(old.nn_unique_flags),
             nn_count(old.nn_count),
             parse_rt_done(true), parse_init_done(true),
             has_user(true), has_builtin(false), has_mod_pub(false /*old.has_mod_pub*/), inject(false),
@@ -3210,8 +3207,8 @@ public:
         return rv;
     }
 
-    DLLLOCAL int64 parseGetUniqueFunctionality() const {
-        bool nn = static_cast<bool>(parse_get_parse_options() & PO_REQUIRE_TYPES);
+    DLLLOCAL int64 getUniqueFunctionality(QoreParseOptions po) const {
+        bool nn = static_cast<bool>(po & PO_REQUIRE_TYPES);
         bool first = true;
         int64 rv = QDOM_DEFAULT;
         for (const AbstractQoreFunctionVariant* v : vlist) {
@@ -3225,10 +3222,20 @@ public:
         return rv;
     }
 
-    DLLLOCAL int64 parseGetUniqueFlags() const {
-        if (parse_get_parse_options() & PO_REQUIRE_TYPES)
-            return nn_unique_flags;
-        return unique_flags;
+    DLLLOCAL int64 parseGetUniqueFunctionality() const {
+        return getUniqueFunctionality(parse_get_parse_options());
+    }
+
+    //! Returns the code flags shared by candidate variants of the function or method (qore#8201)
+    /** Parse-time and reflection only: out of line so run-time inlining in Function.cpp is unchanged
+    */
+    DLLLOCAL __attribute__((noinline, cold)) int64 getUniqueFlags(QoreParseOptions po,
+            unsigned variant_filter = 0, const qore_class_private* class_ctx = nullptr,
+            bool include_inherited = false) const;
+
+    //! Returns the code flags shared by all accessible candidate variants of an unresolved call (qore#8201)
+    DLLLOCAL int64 parseGetUniqueCallFlags(const qore_class_private* class_ctx = nullptr) const {
+        return getUniqueFlags(parse_get_parse_options(), 0, class_ctx, true);
     }
 
     // object takes ownership of variant or deletes it if it can't be added
@@ -3624,12 +3631,7 @@ protected:
     // list of inherited methods for variant matching; the first pointer is always a pointer to "this"
     IList ilist;
 
-    int64 unique_functionality = QDOM_DEFAULT;
-    int64 unique_flags = QCF_NO_FLAGS;
-
-    // same as above but for variants without QCF_RUNTIME_NOOP
-    int64 nn_unique_functionality = QDOM_DEFAULT;
-    int64 nn_unique_flags = QCF_NO_FLAGS;
+    // count of variants without QCF_RUNTIME_NOOP for nn_uniqueReturnType
     int nn_count = 0;
 
     // if true means all variants have the same return value
@@ -3698,33 +3700,18 @@ protected:
     // FIXME: does not check unparsed types properly
     DLLLOCAL void addVariant(AbstractQoreFunctionVariant* variant) {
         const QoreTypeInfo* rti = variant->getReturnTypeInfo();
-        if (same_return_type && !vlist.empty() && !QoreTypeInfo::isOutputIdentical(rti, first()->getReturnTypeInfo()))
+        if (same_return_type && !vlist.empty() && !QoreTypeInfo::isOutputIdentical(rti, first()->getReturnTypeInfo())) {
             same_return_type = false;
-
-        int64 vf = variant->getFunctionality();
-        int64 vflags = variant->getFlags();
-
-        bool rtn = (bool)(vflags & QCF_RUNTIME_NOOP);
-
-        if (vlist.empty()) {
-            unique_functionality = vf;
-            unique_flags = vflags;
-        } else {
-            unique_functionality &= vf;
-            unique_flags &= vflags;
         }
 
-        if (!rtn) {
+        if (!(variant->getFlags() & QCF_RUNTIME_NOOP)) {
             if (!nn_count) {
-                nn_unique_functionality = vf;
-                nn_unique_flags = vflags;
                 nn_uniqueReturnType = rti;
                 ++nn_count;
             } else {
-                nn_unique_functionality &= vf;
-                nn_unique_flags &= vflags;
-                if (nn_uniqueReturnType && !QoreTypeInfo::isOutputIdentical(rti, nn_uniqueReturnType))
-                nn_uniqueReturnType = 0;
+                if (nn_uniqueReturnType && !QoreTypeInfo::isOutputIdentical(rti, nn_uniqueReturnType)) {
+                    nn_uniqueReturnType = nullptr;
+                }
                 ++nn_count;
             }
         }

@@ -59,10 +59,6 @@ class Datasource;
 
 #include <openssl/crypto.h>
 
-#if defined(OPENSSL_VERSION_MAJOR) && OPENSSL_VERSION_MAJOR >= 3
-#define OPENSSL_3_PLUS
-#endif
-
 #ifdef HAVE_SYS_STATVFS_H
 #define Q_HAVE_STATVFS
 #include <sys/statvfs.h>
@@ -1281,18 +1277,6 @@ static inline long long atoll(const char* str) {
 #include <umem.h>
 #endif
 
-#ifdef HAVE_OPENSSL_CONST
-#define OPENSSL_CONST const
-#else
-#define OPENSSL_CONST
-#endif
-
-#ifdef HAVE_X509_GET0_SIGNATURE_CONST
-#define OPENSSL_X509_GET0_SIGNATURE_CONST const
-#else
-#define OPENSSL_X509_GET0_SIGNATURE_CONST
-#endif
-
 typedef std::set<const AbstractQoreNode*> const_node_set_t;
 //! Orders local variables by declaration: the order in which they were created at parse time
 /** Closures capture and release their variables in this order, whatever the addresses of the variables are (a set of
@@ -1563,6 +1547,37 @@ static inline bool q_concat_yaml_nonfinite(QoreString& str, double val) {
     return q_concat_yaml_nonfinite(str, std::isnan(val), std::isinf(val), std::signbit(val));
 }
 
+//! concatenates a string to the given string quoted with the escapes of the YAML formats (\c "%y" and \c "%Y")
+/** the quote character and \c "\\" are escaped with a backslash, the control characters with a name in both %Qore
+    and YAML double-quoted strings are written as \c "\\a", \c "\\b", \c "\\t", \c "\\n", \c "\\v", \c "\\f",
+    \c "\\r" and \c "\\e", and the other C0 control characters (including NUL) and DEL as \c "\\xNN" with two
+    upper-case hexadecimal digits; in UTF-8 output, the C1 control characters (U+0080 - U+009F) and the line and
+    paragraph separators (U+2028, U+2029) are written as \c "\\uNNNN"; all other characters are copied unchanged
+    (qore#301)
+
+    the string is converted to the encoding of \a str first; if \a str has an encoding that is not ASCII-compatible,
+    the output is made in UTF-8 and converted to it
+
+    @param str the string to concatenate to
+    @param val the string to quote and escape
+    @param quote the quote character to surround the string with (\c '"' or \c '\'')
+    @param xsink Qore-language exceptions are raised here
+
+    @return 0 for OK, -1 if a Qore-language exception was raised (an encoding conversion error)
+*/
+DLLLOCAL int q_concat_yaml_quoted(QoreString& str, const QoreString& val, char quote, ExceptionSink* xsink);
+
+//! concatenates a hash key or object member name to the given string in the YAML formats (\c "%y" and \c "%Y")
+/** a key with a character that q_concat_yaml_quoted() writes as an escape, other than the quote character and
+    \c "\\", or that starts with a double quote, is quoted with \c '"' and escaped as with q_concat_yaml_quoted(), so
+    that it cannot break the line structure of the output nor be read as another quoted key; all other keys are
+    concatenated unchanged, as their bytes (qore#301)
+
+    @param str the string to concatenate to
+    @param key the key
+*/
+DLLLOCAL void q_concat_yaml_key(QoreString& str, const char* key);
+
 #ifdef _Q_WINDOWS
 // simulated block size for statvfs() on Windows
 #define Q_SVF_BSIZE 4096
@@ -1753,6 +1768,14 @@ DLLLOCAL extern QoreThreadLock lck_gmtime;
 DLLLOCAL extern char table64[64];
 
 DLLLOCAL int get_nibble(char c, ExceptionSink* xsink);
+
+//! raises the BASE64-PARSE-ERROR exception of parse_base64_string() for a base64 string that ends at the given offset
+//! inside a group of four characters
+DLLLOCAL void qore_base64_raise_premature_end(ExceptionSink* xsink, size_t offset);
+
+//! raises the BASE64-PARSE-ERROR exception of parse_base64_string() (\a url false) or parse_base64_url_string()
+//! (\a url true) for an invalid character
+DLLLOCAL void qore_base64_raise_invalid_char(ExceptionSink* xsink, char c, bool url);
 DLLLOCAL BinaryNode* parseHex(const QoreProgramLocation* loc, const char* buf, int len);
 //! Writes the value as text to the C stdio stream, up to the first NUL character, as print() and printf() do
 /** The text is written whole, also when the stream's descriptor is nonblocking (see qore_stdio_write()); errors
@@ -1942,19 +1965,29 @@ public:
     }
 
     //! returns true if the variable is set (even to an empty value)
-    DLLLOCAL bool get() const {
+    /** The read of the stored state is inlined explicitly, and the first read of the variable is out of line: GCC's
+        decision to inline the whole function at its call sites (in the IR interpreter's loop among them) depended on
+        the size of the libqore unit (qore#8024)
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool get() const {
         int v = state.load(std::memory_order_acquire);
         if (v < 0) {
-            v = q_env_is_set(name) ? 1 : 0;
-            int expected = -1;
-            if (!state.compare_exchange_strong(expected, v, std::memory_order_acq_rel, std::memory_order_acquire)) {
-                v = expected;
-            }
+            v = readFirst();
         }
         return v != 0;
     }
 
 private:
+    //! reads the variable the first time and stores the result; returns the state stored (0 or 1)
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD int readFirst() const {
+        int v = q_env_is_set(name) ? 1 : 0;
+        int expected = -1;
+        if (!state.compare_exchange_strong(expected, v, std::memory_order_acq_rel, std::memory_order_acquire)) {
+            v = expected;
+        }
+        return v;
+    }
+
     const char* name;
     //! -1 = not read yet, 0 = not set, 1 = set
     mutable std::atomic<int> state{-1};
@@ -2825,6 +2858,10 @@ DLLLOCAL std::string qore_get_source_domain_names(int64 dom);
 //! Returns a description of the given QDOM_* bits for error messages: each domain name with the parse option that
 //! restricts it ("PROCESS_CONTROL (restricted by PO_NO_PROCESS_CONTROL)")
 DLLLOCAL std::string qore_describe_source_domains(int64 dom);
+
+//! returns the functional domains of \a domain that the parse options \a po deny: a restricting domain that is set,
+//! and a domain that the code has to allow explicitly that is not (see qore_parse_options_allow_domain(), qore#152)
+DLLLOCAL int64 qore_parse_options_denied_domains(const QoreParseOptions& po, int64 domain);
 
 //! The parse options that code must be parsed with to be run by IR, JIT or tiered execution or compiled by qcc
 /** This is \c PO_MODERN: \c PO_ALLOW_BARE_REFS | \c PO_ASSUME_LOCAL (together \c PO_NEW_STYLE) | \c PO_REQUIRE_TYPES |

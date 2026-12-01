@@ -1975,7 +1975,12 @@ bool qore_ir_compute_function_effect_summaries(
                         || (inst->opcode == QoreIROpcode::Invoke
                             && static_cast<const QoreIRInvokeInstruction*>(inst)
                                 ->invoke_opcode == QoreIROpcode::CallClosureDirect)))) {
-                    if (has_ref_args || !callee) {
+                    // a builtin of the DEBUGGER domain can set the caller's variables by name
+                    // (set_local_var_value(), set_thread_var_value(), Program::setThreadVarValue()), which no static
+                    // write records: native code that keeps a top-level local variable across the call reloads it
+                    // (qore#2685)
+                    if (has_ref_args || !callee
+                            || (!callee->isUser() && (callee->getFunctionality() & QDOM_DEBUGGER))) {
                         effect.local_may_invalidate = true;
                         effect.local_may_modify_runtime_locals = true;
                         effect.local_modified_runtime_locals.clear();
@@ -13629,13 +13634,14 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
     const bool enable_query_licm =
         !QORE_ENV_IS_SET("QORE_DISABLE_IR_QUERY_LICM");
 
-    for (const QoreIRNaturalLoop& loop : loops) {
-        if (qore_ir_analysis_cancelled(check_count, "IR loop-invariant code motion")) {
-            break;
-        }
-        std::unordered_set<size_t> loop_blocks(loop.blocks.begin(), loop.blocks.end());
-        std::unordered_map<uint32_t, size_t> definition_blocks;
-        std::unordered_map<uint32_t, QoreIRInstruction*> definitions;
+    // the block and the instruction defining each value, built once for all loops (qore#8141): the
+    // only change that the loops below make to the instructions is the hoisting of instructions
+    // into a preheader, which keeps their objects and their result values, and which updates the
+    // blocks of the values it moves; a result value is defined once (the IR verifier rejects a
+    // duplicate result value id)
+    std::unordered_map<uint32_t, size_t> definition_blocks;
+    std::unordered_map<uint32_t, QoreIRInstruction*> definitions;
+    if (!loops.empty()) {
         for (size_t block_id = 0; block_id < cfg.blocks.size(); ++block_id) {
             for (const auto& inst : cfg.blocks[block_id]->instructions) {
                 if (qore_ir_analysis_cancelled(check_count, "IR loop-invariant code motion")) {
@@ -13646,10 +13652,20 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
                 }
                 if (inst->result.isValid()) {
                     definition_blocks[inst->result.id] = block_id;
-                    definitions[inst->result.id] = inst.get();
+                    // the update after a hoist relies on it
+                    [[maybe_unused]] bool defined_once =
+                        definitions.insert_or_assign(inst->result.id, inst.get()).second;
+                    assert(defined_once);
                 }
             }
         }
+    }
+
+    for (const QoreIRNaturalLoop& loop : loops) {
+        if (qore_ir_analysis_cancelled(check_count, "IR loop-invariant code motion")) {
+            break;
+        }
+        std::unordered_set<size_t> loop_blocks(loop.blocks.begin(), loop.blocks.end());
 
         std::unordered_set<const LocalVar*> mutated;
         if (!qore_ir_collect_mutated_locals(loop, cfg, mutated, check_count)) {
@@ -13797,6 +13813,10 @@ static void qore_ir_optimize_intern(QoreIRFunction& func, QoreIROptimizationStat
             }
             insert_at = preheader_instructions.insert(insert_at, std::move(moved_it->second));
             ++insert_at;
+            // the value is now defined in the preheader; its instruction object is the same
+            assert(definitions.find(inst->result.id) != definitions.end()
+                && definitions.find(inst->result.id)->second == inst);
+            definition_blocks[inst->result.id] = loop.preheader;
             ++local_stats.instructions_hoisted;
         }
     }

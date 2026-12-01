@@ -1,17 +1,5 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-exec-mode: children - its checks run in child processes that set their own execution modes
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-
-%modern
-%no-child-restrictions
-%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
-%requires QUnit
-%requires ../TestInterpreter.qm
-%requires FsUtil
-%requires ../ExecModeHarness.qm
-
-%exec-class AggregateProjectionCancellationTest
 
 #! an aggregate-return projection pass stopped at any of its checks leaves the function valid (#7426 review)
 /** The aggregate-return projections (qore_ir_fuse_aggregate_return_projections(), run on the JIT batch of a function
@@ -27,7 +15,7 @@
     sample), with JIT execution and in a qcc executable, and requires the program's output.  It is skipped with a
     release build, which has no such setting.
 */
-class AggregateProjectionCancellationTest inherits QUnit::Test {
+class AggregateProjectionCancellationBase inherits QUnit::Test {
     public {
         #! the program: nested producers of fresh hashes, consumers, a stored and a chosen aggregate, an index
         const Script = "%modern
@@ -87,16 +75,15 @@ printf(\"%d %d %d %d %d %d %d %d %d\\n\", deep(), consumer(), nested(), stored()
         #! the program's output
         const Expected = "8 3 7 42 31 41 52 60 133\n";
 
-        #! the operations of the pass that JIT execution reaches with the program
-        const JitOperations = (
+        const CopyOperations = (
             "IR fresh aggregate argument copy elision",
             "IR fresh aggregate argument copy selection",
-            "IR aggregate-return projection candidate analysis",
-            "IR aggregate-return defined value analysis",
         );
+        const CandidateAnalysis = "IR aggregate-return projection candidate analysis";
+        const DefinedValueAnalysis = "IR aggregate-return defined value analysis";
 
-        #! the operations of the pass that AOT compilation reaches with the program
-        const AotOperations = JitOperations + (
+        #! the operations exercised only by qcc
+        const AotOnlyOperations = (
             "IR aggregate virtualization rewrite preparation",
             "IR aggregate phi rewrite preparation",
             "IR dead aggregate-return call analysis",
@@ -113,19 +100,35 @@ printf(\"%d %d %d %d %d %d %d %d %d\\n\", deep(), consumer(), nested(), stored()
 
     private {
         string qore_bin = TestInterpreter::qore_interpreter();
-        string libqore_dir;
+        int part;
+        string lib_env;
         string qcc_bin;
         string dir;
         string script_path;
     }
 
-    constructor() : QUnit::Test("AggregateProjectionCancellation", "1.0", \ARGV) {
-        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+    constructor(string name, int part) : QUnit::Test(name, "1.0", \ARGV) {
+        self.part = part;
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        if (Qore::PlatformOS == "Linux") {
+            lib_env = "LD_LIBRARY_PATH=" + libqore_dir + " ";
+        } else if (Qore::PlatformOS == "Darwin") {
+            lib_env = "DYLD_LIBRARY_PATH=" + libqore_dir + " ";
+        }
         qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
             ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : dirname(qore_bin) + "/qcc");
-        addTestCase("JIT: a projection pass stopped at any check leaves the function valid", \testJit());
-        addTestCase("AOT: a projection pass stopped at any check leaves the function valid", \testAot());
+        addPartCase(1, "JIT cancellation during copy and projection analysis", \testJit());
+        addPartCase(2, "AOT cancellation during copy elision and selection", \testAot(), (CopyOperations,));
+        addPartCase(3, "AOT cancellation during candidate analysis and rewrite preparation",
+            \testAot(), ((CandidateAnalysis,) + AotOnlyOperations,));
+        addPartCase(4, "AOT cancellation during defined value analysis", \testAot(), ((DefinedValueAnalysis,),));
         set_return_value(main());
+    }
+
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
     }
 
     globalSetUp() {
@@ -162,15 +165,15 @@ printf(\"%d %d %d %d %d %d %d %d %d\\n\", deep(), consumer(), nested(), stored()
     private string runAot(*string operation, *int n) {
         string exe = dir + "/aggregate-projection-cancellation";
         int rc;
-        string out = backquote(sprintf("%sLD_LIBRARY_PATH=%s %s -O3 -o %s %s 2>&1", cancelEnv(operation, n),
-            libqore_dir, qcc_bin, exe, script_path), \rc);
+        string out = backquote(sprintf("%s%s%s -O3 -o %s %s 2>&1", cancelEnv(operation, n),
+            lib_env, qcc_bin, exe, script_path), \rc);
         string what = operation ? sprintf("%s stopped at check %d", operation, n) : "not stopped";
         assertEq(0, rc, what + ": qcc compiles the program: " + out);
         # the executable runs in its default environment (QORE_JIT_TIMING=1 only, which traces native compilation); its
         # output on stdout and stderr apart from the module loader's warnings and the native compilation trace, which
         # are not output of the program (qore#7805)
-        hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s %s",
-            libqore_dir, exe), NOTHING, "QORE_JIT_TIMING=1");
+        hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(lib_env + exe,
+            NOTHING, "QORE_JIT_TIMING=1");
         assertEq(0, res.rc, what + ": the executable runs: " + res.out);
         assertEq(Expected, res.stdout, what + ": the executable's output");
         assertEq("", res.stderr, what + ": the executable's stderr");
@@ -193,23 +196,23 @@ printf(\"%d %d %d %d %d %d %d %d %d\\n\", deep(), consumer(), nested(), stored()
 
     testJit() {
         runJit();
-        if (runJit(JitOperations[0], 1) !~ /QORE_DEBUG_IR_ANALYSIS_CANCEL: /) {
+        if (runJit(CopyOperations[0], 1) !~ /QORE_DEBUG_IR_ANALYSIS_CANCEL: /) {
             testSkip("libqore is not a debug build: QORE_DEBUG_IR_ANALYSIS_CANCEL is not available");
         }
-        foreach string operation in (JitOperations) {
+        foreach string operation in (CopyOperations + (CandidateAnalysis, DefinedValueAnalysis)) {
             sweep(operation, \runJit());
         }
     }
 
-    testAot() {
+    testAot(list<string> operations) {
         if (!is_file(qcc_bin)) {
             testSkip("qcc is not available");
         }
         runAot();
-        if (runAot(AotOperations[0], 1) !~ /QORE_DEBUG_IR_ANALYSIS_CANCEL: /) {
+        if (runAot(CopyOperations[0], 1) !~ /QORE_DEBUG_IR_ANALYSIS_CANCEL: /) {
             testSkip("libqore is not a debug build: QORE_DEBUG_IR_ANALYSIS_CANCEL is not available");
         }
-        foreach string operation in (AotOperations) {
+        foreach string operation in (operations) {
             sweep(operation, \runAot());
         }
     }

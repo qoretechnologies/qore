@@ -219,7 +219,7 @@ public class UrlDownloader {
     /** Can be called from any thread, for example from a signal handler; the download in progress fails with
         \c DOWNLOAD-CANCELLED, and so do all further calls to @ref download()
     */
-    cancel() {
+    cancel() [dom=THREAD_CONTROL] {
         AutoLock al(m);
         if (cancelled) {
             return;

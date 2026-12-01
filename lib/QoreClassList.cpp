@@ -444,10 +444,13 @@ void QoreClassList::runtimeAssimilate(QoreClassList& n, qore_ns_private& ns) {
 }
 
 QoreHashNode* QoreClassList::getInfo() {
-    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
-    for (hm_qc_t::iterator i = hm.begin(), e = hm.end(); i != e; ++i)
+    // the hash is held while its lists are made, so that a failed allocation (std::bad_alloc) loses nothing; a list
+    // whose member cannot be created is released by setKeyValue() (qore#8071)
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
+    for (hm_qc_t::iterator i = hm.begin(), e = hm.end(); i != e; ++i) {
         h->setKeyValue(i->first, i->second.cls->getMethodList(), nullptr);
-    return h;
+    }
+    return h.release();
 }
 
 void QoreClassList::clearConstants(QoreListNode& l) {

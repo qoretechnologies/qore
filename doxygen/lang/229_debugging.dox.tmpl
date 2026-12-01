@@ -431,7 +431,9 @@ qdbg-remote localhost:8001 < commands.txt
       printed once when a debugger attaches (see @ref aot_debugging).  The user modules of the %Qore build are
       compiled without it unless configured with <tt>-DQORE_QMOD_DEBUGGING=ON</tt>.
     - Use <tt>qcc -O0 -g</tt> to step into pure Qore functions. At <tt>-O3</tt>, qcc can replace a call with its
-      computed result. A call folded away entirely has no runtime frame or statement events, even with <tt>-g</tt>.
+      computed result. A call folded away entirely has no runtime frame or statement events, even with <tt>-g</tt>;
+      code compiled with <tt>-g</tt> does not fold, fuse or project the calls of functions and methods that
+      a debugger can step into at any optimization level, only the calls whose result is known at compile time.
     - In AOT-compiled code, whose calls have no columns, stepping into a call matches the functions that the
       statement calls with the name of the call and the number of its calls before it; when an operand of a
       conditional operator, such as <tt>?:</tt>, <tt>&&</tt> or <tt>||</tt>, is not evaluated, a later call with the

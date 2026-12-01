@@ -1636,6 +1636,10 @@ int RunTimeResolvedMethodReferenceNode::checkObject(ExceptionSink* xsink) const 
     return 0;
 }
 
+int RunTimeResolvedMethodReferenceNode::checkObjectForFastCall(ExceptionSink* xsink) const {
+    return checkObject(xsink);
+}
+
 int RunTimeObjectMethodReferenceNode::checkObject(ExceptionSink* xsink) const {
     // the status is read inline, without the exported call of QoreObject::isValid() (#5692)
     if (obj && qore_object_private::get(*obj)->status == OS_DELETED) {
@@ -2497,6 +2501,10 @@ int UnresolvedStaticMethodCallReferenceNode::parseInit(QoreValue& val, QoreParse
         parse_error(*loc, "explicit type arguments are not supported in the call reference '\\%s()' to a method; "
             "call the method, or reference a function", scope->ostr);
         return -1;
+    }
+    // a call reference that names a deprecated class (qore#95)
+    if (qc && scope->size() > 1) {
+        qore_class_private::get(*qc)->parseCheckDeprecated(loc);
     }
     // a reference to a function defined in a namespace
     auto make_function_ref = [&](const FunctionEntry* fe) -> int {

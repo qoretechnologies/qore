@@ -5016,6 +5016,79 @@ nothing Program::setGlobalVarValue(string variable_name, auto value) [flags=NAME
    p->setGlobalVarValue(variable_name->c_str(), value.refSelf(), xsink);
 }
 
+//! returns the variables of the %Program that have a value for each thread, with the current thread's values
+/** The top-level local variables of the %Program that are instantiated in the current thread and its
+    @ref thread_local "thread_local" variables, as @ref Qore::get_thread_vars() "get_thread_vars()" returns them for
+    the current %Program
+
+    @par Example:
+    @code{.py}
+hash<auto> h = pgm.getThreadVars();
+    @endcode
+
+    @return a hash of the variables in the format of @ref Qore::get_thread_vars() "get_thread_vars()"
+
+    @throw DEBUGGING the %Program does not allow debugging (see @ref Qore::PO_NO_DEBUGGING "PO_NO_DEBUGGING")
+    @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the value holds code of
+    a %Program that is not (a closure, a call reference or an object, also in a hash or a list), which would answer
+    for the host (see @ref sandbox_lent_program_information)
+
+    @see @ref Qore::get_thread_vars()
+
+    @since %Qore 3.0
+ */
+hash<auto> Program::getThreadVars() [dom=DEBUGGER] {
+    // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
+    if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    if (!p->checkAllowDebugging(xsink)) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(qore_program_private::get(*p)->getThreadVars(xsink), xsink);
+    if (rv && qore_program_check_fetched_code_value(p, *rv, "Program::getThreadVars()", xsink)) {
+        return QoreValue();
+    }
+    return rv.release();
+}
+
+//! sets the current thread's value of a top-level local variable or of a thread_local variable of the %Program
+/** As @ref Qore::set_thread_var_value() "set_thread_var_value()" for the current %Program
+
+    @par Example:
+    @code{.py}
+pgm.setThreadVarValue("counter", 1);
+    @endcode
+
+    @param variable_name the name of a top-level local variable, or the namespace-qualified name of a
+    @ref thread_local "thread_local" variable, as returned by @ref getThreadVars()
+    @param value the value to assign
+
+    @throw UNKNOWN-VARIABLE the name is not that of a top-level local variable that is instantiated in the current
+    thread or of a @ref thread_local "thread_local" variable, or the name contains a NUL character
+    @throw AOT-FRAME-ERROR the @ref exec_mode_aot "AOT-compiled" top-level code keeps the variable in native code
+    @throw DEBUGGING the %Program does not allow debugging (see @ref Qore::PO_NO_DEBUGGING "PO_NO_DEBUGGING")
+
+    @see @ref Qore::set_thread_var_value()
+
+    @since %Qore 3.0
+ */
+nothing Program::setThreadVarValue(string variable_name, auto value) [dom=DEBUGGER;flags=NAMED_ARGS] {
+    // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
+    if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // the name is looked up as a C string, which would be cut at a NUL character and name another variable
+    if (q_check_no_nul(variable_name->c_str(), variable_name->size(), "variable name", "variable names",
+            "UNKNOWN-VARIABLE", xsink)) {
+        return QoreValue();
+    }
+    if (!p->checkAllowDebugging(xsink)) {
+        return QoreValue();
+    }
+    qore_program_private::get(*p)->setThreadVarValue(variable_name->c_str(), value.refSelf(), xsink);
+}
+
 //! finds all variants of a function or class method and returns a list of the results
 /** @param function_name the function or class method name; may also be namespace-justified
 

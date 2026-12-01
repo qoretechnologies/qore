@@ -522,6 +522,9 @@ test-ast-ubuntu-amd64:
     QORE_TEST_EXCLUDE_EXEC_MODE_CHILDREN: "1"
     QORE_TEST_DIRS: 'qore/classes qore/closures qore/enums qore/functions qore/misc qore/namespaces qore/operators qore/stack qore/statements qore/strings qore/values qore/vars'
     TEST_TIMEOUT: "600"
+    # and the tests of the CMake build helpers with the Ninja generator, which no other job runs (qore#8175; see
+    # test-ubuntu.sh)
+    QORE_CI_NINJA_CMAKE_HELPERS: "1"
   before_script:
     - . test/docker_test/tree-tested-skip.sh
     - |

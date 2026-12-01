@@ -1175,13 +1175,13 @@ int qore_absolute_time::addRelative(const qore_relative_time& dt) {
             normalize_day(tm.year, tm.month, tm.day);
         }
 
-        // get epoch offset for same time on the target day
+        // the same local time on the target day, converted to an instant as by date construction, so that a local
+        // time that exists keeps its time of day, and one in a gap or an overlap of a transition is resolved as
+        // documented (date_local_time_conversion); the time components are then added in elapsed time (qore#8184)
         epoch = qore_date_info::getEpochSeconds(tm.year, tm.month, tm.day, tm.hour, tm.minute, tm.second);
+        setLocalIntern(tm.us);
 
-        // adjust for new UTC offset for target day at the original time
-        epoch -= AbstractQoreZoneInfo::getUTCOffset(zone, epoch);
-
-        usecs = tm.us;
+        usecs = us;
     } else {
         usecs = us;
     }
@@ -1562,6 +1562,447 @@ int qore_date_private::raiseOverflow(int code, const char* op, ExceptionSink* xs
             "(%d to %d)", op, units[code], std::numeric_limits<int>::min(), std::numeric_limits<int>::max());
     }
     return -1;
+}
+
+// truncation and rounding of date/time values to a unit (qore#2947)
+
+//! an instant or a local time in microseconds from the epoch; 128 bits hold every date in microseconds
+typedef __int128 qore_date_us_t;
+
+//! returns the length of a unit of a fixed length (QDU_HOUR or smaller) in microseconds
+static int64 qore_date_unit_length(qore_date_unit_e unit) {
+    switch (unit) {
+        case QDU_MICROSECOND: return 1;
+        case QDU_MILLISECOND: return 1000;
+        case QDU_SECOND: return MICROSECS_PER_SEC;
+        case QDU_MINUTE: return MICROSECS_PER_MINUTE;
+        case QDU_HOUR: return MICROSECS_PER_HOUR;
+        default: break;
+    }
+    assert(false);
+    return 1;
+}
+
+//! returns the floor of a / b for b > 0
+static qore_date_us_t qore_date_floor_div(qore_date_us_t a, int64 b) {
+    assert(b > 0);
+    qore_date_us_t q = a / b;
+    if (a % b < 0) {
+        --q;
+    }
+    return q;
+}
+
+//! returns the UTC offset in seconds of the zone at the instant
+static int qore_date_us_offset(const AbstractQoreZoneInfo* zone, qore_date_us_t t) {
+    return AbstractQoreZoneInfo::getUTCOffset(zone,
+        qore_date_saturate_int64(qore_date_floor_div(t, MICROSECS_PER_SEC)));
+}
+
+//! returns the local time of the instant in the zone
+static qore_date_us_t qore_date_us_local(const AbstractQoreZoneInfo* zone, qore_date_us_t t) {
+    return t + static_cast<qore_date_us_t>(qore_date_us_offset(zone, t)) * MICROSECS_PER_SEC;
+}
+
+//! returns the local time of the start of the unit that holds the local time
+static qore_date_us_t qore_date_unit_start(qore_date_us_t local, qore_date_unit_e unit) {
+    switch (unit) {
+        case QDU_DAY:
+            return qore_date_floor_div(local, MICROSECS_PER_AVG_DAY) * MICROSECS_PER_AVG_DAY;
+
+        case QDU_WEEK: {
+            qore_date_us_t days = qore_date_floor_div(local, MICROSECS_PER_AVG_DAY);
+            // 1970-01-01 was a Thursday: the days since the last Monday are (days + 3) mod 7
+            int since_monday = static_cast<int>((days + 3) % 7);
+            if (since_monday < 0) {
+                since_monday += 7;
+            }
+            return (days - since_monday) * MICROSECS_PER_AVG_DAY;
+        }
+
+        case QDU_MONTH:
+        case QDU_YEAR: {
+            qore_simple_tm tm;
+            tm.set(qore_date_saturate_int64(qore_date_floor_div(local, MICROSECS_PER_SEC)), 0);
+            return static_cast<qore_date_us_t>(qore_date_info::getEpochSeconds(tm.year,
+                unit == QDU_MONTH ? tm.month : 1, 1)) * MICROSECS_PER_SEC;
+        }
+
+        default: {
+            int64 len = qore_date_unit_length(unit);
+            return qore_date_floor_div(local, len) * len;
+        }
+    }
+}
+
+//! returns the local time of the start of the unit after the one that starts at the given local time
+static qore_date_us_t qore_date_next_unit_start(qore_date_us_t start, qore_date_unit_e unit) {
+    switch (unit) {
+        case QDU_DAY:
+            return start + MICROSECS_PER_AVG_DAY;
+
+        case QDU_WEEK:
+            return start + 7 * MICROSECS_PER_AVG_DAY;
+
+        case QDU_MONTH:
+        case QDU_YEAR: {
+            qore_simple_tm tm;
+            tm.set(qore_date_saturate_int64(qore_date_floor_div(start, MICROSECS_PER_SEC)), 0);
+            // the day after the last day of the month or of the year, so that the year is never incremented past the
+            // range of an int
+            int month = unit == QDU_MONTH ? tm.month : 12;
+            return (static_cast<qore_date_us_t>(qore_date_info::getEpochSeconds(tm.year, month,
+                qore_date_info::getLastDayOfMonth(month, tm.year))) + SECS_PER_DAY) * MICROSECS_PER_SEC;
+        }
+
+        default:
+            // a unit of a fixed length
+            return start + qore_date_unit_length(unit);
+    }
+}
+
+//! returns the earliest instant in [lo, hi] whose local time is at or after the given local time
+/** The range is within a transition of the zone, where the local time increases with the instant; if the local time
+    of \a hi is before the given local time, \a hi is returned
+*/
+static qore_date_us_t qore_date_first_at_local(const AbstractQoreZoneInfo* zone, qore_date_us_t lo,
+        qore_date_us_t hi, qore_date_us_t local) {
+    if (qore_date_us_local(zone, lo) >= local) {
+        return lo;
+    }
+    // invariant: local(lo) < local <= local(hi)
+    while (hi - lo > 1) {
+        qore_date_us_t mid = lo + (hi - lo) / 2;
+        if (qore_date_us_local(zone, mid) >= local) {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    return hi;
+}
+
+//! finds an instant whose local time in the zone is the given local time
+/** The local time can occur more than once (when the clock is set back by a transition) or not at all (when a
+    transition skips it); the candidates are the local time with the UTC offset of the zone at \a hint and with the
+    UTC offsets in effect around the local time.
+
+    @param zone the zone
+    @param local the local time
+    @param hint an instant near the local time
+    @param earliest true for the earliest occurrence, false for the latest
+    @param after if not null, an occurrence must be after this instant
+    @param not_after if not null, an occurrence must not be after this instant
+    @param rv the occurrence found
+    @param min_off the smallest UTC offset of the candidates
+    @param max_off the largest UTC offset of the candidates
+
+    @return true if the local time occurs within the bounds
+*/
+static bool qore_date_find_local(const AbstractQoreZoneInfo* zone, qore_date_us_t local, qore_date_us_t hint,
+        bool earliest, const qore_date_us_t* after, const qore_date_us_t* not_after, qore_date_us_t& rv,
+        int& min_off, int& max_off) {
+    int hint_off = qore_date_us_offset(zone, hint);
+    qore_date_us_t p = local - static_cast<qore_date_us_t>(hint_off) * MICROSECS_PER_SEC;
+    // the UTC offsets in effect around the local time: before and after any transition near it
+    const int offsets[] = {
+        hint_off,
+        qore_date_us_offset(zone, p),
+        qore_date_us_offset(zone, p - MICROSECS_PER_AVG_DAY),
+        qore_date_us_offset(zone, p + MICROSECS_PER_AVG_DAY),
+    };
+    min_off = hint_off;
+    max_off = hint_off;
+    bool found = false;
+    for (int off : offsets) {
+        if (off < min_off) {
+            min_off = off;
+        } else if (off > max_off) {
+            max_off = off;
+        }
+        qore_date_us_t s = local - static_cast<qore_date_us_t>(off) * MICROSECS_PER_SEC;
+        if ((after && s <= *after) || (not_after && s > *not_after) || qore_date_us_offset(zone, s) != off) {
+            continue;
+        }
+        if (!found || (earliest ? s < rv : s > rv)) {
+            rv = s;
+            found = true;
+        }
+    }
+    return found;
+}
+
+//! returns an instant whose local time in the zone is the given local time
+/** As qore_date_find_local(), but if the local time does not occur within the bounds, because a transition skipped
+    it, the first instant whose local time is after it is returned
+*/
+static qore_date_us_t qore_date_from_local(const AbstractQoreZoneInfo* zone, qore_date_us_t local,
+        qore_date_us_t hint, bool earliest, const qore_date_us_t* after, const qore_date_us_t* not_after) {
+    qore_date_us_t rv = 0;
+    int min_off;
+    int max_off;
+    if (qore_date_find_local(zone, local, hint, earliest, after, not_after, rv, min_off, max_off)) {
+        return rv;
+    }
+    // the local time was skipped by a transition: the first instant after it is between the candidates
+    qore_date_us_t lo = local - static_cast<qore_date_us_t>(max_off) * MICROSECS_PER_SEC;
+    qore_date_us_t hi = local - static_cast<qore_date_us_t>(min_off) * MICROSECS_PER_SEC;
+    if (after && lo <= *after) {
+        lo = *after + 1;
+    }
+    if (not_after && hi > *not_after) {
+        hi = *not_after;
+    }
+    if (hi < lo) {
+        hi = lo;
+    }
+    return qore_date_first_at_local(zone, lo, hi, local);
+}
+
+//! returns the start of the unit that holds the instant in local time
+/** The start is an instant at or before \a t whose local time is the start of the unit: for a unit of a fixed length
+    (QDU_HOUR and smaller), the latest such instant, so that an hour repeated by a transition to standard time is a
+    unit of its own, and for a longer unit the earliest; if the local time of the start was skipped by a transition,
+    the first instant after it
+*/
+static qore_date_us_t qore_date_truncate_us(const AbstractQoreZoneInfo* zone, qore_date_us_t t,
+        qore_date_unit_e unit) {
+    if (unit <= QDU_SECOND) {
+        // UTC offsets are whole seconds: the start does not depend on the zone
+        int64 len = qore_date_unit_length(unit);
+        return qore_date_floor_div(t, len) * len;
+    }
+    qore_date_us_t start = qore_date_unit_start(qore_date_us_local(zone, t), unit);
+    return qore_date_from_local(zone, start, t, unit > QDU_HOUR, nullptr, &t);
+}
+
+//! returns the instant rounded to the nearest start of a unit in elapsed time, half up
+static qore_date_us_t qore_date_round_us(const AbstractQoreZoneInfo* zone, qore_date_us_t t, qore_date_unit_e unit) {
+    if (unit <= QDU_SECOND) {
+        // UTC offsets are whole seconds: the start does not depend on the zone
+        int64 len = qore_date_unit_length(unit);
+        return qore_date_floor_div(t + len / 2, len) * len;
+    }
+    qore_date_us_t start_local = qore_date_unit_start(qore_date_us_local(zone, t), unit);
+    qore_date_us_t start = qore_date_from_local(zone, start_local, t, unit > QDU_HOUR, nullptr, &t);
+    // the first instant after the value whose local time is the start of the next unit
+    qore_date_us_t next = qore_date_from_local(zone, qore_date_next_unit_start(start_local, unit), t, true, &t,
+        nullptr);
+    if (unit <= QDU_HOUR) {
+        // a transition between the value and the next start can start a unit: when the clock is set back, the local
+        // time after it can be the start of a unit again (ex: 02:00 CET after 02:59 CEST)
+        int off = qore_date_us_offset(zone, t);
+        if (qore_date_us_offset(zone, next) != off) {
+            // the first instant after the value with another UTC offset; invariant: off(lo) == off != off(hi)
+            qore_date_us_t lo = t;
+            qore_date_us_t hi = next;
+            while (hi - lo > 1) {
+                qore_date_us_t mid = lo + (hi - lo) / 2;
+                if (qore_date_us_offset(zone, mid) == off) {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            // the start of the unit at the transition, if the local time after it is the start of a unit, or else the
+            // first start of a unit after the transition
+            qore_date_us_t trans_start = qore_date_truncate_us(zone, hi, unit);
+            if (trans_start <= t) {
+                trans_start = qore_date_from_local(zone,
+                    qore_date_unit_start(qore_date_us_local(zone, hi), unit) + qore_date_unit_length(unit), hi, true,
+                    &t, nullptr);
+            }
+            if (trans_start > t && trans_start < next) {
+                next = trans_start;
+            }
+        }
+    }
+    // the start of the next unit if it is as close or closer in elapsed time
+    return (t - start) >= (next - t) ? next : start;
+}
+
+//! sets the value to the instant in microseconds unless it is out of the range of an absolute date
+/** @param t the original value
+    @param r the result
+    @param epoch the epoch offset of the value to set
+    @param us the microseconds of the value to set
+
+    @return QDO_NONE, or QDO_ABSOLUTE if the result is out of the range of an absolute date and further from the range
+    than the original value (which can be out of the range, ex: from a date string with the largest year), in which
+    case the value is not changed
+*/
+static int qore_date_set_result(qore_date_us_t t, qore_date_us_t r, int64& epoch, unsigned& us) {
+    constexpr qore_date_us_t max_us = (static_cast<qore_date_us_t>(QORE_DATE_MAX_EPOCH) + 1) * MICROSECS_PER_SEC - 1;
+    constexpr qore_date_us_t min_us = static_cast<qore_date_us_t>(QORE_DATE_MIN_EPOCH) * MICROSECS_PER_SEC;
+    if ((r > max_us && r > t) || (r < min_us && r < t)) {
+        return QDO_ABSOLUTE;
+    }
+    qore_date_us_t secs = qore_date_floor_div(r, MICROSECS_PER_SEC);
+    epoch = static_cast<int64>(secs);
+    us = static_cast<unsigned>(r - secs * MICROSECS_PER_SEC);
+    return QDO_NONE;
+}
+
+int qore_absolute_time::truncate(qore_date_unit_e unit) {
+    qore_date_us_t t = static_cast<qore_date_us_t>(epoch) * MICROSECS_PER_SEC + us;
+    return qore_date_set_result(t, qore_date_truncate_us(zone, t, unit), epoch, us);
+}
+
+int qore_absolute_time::round(qore_date_unit_e unit) {
+    qore_date_us_t t = static_cast<qore_date_us_t>(epoch) * MICROSECS_PER_SEC + us;
+    return qore_date_set_result(t, qore_date_round_us(zone, t, unit), epoch, us);
+}
+
+int64 qore_absolute_time::checkLocal(const AbstractQoreZoneInfo* zone, int64 local, int off, int64 e) {
+    int eoff = AbstractQoreZoneInfo::getUTCOffset(zone, e);
+    if (eoff == off) {
+        return e;
+    }
+    for (int i = 0; i < 2; ++i) {
+        int64 c = sat_sub(local, eoff);
+        int coff = AbstractQoreZoneInfo::getUTCOffset(zone, c);
+        if (coff == eoff) {
+            return c;
+        }
+        eoff = coff;
+    }
+    // a local time in a gap has no instant: the instant given is kept
+    return e;
+}
+
+void qore_absolute_time::setMidnight() {
+    if (truncate(QDU_DAY) != QDO_NONE) {
+        // the local day starts before the range of an absolute date (ex: the first day of the range in a zone with a
+        // UTC offset); the value is unchanged, and its local midnight is set as before qore#8165, without an exception
+        assert(epoch < QORE_DATE_MIN_EPOCH + 2 * SECS_PER_DAY);
+        setTime(0, 0, 0, 0);
+    }
+}
+
+//! returns the hours, minutes, seconds and microseconds of a relative date as one duration in microseconds
+static int64 qore_rel_time_us(int hour, int minute, int second, int us) {
+    // fits an int64: 2^31 hours are less than 2^63 microseconds, with the other components of any int value
+    return static_cast<int64>(hour) * MICROSECS_PER_HOUR + static_cast<int64>(minute) * MICROSECS_PER_MINUTE
+        + static_cast<int64>(second) * MICROSECS_PER_SEC + us;
+}
+
+int qore_relative_time::truncate(qore_date_unit_e unit) {
+    switch (unit) {
+        case QDU_YEAR:
+            month = 0;
+            [[fallthrough]];
+        case QDU_MONTH:
+            day = 0;
+            [[fallthrough]];
+        case QDU_DAY:
+            hour = 0;
+            minute = 0;
+            second = 0;
+            us = 0;
+            return QDO_NONE;
+
+        case QDU_WEEK:
+            // a relative date has no week component; rejected by the caller
+            assert(false);
+            return QDO_NONE;
+
+        default:
+            break;
+    }
+    int64 len = qore_date_unit_length(unit);
+    int64 t = qore_rel_time_us(hour, minute, second, us);
+    // toward zero
+    t -= t % len;
+    return setWide(year, month, day, 0, 0, 0, t);
+}
+
+int qore_relative_time::round(qore_date_unit_e unit) {
+    assert(unit <= QDU_HOUR);
+    int64 len = qore_date_unit_length(unit);
+    int64 t = qore_rel_time_us(hour, minute, second, us);
+    int64 rem = t % len;
+    t -= rem;
+    // a remainder of at least half the unit is rounded away from zero; |t| + len fits an int64
+    if (rem >= len - rem) {
+        t += len;
+    } else if (-rem >= len + rem) {
+        t -= len;
+    }
+    return setWide(year, month, day, 0, 0, 0, t);
+}
+
+namespace {
+//! a member of the Qore::DateUnit enum
+struct qore_date_unit_info {
+    //! the member name
+    const char* member;
+    //! the value of the member
+    const char* value;
+};
+
+//! the members of the Qore::DateUnit enum in the order of qore_date_unit_e
+const qore_date_unit_info qore_date_units[] = {
+    {"Microsecond", "microsecond"},
+    {"Millisecond", "millisecond"},
+    {"Second", "second"},
+    {"Minute", "minute"},
+    {"Hour", "hour"},
+    {"Day", "day"},
+    {"Week", "week"},
+    {"Month", "month"},
+    {"Year", "year"},
+};
+static_assert(sizeof(qore_date_units) / sizeof(qore_date_units[0]) == QDU_YEAR + 1,
+    "qore_date_units must have an entry for each qore_date_unit_e value");
+}
+
+int qore_date_private::getUnit(const QoreValue v, qore_date_unit_e& unit, ExceptionSink* xsink) {
+    // the value is an enum member (TAG_ENUM) or a string, which can be held inline
+    QoreStringDataHelper str(v);
+    if (str) {
+        for (int i = 0; i <= QDU_YEAR; ++i) {
+            const char* value = qore_date_units[i].value;
+            if (str.size() == strlen(value) && !memcmp(str.c_str(), value, str.size())) {
+                unit = static_cast<qore_date_unit_e>(i);
+                return 0;
+            }
+        }
+    }
+    if (str) {
+        xsink->raiseException("DATE-UNIT-ERROR", "invalid date unit '%s'; expecting a value of the Qore::DateUnit "
+            "enum", str.c_str());
+    } else {
+        xsink->raiseException("DATE-UNIT-ERROR", "invalid date unit (type '%s'); expecting a value of the "
+            "Qore::DateUnit enum", v.getFullTypeName());
+    }
+    return -1;
+}
+
+int qore_date_private::roundTo(qore_date_unit_e unit, bool round, ExceptionSink* xsink) {
+    if (!relative) {
+        int code = round ? d.abs.round(unit) : d.abs.truncate(unit);
+        if (code != QDO_NONE) {
+            return raiseOverflow(code, round ? "date rounding" : "date truncation", xsink);
+        }
+        return 0;
+    }
+
+    if (unit == QDU_WEEK) {
+        xsink->raiseException("DATE-UNIT-ERROR", "a relative date/time value cannot be %s to DateUnit::Week, as it "
+            "has no week component", round ? "rounded" : "truncated");
+        return -1;
+    }
+    if (round && unit > QDU_HOUR) {
+        xsink->raiseException("DATE-UNIT-ERROR", "a relative date/time value cannot be rounded to DateUnit::%s, as "
+            "relative days, months and years have no fixed length; only DateUnit::Hour and smaller units can round a "
+            "relative date/time value", qore_date_units[unit].member);
+        return -1;
+    }
+    int code = round ? d.rel.round(unit) : d.rel.truncate(unit);
+    if (code != QDO_NONE) {
+        return raiseOverflow(code, round ? "relative date rounding" : "relative date truncation", xsink);
+    }
+    return 0;
 }
 
 int qore_date_private::setRelativeDateSeconds(double secs, ExceptionSink* xsink) {

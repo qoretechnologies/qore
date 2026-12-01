@@ -1,0 +1,29 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module LlmExecutorContextProbe {
+    version = "1.0";
+    desc = "module-owned callback for the LLM executor context test";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+}
+
+public namespace LlmExecutorContextProbe {
+    #! Creates a callback that reports the caller's locale restriction and starts a timer for it to cancel
+    public code<nothing()> sub makeTask(Queue replies) {
+        return sub () {
+            replies.push({
+                "application": get_call_context().applicationId(),
+                "timer": AsyncIoController::addTimerDelay(1D, True),
+                "locale_restricted": SandboxManager::isCallerRestricted(DOM_LOCALE_CONTROL),
+            });
+        };
+    }
+
+    #! Cancels the application's timer from module code, as the LLM retry and deadline paths do
+    public bool sub cancelTimer(int id) {
+        return AsyncIoController::cancelTimer(id);
+    }
+}

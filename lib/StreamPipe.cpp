@@ -31,6 +31,11 @@
 #include <qore/Qore.h>
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/StreamPipe.h"
+#ifdef DEBUG
+#include "qore/intern/ql_debug.h"
+#endif
+
+#include <chrono>
 
 StreamPipe::StreamPipe(bool syncClose, int64 timeout, int64 bufferSize, ExceptionSink *xsink)
         : buffer(bufferSize > 0 ? bufferSize : 4096), broken(false), outputClosed(false), closeFinished(!syncClose),
@@ -104,7 +109,14 @@ int64 PipeInputStream::read(void *ptr, int64 limit, ExceptionSink *xsink) {
         printd(1, "read - buffer empty, before wait\n");
         // a single wait for the pipe's timeout (none if negative): a cancellation request or program
         // interrupt wakes it at once, and the check at the top of the loop then raises it
+#ifdef DEBUG
+        // test hook: the reader waits for data (dbg_stream_pipe_wait_readers(), qore#8159)
+        qore_dbg_stream_pipe_reader_waits(true);
+#endif
         int rc = pipe->readCondVar.waitWithInterrupt(pipe->mutex, pipe->timeout);
+#ifdef DEBUG
+        qore_dbg_stream_pipe_reader_waits(false);
+#endif
         printd(1, "read - buffer empty, after wait, rc: %d\n", rc);
         if (rc == QORE_COND_RESULT_TIMEOUT) {
             xsink->raiseException("TIMEOUT-ERROR", "operation timed out");
@@ -112,6 +124,12 @@ int64 PipeInputStream::read(void *ptr, int64 limit, ExceptionSink *xsink) {
         }
     }
 
+    return copyOut(ptr, limit);
+}
+
+int64 PipeInputStream::copyOut(void *ptr, int64 limit) {
+    assert(pipe->count > 0);
+    assert(limit > 0);
     uint8_t *dst = static_cast<uint8_t *>(ptr);
     while (pipe->count > 0 && limit > 0) {
         printd(1, "read - size: " QLLD ", count: " QLLD ", readPtr: " QLLD ", limit: " QLLD "\n", pipe->size,
@@ -129,6 +147,66 @@ int64 PipeInputStream::read(void *ptr, int64 limit, ExceptionSink *xsink) {
     pipe->writeCondVar.broadcast();
     printd(1, "read - done, releasing lock, returning " QLLD "\n", (int64)(dst - static_cast<uint8_t *>(ptr)));
     return dst - static_cast<uint8_t *>(ptr);
+}
+
+int64 PipeInputStream::readNonBlock(void *ptr, int64 limit, ExceptionSink *xsink) {
+    return readWithTimeout(ptr, limit, 0, xsink);
+}
+
+int64 PipeInputStream::readWithTimeout(void *ptr, int64 limit, int64 timeout_ms, ExceptionSink *xsink) {
+    // a negative timeout waits as read() does: forever, or for the pipe's own timeout
+    if (timeout_ms < 0) {
+        return read(ptr, limit, xsink);
+    }
+    assert(limit > 0);
+    AutoLocker lock(pipe->mutex);
+
+    // 0 does not wait; a positive timeout waits until this point at most, whatever the pipe's own timeout is (capped
+    // at about 31 years, so that the clock's nanoseconds cannot overflow)
+    std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now()
+        + std::chrono::milliseconds(QORE_MIN(timeout_ms, (int64)1000000000000ll));
+    while (true) {
+        // Check for cancellation or program interrupt
+        if (qore_check_cancel(xsink, "pipe read")) {
+            return -1;
+        }
+
+        if (pipe->exception) {
+            pipe->rethrow(xsink);
+            return -1;
+        }
+        if (pipe->broken) {
+            xsink->raiseException("BROKEN-PIPE-ERROR", "one of the streams of the pipe has been destroyed");
+            return -1;
+        }
+
+        if (pipe->count > 0) {
+            return copyOut(ptr, limit);
+        }
+
+        // the end of the stream, or no data in time: no data (InputStream::readWithTimeout())
+        if (pipe->outputClosed || !timeout_ms) {
+            return 0;
+        }
+        // rounded up: a wait of less than a millisecond is still a wait, so that the read does not end before its
+        // timeout
+        std::chrono::steady_clock::duration left = deadline - std::chrono::steady_clock::now();
+        if (left <= std::chrono::steady_clock::duration::zero()) {
+            return 0;
+        }
+        int64 remaining = std::chrono::ceil<std::chrono::milliseconds>(left).count();
+
+        // a cancellation request or program interrupt wakes the wait at once, and the check at the top of the loop
+        // then raises it; a wake-up without data, and the end of the wait, are checked there too
+#ifdef DEBUG
+        // test hook: the reader waits for data (dbg_stream_pipe_wait_readers(), qore#8159)
+        qore_dbg_stream_pipe_reader_waits(true);
+#endif
+        pipe->readCondVar.waitWithInterrupt(pipe->mutex, remaining);
+#ifdef DEBUG
+        qore_dbg_stream_pipe_reader_waits(false);
+#endif
+    }
 }
 
 int64 PipeInputStream::peek(ExceptionSink *xsink) {

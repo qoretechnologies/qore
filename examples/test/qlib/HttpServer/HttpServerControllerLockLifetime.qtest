@@ -29,6 +29,10 @@
     N deleted RWLock object while TID M was holding the lock" in the thread that deleted the controller.  Every method
     of the controller that takes one of its locks now pins the lock object in a local first.
 
+    A stop that joins the stop that runs (qore#8109) waits for it on a Condition with the lock, and takes the lock
+    again when it is woken: the destructor's stop wakes it and the destructor returns, so the joiner took the lock
+    while the members were freed too; it now waits through pins of the lock and of the Condition.
+
     The test holds that window open: the controller's last base class has a destructor that runs after the
     controller's own (destructors of base classes run in the reverse order of their inheritance), when the stop has
     returned and before the members are freed; a thread that waits in the controller then removes a listener, which
@@ -115,6 +119,8 @@ class LockHoldingController inherits AfterControllerDestructor, HttpAsyncSocketI
 class HttpServerControllerLockLifetimeTest inherits QUnit::Test {
     constructor() : QUnit::Test("HTTP async I/O controller: the lock of a deleted controller", "1.0", \ARGV) {
         addTestCase("a controller deleted while a thread inside it takes its lock", \deletedWhileLockedTest());
+        addTestCase("a controller deleted while a stop that joined the destructor's stop takes its lock",
+            \deletedWhileJoinerWakesTest());
         set_return_value(main());
     }
 
@@ -156,5 +162,79 @@ class HttpServerControllerLockLifetimeTest inherits QUnit::Test {
         release.dec();
         assertEq("OBJECT-ALREADY-DELETED", result.get(HangTimeout), "the thread's removal ends with the controller "
             "deleted");
+    }
+
+    #! a thread stops the controller while the destructor's stop runs: it joins that stop, and the destructor's stop
+    #! wakes it; it holds the lock again (at the stop phase "join-woken") when the members are freed
+    deletedWhileJoinerWakesTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for the stop phase hook of the controller");
+        }
+        LockHoldingController ctl();
+        ctl.start();
+        Counter locked = ctl.locked;
+        # the joining thread starts its stop when this reaches zero
+        Counter start_join(1);
+        # reaches zero when the joining thread starts to wait for the destructor's stop
+        Counter joining(1);
+        # the joining thread releases the lock when this reaches zero
+        Counter release(1);
+        int main_tid = gettid();
+        # the threads are let go also when an assertion fails
+        on_exit {
+            if (start_join.getCount()) {
+                start_join.dec();
+            }
+            if (release.getCount()) {
+                release.dec();
+            }
+        }
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopPhaseHook",
+            sub (HttpAsyncSocketIoController c, string phase) {
+                if (gettid() == main_tid) {
+                    # the destructor's stop, before it ends: the other thread's stop joins it
+                    if (phase == "ended") {
+                        start_join.dec();
+                        joining.waitForZero(HangTimeout);
+                    }
+                } else if (phase == "join-wait") {
+                    joining.dec();
+                } else if (phase == "join-woken" && release.getCount()) {
+                    # the lock is held: the members are freed while this waits
+                    locked.dec();
+                    release.waitForZero(HangTimeout);
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopPhaseHook");
+
+        Queue result();
+        # a reference of the thread's own: the deletion below clears the variable that it deletes
+        HttpAsyncSocketIoController joiner_ref = ctl;
+        background sub () {
+            start_join.waitForZero(HangTimeout);
+            try {
+                joiner_ref.stop();
+                result.push("returned");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(sprintf("ERROR: %s: %s", ex.err, ex.desc));
+            }
+        }();
+
+        # the destructor's stop ends while the other thread waits for it; the deletion returns when that thread holds
+        # the lock again, and the members are freed then
+        *hash<ExceptionInfo> err;
+        try {
+            delete ctl;
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq(0, joining.getCount(), "the other thread's stop joined the destructor's stop");
+        assertEq(0, locked.getCount(), "the joining stop held the controller's lock when the controller was deleted");
+        assertEq(NOTHING, err ? sprintf("%s: %s", err.err, err.desc) : NOTHING,
+            "the deletion of the controller raises no exception");
+
+        # the joining stop releases the lock and returns: a stop raises no exception
+        release.dec();
+        assertEq("returned", result.get(HangTimeout), "the joining stop returns");
     }
 }
