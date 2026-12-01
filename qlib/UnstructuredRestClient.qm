@@ -622,8 +622,9 @@ printf("%y\n", result.extracted_data[0].data);
             # ends at once when the thread is cancelled
             return future.get(timeout_ms);
         } catch (hash<ExceptionInfo> ex) {
-            # the request is not left running when the wait ends without its response
-            defer_thread_cancel(sub () { future.cancel(); });
+            # the request is not left running when the wait ends without its response; RestFuture::cancel()
+            # completes even when the thread has been cancelled
+            future.cancel();
             switch (ex.err) {
                 case "FUTURE-TIMEOUT":
                 case "HTTPCLIENT-TIMEOUT":
