@@ -11791,6 +11791,31 @@ bool QoreIRToLLVM::fastEntryArgumentNeedsNothingGuard(const BatchCalleeInfo& cal
     return !fastEntryArgumentKnownNotNothing(value_id);
 }
 
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::fastEntryParamHasNativeTypeGuard(const BatchCalleeInfo& callee_info, unsigned index) const {
+    BatchCalleeParamKind kind = getFastEntryParamKind(callee_info, index);
+    return kind == BatchCalleeParamKind::NativeInt || kind == BatchCalleeParamKind::NativeFloat
+        || kind == BatchCalleeParamKind::NativeBool;
+}
+
+// documented in QoreIRToLLVM.h
+llvm::Value* QoreIRToLLVM::emitFastEntryNativeTypeGuard(const BatchCalleeInfo& callee_info, unsigned index,
+        llvm::Value* boxed) {
+    switch (getFastEntryParamKind(callee_info, index)) {
+        case BatchCalleeParamKind::NativeInt:
+            // an int outside of the inline range is boxed in a node and takes the runtime path
+            return emitIsBoxedInt48(boxed);
+        case BatchCalleeParamKind::NativeFloat:
+            return emitIsBoxedFloat(boxed);
+        case BatchCalleeParamKind::NativeBool:
+            return builder->CreateOr(builder->CreateICmpEQ(boxed, llvm::ConstantInt::get(i64_type, VAL_FALSE)),
+                builder->CreateICmpEQ(boxed, llvm::ConstantInt::get(i64_type, VAL_TRUE)));
+        default:
+            assert(false);
+            return llvm::ConstantInt::getFalse(ctx);
+    }
+}
+
 bool QoreIRToLLVM::fastEntryArgumentKnownNotNothing(uint32_t value_id) const {
     if (known_not_nothing_values.count(value_id)) {
         return true;
@@ -15885,7 +15910,10 @@ void QoreIRToLLVM::emitPopNativeCallFrame(llvm::Module& module) {
 
 const BatchCalleeInfo* QoreIRToLLVM::jitMethodFastEntry(const QoreIRInstruction* inst, int nargs,
         const QoreMethod* method, const QoreClass* qc, const AbstractQoreFunctionVariant* variant,
-        const QoreValue& expr, bool call_gives_args, int arg_start) const {
+        const QoreValue& expr, bool call_gives_args, int arg_start, std::vector<bool>* type_guards) const {
+    if (type_guards) {
+        type_guards->clear();
+    }
     if (aot_mode || !batch_callees || !variant || !method || !qc || !inst || nargs < 0 || arg_start < 0
             || QORE_ENV_IS_SET("QORE_DISABLE_JIT_METHOD_FAST_ENTRY")) {
         return nullptr;
@@ -15909,12 +15937,28 @@ const BatchCalleeInfo* QoreIRToLLVM::jitMethodFastEntry(const QoreIRInstruction*
     for (int i = 0; i < nargs; ++i) {
         arg_ids.push_back(inst->operands[arg_start + i].id);
     }
-    if (fastEntryNativeArgsNeedNothingGuard(*info, arg_ids)) {
-        return nullptr;
-    }
     if (!qore_ir_fast_entry_operands_need_no_binding(call_gives_args, variant, expr, current_ir_func,
             inst->operands, arg_start, nargs)) {
         return nullptr;
+    }
+    // an argument whose boxed value can be NOTHING (the implicit argument $1 of a map, for example) is checked by
+    // emitJitMethodFastEntryOrFallback() for the exact type of its native parameter, and the call takes the runtime
+    // path, which binds it, for a value that does not have it (NOTHING, an int outside of the inline range;
+    // qore#8169); a parameter that takes a boxed value has no such check
+    std::vector<bool> guards(nargs, false);
+    for (int i = 0; i < nargs; ++i) {
+        if (i && !(i % 100) && qore_check_cancel(nullptr, "JIT method fast-entry argument guard analysis")) {
+            return nullptr;
+        }
+        if (fastEntryArgumentNeedsNothingGuard(*info, i, arg_ids[i])) {
+            if (!fastEntryParamHasNativeTypeGuard(*info, i)) {
+                return nullptr;
+            }
+            guards[i] = true;
+        }
+    }
+    if (type_guards) {
+        *type_guards = std::move(guards);
     }
     return info;
 }
@@ -15923,7 +15967,7 @@ llvm::Value* QoreIRToLLVM::emitJitMethodFastEntryOrFallback(llvm::Module& module
         const BatchCalleeInfo& callee_info, const AbstractQoreFunctionVariant* variant, const QoreClass* qc,
         llvm::Value* receiver, llvm::Function* fast_fn, const std::vector<llvm::Value*>& raw_args,
         const std::vector<uint32_t>& raw_arg_ids, const std::vector<llvm::Value*>& boxed_args,
-        llvm::Value* args_array, llvm::Value* arg_cleanups, int nargs,
+        llvm::Value* args_array, llvm::Value* arg_cleanups, int nargs, const std::vector<bool>& type_guards,
         const std::function<llvm::Value*()>& emit_fallback, std::string& error) {
     if (!native_method_context_storage) {
         llvm::BasicBlock& entry = llvm_func->getEntryBlock();
@@ -15945,6 +15989,31 @@ llvm::Value* QoreIRToLLVM::emitJitMethodFastEntryOrFallback(llvm::Module& module
     llvm::BasicBlock* fast_bb = llvm::BasicBlock::Create(ctx, "jit_method_fast", llvm_func);
     llvm::BasicBlock* fallback_bb = llvm::BasicBlock::Create(ctx, "jit_method_fallback", llvm_func);
     llvm::BasicBlock* merge_bb = llvm::BasicBlock::Create(ctx, "jit_method_merge", llvm_func);
+    // the arguments that can be NOTHING or of another type at run time (jitMethodFastEntry()) have the exact type of
+    // their native parameters, or the call takes the runtime path, which binds them (qore#8169); they are checked
+    // before the context of the receiver is installed
+    llvm::Value* args_fit = nullptr;
+    for (int i = 0; i < nargs && static_cast<size_t>(i) < type_guards.size(); ++i) {
+        if (i && !(i % 100) && qore_check_cancel(nullptr, "LLVM method fast-entry argument guard lowering")) {
+            error = "cancelled during LLVM method fast-entry argument guard lowering";
+            return nullptr;
+        }
+        if (!type_guards[i]) {
+            continue;
+        }
+        assert(static_cast<size_t>(i) < raw_args.size() && static_cast<size_t>(i) < raw_arg_ids.size());
+        assert(fastEntryParamHasNativeTypeGuard(callee_info, i));
+        llvm::Value* boxed = (static_cast<size_t>(i) < boxed_args.size() && boxed_args[i])
+            ? boxed_args[i] : boxValue(raw_args[i], raw_arg_ids[i]);
+        llvm::Value* fits = emitFastEntryNativeTypeGuard(callee_info, i, boxed);
+        args_fit = args_fit ? builder->CreateAnd(args_fit, fits) : fits;
+    }
+    if (args_fit) {
+        llvm::BasicBlock* enter_bb = llvm::BasicBlock::Create(ctx, "jit_method_args_fit", llvm_func);
+        builder->CreateCondBr(args_fit, enter_bb, fallback_bb,
+            llvm::MDBuilder(ctx).createBranchWeights(999, 1));
+        builder->SetInsertPoint(enter_bb);
+    }
     llvm::Value* entered = receiver
         ? builder->CreateCall(try_enter, {native_method_context_storage, receiver, make_ptr(qc), make_ptr(variant),
             xsink_arg})
@@ -30882,9 +30951,10 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             // JIT: a method of the current object, whose target cannot be overridden, is called through its fast entry
             // when its arguments need no binding (qore#8168)
             const BatchCalleeInfo* jit_self_method_callee = nullptr;
+            std::vector<bool> jit_self_method_callee_guards;
             if (!aot_mode && !fused_string_consumer && !direct_inst->has_ref_args) {
                 jit_self_method_callee = jitMethodFastEntry(inst, nargs, direct_inst->method, direct_inst->qc,
-                    direct_inst->variant, direct_inst->expr, call_gives_args, 0);
+                    direct_inst->variant, direct_inst->expr, call_gives_args, 0, &jit_self_method_callee_guards);
                 if (jit_self_method_callee && !module.getFunction(jit_self_method_callee->fast_name)) {
                     jit_self_method_callee = nullptr;
                 }
@@ -31098,7 +31168,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     call_result = emitJitMethodFastEntryOrFallback(module, llvm_func, *jit_self_method_callee,
                         direct_inst->variant, direct_inst->method->getClass(), nullptr, method_fast_fn, raw_args, raw_arg_ids,
                         boxed_args,
-                        args_array, has_arg_cleanups ? arg_cleanups : nullptr, nargs, emit_helper_call, error);
+                        args_array, has_arg_cleanups ? arg_cleanups : nullptr, nargs, jit_self_method_callee_guards,
+                        emit_helper_call, error);
                     if (!call_result) {
                         return false;
                     }
@@ -31187,9 +31258,10 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             // JIT: a method of the current object, whose target cannot be overridden, is called through its fast entry
             // when its arguments need no binding (qore#8168)
             const BatchCalleeInfo* jit_self_method_callee = nullptr;
+            std::vector<bool> jit_self_method_callee_guards;
             if (!aot_mode && !invoke_inst->has_ref_args) {
                 jit_self_method_callee = jitMethodFastEntry(inst, nargs, invoke_inst->method, invoke_inst->qc,
-                    invoke_inst->variant, invoke_inst->expr, call_gives_args, 0);
+                    invoke_inst->variant, invoke_inst->expr, call_gives_args, 0, &jit_self_method_callee_guards);
                 if (jit_self_method_callee && !module.getFunction(jit_self_method_callee->fast_name)) {
                     jit_self_method_callee = nullptr;
                 }
@@ -31381,7 +31453,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     call_result = emitJitMethodFastEntryOrFallback(module, llvm_func, *jit_self_method_callee,
                         invoke_inst->variant, invoke_inst->method->getClass(), nullptr, method_fast_fn, raw_args, raw_arg_ids,
                         boxed_args,
-                        args_array, has_arg_cleanups ? arg_cleanups : nullptr, nargs, emit_helper_call, error);
+                        args_array, has_arg_cleanups ? arg_cleanups : nullptr, nargs, jit_self_method_callee_guards,
+                        emit_helper_call, error);
                     if (!call_result) {
                         return false;
                     }
@@ -32159,12 +32232,13 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             // JIT: a method of an object of the same Program is called through its fast entry when the receiver is of
             // the class of the call and its arguments need no binding (qore#8154)
             const BatchCalleeInfo* jit_method_callee = nullptr;
+            std::vector<bool> jit_method_callee_guards;
             if (!aot_mode && direct_inst->method && direct_inst->qc && direct_inst->variant && !direct_inst->pseudo
                     && !direct_inst->has_ref_args && !direct_inst->explicit_type_param_inst
                     && !qore_ir_get_explicit_dot_eval_type_instantiation(direct_inst->explicit_type_param_inst,
                         direct_inst->expr)) {
                 jit_method_callee = jitMethodFastEntry(inst, nargs, direct_inst->method, direct_inst->qc,
-                    direct_inst->variant, direct_inst->expr, call_gives_args);
+                    direct_inst->variant, direct_inst->expr, call_gives_args, 1, &jit_method_callee_guards);
                 if (jit_method_callee && !module.getFunction(jit_method_callee->fast_name)) {
                     jit_method_callee = nullptr;
                 }
@@ -32866,7 +32940,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     call_result = emitJitMethodFastEntryOrFallback(module, llvm_func, *jit_method_callee,
                         direct_inst->variant, direct_inst->qc, base_boxed, method_fast_fn, object_raw_args,
                         object_raw_arg_ids, object_boxed_args, args_array, has_arg_cleanups ? arg_cleanups : nullptr,
-                        nargs, emit_helper_call, error);
+                        nargs, jit_method_callee_guards, emit_helper_call, error);
                     if (!call_result) {
                         return false;
                     }
@@ -33183,12 +33257,13 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             // JIT: a method of an object of the same Program is called through its fast entry when the receiver is of
             // the class of the call and its arguments need no binding (qore#8154)
             const BatchCalleeInfo* jit_method_callee = nullptr;
+            std::vector<bool> jit_method_callee_guards;
             if (!aot_mode && invoke_inst->method && invoke_inst->qc && invoke_inst->variant && !invoke_inst->pseudo
                     && !invoke_inst->has_ref_args && !invoke_inst->explicit_type_param_inst
                     && !qore_ir_get_explicit_dot_eval_type_instantiation(invoke_inst->explicit_type_param_inst,
                         invoke_inst->expr)) {
                 jit_method_callee = jitMethodFastEntry(inst, nargs, invoke_inst->method, invoke_inst->qc,
-                    invoke_inst->variant, invoke_inst->expr, call_gives_args);
+                    invoke_inst->variant, invoke_inst->expr, call_gives_args, 1, &jit_method_callee_guards);
                 if (jit_method_callee && !module.getFunction(jit_method_callee->fast_name)) {
                     jit_method_callee = nullptr;
                 }
@@ -33721,7 +33796,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     call_result = emitJitMethodFastEntryOrFallback(module, llvm_func, *jit_method_callee,
                         invoke_inst->variant, invoke_inst->qc, base_boxed, method_fast_fn, object_raw_args,
                         object_raw_arg_ids, object_boxed_args, args_array, has_arg_cleanups ? arg_cleanups : nullptr,
-                        nargs, emit_helper_call, error);
+                        nargs, jit_method_callee_guards, emit_helper_call, error);
                     if (!call_result) {
                         return false;
                     }
