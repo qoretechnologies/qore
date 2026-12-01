@@ -7641,10 +7641,10 @@ static size_t qore_ir_eliminate_redundant_phis(QoreIRFunction& func,
                     continue;
                 }
                 // the release of a removed phi's own reference is dropped, not rewritten into a release of the
-                // value that replaces it: a phi that gives one value holds no reference of its own once it is
-                // gone, and the value keeps its own release; a release placed where the value is still used (the
-                // release of a fold's phis before its next element, after the accumulator's phi has taken the next
-                // accumulator, qore#8075) would release a live value
+                // value that replaces it: a removed phi holds no reference of its own, so its release has nothing to
+                // release; rewritten, a release placed where the value is still used (the release of a fold's phis
+                // before its next element, after the accumulator's phi has taken the next accumulator, qore#8075)
+                // would release a live value
                 if ((*it)->opcode == QoreIROpcode::ReleaseOwnedTemp && (*it)->operands.size() == 1
                         && replacements.count((*it)->operands.front().id)) {
                     it = instructions.erase(it);
