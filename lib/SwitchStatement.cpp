@@ -58,6 +58,18 @@ bool CaseNode::isCaseNodeImpl() const {
     return !def;
 }
 
+//! returns true if two case values are the same date literal without a zone that qcc keeps for the zone of the process
+//! that runs the code (QoreAmbientDateLiteral): they are equal in any zone (qore#8045)
+static bool qore_switch_ambient_case_equal(QoreValue lhs_value, QoreValue rhs_value) {
+    if (lhs_value.getType() != NT_DATE || rhs_value.getType() != NT_DATE) {
+        return false;
+    }
+    const QoreAmbientDateLiteral* l = dynamic_cast<const QoreAmbientDateLiteral*>(lhs_value.getInternalNode());
+    const QoreAmbientDateLiteral* r = dynamic_cast<const QoreAmbientDateLiteral*>(rhs_value.getInternalNode());
+    return l && r && l->year == r->year && l->month == r->month && l->day == r->day && l->hour == r->hour
+        && l->minute == r->minute && l->second == r->second && l->us == r->us;
+}
+
 bool qore_switch_case_equal(QoreValue lhs_value, QoreValue rhs_value, ExceptionSink* xsink) {
     // Unwrap TAG_ENUM for switch/case comparison so enum constants match base type values
     QoreValue lhs = lhs_value.isEnum() ? lhs_value.getEnumMember()->getValue() : lhs_value;
@@ -426,6 +438,9 @@ int SwitchStatement::parseInitImpl(QoreParseContext& parse_context) {
             // Check only the simple case blocks (case 1: ...),
             // not those with relational operators. Could be changed later to provide more checking.
             // note that no exception can be raised here as the case node values are parse values
+            // a case value that qcc evaluates when the case is matched, as it has a date literal without a zone (see
+            // above), is not a value; two that are the same such literal are a duplicate in any zone, as the
+            // interpreter, which evaluates them here, reports it (qore#8045)
             if (w->isCaseNode() && cw->isCaseNode() && w->val.isValue() && cw->val.isValue()) {
                 bool duplicate = qore_switch_case_equal(w->val, cw->val, &xsink);
                 if (xsink) {
@@ -438,6 +453,11 @@ int SwitchStatement::parseInitImpl(QoreParseContext& parse_context) {
                     if (!err) {
                         err = -1;
                     }
+                }
+            } else if (w->isCaseNode() && cw->isCaseNode() && qore_switch_ambient_case_equal(w->val, cw->val)) {
+                parse_error(*w->loc, "duplicate case values in switch");
+                if (!err) {
+                    err = -1;
                 }
             }
             assert(!xsink);
