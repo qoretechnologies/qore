@@ -1141,7 +1141,14 @@ QoreListNode* qore_list_private::eval(ExceptionSink* xsink) {
             return nullptr;
         }
         //printd(5, "qore_list_private::eval() %d: '%s'\n", i, v->getFullTypeName());
-        nl->push(v, xsink);
+        // the value evaluated is released if the list cannot grow for it, which lost the reference to it (the argument
+        // of a call, for example) (qore#8117)
+        try {
+            nl->push(v, xsink);
+        } catch (const std::bad_alloc&) {
+            v.discard(xsink);
+            throw;
+        }
         assert(!*xsink);
     }
     return nl.release();

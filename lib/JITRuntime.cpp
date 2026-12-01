@@ -3226,26 +3226,35 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_coerce_value_impl(const QoreTy
     if (weak_or_opaque && (val.getType() == NT_LIST || val.getType() == NT_HASH)) [[unlikely]] {
         weak_source = val.refSelf();
     }
-    // the conversion of a weak or opaque assignment refuses to wrap the value in a new list or to materialize an
-    // iterator to one, as LValueHelper::assign() refuses it (qore#7619)
-    if (weak_or_opaque) {
-        QoreTypeInfo::acceptAssignmentWeak(ti, desc, val, xsink, weak);
-    } else {
-        QoreTypeInfo::acceptAssignment(ti, desc, val, xsink);
-    }
-    if (!xsink || !*xsink) {
-        // Keep StoreLocal coercion aligned with LValueHelper::assign(): no-narrow
-        // lvalues store plain auto containers
-        q_apply_no_narrow_container_type(ti, val, xsink);
-    }
-    if (weak_source && (!xsink || !*xsink)) [[unlikely]] {
-        int rc = qore_weak_assignment_conversion(*weak_source, val, weak, ti, xsink);
-        if (rc) {
-            // a copy is refused, as LValueHelper::assign() refuses it (qore#7572): it is released, and nothing is
-            // assigned, or the container assigned takes the place of a copy that only tagged it
-            val.discard(xsink);
-            val = rc > 0 ? weak_source.release() : QoreValue();
+    // memory that the conversion cannot allocate raises MEMORY-ALLOCATION-ERROR here, at the boundary of the code that
+    // calls this helper (JIT and AOT code, the IR interpreter): the std::bad_alloc ended the process when it left
+    // native code, and the IR interpreter released the value that the cleanup slot held before the call, as the
+    // helper did not set it; the value has one owner then, as on any exception of the conversion (each element that
+    // the conversion took out of its container is back in it), and the caller's cleanup releases it (qore#8117)
+    try {
+        // the conversion of a weak or opaque assignment refuses to wrap the value in a new list or to materialize an
+        // iterator to one, as LValueHelper::assign() refuses it (qore#7619)
+        if (weak_or_opaque) {
+            QoreTypeInfo::acceptAssignmentWeak(ti, desc, val, xsink, weak);
+        } else {
+            QoreTypeInfo::acceptAssignment(ti, desc, val, xsink);
         }
+        if (!xsink || !*xsink) {
+            // Keep StoreLocal coercion aligned with LValueHelper::assign(): no-narrow
+            // lvalues store plain auto containers
+            q_apply_no_narrow_container_type(ti, val, xsink);
+        }
+        if (weak_source && (!xsink || !*xsink)) [[unlikely]] {
+            int rc = qore_weak_assignment_conversion(*weak_source, val, weak, ti, xsink);
+            if (rc) {
+                // a copy is refused, as LValueHelper::assign() refuses it (qore#7572): it is released, and nothing
+                // is assigned, or the container assigned takes the place of a copy that only tagged it
+                val.discard(xsink);
+                val = rc > 0 ? weak_source.release() : QoreValue();
+            }
+        }
+    } catch (const std::bad_alloc&) {
+        qore_rt_raise_allocation_failure(xsink);
     }
     uint64_t result = toBits(val);
     if (cleanup_ptr) {
