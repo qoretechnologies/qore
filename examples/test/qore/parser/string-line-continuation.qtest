@@ -1,0 +1,79 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class StringLineContinuationTest
+
+#! A backslash at the end of a line in a double-quoted string removes the line break (qore#786)
+class StringLineContinuationTest inherits QUnit::Test {
+    constructor() : QUnit::Test("StringLineContinuation", "1.0", \ARGV) {
+        addTestCase("a backslash at the end of a line removes the line break", \lineEndTest());
+        addTestCase("CRLF line ends", \crlfTest());
+        addTestCase("line numbers after continued lines", \lineNumberTest());
+        addTestCase("single-quoted strings and escaped backslashes are unchanged", \unchangedTest());
+        set_return_value(main());
+    }
+
+    #! returns the value of a function f() in the given code
+    private static auto run(string code) {
+        Program p(PO_NEW_STYLE);
+        p.parse(code, "continuation");
+        return p.callFunction("f");
+    }
+
+    lineEndTest() {
+        # the examples of qore#786
+        string s1 = "\
+abc
+def
+";
+        assertEq("abc\ndef\n", s1);
+        string s2 = "\
+very\
+long\
+line\
+";
+        assertEq("verylongline", s2);
+        # a continued line keeps its leading white space
+        string s3 = "a \
+  b";
+        assertEq("a   b", s3);
+        assertEq("ab", StringLineContinuationTest::run("string sub f() { return \"a\\\nb\"; }"));
+    }
+
+    crlfTest() {
+        # a backslash before CR LF removes both
+        assertEq("ab", StringLineContinuationTest::run("string sub f() { return \"a\\\r\nb\"; }"));
+        assertEq("verylongline",
+            StringLineContinuationTest::run("string sub f() {\r\n    return \"\\\r\nvery\\\r\nlong\\\r\nline\";\r\n}\r\n"));
+        # a CR without a LF after the backslash is an escaped CR, as before
+        assertEq("a\rb", StringLineContinuationTest::run("string sub f() { return \"a\\\rb\"; }"));
+    }
+
+    lineNumberTest() {
+        # the lines of a continued string are counted: the error is reported on the line where it is
+        string code = "string sub f() {\n    return \"x\\\ny\\\nz\";\n}\nint sub g() { return 1 + ; }\n";
+        try {
+            StringLineContinuationTest::run(code);
+            fail("the code has a parse error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("PARSE-EXCEPTION", ex.err);
+            assertEq(6, ex.line, ex.desc);
+        }
+        assertEq("xyz", StringLineContinuationTest::run("string sub f() {\n    return \"x\\\ny\\\nz\";\n}\n"));
+    }
+
+    unchangedTest() {
+        # an escaped backslash at the end of a line keeps the line break
+        string s = "a\\
+b";
+        assertEq("a\\\nb", s);
+        # a single-quoted string interprets no escapes: the backslash and the line break are kept
+        assertEq("a\\\nb", StringLineContinuationTest::run("string sub f() { return 'a\\\nb'; }"));
+    }
+}

@@ -93,6 +93,11 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par A Backslash at the End of a Line Continues a String
+    A backslash directly before the end of a line in a double-quoted string now removes the line break, so that a long
+    string can be continued on the next line; it was kept as a newline before (see @ref string_escape_chars;
+    <a href="https://github.com/qoretechnologies/qore/issues/786">issue 786</a>).
+
     @par Code Restricted from External Information Cannot Change the Environment
     @ref Qore::setenv() "setenv()", @ref Qore::unsetenv() "unsetenv()" and setting the process-information variables
     of another %Program raise \c SANDBOX-ACCESS-ERROR for code restricted with
