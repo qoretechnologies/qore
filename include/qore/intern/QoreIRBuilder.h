@@ -323,6 +323,13 @@ public:
     QoreIRInstruction* createPopImplicitArg(QoreIRValue old_context, const QoreProgramLocation* loc = nullptr);
     QoreIRInstruction* createPushImplicitElement(QoreIRValue index, const QoreProgramLocation* loc = nullptr);
     QoreIRInstruction* createPopImplicitElement(QoreIRValue old_element, const QoreProgramLocation* loc = nullptr);
+    //! the implicit-argument context of a loop (qore#7917): its begin, whose result is its handle, the set and the
+    //! clear of each element, and its end (see QoreIROpcode::PushImplicitLoopContext)
+    QoreIRInstruction* createPushImplicitLoopContext(const QoreProgramLocation* loc = nullptr);
+    QoreIRInstruction* createSetImplicitLoopElement(QoreIRValue ctx, QoreIRValue element, QoreIRValue index,
+            const QoreProgramLocation* loc = nullptr);
+    QoreIRInstruction* createClearImplicitLoopElement(QoreIRValue ctx, const QoreProgramLocation* loc = nullptr);
+    QoreIRInstruction* createPopImplicitLoopContext(QoreIRValue ctx, const QoreProgramLocation* loc = nullptr);
     //! Sets $# to \a index, the index of the next element of a foreach statement, which saved the enclosing element in
     //! \a saved (the result of its PushImplicitElement): a PopImplicitElement with the two operands, which leaves the
     //! push open (qore#7379)

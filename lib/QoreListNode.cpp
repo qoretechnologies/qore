@@ -1397,9 +1397,10 @@ QoreListNode* QoreListNode::sortStable(const ResolvedCallReferenceNode* fr, Exce
 std::atomic<qore_dbg_container_free_hook_t> qore_dbg_container_free_hook{nullptr};
 #endif
 
+// documented in qore_container_free.h
+constinit thread_local unsigned qore_container_free_depth = 0;
+
 namespace {
-// the nesting depth of the lists and hashes whose entries this thread is freeing recursively
-thread_local unsigned container_free_depth = 0;
 
 // a list or hash whose entries are freed by free_nested_containers()
 struct ContainerFreeFrame {
@@ -1458,19 +1459,19 @@ qore_container_free_helper::qore_container_free_helper(AbstractQoreNode* contain
         container_free_entry = nullptr;
         container_free_stack->push_back({container, 0});
         recursive = false;
-    } else if (container_free_depth >= QORE_CONTAINER_FREE_RECURSION_DEPTH) {
+    } else if (qore_container_free_depth >= QORE_CONTAINER_FREE_RECURSION_DEPTH) {
         free_nested_containers(container, xsink);
         recursive = false;
     } else {
-        ++container_free_depth;
+        ++qore_container_free_depth;
         recursive = true;
     }
 }
 
 qore_container_free_helper::~qore_container_free_helper() {
     if (recursive) {
-        assert(container_free_depth);
-        --container_free_depth;
+        assert(qore_container_free_depth);
+        --qore_container_free_depth;
     }
 }
 
@@ -1519,41 +1520,6 @@ bool QoreListNode::derefImpl(ExceptionSink* xsink) {
         qore_list_private::finishFree(*this);
     }
     return false;
-}
-
-// documented in qore_list_private.h
-bool qore_list_private::releaseForReuse(QoreListNode& list, ExceptionSink* xsink) {
-    qore_list_private* p = list.priv;
-    if (!p->implicit_argv || list.reference_count() != 1 || p->freed || !p->valid
-            || p->weak_pinned.load(std::memory_order_relaxed) || p->weak_holders.load(std::memory_order_relaxed)
-            || p->weakRefs.hasHolders() || p->eval_pos_map
-            // only storage of the size of a new list's is kept (a list that code kept and grew is freed)
-            || p->allocated > LIST_PAD + 1) {
-        return false;
-    }
-    // a list whose values the last release would leave to the loop of free_nested_containers() is released by it, so
-    // that its values are released when they would be (see qore_container_free_helper)
-    unsigned& depth = container_free_depth;
-    if (depth >= QORE_CONTAINER_FREE_RECURSION_DEPTH) {
-        return false;
-    }
-    // the values are released as QoreListNode::derefImpl() releases them with a qore_container_free_helper that frees
-    // them itself
-    ++depth;
-    for (size_t i = 0; i < p->length; ++i) {
-        p->entry[i].discard(xsink);
-    }
-    assert(depth);
-    --depth;
-    p->length = 0;
-    p->obj_count = 0;
-    // as a new list (see thread_push_single_implicit_arg())
-    p->complexTypeInfo = autoListTypeInfo;
-    // the storage is charged again when the list is reused (see prepareReuse())
-    p->sb.release();
-    // code that a destructor ran while the values were released and that took a reference to the list (the thread's
-    // current implicit arguments) keeps it: it is not reused, and the caller releases its own reference
-    return list.reference_count() == 1;
 }
 
 size_t QoreListNode::size() const {

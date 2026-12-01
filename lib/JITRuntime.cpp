@@ -7159,6 +7159,35 @@ extern "C" DLLEXPORT void qore_rt_pop_implicit_element(uint64_t old_element) {
     save_implicit_element(static_cast<int>(old_element));
 }
 
+// the implicit-argument context of a loop (qore#7917): native code keeps the context in a slot of its frame of
+// QORE_IR_IMPLICIT_LOOP_CONTEXT_SIZE bytes (see QoreIRToLLVM's PushImplicitLoopContext)
+static_assert(sizeof(QoreImplicitLoopContext) <= QORE_IR_IMPLICIT_LOOP_CONTEXT_SIZE
+    && alignof(QoreImplicitLoopContext) <= 8, "the frame slot of a loop's implicit-argument context is too small");
+
+//! Begins the implicit-argument context of a loop in its frame slot (PushImplicitLoopContext, qore#7917)
+extern "C" DLLEXPORT void qore_rt_implicit_loop_begin(void* slot) {
+    QoreImplicitLoopContext* ctx = new (slot) QoreImplicitLoopContext;
+    thread_implicit_loop_begin(*ctx);
+}
+
+//! Sets an element of a loop (SetImplicitLoopElement, qore#7917): the list takes a reference of its own, as
+//! qore_rt_push_implicit_arg()'s does, and keeps the value's complex type
+extern "C" DLLEXPORT void qore_rt_implicit_loop_set(void* slot, uint64_t value_bits, int64 element,
+        ExceptionSink* xsink) {
+    QoreValue value = fromBits(value_bits);
+    thread_implicit_loop_set(*static_cast<QoreImplicitLoopContext*>(slot), value.refSelf(), element, false, xsink);
+}
+
+//! Clears the element of a loop (ClearImplicitLoopElement, qore#7917)
+extern "C" DLLEXPORT void qore_rt_implicit_loop_clear(void* slot, ExceptionSink* xsink) {
+    thread_implicit_loop_clear(*static_cast<QoreImplicitLoopContext*>(slot), xsink);
+}
+
+//! Ends the implicit-argument context of a loop (PopImplicitLoopContext, qore#7917)
+extern "C" DLLEXPORT void qore_rt_implicit_loop_end(void* slot) {
+    thread_implicit_loop_end(*static_cast<QoreImplicitLoopContext*>(slot));
+}
+
 extern "C" DLLEXPORT uint64_t qore_rt_create_empty_list(ExceptionSink* xsink) {
     QoreListNode* list = new QoreListNode(autoTypeInfo);
     return toBits(QoreValue(list));

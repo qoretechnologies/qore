@@ -8108,6 +8108,9 @@ bool qore_aot_read_ir_catch_tables(const uint8_t*& ptr, const uint8_t* end, Qore
                 case QoreIROpcode::PushImplicitArg:
                 case QoreIROpcode::SetImplicitArgv:
                 case QoreIROpcode::PushImplicitElement:
+                // the implicit-argument context of a loop and its element (qore#7917)
+                case QoreIROpcode::PushImplicitLoopContext:
+                case QoreIROpcode::SetImplicitLoopElement:
                 case QoreIROpcode::IteratorCreate:
                 case QoreIROpcode::IteratorCreateReverse:
                 case QoreIROpcode::IteratorCreateIterate:

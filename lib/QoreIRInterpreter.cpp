@@ -88,7 +88,7 @@
 // Compile-time guard: forces review of interpreter dispatch when opcodes change.
 // Update this value after verifying the new opcode is handled (or deliberately
 // falls through to the default case).
-static_assert(QORE_IR_MAX_OPCODE == 447,
+static_assert(QORE_IR_MAX_OPCODE == 451,
     "New IR opcode added — review QoreIRInterpreter.cpp dispatch switch "
     "and update this assertion.  Also check QoreIRToLLVM.cpp.");
 #include <qore/intern/QoreJIT.h>
@@ -1488,6 +1488,38 @@ private:
 // the iterators whose addresses an IR value slot holds (see QoreIRPointerSlot.h)
 QORE_IR_POINTER_SLOT_TYPE_CHECK(FunctionalOperatorInterface);
 
+// the slot of the handle of a loop's implicit-argument context holds its address (qore#7917)
+QORE_IR_POINTER_SLOT_TYPE_CHECK(QoreImplicitLoopContext);
+
+static void ir_pointer_raise(const void* p, ExceptionSink* xsink);
+
+// the operations of a loop's implicit-argument context (qore#7917), out of line so that they add only a call to
+// execute(), whose hot loop their code made larger
+
+//! begins the implicit-argument context of a loop: returns its address, or nullptr with an exception raised
+static QORE_INTERN_NOINLINE QoreImplicitLoopContext* ir_implicit_loop_begin(ExceptionSink* xsink) {
+    QoreImplicitLoopContext* ctx = thread_implicit_loop_alloc();
+    if (!ir_pointer_fits(ctx)) {
+        thread_implicit_loop_free(ctx);
+        ir_pointer_raise(ctx, xsink);
+        return nullptr;
+    }
+    thread_implicit_loop_begin(*ctx);
+    return ctx;
+}
+
+//! sets an element of a loop: the list takes a reference of its own, as PushImplicitArg's does
+static QORE_INTERN_NOINLINE void ir_implicit_loop_set(QoreImplicitLoopContext* ctx, QoreValue val, QoreValue index,
+        ExceptionSink* xsink) {
+    thread_implicit_loop_set(*ctx, val.refSelf(), index.getAsBigInt(), true, xsink);
+}
+
+//! ends the implicit-argument context of a loop and gives the context back
+static QORE_INTERN_NOINLINE void ir_implicit_loop_end(QoreImplicitLoopContext* ctx) {
+    thread_implicit_loop_end(*ctx);
+    thread_implicit_loop_free(ctx);
+}
+
 //! Raises the exception for an object whose address an IR value slot cannot hold (see ir_pointer_fits())
 static void ir_pointer_raise(const void* p, ExceptionSink* xsink) {
     xsink->raiseException("IR-POINTER-ERROR", "the address %p of an object of the IR interpreter is not 8-byte "
@@ -2000,6 +2032,27 @@ static __attribute__((noinline, cold)) void restoreOpenImplicitContexts(const Qo
             continue;
         }
         if (push->restore_on_exception_exit != when) {
+            continue;
+        }
+        // the element of a loop's implicit-argument context is cleared, and the context of the loop ended
+        // (qore#7917): the handle is the result of the begin, and operand 0 of the set
+        if (push->opcode == QoreIROpcode::SetImplicitLoopElement
+                || push->opcode == QoreIROpcode::PushImplicitLoopContext) {
+            uint32_t handle_id = push->opcode == QoreIROpcode::SetImplicitLoopElement ? push->operands[0].id
+                : push->result.id;
+            if (handle_id >= values.size()) {
+                continue;
+            }
+            QoreImplicitLoopContext* ctx = ir_value_pointer<QoreImplicitLoopContext>(values[handle_id]);
+            if (!ctx) {
+                continue;
+            }
+            if (push->opcode == QoreIROpcode::SetImplicitLoopElement) {
+                thread_implicit_loop_clear(*ctx, xsink);
+            } else {
+                thread_implicit_loop_end(*ctx);
+                thread_implicit_loop_free(ctx);
+            }
             continue;
         }
         uint32_t id = push->result.id;
@@ -25126,14 +25179,49 @@ load_local_done:
                 break;
             }
             default:
-                if (xsink) {
-                    std::string msg = "unsupported opcode in executor: ";
-                    msg += std::to_string(static_cast<int>(inst->opcode));
-                    xsink->raiseException("IR-EXEC-ERROR", "%s", msg.c_str());
+                // the implicit-argument context of a loop (qore#7917): handled here, out of the cases of the switch,
+                // whose hot code they made larger (the ir rows); the slot of the handle holds the address of the
+                // context, which the thread's pool gives (thread_implicit_loop_alloc()) and the end gives back
+                switch (inst->opcode) {
+                    case QoreIROpcode::PushImplicitLoopContext: {
+                        QoreImplicitLoopContext* ctx = ir_implicit_loop_begin(xsink);
+                        if (!ctx) {
+                            if (branchToExceptionTarget(inst)) {
+                                break;
+                            }
+                            unwindForException();
+                            cleanupLocalCaches();
+                            return exitAfterUnwind();
+                        }
+                        setValueSlotDirect(values, inst->result.id, ir_pointer_value(ctx));
+                        ++ip;
+                        break;
+                    }
+                    case QoreIROpcode::SetImplicitLoopElement:
+                        ir_implicit_loop_set(ir_value_pointer<QoreImplicitLoopContext>(values[inst->operands[0].id]),
+                            getIRValue(values, inst->operands[1]), getIRValue(values, inst->operands[2]), xsink);
+                        ++ip;
+                        break;
+                    case QoreIROpcode::ClearImplicitLoopElement:
+                        thread_implicit_loop_clear(
+                            *ir_value_pointer<QoreImplicitLoopContext>(values[inst->operands[0].id]), xsink);
+                        ++ip;
+                        break;
+                    case QoreIROpcode::PopImplicitLoopContext:
+                        ir_implicit_loop_end(ir_value_pointer<QoreImplicitLoopContext>(values[inst->operands[0].id]));
+                        ++ip;
+                        break;
+                    default:
+                        if (xsink) {
+                            std::string msg = "unsupported opcode in executor: ";
+                            msg += std::to_string(static_cast<int>(inst->opcode));
+                            xsink->raiseException("IR-EXEC-ERROR", "%s", msg.c_str());
+                        }
+                        unwindForException();
+                        cleanupLocalCaches();
+                        return exitAfterUnwind();
                 }
-                unwindForException();
-                cleanupLocalCaches();
-                return exitAfterUnwind();
+                break;
         }
 
         if (borrowed_temp_active || !weak_load_temp_slots.empty()) {

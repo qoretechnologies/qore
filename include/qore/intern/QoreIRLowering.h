@@ -453,6 +453,17 @@ public:
     template <typename F>
     QoreIRValue lowerWithImplicitContext(QoreIRValue element, QoreIRValue index, const QoreProgramLocation* loc,
             QoreIRBasicBlock* loop_cleanup, std::string& error, F&& lower);
+    //! Lowers the code of an element of a loop whose implicit-argument context \a loop_ctx (the result of a
+    //! PushImplicitLoopContext) the loop began: the element is set and cleared in it (qore#7917)
+    template <typename F>
+    QoreIRValue lowerWithImplicitLoopElement(QoreIRValue loop_ctx, QoreIRValue element, QoreIRValue index,
+            const QoreProgramLocation* loc, QoreIRBasicBlock* loop_cleanup, std::string& error, F&& lower);
+    //! the implicit-argument context of a loop for the next lowerWithImplicitArgs() only, which takes it at its start
+    //! so that the code that it lowers does not see it (see lowerWithImplicitLoopElement())
+    QoreIRValue next_implicit_loop_ctx;
+    //! returns true if the loop of a functional operator whose body needs the implicit arguments begins an
+    //! implicit-argument context once instead of pushing them for each element (qore#7917)
+    bool useImplicitLoopContext() const;
     //! Builds the list<auto> exposed by $$ in a functional operator.
     QoreIRValue createImplicitArgList(QoreIRValue first, QoreIRValue second, const QoreProgramLocation* loc);
     //! Lowers code that runs with the implicit argument list (arg0) or (arg0, arg1) (see the definition)

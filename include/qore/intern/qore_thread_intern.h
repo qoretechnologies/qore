@@ -4910,6 +4910,57 @@ DLLLOCAL const QoreListNode* thread_push_two_implicit_args(QoreValue val0, QoreV
 */
 DLLLOCAL void thread_pop_implicit_args(QoreListNode* old_argv, ExceptionSink* xsink);
 
+//! the size in bytes of the slot of native code's frame that holds a QoreImplicitLoopContext (qore#7917)
+#define QORE_IR_IMPLICIT_LOOP_CONTEXT_SIZE 24
+
+//! The implicit-argument context of a loop that sets it once and changes only its element for each element (qore#7917)
+/** A loop of map, select, map-select or a streaming operator whose body needs the implicit arguments begins the
+    context once (thread_implicit_loop_begin()), sets each element (thread_implicit_loop_set()) and clears it
+    (thread_implicit_loop_clear()), as the AST interpreter's SingleArgvContextHelper and ImplicitElementHelper of each
+    element set and restore them, and ends the context at its exit (thread_implicit_loop_end()).  Between elements,
+    the loop's list is either nullptr or empty and released (qore_list_private::releaseForReuse()), and the thread's
+    implicit arguments and element are those of the code around the loop.
+*/
+struct QoreImplicitLoopContext {
+    //! the implicit arguments of the thread before the loop (borrowed: their owner outlives the loop)
+    QoreListNode* old_argv = nullptr;
+    //! the implicit element of the thread before the loop
+    int old_element = 0;
+    //! the list of the loop, which holds the current element while it is set; nullptr if it has none
+    QoreListNode* list = nullptr;
+};
+
+//! Returns an implicit-argument context of a loop for the IR interpreter: one of the thread's free contexts, or a new
+//! one; native code keeps its contexts in its frame (qore#7917)
+DLLLOCAL QoreImplicitLoopContext* thread_implicit_loop_alloc();
+
+//! Gives back a context of thread_implicit_loop_alloc() whose loop ended (thread_implicit_loop_end())
+DLLLOCAL void thread_implicit_loop_free(QoreImplicitLoopContext* ctx);
+
+//! Begins the implicit-argument context of a loop; the thread's implicit arguments and element are unchanged
+DLLLOCAL void thread_implicit_loop_begin(QoreImplicitLoopContext& ctx);
+
+//! Sets an element of a loop: its index as the implicit element, then a list of \a val as the implicit arguments
+/** \a val is taken over by the list; a value of NOTHING gives no list, so that $$ is NOTHING (qore#5804).
+    @param canonical true to push the value as the IR interpreter pushes it (qore_list_private::pushCanonical()),
+    false to keep its complex type (pushIntern(), as native code pushes it)
+*/
+DLLLOCAL void thread_implicit_loop_set(QoreImplicitLoopContext& ctx, QoreValue val, int64 element, bool canonical,
+        ExceptionSink* xsink);
+
+//! Clears the element of a loop, as thread_pop_implicit_args() and the restore of the implicit element release it
+/** The implicit arguments of the code around the loop are restored first, then the value of the element is
+    released (while the implicit element is still the element's index, as the AST interpreter releases it), and then
+    the implicit element is restored.  The list is kept empty for the next element if the thread holds it alone;
+    a list that code kept (a reference to $$) stays that code's with its value, and the next element takes another
+    list (copy on write).
+*/
+DLLLOCAL void thread_implicit_loop_clear(QoreImplicitLoopContext& ctx, ExceptionSink* xsink);
+
+//! Ends the implicit-argument context of a loop whose element is cleared: its empty list is kept as a spare list of
+//! the thread or freed, which runs no code
+DLLLOCAL void thread_implicit_loop_end(QoreImplicitLoopContext& ctx);
+
 //! Returns an empty list for the evaluated arguments of a call that the IR interpreter makes through the call's node
 /** The list is one of the thread's spare implicit argument lists if it has one (see thread_pop_implicit_args()), so
     that such a call allocates no argument list (qore#8056): the arguments of a call are the implicit arguments of the

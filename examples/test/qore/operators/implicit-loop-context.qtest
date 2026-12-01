@@ -1,0 +1,351 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ImplicitLoopContextTest
+
+#! an iterator whose next() raises an exception at the given element
+class RaisingIterator inherits AbstractIterator {
+    private {
+        list<int> l;
+        int pos = -1;
+        int raise_at;
+    }
+
+    constructor(list<int> l, int raise_at) {
+        self.l = l;
+        self.raise_at = raise_at;
+    }
+
+    bool next() {
+        if (++pos == raise_at) {
+            throw "NEXT-ERR", "next() raises", pos;
+        }
+        return pos < l.size();
+    }
+
+    auto getValue() {
+        return l[pos];
+    }
+
+    bool valid() {
+        return pos >= 0 && pos < l.size();
+    }
+}
+
+#! an object whose destructor records its name
+class Recorder {
+    private {
+        Queue log;
+        string name;
+    }
+
+    constructor(Queue log, string name) {
+        self.log = log;
+        self.name = name;
+    }
+
+    destructor() {
+        log.push(name);
+    }
+}
+
+#! The implicit arguments ($1, $$) and the implicit element ($#) of the elements of map, select and map-select are those
+#! of the element in every execution mode, as the AST interpreter sets and restores them for each element, also when
+#! the loop sets its implicit-argument context once and changes only its element for each one (qore#7917)
+class ImplicitLoopContextTest inherits QUnit::Test {
+    constructor() : QUnit::Test("implicit loop context", "1.0", \ARGV) {
+        addTestCase("the element and its index", \elementTest());
+        addTestCase("$$ kept by the body keeps its element", \keptArgvTest());
+        addTestCase("NOTHING and NULL elements", \nothingTest());
+        addTestCase("nested loops restore the outer element", \nestedTest());
+        addTestCase("an exception in the body restores the outer context", \exceptionTest());
+        addTestCase("the temporaries of an element end with the element", \destructorTest());
+        addTestCase("a closure made by the body keeps its element", \closureTest());
+        addTestCase("bodies that need the implicit argument list at run time", \runtimeContextTest());
+        set_return_value(main());
+    }
+
+    elementTest() {
+        list<auto> l = (1, "two", 3.0, (4,), {"five": 5});
+        # a list (the direct-index loop), an iterator (the iterator loop), select and map-select
+        assertEq((1, "two", 3.0, (4,), {"five": 5}), (map $1, l));
+        assertEq((0, 1, 2, 3, 4), (map $#, l));
+        assertEq(("0:1", "1:\"two\""), (map sprintf("%d:%y", $#, $1), l, $# < 2));
+        assertEq((1, 3.0), (select l, $1.typeCode() == NT_INT || $1.typeCode() == NT_FLOAT));
+        assertEq((0, 2), (map $#, l, $1.typeCode() == NT_INT || $1.typeCode() == NT_FLOAT));
+        assertEq((1, "two", 3.0, (4,), {"five": 5}), (map $1, new ListIterator(l)));
+        assertEq((0, 1, 2, 3, 4), (map $#, new ListIterator(l)));
+        assertEq(("two",), (select new ListIterator(l), $1.typeCode() == NT_STRING));
+        list<int> ints = (10, 20, 30);
+        assertEq((10, 21, 32), (map $1 + $#, ints));
+    }
+
+    keptArgvTest() {
+        list<auto> l = (1, 2, 3);
+        # each $$ is a list of its own element, also when the body keeps it
+        list<auto> kept = map $$, l;
+        assertEq(((1,), (2,), (3,)), kept);
+        kept = map $$, new ListIterator(l);
+        assertEq(((1,), (2,), (3,)), kept);
+        # $$ kept by a selected element
+        list<auto> kept2 = ();
+        list<auto> sel = select l, (kept2 += ($$,)) && True;
+        assertEq(l, sel);
+        assertEq(((1,), (2,), (3,)), kept2);
+        # a kept $$ that the next element would have changed
+        list<auto> holder = ();
+        list<auto> unused = map (holder += ($$,), $1)[1], l;
+        assertEq(l, unused);
+        assertEq(((1,), (2,), (3,)), holder);
+    }
+
+    nothingTest() {
+        list<auto> l = (1, NOTHING, NULL, 4);
+        assertEq((False, True, False, False), (map !exists $$, l));
+        assertEq((False, True, False, False), (map !exists $1, l));
+        assertEq((0, 1, 2, 3), (map $#, l));
+        assertEq((False, True, False, False), (map !exists $$, new ListIterator(l)));
+    }
+
+    nestedTest() {
+        list<auto> outer = ("a", "b");
+        list<int> inner = (1, 2, 3);
+        # the outer element after the inner loop is the outer one
+        list<auto> r = map (map $1, inner, $1 > 1).size() ? sprintf("%s%d", $1, $#) : "", outer;
+        assertEq(("a0", "b1"), r);
+        r = map sprintf("%s:%y:%d", $1, (map $1 * 10, inner), $#), outer;
+        assertEq(("a:[10, 20, 30]:0", "b:[10, 20, 30]:1"), r);
+        # three levels, each with its own element and index
+        r = map (map (map sprintf("%d%d%d", $#, $1, 0), (7,))[0], (5, 6)), (1,);
+        assertEq(((("070"), ("070")),), r);
+        r = map sprintf("%d:%d", $#, (map $#, inner)[2]), new ListIterator(outer);
+        assertEq(("0:2", "1:2"), r);
+    }
+
+    exceptionTest() {
+        list<int> l = (1, 2, 3, 4);
+        # in an outer map, the outer element and index are restored after an exception in an inner loop
+        list<auto> r = map ImplicitLoopContextTest::catchInner(l) + sprintf(":%s:%d", $1, $#), ("x", "y");
+        assertEq(("caught 3:x:0", "caught 3:y:1"), r);
+        r = map ImplicitLoopContextTest::catchInnerIter(l) + sprintf(":%s:%d", $1, $#), ("x", "y");
+        assertEq(("caught 3:x:0", "caught 3:y:1"), r);
+        r = map ImplicitLoopContextTest::catchInnerSelect(l) + sprintf(":%s:%d", $1, $#), ("x", "y");
+        assertEq(("caught 3:x:0", "caught 3:y:1"), r);
+        # an exception that leaves the function restores the caller's context
+        r = map ImplicitLoopContextTest::catchOuter(l) + sprintf(":%s:%d", $1, $#), ("x",);
+        assertEq(("caught 2:x:0",), r);
+    }
+
+    static string catchInner(list<int> l) {
+        try {
+            list<auto> unused = map $1 == 3 ? ImplicitLoopContextTest::raise($1) : $1, l;
+            return sprintf("no exception: %y", unused);
+        } catch (hash<ExceptionInfo> ex) {
+            return "caught " + ex.arg;
+        }
+        return "no exception";
+    }
+
+    static string catchInnerIter(list<int> l) {
+        try {
+            list<auto> unused = map $1 == 3 ? ImplicitLoopContextTest::raise($1) : $1, new ListIterator(l);
+            return sprintf("no exception: %y", unused);
+        } catch (hash<ExceptionInfo> ex) {
+            return "caught " + ex.arg;
+        }
+        return "no exception";
+    }
+
+    static string catchInnerSelect(list<int> l) {
+        try {
+            list<int> unused = select l, $1 == 3 ? ImplicitLoopContextTest::raise($1) : True;
+            return sprintf("no exception: %y", unused);
+        } catch (hash<ExceptionInfo> ex) {
+            return "caught " + ex.arg;
+        }
+        return "no exception";
+    }
+
+    static string catchOuter(list<int> l) {
+        try {
+            ImplicitLoopContextTest::throwing(l);
+        } catch (hash<ExceptionInfo> ex) {
+            return "caught " + ex.arg;
+        }
+        return "no exception";
+    }
+
+    static list<auto> throwing(list<int> l) {
+        return map $1 == 2 ? ImplicitLoopContextTest::raise($1) : $1, l;
+    }
+
+    static int raise(int v) {
+        throw "ERR", "err", v;
+    }
+
+    destructorTest() {
+        Queue q();
+        # the temporary object of each element is destroyed when its element ends, before the next element
+        list<string> names = map ImplicitLoopContextTest::record(q, $#, (new Recorder(q, "e" + $#)).className()), (1, 2);
+        assertEq(("Recorder", "Recorder"), names);
+        list<auto> log = ();
+        while (q.size()) {
+            push log, q.get();
+        }
+        assertEq(("body 0", "e0", "body 1", "e1"), log);
+    }
+
+    static string record(Queue q, int i, string name) {
+        q.push("body " + i);
+        return name;
+    }
+
+    closureTest() {
+        list<int> l = (1, 2, 3);
+        list<code> cl = map auto sub () { return $1; }, l;
+        # a closure does not see the loop's implicit arguments after the loop: the loop's context has ended
+        assertEq((NOTHING, NOTHING, NOTHING), (map $1(), cl));
+        # a value captured by the closure keeps its element
+        list<code> cv = map ImplicitLoopContextTest::capture($1), l;
+        assertEq((1, 2, 3), (map $1(), cv));
+    }
+
+    #! bodies that read $2 (NOTHING for map and select, as the AST interpreter gives), which the IR cannot read from
+    #! the element: the loop sets the implicit argument list at run time (the once-per-loop context of qore#7917)
+    runtimeContextTest() {
+        list<auto> l = (1, "two", NOTHING, 4);
+        list<int> ints = (10, 20, 30);
+        # the element, its index and $$ through the run-time list: lists (direct index) and iterators
+        assertEq(l, (map $2 ?? $1, l));
+        assertEq((0, 1, 2, 3), (map $2 ?? $#, l));
+        assertEq((10, 21, 32), (map ($2 ?? 0) + $1 + $#, ints));
+        assertEq(l, (map $2 ?? $1, new ListIterator(l)));
+        assertEq((0, 1, 2, 3), (map $2 ?? $#, new ListIterator(l)));
+        assertEq((20, 30), (select ints, !exists $2 && $1 > 10));
+        assertEq((20, 30), (select new ListIterator(ints), !exists $2 && $1 > 10));
+        assertEq((1, 2), (map $2 ?? $#, ints, !exists $2 && $1 > 10));
+        # each $$ kept by the body is a list of its own element (copy on write of the loop's list)
+        assertEq(((10,), (20,), (30,)), (map $2 ?? $$, ints));
+        assertEq(((10,), (20,), (30,)), (map $2 ?? $$, new ListIterator(ints)));
+        assertEq((False, False, True, False), (map ($2 ?? !exists $$), l));
+        list<auto> kept = ();
+        assertEq(ints, (select ints, !exists $2 && (kept += ($$,)) && True));
+        assertEq(((10,), (20,), (30,)), kept);
+        # nested loops, each with its own list
+        assertEq(("a:[10, 20, 30]:0", "b:[10, 20, 30]:1"),
+            (map sprintf("%s:%y:%d", $2 ?? $1, (map $2 ?? $1, ints), $#), ("a", "b")));
+        assertEq((((0, 1),), ((0, 1),)), (map (map (map $2 ?? $#, (5, 6)), (7,)), new ListIterator((1, 2))));
+        # an exception in the body restores the context of the code around the loop
+        assertEq(("caught 3:x:0", "caught 3:y:1"),
+            (map ImplicitLoopContextTest::catchInnerRt(ints) + sprintf(":%s:%d", $2 ?? $1, $#), ("x", "y")));
+        assertEq(("caught 3:x:0", "caught 3:y:1"),
+            (map ImplicitLoopContextTest::catchInnerSelectRt(ints) + sprintf(":%s:%d", $2 ?? $1, $#), ("x", "y")));
+        # an exception that leaves the function of the loop restores the caller's context (the frame's exit ends the
+        # loop's context)
+        assertEq(("caught 2:x:0", "caught 2:y:1"),
+            (map ImplicitLoopContextTest::catchOuterRt(ints) + sprintf(":%s:%d", $2 ?? $1, $#), ("x", "y")));
+        assertEq(("caught 2:x:0", "caught 2:y:1"),
+            (map ImplicitLoopContextTest::catchOuterSelectRt(ints) + sprintf(":%s:%d", $2 ?? $1, $#), ("x", "y")));
+        # an iterator whose next() raises between elements, with a handler around the loop and without one
+        assertEq(("caught 2:x:0", "caught 2:y:1"),
+            (map ImplicitLoopContextTest::catchNextRt(ints) + sprintf(":%s:%d", $2 ?? $1, $#), ("x", "y")));
+        assertEq(("caught 2:x:0", "caught 2:y:1"),
+            (map ImplicitLoopContextTest::catchOuterNextRt(ints) + sprintf(":%s:%d", $2 ?? $1, $#), ("x", "y")));
+        # a background expression of the body copies $$, which keeps its element
+        Queue bq();
+        list<int> tids = map (background ImplicitLoopContextTest::pushArgv(bq, $$)) + ($2 ?? 0), ints;
+        assertEq(3, tids.size());
+        list<auto> copies = ();
+        for (int i = 0; i < 3; ++i) {
+            push copies, bq.get();
+        }
+        assertEq(((10,), (20,), (30,)), sort(copies, int sub (list<auto> a, list<auto> b) { return a[0] <=> b[0]; }));
+        # the temporaries of each element end with the element
+        Queue q();
+        list<string> names = map ImplicitLoopContextTest::record(q, $2 ?? $#,
+            (new Recorder(q, "e" + $#)).className()), (1, 2);
+        assertEq(("Recorder", "Recorder"), names);
+        list<auto> log = ();
+        while (q.size()) {
+            push log, q.get();
+        }
+        assertEq(("body 0", "e0", "body 1", "e1"), log);
+    }
+
+    static string catchOuterRt(list<int> l) {
+        try {
+            return sprintf("no exception: %y", ImplicitLoopContextTest::throwingRt(l));
+        } catch (hash<ExceptionInfo> ex) {
+            return "caught " + ex.arg;
+        }
+    }
+
+    static list<auto> throwingRt(list<int> l) {
+        return map ($2 ?? $1) == 30 ? ImplicitLoopContextTest::raise(2) : $1, l;
+    }
+
+    static string catchOuterSelectRt(list<int> l) {
+        try {
+            return sprintf("no exception: %y", ImplicitLoopContextTest::throwingSelectRt(l));
+        } catch (hash<ExceptionInfo> ex) {
+            return "caught " + ex.arg;
+        }
+    }
+
+    static list<int> throwingSelectRt(list<int> l) {
+        return select l, ($2 ?? $1) == 30 ? ImplicitLoopContextTest::raise(2) : True;
+    }
+
+    static string catchNextRt(list<int> l) {
+        try {
+            list<auto> unused = map $2 ?? $1, new RaisingIterator(l, 2);
+            return sprintf("no exception: %y", unused);
+        } catch (hash<ExceptionInfo> ex) {
+            return "caught " + ex.arg;
+        }
+    }
+
+    static string catchOuterNextRt(list<int> l) {
+        try {
+            return sprintf("no exception: %y", ImplicitLoopContextTest::throwingNextRt(l));
+        } catch (hash<ExceptionInfo> ex) {
+            return "caught " + ex.arg;
+        }
+    }
+
+    static list<auto> throwingNextRt(list<int> l) {
+        return map $2 ?? $1, new RaisingIterator(l, 2);
+    }
+
+    static pushArgv(Queue q, *list<auto> argv) {
+        q.push(argv);
+    }
+
+    static string catchInnerSelectRt(list<int> l) {
+        try {
+            list<int> unused = select l, ($2 ?? $1) == 30 ? ImplicitLoopContextTest::raise(3) : True;
+            return sprintf("no exception: %y", unused);
+        } catch (hash<ExceptionInfo> ex) {
+            return "caught " + ex.arg;
+        }
+    }
+
+    static string catchInnerRt(list<int> l) {
+        try {
+            list<auto> unused = map ($2 ?? $1) == 30 ? ImplicitLoopContextTest::raise(3) : $1, l;
+            return sprintf("no exception: %y", unused);
+        } catch (hash<ExceptionInfo> ex) {
+            return "caught " + ex.arg;
+        }
+    }
+
+    static code capture(auto v) {
+        return auto sub () { return v; };
+    }
+}

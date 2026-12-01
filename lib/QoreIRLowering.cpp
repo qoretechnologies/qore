@@ -22221,6 +22221,12 @@ public:
         return block;
     }
 
+    //! sets the implicit-argument context that the loop began (qore#7917): the exception blocks end it first, after
+    //! the clear of the element that the body's cleanup made; the end runs no code (the context's list is empty)
+    DLLLOCAL void setImplicitLoopContext(QoreIRValue ctx) {
+        loop_ctx = ctx;
+    }
+
     //! makes the block for an exception that the iterator's next() raises the exception target of \a next_inst
     /** @param partial_result false if the operator builds no list: its next() exception then releases the iterator and
         the source in the same order on the operator's usual path (the block of init(), or the function's exit), and the
@@ -22271,6 +22277,9 @@ public:
             QoreIRBasicBlock* after_block = builder.getBlock();
             builder.getFunction()->moveBlockToEnd(next_block);
             builder.setBlock(next_block);
+            if (loop_ctx.isValid()) {
+                builder.createPopImplicitLoopContext(loop_ctx, loc);
+            }
             // the exception stays raised: the releases add any exception that a destructor raises
             if (iterator.isValid()) {
                 builder.createIteratorRelease(iterator, loc);
@@ -22302,6 +22311,13 @@ public:
         active = false;
         lowering.emitForeachExceptionCleanup(block, outer_target, iterator, source, element, nullptr, loc,
             partial_result, element_values, first_values);
+        if (loop_ctx.isValid()) {
+            // the first instruction of the block: the element of the body was cleared before the branch here
+            auto pop = std::make_unique<QoreIRInstruction>(QoreIROpcode::PopImplicitLoopContext);
+            pop->loc = loc;
+            pop->operands.push_back(loop_ctx);
+            block->instructions.insert(block->instructions.begin(), std::move(pop));
+        }
         markCleanupReleases(block);
     }
 
@@ -22309,6 +22325,9 @@ public:
     FunctionalLoopExceptionCleanup& operator=(const FunctionalLoopExceptionCleanup&) = delete;
 
 private:
+    //! the implicit-argument context of the loop, if it began one (see setImplicitLoopContext())
+    QoreIRValue loop_ctx;
+
     //! marks the releases of a cleanup block, which only run once the loop has ended on an exception, so that they
     //! are not uses that keep a value from being taken over by a Phi or moved into a container (see
     //! qore_ir_is_exception_only_release())
@@ -22374,6 +22393,20 @@ QoreIRValue QoreIRLowering::lowerWithImplicitContext(QoreIRValue element, QoreIR
     return lowerWithImplicitArgs(element, QoreIRValue(), index, loc, loop_cleanup, error, std::forward<F>(lower));
 }
 
+template <typename F>
+QoreIRValue QoreIRLowering::lowerWithImplicitLoopElement(QoreIRValue loop_ctx, QoreIRValue element, QoreIRValue index,
+        const QoreProgramLocation* loc, QoreIRBasicBlock* loop_cleanup, std::string& error, F&& lower) {
+    assert(loop_ctx.isValid() && index.isValid());
+    next_implicit_loop_ctx = loop_ctx;
+    return lowerWithImplicitArgs(element, QoreIRValue(), index, loc, loop_cleanup, error, std::forward<F>(lower));
+}
+
+bool QoreIRLowering::useImplicitLoopContext() const {
+    // QORE_DISABLE_IR_IMPLICIT_LOOP_CONTEXT lowers the push and pop of the implicit arguments for each element instead
+    // (qore#7917)
+    return !QORE_ENV_IS_SET("QORE_DISABLE_IR_IMPLICIT_LOOP_CONTEXT");
+}
+
 /*  Lowers code that runs with the implicit argument list (\a arg0) or (\a arg0, \a arg1) and, with a valid \a index,
     that index as the implicit element; the context is restored on every path as described for
     lowerWithImplicitContext().  The two-argument list is the one that foldl and foldr set for their expression: the
@@ -22392,6 +22425,11 @@ QoreIRValue QoreIRLowering::lowerWithImplicitContext(QoreIRValue element, QoreIR
 template <typename F>
 QoreIRValue QoreIRLowering::lowerWithImplicitArgs(QoreIRValue element, QoreIRValue arg1, QoreIRValue index,
         const QoreProgramLocation* loc, QoreIRBasicBlock* loop_cleanup, std::string& error, F&& lower) {
+    // the implicit-argument context of the loop, if the element is set in it (lowerWithImplicitLoopElement()); taken
+    // before the code is lowered, which can lower a functional operator of its own
+    QoreIRValue loop_ctx = next_implicit_loop_ctx;
+    next_implicit_loop_ctx = QoreIRValue();
+    assert(!loop_ctx.isValid() || (!arg1.isValid() && index.isValid()));
     // without a loop cleanup block, the exception goes to the handler of the enclosing code, if any
     QoreIRBasicBlock* outer_target = loop_cleanup ? nullptr : getCurrentExceptionTarget();
     QoreIRBasicBlock* cleanup_block = nullptr;
@@ -22406,28 +22444,39 @@ QoreIRValue QoreIRLowering::lowerWithImplicitArgs(QoreIRValue element, QoreIRVal
     // the implicit element is set only with an index: the AST interpreter does not set it for a map over a single
     // value, whose body reads the enclosing one
     QoreIRValue old_element;
-    if (index.isValid()) {
-        QoreIRInstruction* push_element = builder.createPushImplicitElement(index, loc);
-        push_element->restore_on_exception_exit = QoreIRExceptionExitRestore::BeforeHandlers;
-        old_element = push_element->result;
-    }
     QoreIRInstruction* push_argv;
-    if (arg1.isValid()) {
-        // the two values are set as the implicit argument list in one of the thread's spare lists, which the
-        // implicit arguments own alone, as the AST interpreter's ArgvContextHelper owns its list, so that the
-        // PopImplicitArg that restores the old arguments releases it, for each element and on an exception (qore#5830);
-        // the list is not allocated and built for each element (qore#5809), and keeps its declared element type
-        // (auto), as the list that createImplicitArgList() builds does (qore#7914; see thread_push_two_implicit_args())
-        push_argv = builder.createSetImplicitArgs(element, arg1, loc);
+    if (loop_ctx.isValid()) {
+        // the element and its index are set in the loop's context, and cleared after the code (qore#7917)
+        push_argv = builder.createSetImplicitLoopElement(loop_ctx, element, index, loc);
         push_argv->restore_on_exception_exit = QoreIRExceptionExitRestore::BeforeHandlers;
     } else {
-        push_argv = builder.createPushImplicitArg(element, loc);
-        push_argv->restore_on_exception_exit = QoreIRExceptionExitRestore::BeforeHandlers;
+        if (index.isValid()) {
+            QoreIRInstruction* push_element = builder.createPushImplicitElement(index, loc);
+            push_element->restore_on_exception_exit = QoreIRExceptionExitRestore::BeforeHandlers;
+            old_element = push_element->result;
+        }
+        if (arg1.isValid()) {
+            // the two values are set as the implicit argument list in one of the thread's spare lists, which the
+            // implicit arguments own alone, as the AST interpreter's ArgvContextHelper owns its list, so that the
+            // PopImplicitArg that restores the old arguments releases it, for each element and on an exception (qore#5830);
+            // the list is not allocated and built for each element (qore#5809), and keeps its declared element type
+            // (auto), as the list that createImplicitArgList() builds does (qore#7914; see thread_push_two_implicit_args())
+            push_argv = builder.createSetImplicitArgs(element, arg1, loc);
+            push_argv->restore_on_exception_exit = QoreIRExceptionExitRestore::BeforeHandlers;
+        } else {
+            push_argv = builder.createPushImplicitArg(element, loc);
+            push_argv->restore_on_exception_exit = QoreIRExceptionExitRestore::BeforeHandlers;
+        }
     }
     QoreIRValue old_argv = push_argv->result;
-    // restores the arguments; the push borrows the old arguments, which their owner releases (qore#5809)
+    // restores the arguments; the push borrows the old arguments, which their owner releases (qore#5809); the clear of
+    // a loop's element restores both the arguments and the element (qore#7917)
     auto pop_argv = [&]() {
-        builder.createPopImplicitArg(old_argv, loc);
+        if (loop_ctx.isValid()) {
+            builder.createClearImplicitLoopElement(loop_ctx, loc);
+        } else {
+            builder.createPopImplicitArg(old_argv, loc);
+        }
     };
 
     // the cleanup block is the handler of the code's instructions on every path, which record a temp scope that no
@@ -23593,14 +23642,28 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
         // an exception that leaves the loop for a handler of this function releases the list built so far and then
         // the source, as the AST interpreter does (see FunctionalLoopExceptionCleanup); the loop has no iterator, and
         // the element is the list's own
+        // a body that needs the implicit arguments runs in an implicit-argument context that the loop begins once
+        // (qore#7917); in a try block, the loop then has a cleanup block, which ends the context (it releases only
+        // scalars otherwise, which nothing observes)
+        bool use_loop_ctx = needs_context && !invariant_typed_scalar && useImplicitLoopContext();
         FunctionalLoopExceptionCleanup loop_cleanup(*this, qore_ir_type_may_hold_object(elem_type)
-            || qore_ir_type_may_hold_object(map->getMapExpType()));
+            || qore_ir_type_may_hold_object(map->getMapExpType())
+            || (use_loop_ctx && getCurrentExceptionTarget()));
         if (!loop_cleanup.init("map.direct.exception.cleanup", error)) {
             return QoreIRValue();
         }
 
         // Preheader: create pre-sized result list (size 0 for empty input is fine)
         builder.setBlock(preheader_block);
+        // the loop's implicit-argument context begins first, before any instruction whose exception goes to the
+        // loop's cleanup block, which ends it
+        QoreIRValue loop_ctx;
+        if (use_loop_ctx) {
+            QoreIRInstruction* push_ctx = builder.createPushImplicitLoopContext(map->loc);
+            push_ctx->restore_on_exception_exit = QoreIRExceptionExitRestore::BeforeHandlers;
+            loop_ctx = push_ctx->result;
+            loop_cleanup.setImplicitLoopContext(loop_ctx);
+        }
         QoreIRValue list_size = builder.createListSize(input_list, map->loc)->result;
         QoreIRValue zero = builder.createConstInt(0, map->loc)->result;
         QoreIRValue result_list;
@@ -23706,26 +23769,29 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
             // the body runs with the element as the implicit argument list; an exception restores it before the
             // loop's cleanup block runs, or before the frame's exit if no handler encloses the map; see
             // lowerWithImplicitContext()
-            expr_result = lowerWithImplicitContext(element_val, index_val, map->loc, loop_cleanup.get(), error,
-                [&]() -> QoreIRValue {
-                    // a value that is not used is a statement of its own for each element (see design/temporary-lifetime.md)
+            auto lower_body = [&]() -> QoreIRValue {
+                // a value that is not used is a statement of its own for each element (see design/temporary-lifetime.md)
+                if (!need_result) {
+                    builder.createPushTempMark(map->loc);
+                }
+                QoreIRValue value = (need_result ? lowerElementExpression(map->getLeft(), map->loc, error) : lowerExpression(map->getLeft(), error));
+                if (!value.isValid()) {
                     if (!need_result) {
-                        builder.createPushTempMark(map->loc);
+                        builder.abandonTempScope();
                     }
-                    QoreIRValue value = (need_result ? lowerElementExpression(map->getLeft(), map->loc, error) : lowerExpression(map->getLeft(), error));
-                    if (!value.isValid()) {
-                        if (!need_result) {
-                            builder.abandonTempScope();
-                        }
-                        return QoreIRValue();
-                    }
-                    if (need_result) {
-                        store_value(value);
-                    } else {
-                        createDiscardTemps(map->loc);
-                    }
-                    return value;
-                });
+                    return QoreIRValue();
+                }
+                if (need_result) {
+                    store_value(value);
+                } else {
+                    createDiscardTemps(map->loc);
+                }
+                return value;
+            };
+            expr_result = loop_ctx.isValid()
+                ? lowerWithImplicitLoopElement(loop_ctx, element_val, index_val, map->loc, loop_cleanup.get(), error,
+                    lower_body)
+                : lowerWithImplicitContext(element_val, index_val, map->loc, loop_cleanup.get(), error, lower_body);
             if (!expr_result.isValid()) {
                 return QoreIRValue();
             }
@@ -23811,6 +23877,10 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
 
         // Exit block: result_list is the result (empty for size 0, filled for size > 0)
         builder.setBlock(exit_block);
+        // the loop's implicit-argument context ends with the loop (qore#7917)
+        if (loop_ctx.isValid()) {
+            builder.createPopImplicitLoopContext(loop_ctx, map->loc);
+        }
         if (type_state_phi) {
             withExceptionTarget(
                 builder.createListSetCommonType(result_list, type_state_phi->result, map->getMapExpType(), map->loc));
@@ -23899,6 +23969,16 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
 
     // Preheader: create empty result list and proceed to loop
     builder.setBlock(preheader_block);
+    // a body that needs the implicit arguments runs in an implicit-argument context that the loop begins once and
+    // ends at its exits (qore#7917); it begins first, before any instruction whose exception goes to the loop's
+    // cleanup blocks, which end it
+    QoreIRValue loop_ctx;
+    if (needs_context && useImplicitLoopContext()) {
+        QoreIRInstruction* push_ctx = builder.createPushImplicitLoopContext(map->loc);
+        push_ctx->restore_on_exception_exit = QoreIRExceptionExitRestore::BeforeHandlers;
+        loop_ctx = push_ctx->result;
+        loop_cleanup.setImplicitLoopContext(loop_ctx);
+    }
     QoreIRValue result_list;
     if (need_result) {
         result_list = withExceptionTarget(builder.createEmptyList(map->loc, expTypeInfo))->result;
@@ -23958,8 +24038,7 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
     if (needs_context) {
         // the body runs with the element as the implicit argument list; an exception restores it and then goes to
         // the loop's cleanup block; see lowerWithImplicitContext()
-        expr_result = lowerWithImplicitContext(element_val, index_val, map->loc, loop_cleanup.get(),
-            error, [&]() -> QoreIRValue {
+        auto lower_body = [&]() -> QoreIRValue {
                 // a value that is not used is a statement of its own for each element (see design/temporary-lifetime.md)
                 if (!need_result) {
                     builder.createPushTempMark(map->loc);
@@ -23977,7 +24056,11 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
                     createDiscardTemps(map->loc);
                 }
                 return value;
-            });
+            };
+        expr_result = loop_ctx.isValid()
+            ? lowerWithImplicitLoopElement(loop_ctx, element_val, index_val, map->loc, loop_cleanup.get(), error,
+                lower_body)
+            : lowerWithImplicitContext(element_val, index_val, map->loc, loop_cleanup.get(), error, lower_body);
         if (!expr_result.isValid()) {
             return QoreIRValue();
         }
@@ -24052,6 +24135,10 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
     builder.createBranch(final_block, map->loc);
 
     builder.setBlock(loop_exit_block);
+    // the loop's implicit-argument context ends with the loop (qore#7917)
+    if (loop_ctx.isValid()) {
+        builder.createPopImplicitLoopContext(loop_ctx, map->loc);
+    }
     // the operator's iterator ends with the operator, as the AST interpreter's functional iterator does, when the
     // operator's source is released after the operator (a temporary or a plain read of a local, see
     // FunctionalSourceRelease): it held the source, whose objects are then destroyed before the rest of the statement
@@ -24172,6 +24259,16 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
         // Preheader: create empty result list (filtered, size unknown)
         // Preserve input element type so the result has correct type info
         builder.setBlock(preheader_block);
+        // a predicate that needs the implicit arguments runs in an implicit-argument context that the loop begins
+        // once and ends at its exit (qore#7917): only when no handler encloses the loop, which has no cleanup block
+        // that would end it; an exception then leaves the frame, whose exit ends it
+        bool predicate_needs_context = qore_ir_body_needs_implicit_context(select->getRight(), 1);
+        QoreIRValue loop_ctx;
+        if (predicate_needs_context && !getCurrentExceptionTarget() && useImplicitLoopContext()) {
+            QoreIRInstruction* push_ctx = builder.createPushImplicitLoopContext(select->loc);
+            push_ctx->restore_on_exception_exit = QoreIRExceptionExitRestore::BeforeHandlers;
+            loop_ctx = push_ctx->result;
+        }
         QoreIRValue list_size = builder.createListSize(input_list, select->loc)->result;
         QoreIRValue zero = builder.createConstInt(0, select->loc)->result;
         QoreIRInstruction* result_inst = use_typed_scalar_construction
@@ -24218,27 +24315,29 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
         }
 
         QoreIRValue predicate_bool;
-        if (qore_ir_body_needs_implicit_context(select->getRight(), 1)) {
+        if (predicate_needs_context) {
             // the predicate runs with the element as the implicit argument list, which the thread-local stack also
             // holds, and is converted to a bool before its temporaries are released; see lowerWithImplicitContext()
             // (qore#5680)
-            predicate_bool = lowerWithImplicitContext(element_val, index_val, select->loc, nullptr, error,
-                [&]() -> QoreIRValue {
-                    const QoreIRBasicBlock* pred_block = builder.getBlock();
-                    const size_t pred_block_count = builder.getFunction()->blocks.size();
-                    QoreIRValue predicate_result = lowerElementExpression(select->getRight(), select->loc, error);
-                    if (!predicate_result.isValid()) {
-                        return QoreIRValue();
-                    }
-                    // the predicate's value is released when the element has been decided on, as in the AST
-                    // interpreter, with the reads of locals whose values it borrows (see
-                    // qore_ir_lower_predicate_bool(), qore#8156)
-                    QoreIRValue unused;
-                    return qore_ir_lower_predicate_bool(builder, pred_block, pred_block_count, predicate_result,
-                        select->getRight(), element_val,
-                        qore_ir_type_may_hold_object(getExprTypeInfo(select->getRight())), true, unused,
-                        select->loc);
-                });
+            auto lower_predicate = [&]() -> QoreIRValue {
+                const QoreIRBasicBlock* pred_block = builder.getBlock();
+                const size_t pred_block_count = builder.getFunction()->blocks.size();
+                QoreIRValue predicate_result = lowerElementExpression(select->getRight(), select->loc, error);
+                if (!predicate_result.isValid()) {
+                    return QoreIRValue();
+                }
+                // the predicate's value is released when the element has been decided on, as in the AST
+                // interpreter, with the reads of locals whose values it borrows (see qore_ir_lower_predicate_bool(),
+                // qore#8156)
+                QoreIRValue unused;
+                return qore_ir_lower_predicate_bool(builder, pred_block, pred_block_count, predicate_result,
+                    select->getRight(), element_val, qore_ir_type_may_hold_object(getExprTypeInfo(select->getRight())),
+                    true, unused, select->loc);
+            };
+            predicate_bool = loop_ctx.isValid()
+                ? lowerWithImplicitLoopElement(loop_ctx, element_val, index_val, select->loc, nullptr, error,
+                    lower_predicate)
+                : lowerWithImplicitContext(element_val, index_val, select->loc, nullptr, error, lower_predicate);
             if (!predicate_bool.isValid()) {
                 return QoreIRValue();
             }
@@ -24347,6 +24446,10 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
         // Exit block: result_list is the result (empty for size 0)
         body_region.end();
         builder.setBlock(exit_block);
+        // the loop's implicit-argument context ends with the loop (qore#7917)
+        if (loop_ctx.isValid()) {
+            builder.createPopImplicitLoopContext(loop_ctx, select->loc);
+        }
         if (use_typed_scalar_construction) {
             builder.createListSetLength(result_list, output_index, select->loc);
         }
@@ -24437,6 +24540,17 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
 
     // Preheader: create empty result list and proceed to loop
     builder.setBlock(preheader_block);
+    // a predicate that needs the implicit arguments runs in an implicit-argument context that the loop begins once
+    // and ends at its exits (qore#7917); it begins first, before any instruction whose exception goes to the loop's
+    // cleanup blocks, which end it
+    bool predicate_needs_context = qore_ir_body_needs_implicit_context(select->getRight(), 1);
+    QoreIRValue loop_ctx;
+    if (predicate_needs_context && useImplicitLoopContext()) {
+        QoreIRInstruction* push_ctx = builder.createPushImplicitLoopContext(select->loc);
+        push_ctx->restore_on_exception_exit = QoreIRExceptionExitRestore::BeforeHandlers;
+        loop_ctx = push_ctx->result;
+        loop_cleanup.setImplicitLoopContext(loop_ctx);
+    }
     QoreIRValue result_list = builder.createEmptyList(select->loc)->result;
     QoreIRValue init_index = builder.createConstInt(0, select->loc)->result;
     {
@@ -24480,9 +24594,12 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
             unused, select->loc);
     };
     QoreIRValue predicate_bool;
-    if (qore_ir_body_needs_implicit_context(select->getRight(), 1)) {
-        predicate_bool = lowerWithImplicitContext(element_val, index_val, select->loc, loop_cleanup.get(), error,
-            lower_predicate);
+    if (predicate_needs_context) {
+        predicate_bool = loop_ctx.isValid()
+            ? lowerWithImplicitLoopElement(loop_ctx, element_val, index_val, select->loc, loop_cleanup.get(), error,
+                lower_predicate)
+            : lowerWithImplicitContext(element_val, index_val, select->loc, loop_cleanup.get(), error,
+                lower_predicate);
     } else {
         // the predicate reads the implicit arguments only as the element and its index (see
         // qore_ir_body_needs_implicit_context()); it releases nothing on an exception before the loop's cleanup does,
@@ -24544,6 +24661,10 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
 
     // Loop exit block: iterator exhausted → decide whether to return list or unwrap
     builder.setBlock(loop_exit_block);
+    // the loop's implicit-argument context ends with the loop (qore#7917)
+    if (loop_ctx.isValid()) {
+        builder.createPopImplicitLoopContext(loop_ctx, select->loc);
+    }
     // the operator's iterator ends with the operator, as the AST interpreter's functional iterator does, when the
     // operator's source is released after the operator (a temporary or a plain read of a local, see
     // FunctionalSourceRelease): it held the source, whose objects are then destroyed before the rest of the statement
@@ -25288,14 +25409,28 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
         // the source, as the AST interpreter does (see FunctionalLoopExceptionCleanup); the loop has no iterator, and
         // the element is the list's own; the cleanup also exists when only the predicate's value can hold an object,
         // which it releases before the statement's other temporaries (qore#8093)
+        // a predicate or a map expression that needs the implicit arguments runs in an implicit-argument context
+        // that the loop begins once (qore#7917); in a try block, the loop then has a cleanup block, which ends it
+        bool use_loop_ctx = (qore_ir_body_needs_implicit_context(ms->get(2), 1)
+            || qore_ir_body_needs_implicit_context(ms->get(0), 1)) && useImplicitLoopContext();
         FunctionalLoopExceptionCleanup loop_cleanup(*this, qore_ir_type_may_hold_object(elem_type)
-            || qore_ir_type_may_hold_object(map_type) || qore_ir_type_may_hold_object(getExprTypeInfo(ms->get(2))));
+            || qore_ir_type_may_hold_object(map_type) || qore_ir_type_may_hold_object(getExprTypeInfo(ms->get(2)))
+            || (use_loop_ctx && getCurrentExceptionTarget()));
         if (!loop_cleanup.init("mapselect.direct.exception.cleanup", error)) {
             return QoreIRValue();
         }
 
         // Preheader: create empty result list (filtered, size unknown)
         builder.setBlock(preheader_block);
+        // the loop's implicit-argument context begins first, before any instruction whose exception goes to the
+        // loop's cleanup block, which ends it (qore#7917)
+        QoreIRValue loop_ctx;
+        if (use_loop_ctx) {
+            QoreIRInstruction* push_ctx = builder.createPushImplicitLoopContext(ms->loc);
+            push_ctx->restore_on_exception_exit = QoreIRExceptionExitRestore::BeforeHandlers;
+            loop_ctx = push_ctx->result;
+            loop_cleanup.setImplicitLoopContext(loop_ctx);
+        }
         QoreIRValue list_size = builder.createListSize(input_list, ms->loc)->result;
         QoreIRValue zero = builder.createConstInt(0, ms->loc)->result;
         QoreIRValue result_list;
@@ -25438,13 +25573,19 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
         // the Phis of the predicate that give the element, which the exception cleanup releases before it
         // (qore_ir_predicate_exit_releases(), qore#8006)
         std::vector<QoreIRValue> predicate_phis;
+        // the predicate and the map expression run in the loop's context, if it has one
+        auto with_context = [&](auto&& lower) -> QoreIRValue {
+            return loop_ctx.isValid()
+                ? lowerWithImplicitLoopElement(loop_ctx, element_val, index_val, ms->loc, loop_cleanup.get(), error,
+                    lower)
+                : lowerWithImplicitContext(element_val, index_val, ms->loc, loop_cleanup.get(), error, lower);
+        };
         // lowers the predicate, the map expression and the store, up to the continue block; \a combined if they run
         // in one implicit context that the caller set
         auto lower_body = [&](bool combined) -> QoreIRValue {
             QoreIRValue predicate_bool = combined ? lower_predicate()
                 : (predicate_context
-                    ? lowerWithImplicitContext(element_val, index_val, ms->loc, loop_cleanup.get(), error,
-                        lower_predicate)
+                    ? with_context(lower_predicate)
                     : with_virtual(lower_predicate));
             if (!predicate_bool.isValid()) {
                 return QoreIRValue();
@@ -25467,7 +25608,7 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
             builder.setBlock(append_block);
             map_result = combined ? lower_map()
                 : (map_context
-                    ? lowerWithImplicitContext(element_val, index_val, ms->loc, loop_cleanup.get(), error, lower_map)
+                    ? with_context(lower_map)
                     : with_virtual(lower_map));
             if (!map_result.isValid()) {
                 return QoreIRValue();
@@ -25505,8 +25646,7 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
             return predicate_bool;
         };
         QoreIRValue body_result = predicate_context && map_context
-            ? lowerWithImplicitContext(element_val, index_val, ms->loc, loop_cleanup.get(), error,
-                [&]() { return lower_body(true); })
+            ? with_context([&]() { return lower_body(true); })
             : lower_body(false);
         if (!body_result.isValid()) {
             return QoreIRValue();
@@ -25564,6 +25704,10 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
 
         // Exit block: result_list is the result (empty for size 0)
         builder.setBlock(exit_block);
+        // the loop's implicit-argument context ends with the loop (qore#7917)
+        if (loop_ctx.isValid()) {
+            builder.createPopImplicitLoopContext(loop_ctx, ms->loc);
+        }
         if (use_typed_scalar_construction) {
             builder.createListSetLength(result_list, output_index, ms->loc);
         }
@@ -25656,6 +25800,17 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
 
     // Preheader: create empty result list and proceed to loop
     builder.setBlock(preheader_block);
+    // a predicate or a map expression that needs the implicit arguments runs in an implicit-argument context that
+    // the loop begins once and ends at its exits (qore#7917); it begins first, before any instruction whose exception
+    // goes to the loop's cleanup blocks, which end it
+    QoreIRValue loop_ctx;
+    if ((qore_ir_body_needs_implicit_context(ms->get(2), 1) || qore_ir_body_needs_implicit_context(ms->get(0), 1))
+            && useImplicitLoopContext()) {
+        QoreIRInstruction* push_ctx = builder.createPushImplicitLoopContext(ms->loc);
+        push_ctx->restore_on_exception_exit = QoreIRExceptionExitRestore::BeforeHandlers;
+        loop_ctx = push_ctx->result;
+        loop_cleanup.setImplicitLoopContext(loop_ctx);
+    }
     QoreIRValue result_list;
     if (need_result) {
         // a list whose values are converted when they are stored has the type that the AST interpreter creates it
@@ -25768,13 +25923,19 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
     // the Phis of the predicate that give the element, which the exception cleanup releases before it
     // (qore_ir_predicate_exit_releases(), qore#8006)
     std::vector<QoreIRValue> predicate_phis;
+    // the predicate and the map expression run in the loop's context, if it has one
+    auto with_context = [&](auto&& lower) -> QoreIRValue {
+        return loop_ctx.isValid()
+            ? lowerWithImplicitLoopElement(loop_ctx, element_val, index_val, ms->loc, loop_cleanup.get(), error,
+                lower)
+            : lowerWithImplicitContext(element_val, index_val, ms->loc, loop_cleanup.get(), error, lower);
+    };
     // lowers the predicate, the map expression and the append, up to the continue block; \a combined if they run in
     // one implicit context that the caller set
     auto lower_body = [&](bool combined) -> QoreIRValue {
         QoreIRValue predicate_bool = combined ? lower_predicate()
             : (predicate_context
-                ? lowerWithImplicitContext(element_val, index_val, ms->loc, loop_cleanup.get(), error,
-                    lower_predicate)
+                ? with_context(lower_predicate)
                 : with_virtual(lower_predicate));
         if (!predicate_bool.isValid()) {
             return QoreIRValue();
@@ -25797,7 +25958,7 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
         builder.setBlock(append_block);
         map_result = combined ? lower_map()
             : (map_context
-                ? lowerWithImplicitContext(element_val, index_val, ms->loc, loop_cleanup.get(), error, lower_map)
+                ? with_context(lower_map)
                 : with_virtual(lower_map));
         if (!map_result.isValid()) {
             return QoreIRValue();
@@ -25821,8 +25982,7 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
         return predicate_bool;
     };
     QoreIRValue body_result = predicate_context && map_context
-        ? lowerWithImplicitContext(element_val, index_val, ms->loc, loop_cleanup.get(), error,
-            [&]() { return lower_body(true); })
+        ? with_context([&]() { return lower_body(true); })
         : lower_body(false);
     if (!body_result.isValid()) {
         return QoreIRValue();
@@ -25884,6 +26044,10 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
     builder.createBranch(final_block, ms->loc);
 
     builder.setBlock(loop_exit_block);
+    // the loop's implicit-argument context ends with the loop (qore#7917)
+    if (loop_ctx.isValid()) {
+        builder.createPopImplicitLoopContext(loop_ctx, ms->loc);
+    }
     if (type_state_phi) {
         withExceptionTarget(builder.createListSetCommonType(result_list, type_state_phi->result, map_type, ms->loc));
     }

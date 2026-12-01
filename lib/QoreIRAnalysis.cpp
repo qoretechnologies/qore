@@ -802,6 +802,10 @@ void qore_ir_build_exception_release_groups(const QoreIRFunction& func, std::vec
             } else if (inst->opcode == QoreIROpcode::PushImplicitArg && !inst->operands.empty()
                     && inst->operands[0].isValid() && inst->operands[0].id < elements.size()) {
                 elements[inst->operands[0].id] = 1;
+            } else if (inst->opcode == QoreIROpcode::SetImplicitLoopElement && inst->operands.size() > 1
+                    && inst->operands[1].isValid() && inst->operands[1].id < elements.size()) {
+                // the element of a loop with an implicit-argument context (qore#7917)
+                elements[inst->operands[1].id] = 1;
             } else if (inst->opcode == QoreIROpcode::LoadImplicitArg && inst->result.isValid()
                     && inst->result.id < implicit_args.size()) {
                 implicit_args[inst->result.id] = 1;
@@ -924,6 +928,21 @@ void qore_ir_build_exception_release_groups(const QoreIRFunction& func, std::vec
     }
 }
 
+//! Returns true if the instruction opens an implicit-argument context or element that an exception that leaves the
+//! frame must restore (see qore_ir_find_open_implicit_contexts())
+static bool qore_ir_opens_implicit_context(const QoreIRInstruction& inst) {
+    switch (inst.opcode) {
+        case QoreIROpcode::PushImplicitArg:
+        case QoreIROpcode::SetImplicitArgv:
+        case QoreIROpcode::PushImplicitElement:
+        case QoreIROpcode::PushImplicitLoopContext:
+        case QoreIROpcode::SetImplicitLoopElement:
+            return true;
+        default:
+            return false;
+    }
+}
+
 // documented in QoreIRAnalysis.h
 void qore_ir_find_open_implicit_contexts(const QoreIRFunction& func,
         std::unordered_map<const QoreIRInstruction*, std::vector<const QoreIRInstruction*>>& open) {
@@ -931,8 +950,7 @@ void qore_ir_find_open_implicit_contexts(const QoreIRFunction& func,
     bool any = false;
     for (const auto& block : func.blocks) {
         for (const auto& inst : block->instructions) {
-            if ((inst->opcode == QoreIROpcode::PushImplicitArg || inst->opcode == QoreIROpcode::SetImplicitArgv
-                    || inst->opcode == QoreIROpcode::PushImplicitElement)
+            if (qore_ir_opens_implicit_context(*inst)
                     && inst->restore_on_exception_exit != QoreIRExceptionExitRestore::None) {
                 any = true;
                 break;
@@ -974,10 +992,27 @@ void qore_ir_find_open_implicit_contexts(const QoreIRFunction& func,
             flow_cursor.visit(inst, [&](QoreIRBasicBlock* target) {
                 enqueue(target);
             });
-            if ((inst->opcode == QoreIROpcode::PushImplicitArg || inst->opcode == QoreIROpcode::SetImplicitArgv
-                    || inst->opcode == QoreIROpcode::PushImplicitElement)
+            if (qore_ir_opens_implicit_context(*inst)
                     && inst->restore_on_exception_exit != QoreIRExceptionExitRestore::None) {
                 state.push_back(inst);
+                continue;
+            }
+            // the clear of a loop's element closes the innermost open set of its context (the handle, operand 0), the
+            // end of the context closes its begin (whose result is the handle) (qore#7917)
+            if ((inst->opcode == QoreIROpcode::ClearImplicitLoopElement
+                        || inst->opcode == QoreIROpcode::PopImplicitLoopContext) && !inst->operands.empty()) {
+                uint32_t id = inst->operands[0].id;
+                bool clear = inst->opcode == QoreIROpcode::ClearImplicitLoopElement;
+                for (size_t i = state.size(); i > 0; --i) {
+                    const QoreIRInstruction* open_inst = state[i - 1];
+                    if (clear ? (open_inst->opcode == QoreIROpcode::SetImplicitLoopElement
+                                && open_inst->operands[0].id == id)
+                            : (open_inst->opcode == QoreIROpcode::PushImplicitLoopContext
+                                && open_inst->result.id == id)) {
+                        state.erase(state.begin() + (i - 1));
+                        break;
+                    }
+                }
                 continue;
             }
             // a PopImplicitElement with a second operand sets the next element of a foreach statement: its push
