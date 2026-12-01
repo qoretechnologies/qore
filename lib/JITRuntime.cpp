@@ -14594,9 +14594,9 @@ static uint64_t qore_rt_call_function_direct_impl(const QoreFunction* func,
     // Build QoreListNode from the NaN-boxed args array
     // Use pushIntern() to bypass checkVal/stripVal which strips complex types
     // (e.g., hash<string, bool> -> hash<auto>) from arguments in untyped lists,
-    // breaking function overload resolution; the list is one of the thread's spare implicit argument lists, which goes
-    // back to them when the call has returned if the called code kept no reference to it (qore#8056)
-    QoreCallArgsHolder arg_list(nargs > 0 ? thread_take_call_args() : nullptr, xsink);
+    // breaking function overload resolution; the list is one of the thread's spare argument lists, which goes back to
+    // them when the call has returned if the called code kept no reference to it (qore#8056)
+    QoreCallArgsHolder arg_list(nargs > 0 ? thread_take_call_args(nargs) : nullptr, xsink);
     if (nargs > 0) {
         qore_list_private* priv = qore_list_private::get(**arg_list);
         priv->reserve(nargs);
