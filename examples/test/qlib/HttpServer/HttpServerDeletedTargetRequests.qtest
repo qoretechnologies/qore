@@ -53,6 +53,11 @@
     response, or by a request's handler that returns a result) kept the deleted target in its entry, and its next
     request got no response (an exception where the request's completion assigned the target).  The target replaces
     itself in the controller's entries when it is destroyed, and the connection's next request is refused.
+
+    qore#8200: an HTTP/3 client request whose refusal arrived before the request was registered on its connection
+    failed when a later read pass found the connection closed (the listener closes the session once the refusal was
+    sent): the close discarded the refusal kept for the registration.  The debug hold points order the registration
+    after the read pass that found the close.
 */
 
 %modern
@@ -397,6 +402,8 @@ class HttpServerDeletedTargetRequestsTest inherits QUnit::Test {
                 "is answered (refused for HTTP/1.1), and the connection's next request is refused",
                 \deletedBetweenRequestsTest(), (proto, "result"));
         }
+        addTestCase("h3: the refusal of the next request and the close of the connection arrive before the request is "
+            "registered; the request gets the refusal", \h3RefusalBeforeRegistrationTest());
         set_return_value(main());
     }
 
@@ -745,6 +752,101 @@ class HttpServerDeletedTargetRequestsTest inherits QUnit::Test {
 
         HttpServerDeletedTargetRequestsTest::stopServer(srv);
         # the request is not answered as a failure, and no deleted object is used
+        assertEq((), mlog.matching(DeletedObjectErrors + "|Internal Server Error|not handled|missing target"
+            + "|Failed to (submit|cancel)"), "the request is refused, and no deleted object is used");
+    }
+
+    #! The refusal of an HTTP/3 request whose target was deleted, and the close of its connection, arrive before the
+    #! request is registered; the request gets the refusal (qore#8200)
+    /** The listener refuses the request, stops accepting, and closes the session once the refusal was sent.  The
+        debug hold points hold the thread that sends the request before it registers the request, with the I/O thread
+        of the connection woken to send it, until a read pass of the I/O thread has found the connection closed and
+        released the state of the requests that are not registered; the registration follows.  The close discarded
+        the refusal that an earlier read pass had kept for the registration, so that the request failed with
+        \c HTTP3-STATE-ERROR ("connection closed during request submission") and was sent again on a new connection,
+        which the listener no longer accepts, until its timeout.
+    */
+    h3RefusalBeforeRegistrationTest() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbg_http_hold_at())");
+        }
+        MessageLog mlog();
+        Logger logger("deleted-target-requests", LoggerLevel::getLevelInfo());
+        logger.addAppender(mlog);
+        OkHandler h();
+        TestServer srv(<HttpServerOptionInfo>{
+            "logger": logger,
+        });
+        on_exit HttpServerDeletedTargetRequestsTest::stopServer(srv);
+        srv.setHandler("ok", "", NOTHING, h);
+        srv.setDefaultHandler("ok", h);
+        srv.waitForAsyncIo();
+        string url;
+        try {
+            url = "https://127.0.0.1:" + srv.addQuicListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            }).port;
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip(sprintf("no HTTP/3 listener: %s: %s", ex.err, ex.desc));
+        }
+        HTTPClient hc({
+            "url": url,
+            "http_version": "3.0",
+            "ssl_verify_cert": False,
+            "accept_all_certs": True,
+            "timeout": HangTimeout,
+            # a request sent again on a new connection, which the listener no longer accepts, fails before the
+            # result is waited for
+            "connect_timeout": 10s,
+        });
+        hc.setErrorPassthru(True);
+        on_exit hc.disconnect();
+
+        hash<auto> first = hc.send(NOTHING, "GET", "/first");
+        assertEq(200, first.status_code, "the first request is answered");
+        assertEq("ok", first.body, "the first request's handler answers it");
+
+        # the target is deleted between the two requests of the connection
+        {
+            *DeletingTarget t = srv.dt;
+            delete t;
+        }
+
+        # the sending thread is held before the registration; the I/O thread reports that it found the close
+        Counter held(1);
+        Counter release(1);
+        Counter closed(1);
+        on_exit call_function("dbg_http_hold_clear");
+        # a held thread is released if the test fails before it releases it
+        on_exit {
+            if (release.getCount()) {
+                release.dec();
+            }
+        }
+        call_function("dbg_http_hold_at", "h3-register", held, release);
+        call_function("dbg_http_hold_at", "h3-read-closed", closed, new Counter(0));
+        Queue result();
+        background sub () {
+            try {
+                result.push(hc.send(NOTHING, "GET", "/next"));
+            } catch (hash<ExceptionInfo> ex) {
+                result.push({"error": ex.err + ": " + ex.desc});
+            }
+        }();
+        # only the hold points decrement the Counters: the bounds only report a hang
+        assertEq(0, held.waitForZero(HangTimeout), "the request reached its registration");
+        assertEq(0, closed.waitForZero(HangTimeout), "the close was read before the registration");
+        release.dec();
+        hash<auto> next = result.get(HangTimeout);
+        assertEq(503, next.status_code, sprintf("the next request is refused: %y", next.error ?? next));
+        assertEq(1, h.handled.size(), "only the first request's handler runs");
+
+        HttpServerDeletedTargetRequestsTest::stopServer(srv);
         assertEq((), mlog.matching(DeletedObjectErrors + "|Internal Server Error|not handled|missing target"
             + "|Failed to (submit|cancel)"), "the request is refused, and no deleted object is used");
     }

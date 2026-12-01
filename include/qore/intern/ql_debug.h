@@ -497,6 +497,10 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! an HTTP/3 client poll operation received the response of a request that is not registered yet and kept it for
     //! the registration (the I/O thread; armed with a release Counter of 0, the point only reports it)
     Http3ResponseBuffered,
+    //! a read pass of an HTTP/3 client poll operation found the connection closed, recorded the error, and released
+    //! the state of the requests that are not registered (the I/O thread; armed with a release Counter of 0, the point
+    //! only reports it; qore#8200)
+    Http3ReadClosed,
     //! the address family race of an HTTP/3 client connection found the connection attempt that wins, before the
     //! operation's socket takes it over (the I/O thread)
     Http3RaceWinner,

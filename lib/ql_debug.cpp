@@ -18241,9 +18241,12 @@ class Http3ClientClosedRegistrationTest {
 public:
     //! Registers stream \a r of \a op after the I/O thread's side buffered \a outputs for it and the connection
     //! died; returns whether the registration needs a cancel, and counts the deliveries and errors
+    //! With \a read_close, the close is recorded as a read pass of the operation records it when it finds the
+    //! connection closed (handleReading(): setError(), then cleanupPendingState(); qore#8200); otherwise only the
+    //! state is changed
     DLLLOCAL static bool registerAfterClose(Http3ClientPollOperationPriv* op, int r,
             const std::vector<std::pair<bool, const char*>>& outputs, std::atomic<int>& delivered,
-            std::atomic<int>& errors) {
+            std::atomic<int>& errors, bool read_close = false) {
         ExceptionSink xsink;
         op->h3_state.store(Http3ClientPollOperationPriv::H3State::READING, std::memory_order_release);
         // the request has been sent: the stream awaits its registration
@@ -18266,7 +18269,12 @@ public:
             assert(buffered);
         }
         // the server closed the connection
-        op->h3_state.store(Http3ClientPollOperationPriv::H3State::CLOSED, std::memory_order_release);
+        if (read_close) {
+            op->setError("HTTP3-PEER-CLOSE", "QUIC connection closed by peer during read", &xsink);
+            op->cleanupPendingState();
+        } else {
+            op->h3_state.store(Http3ClientPollOperationPriv::H3State::CLOSED, std::memory_order_release);
+        }
         // the requesting thread's side, as Http3ClientPollOperationBase::registerStreamWithPromise() does
         Http3ClientResponseRegistrationTest::CountingAction* action
             = new Http3ClientResponseRegistrationTest::CountingAction(delivered, errors);
@@ -18283,6 +18291,63 @@ public:
         }
         xsink.clear();
         return need_cancel;
+    }
+
+    //! Registers stream \a r of \a op, whose whole response (or an error that ended its stream, \a err) was buffered,
+    //! racing a close that a read pass records (setError(), which fails the registered requests, then
+    //! cleanupPendingState(); qore#8200)
+    /** @param order 0: the registration (with the connection open) takes the response, the close is recorded, and the
+        registering thread dispatches the response; 1: the close's error is recorded, the registration takes the
+        response, the close releases the state of the requests that are not registered, and the response is
+        dispatched
+        @param end the buffered output ends the stream; otherwise it is a part of the response, and only \a order 0
+        applies (a registration after the close's error was recorded cancels the request)
+        @param use_abort the connection is aborted locally (abort()) instead of closed by the peer
+    */
+    DLLLOCAL static void registerRacingClose(Http3ClientPollOperationPriv* op, int r, const char* err, int order,
+            std::atomic<int>& delivered, std::atomic<int>& errors, bool end = true, bool use_abort = false) {
+        ExceptionSink xsink;
+        op->h3_state.store(Http3ClientPollOperationPriv::H3State::READING, std::memory_order_release);
+        op->beginSubmit();
+        op->endSubmitOk(r);
+        std::string sid = std::to_string(r);
+        {
+            ReferenceHolder<QoreHashNode> output(new QoreHashNode(autoTypeInfo), &xsink);
+            output->setKeyValue("stream_id", (int64)r, &xsink);
+            output->setKeyValue("end_stream", end, &xsink);
+            if (err) {
+                output->setKeyValue("err", new QoreStringNode(err), &xsink);
+            } else {
+                output->setKeyValue("status_code", 503, &xsink);
+            }
+            bool buffered = false;
+            AbstractAsyncAction* action = op->takeResponseAction(sid, *output, buffered, &xsink);
+            assert(!action);
+            assert(buffered);
+        }
+        Http3ClientResponseRegistrationTest::CountingAction* action
+            = new Http3ClientResponseRegistrationTest::CountingAction(delivered, errors);
+        bool need_cancel = false;
+        QoreListNode* buffered;
+        if (!order) {
+            buffered = op->registerStream(r, action, need_cancel, &xsink);
+            if (use_abort) {
+                // fails the registered requests and releases the state of the others, as a read pass's close does
+                op->abort(&xsink);
+            } else {
+                op->setError("HTTP3-PEER-CLOSE", "QUIC connection closed by peer during read", &xsink);
+                op->cleanupPendingState();
+            }
+        } else {
+            op->setError("HTTP3-PEER-CLOSE", "QUIC connection closed by peer during read", &xsink);
+            buffered = op->registerStream(r, action, need_cancel, &xsink);
+            op->cleanupPendingState();
+        }
+        assert(!need_cancel);
+        assert(buffered);
+        op->dispatchBufferedResponses(r, action, buffered, &xsink);
+        buffered->deref(&xsink);
+        xsink.clear();
     }
 
     DLLLOCAL static void run(UnitTestCounters& c) {
@@ -18331,6 +18396,211 @@ public:
             UT_ASSERT_EQ(c, 0, (int)op->pending_responses.size(), "H3: no response stays buffered after the close");
             UT_ASSERT_EQ(c, 0, (int)op->stream_actions.size(), "H3: no action stays registered after the close");
             UT_ASSERT_EQ(c, 0, (int)op->pending_stream_ids.size(), "H3: no stream awaits its registration");
+        }
+
+        op->cleanup(&xsink);
+        op->deref(&xsink);
+        UT_ASSERT(c, !xsink, "H3: the poll operation is released without an exception");
+        xsink.clear();
+
+        runReadClose(c);
+    }
+
+    //! The close found by a read pass after the pass that buffered the response (qore#8200)
+    /** The read pass that finds the connection closed records the error and releases the state of the requests that
+        are not registered (cleanupPendingState()), which discarded the whole response that an earlier pass had
+        buffered, so that the request failed with "connection closed during request submission"
+    */
+    DLLLOCAL static void runReadClose(UnitTestCounters& c) {
+        ExceptionSink xsink;
+        Http3ClientPollOperationPriv* op = new Http3ClientPollOperationPriv(nullptr, nullptr, nullptr, nullptr);
+
+        // the whole response arrived in a pass before the one that found the close: it is delivered
+        {
+            std::atomic<int> delivered{0};
+            std::atomic<int> errors{0};
+            bool need_cancel = registerAfterClose(op, 1, {{true, nullptr}}, delivered, errors, true);
+            UT_ASSERT(c, !need_cancel, "H3: a request whose whole response arrived before a read pass found the close "
+                "needs no cancel");
+            UT_ASSERT_EQ(c, 1, delivered.load(), "H3: the response that arrived before a read pass found the close is "
+                "delivered");
+            UT_ASSERT_EQ(c, 0, errors.load(), "H3: the request whose response arrived before a read pass found the "
+                "close does not fail");
+        }
+        // an error that ended the stream before the close is delivered
+        {
+            std::atomic<int> delivered{0};
+            std::atomic<int> errors{0};
+            bool need_cancel = registerAfterClose(op, 2, {{true, "HTTP3-STREAM-ERROR"}}, delivered, errors, true);
+            UT_ASSERT(c, !need_cancel, "H3: a request whose stream ended with an error before a read pass found the "
+                "close needs no cancel");
+            UT_ASSERT_EQ(c, 0, delivered.load(), "H3: no response is delivered for a stream that ended with an error "
+                "before a read pass found the close");
+            UT_ASSERT_EQ(c, 1, errors.load(), "H3: the error that ended the stream before a read pass found the close "
+                "is delivered");
+        }
+        // a part of a response is released by the close, and the request is cancelled
+        {
+            std::atomic<int> delivered{0};
+            std::atomic<int> errors{0};
+            bool need_cancel = registerAfterClose(op, 3, {{false, nullptr}}, delivered, errors, true);
+            UT_ASSERT(c, need_cancel, "H3: a request with a part of its response before a read pass found the close "
+                "is cancelled");
+            UT_ASSERT_EQ(c, 0, delivered.load(), "H3: a part of a response is not delivered after a read pass found "
+                "the close");
+            UT_ASSERT_EQ(c, 0, errors.load(), "H3: the action of a request cancelled after a read pass found the "
+                "close is not called");
+        }
+        // a whole response kept by the close for a request that is cancelled instead of registered is released by
+        // the cancel
+        {
+            ExceptionSink rxsink;
+            op->h3_state.store(Http3ClientPollOperationPriv::H3State::READING, std::memory_order_release);
+            op->beginSubmit();
+            op->endSubmitOk(4);
+            ReferenceHolder<QoreHashNode> output(new QoreHashNode(autoTypeInfo), &rxsink);
+            output->setKeyValue("stream_id", (int64)4, &rxsink);
+            output->setKeyValue("end_stream", true, &rxsink);
+            output->setKeyValue("status_code", 503, &rxsink);
+            bool buffered = false;
+            AbstractAsyncAction* action = op->takeResponseAction("4", *output, buffered, &rxsink);
+            assert(!action);
+            UT_ASSERT(c, buffered, "H3: the response of a request that is not registered is buffered");
+            op->cleanupPendingState();
+            {
+                AutoLocker al(op->stream_lock);
+                UT_ASSERT_EQ(c, 1, (int)op->pending_responses.count("4"), "H3: the close keeps a whole response for "
+                    "the registration");
+            }
+            UT_ASSERT(c, !op->cancelStream(4, &rxsink), "H3: the cancel of a stream with a kept response finds no "
+                "action");
+            UT_ASSERT(c, !rxsink, "H3: the kept response is released without an exception");
+            rxsink.clear();
+        }
+        // the registration races the close: each interleaving delivers the whole response, or the error that ended
+        // the stream, exactly once, and the close's error is not delivered as well
+        for (int order = 0; order < 2; ++order) {
+            for (int with_err = 0; with_err < 2; ++with_err) {
+                std::atomic<int> delivered{0};
+                std::atomic<int> errors{0};
+                registerRacingClose(op, 10 + order * 2 + with_err, with_err ? "HTTP3-STREAM-ERROR" : nullptr, order,
+                    delivered, errors);
+                std::string what = std::string("H3: registration ") + (order ? "between the error record and the "
+                    "release of the close" : "before the close, dispatch after it") + (with_err ? ", stream error" : "");
+                UT_ASSERT_EQ(c, with_err ? 0 : 1, delivered.load(), (what + ": responses delivered").c_str());
+                UT_ASSERT_EQ(c, with_err ? 1 : 0, errors.load(), (what + ": errors delivered").c_str());
+            }
+        }
+        // the registration takes a part of the response with the connection open, and the close is recorded before
+        // the dispatch: the part is delivered, then the close's error, once (the close does not release the action
+        // that the dispatch uses)
+        {
+            std::atomic<int> delivered{0};
+            std::atomic<int> errors{0};
+            registerRacingClose(op, 14, nullptr, 0, delivered, errors, false);
+            UT_ASSERT_EQ(c, 1, delivered.load(), "H3: the part of a response taken by a registration before the close "
+                "is delivered");
+            UT_ASSERT_EQ(c, 1, errors.load(), "H3: the close's error follows the part of a response taken by a "
+                "registration before the close, once");
+        }
+        // a stream with a listener (WebSocket over HTTP/3: the answer of the CONNECT request does not end the stream)
+        // whose part of a response is dispatched across the close: the dispatch fails the request, and wakes the
+        // listener, as the close does for the requests that it fails (issue #6965)
+        {
+            ExceptionSink rxsink;
+            op->h3_state.store(Http3ClientPollOperationPriv::H3State::READING, std::memory_order_release);
+            op->beginSubmit();
+            op->endSubmitOk(17);
+            {
+                ReferenceHolder<QoreHashNode> output(new QoreHashNode(autoTypeInfo), &rxsink);
+                output->setKeyValue("stream_id", (int64)17, &rxsink);
+                output->setKeyValue("end_stream", false, &rxsink);
+                output->setKeyValue("status_code", 200, &rxsink);
+                bool buffered = false;
+                AbstractAsyncAction* action = op->takeResponseAction("17", *output, buffered, &rxsink);
+                assert(!action);
+                assert(buffered);
+            }
+            std::atomic<int> delivered{0};
+            std::atomic<int> errors{0};
+            Http3ClientResponseRegistrationTest::CountingAction* action
+                = new Http3ClientResponseRegistrationTest::CountingAction(delivered, errors);
+            bool need_cancel = false;
+            QoreListNode* buffered = op->registerStream(17, action, need_cancel, &rxsink);
+            op->registerStreamNotify(17);
+            op->setError("HTTP3-PEER-CLOSE", "QUIC connection closed by peer during read", &rxsink);
+            op->cleanupPendingState();
+            {
+                AutoLocker al(op->stream_lock);
+                UT_ASSERT_EQ(c, 1, (int)op->notify_streams.count(17), "H3: the close leaves the listener of a stream "
+                    "whose dispatch is pending to the dispatch");
+            }
+            if (buffered) {
+                op->dispatchBufferedResponses(17, action, buffered, &rxsink);
+                buffered->deref(&rxsink);
+            }
+            UT_ASSERT(c, !need_cancel, "H3: a stream with a listener and a part of its response is registered");
+            UT_ASSERT_EQ(c, 1, delivered.load(), "H3: the part of the response of a stream with a listener is "
+                "delivered");
+            UT_ASSERT_EQ(c, 1, errors.load(), "H3: the close's error follows the part of the response of a stream "
+                "with a listener, once");
+            {
+                AutoLocker al(op->stream_lock);
+                UT_ASSERT_EQ(c, 0, (int)op->notify_streams.count(17), "H3: the listener of a stream whose dispatch "
+                    "followed the close is no longer registered");
+                UT_ASSERT_EQ(c, 1, (int)std::count(op->data_ready_streams.begin(), op->data_ready_streams.end(),
+                    (int64_t)17), "H3: the listener of a stream whose dispatch followed the close is woken");
+                op->data_ready_streams.clear();
+            }
+            rxsink.clear();
+        }
+        // the same races with a local abort of the connection
+        for (int end = 0; end < 2; ++end) {
+            std::atomic<int> delivered{0};
+            std::atomic<int> errors{0};
+            registerRacingClose(op, 15 + end, nullptr, 0, delivered, errors, end, true);
+            UT_ASSERT_EQ(c, 1, delivered.load(), end
+                ? "H3: the whole response taken by a registration before an abort is delivered once"
+                : "H3: the part of a response taken by a registration before an abort is delivered");
+            UT_ASSERT_EQ(c, end ? 0 : 1, errors.load(), end
+                ? "H3: the abort's error is not delivered to a request whose whole response was taken"
+                : "H3: the abort's error follows the part of a response taken by a registration before it, once");
+        }
+        // a registered request whose response did not arrive gets the close's error once
+        {
+            ExceptionSink rxsink;
+            op->h3_state.store(Http3ClientPollOperationPriv::H3State::READING, std::memory_order_release);
+            op->beginSubmit();
+            op->endSubmitOk(20);
+            std::atomic<int> delivered{0};
+            std::atomic<int> errors{0};
+            Http3ClientResponseRegistrationTest::CountingAction* action
+                = new Http3ClientResponseRegistrationTest::CountingAction(delivered, errors);
+            bool need_cancel = false;
+            QoreListNode* buffered = op->registerStream(20, action, need_cancel, &rxsink);
+            UT_ASSERT(c, !need_cancel && !buffered, "H3: a request without a response is registered");
+            // the read pass that finds the close, as handleReading() records it (setError() fails the registered
+            // requests)
+            op->setError("HTTP3-PEER-CLOSE", "QUIC connection closed by peer during read", &rxsink);
+            op->cleanupPendingState();
+            UT_ASSERT_EQ(c, 0, delivered.load(), "H3: no response is delivered for a request without one");
+            UT_ASSERT_EQ(c, 1, errors.load(), "H3: the close's error is delivered once to a request without a "
+                "response");
+            rxsink.clear();
+        }
+        {
+            AutoLocker al(op->stream_lock);
+            UT_ASSERT_EQ(c, 0, (int)op->buffered_dispatch.size(), "H3: no stream awaits the dispatch of its "
+                "response after a read pass found the close");
+            UT_ASSERT_EQ(c, 0, op->active_stream_count, "H3: no stream is active after a read pass found the close");
+            UT_ASSERT_EQ(c, 0, (int)op->pending_responses.size(), "H3: no response stays buffered after a read pass "
+                "found the close");
+            UT_ASSERT_EQ(c, 0, (int)op->pending_header_events.size(), "H3: no header stays kept after a read pass "
+                "found the close");
+            UT_ASSERT_EQ(c, 0, (int)op->stream_actions.size(), "H3: no action stays registered after a read pass "
+                "found the close");
+            UT_ASSERT_EQ(c, 0, (int)op->pending_stream_ids.size(), "H3: no stream awaits its registration after a "
+                "read pass found the close");
         }
 
         op->cleanup(&xsink);
@@ -39689,7 +39959,9 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     operation submitted a request and is about to register it, after waking its I/O thread, so that the request is
     sent and its response can arrive before the registration; \c "h3-response-buffered": an HTTP/3 client poll
     operation received the response of a request that is not registered yet and kept it for the registration (with a
-    release Counter of 0, it only reports it); \c "h3-race-winner": the address family race of an HTTP/3 client
+    release Counter of 0, it only reports it); \c "h3-read-closed": a read pass of an HTTP/3 client poll operation
+    found the connection closed, recorded the error, and released the state of the requests that are not registered
+    (with a release Counter of 0, it only reports it; qore#8200); \c "h3-race-winner": the address family race of an HTTP/3 client
     connection found the connection attempt that wins, before the operation's socket takes it over (the I/O thread);
     \c "send-drain-wait": an HTTP/2 or HTTP/3 client connection's streamed send found the stream's send buffer full
     and is about to wait for it to drain (qore#7465); \c "acquire-start": a request is about to acquire a connection
@@ -39741,6 +40013,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3Register);
     } else if (!strcmp(name->c_str(), "h3-response-buffered")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3ResponseBuffered);
+    } else if (!strcmp(name->c_str(), "h3-read-closed")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http3ReadClosed);
     } else if (!strcmp(name->c_str(), "h3-race-winner")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3RaceWinner);
     } else if (!strcmp(name->c_str(), "send-drain-wait")) {
