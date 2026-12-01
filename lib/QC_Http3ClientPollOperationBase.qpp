@@ -161,6 +161,7 @@ void Http3ClientPollOperationPriv::cleanup(ExceptionSink* xsink) {
     std::unordered_map<std::string, AbstractAsyncAction*> old_stream_actions;
     std::unordered_map<std::string, ChannelAction*> old_completed_channel_actions;
     std::unordered_map<std::string, std::vector<QoreHashNode*>> old_pending_responses;
+    std::unordered_map<std::string, AbstractAsyncAction*> old_buffered_dispatch;
     {
         AutoLocker al(stream_lock);
         old_error_info = error_info;
@@ -171,7 +172,7 @@ void Http3ClientPollOperationPriv::cleanup(ExceptionSink* xsink) {
         old_pending_responses.swap(pending_responses);
         pending_stream_ids.clear();
         pending_header_events.clear();
-        buffered_dispatch.clear();
+        old_buffered_dispatch.swap(buffered_dispatch);
         active_stream_count = 0;
         submits_in_progress = 0;
 
@@ -191,6 +192,15 @@ void Http3ClientPollOperationPriv::cleanup(ExceptionSink* xsink) {
     }
     for (auto& [sid, action] : old_completed_channel_actions) {
         if (action) {
+            action->deref(xsink);
+        }
+    }
+    // the action of a request cancelled during the dispatch of its buffered responses is kept for the dispatch, which
+    // delivers the cancel's error (qore#8214); the dispatching thread holds a reference to the operation, so no
+    // dispatch is in progress here: an action left by one that did not end gets the cancel's error now
+    for (auto& [sid, action] : old_buffered_dispatch) {
+        if (action) {
+            action->executeError("HTTP3-CANCELLED", "request cancelled", xsink);
             action->deref(xsink);
         }
     }
@@ -865,7 +875,9 @@ void Http3ClientPollOperationPriv::notifyPendingStreams(const char* err, const c
         // a request whose registering thread dispatches its buffered responses keeps its action, which the dispatch
         // uses: a whole response is its only result, and a part of one is followed by this error (see
         // endPartialDispatch(), qore#8200)
-        for (const std::string& sid : buffered_dispatch) {
+        for (const auto& [sid, cancelled] : buffered_dispatch) {
+            // the action of a request cancelled during the dispatch is no longer in stream_actions
+            assert(!cancelled || !actions_copy.count(sid));
             auto i = actions_copy.find(sid);
             if (i != actions_copy.end()) {
                 stream_actions.insert(*i);
@@ -1294,7 +1306,7 @@ QoreListNode* Http3ClientPollOperationPriv::registerStream(int64_t stream_id,
         pending_responses.erase(pr_it);
         // the caller dispatches the responses with the action: a failure of the connection before the dispatch leaves
         // the action registered for it (see notifyPendingStreams(), qore#8200)
-        buffered_dispatch.insert(sid);
+        buffered_dispatch.emplace(sid, nullptr);
     }
 
     return buffered;
@@ -1320,11 +1332,14 @@ bool Http3ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
     std::vector<QoreHashNode*> old_responses;
     ChannelAction* old_completed_action = nullptr;
     AbstractAsyncAction* action = nullptr;
+    // the request's buffered responses are being dispatched by the thread that registered it
+    bool in_dispatch = false;
     {
         AutoLocker al(stream_lock);
         pending_stream_ids.erase(sid);
         pending_header_events.erase(sid);
-        buffered_dispatch.erase(sid);
+        auto bd = buffered_dispatch.find(sid);
+        in_dispatch = bd != buffered_dispatch.end();
 
         auto pr_it = pending_responses.find(sid);
         if (pr_it != pending_responses.end()) {
@@ -1346,6 +1361,14 @@ bool Http3ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
             if (stream_blocked_waiters > 0) {
                 stream_capacity_cond.signal();
             }
+            if (in_dispatch) {
+                // the dispatch, which uses the action, delivers the cancel's error instead of the responses that it
+                // has not delivered yet, or after the one that it delivers now (endPartialDispatch()): the request's
+                // result is delivered once, by one thread, and the action keeps the reference of its registration
+                // until then (qore#8214)
+                assert(!bd->second);
+                bd->second = action;
+            }
         }
     }
 
@@ -1354,6 +1377,9 @@ bool Http3ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
         if (h) {
             h->deref(xsink);
         }
+    }
+    if (action && in_dispatch) {
+        return true;
     }
     if (!action) {
         if (old_completed_action) {
@@ -1382,7 +1408,15 @@ bool Http3ClientPollOperationPriv::completeStream(int64_t stream_id, ExceptionSi
     AutoLocker al(stream_lock);
     pending_stream_ids.erase(sid);
     pending_header_events.erase(sid);
-    buffered_dispatch.erase(sid);
+    auto bd = buffered_dispatch.find(sid);
+    if (bd != buffered_dispatch.end()) {
+        if (bd->second) {
+            // the request was cancelled during the dispatch: its response is not delivered, and the dispatch ends
+            // with endPartialDispatch(), which delivers the cancel's error (qore#8214)
+            return false;
+        }
+        buffered_dispatch.erase(bd);
+    }
 
     auto it = stream_actions.find(sid);
     if (it == stream_actions.end()) {
@@ -1417,10 +1451,18 @@ void Http3ClientPollOperationPriv::endPartialDispatch(int64_t stream_id, Abstrac
     // the action of a connection that failed during the dispatch, which left it registered for the dispatch
     // (notifyPendingStreams()); it gets the connection's error now, after the part of the response that arrived
     AbstractAsyncAction* failed = nullptr;
+    // the action of a request cancelled during the dispatch (cancelStream()), with the reference of its registration
+    AbstractAsyncAction* cancelled = nullptr;
     {
         AutoLocker al(stream_lock);
-        buffered_dispatch.erase(sid);
-        if (h3_state.load(std::memory_order_acquire) == H3State::CLOSED) {
+        auto bd = buffered_dispatch.find(sid);
+        if (bd != buffered_dispatch.end()) {
+            cancelled = bd->second;
+            buffered_dispatch.erase(bd);
+        }
+        if (cancelled) {
+            assert(cancelled == action);
+        } else if (h3_state.load(std::memory_order_acquire) == H3State::CLOSED) {
             auto it = stream_actions.find(sid);
             if (it != stream_actions.end() && it->second == action) {
                 failed = it->second;
@@ -1430,6 +1472,13 @@ void Http3ClientPollOperationPriv::endPartialDispatch(int64_t stream_id, Abstrac
                 }
             }
         }
+    }
+    if (cancelled) {
+        // the cancel's error is the request's result, delivered once: after the part of the response that the
+        // dispatch delivered, if any (qore#8214)
+        cancelled->executeError("HTTP3-CANCELLED", "request cancelled", xsink);
+        cancelled->deref(xsink);
+        return;
     }
     if (!failed) {
         return;
@@ -1446,15 +1495,23 @@ void Http3ClientPollOperationPriv::endPartialDispatch(int64_t stream_id, Abstrac
     wakeFailedStreamListeners({stream_id});
 }
 
+bool Http3ClientPollOperationPriv::takeBufferedDispatchTurn(const std::string& sid) {
+    AutoLocker al(stream_lock);
+    auto bd = buffered_dispatch.find(sid);
+    return bd != buffered_dispatch.end() && !bd->second;
+}
+
 void Http3ClientPollOperationPriv::dispatchBufferedResponses(int64_t stream_id,
         AbstractAsyncAction* action, QoreListNode* buffered, ExceptionSink* xsink) {
     if (!action || !buffered) {
         return;
     }
 
-    // Keep the action alive while completeStream() drops stream_actions' ref
-    // before dispatching a buffered final response.
+    // Keep the action alive while completeStream() drops stream_actions' ref before dispatching a buffered final
+    // response; until here, the reference of the action's registration keeps it alive, which a close
+    // (notifyPendingStreams()) or a cancel (cancelStream()) leaves to the dispatch (buffered_dispatch)
     action->ref();
+    std::string sid = std::to_string(stream_id);
     bool dispatched_end = false;
     for (size_t i = 0; i < buffered->size(); ++i) {
         QoreValue v = buffered->retrieveEntry(i);
@@ -1464,8 +1521,16 @@ void Http3ClientPollOperationPriv::dispatchBufferedResponses(int64_t stream_id,
 
         QoreHashNode* resp = v.get<QoreHashNode>();
         bool is_end = resp->getKeyValue("end_stream").getAsBool();
-        if (is_end) {
-            completeStream(stream_id, xsink);
+        // a response is delivered only if the request was not cancelled meanwhile (from another thread, or by the
+        // action itself during the delivery of a part): a cancel during the dispatch leaves its error to the
+        // dispatch, which delivers it after the responses that it delivered, in endPartialDispatch() (qore#8214)
+        if (is_end ? !completeStream(stream_id, xsink) : !takeBufferedDispatchTurn(sid)) {
+            if (is_end) {
+                // the response ended the stream, so nothing sends on it any more: its records are released, as the
+                // I/O thread releases those of a stream whose end arrives with no request (handleReading())
+                releaseStream(stream_id);
+            }
+            break;
         }
 
         // note: these values can be held in inline short string storage, which has no

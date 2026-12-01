@@ -162,10 +162,17 @@ public:
         QoreListNode* buffered, ExceptionSink* xsink);
 
     //! Ends the dispatch of buffered responses that did not end the stream (qore#8200)
-    /** The stream no longer awaits the dispatch (@ref buffered_dispatch); if the connection failed during the dispatch,
+    /** The stream no longer awaits the dispatch (@ref buffered_dispatch); if the request was cancelled during the
+        dispatch, the action gets the cancel's error now (qore#8214), and if the connection failed during the dispatch,
         which left the action registered, the action gets the connection's error now, after the responses
     */
     DLLLOCAL void endPartialDispatch(int64_t stream_id, AbstractAsyncAction* action, ExceptionSink* xsink);
+
+    //! Returns true if the dispatch of buffered responses (dispatchBufferedResponses()) delivers a response that does
+    //! not end the stream; false if the request was cancelled during the dispatch (qore#8214)
+    /** Takes stream_lock; the dispatch then ends with endPartialDispatch(), which delivers the cancel's error
+    */
+    DLLLOCAL bool takeBufferedDispatchTurn(const std::string& sid);
 
     //! Wakes the listeners of the given streams, whose requests the failure of the connection ended (issue #6965)
     /** The streams registered for notifications (@ref notify_streams) are removed from it and queued in
@@ -174,13 +181,21 @@ public:
     DLLLOCAL void wakeFailedStreamListeners(const std::vector<int64_t>& failed_streams);
 
     //! Complete a stream normally: removes and derefs the action without signaling an error
+    /** Called by the dispatch of buffered responses (dispatchBufferedResponses()) for the response that ends the
+        stream, which it delivers only if this returns true: false if the request was cancelled during the dispatch
+        (@ref buffered_dispatch, qore#8214) or its action is not registered
+    */
     DLLLOCAL bool completeStream(int64_t stream_id, ExceptionSink* xsink);
 
     //! Mark a client-side HTTP/3 response stream for incremental body delivery
     DLLLOCAL int setStreamStreaming(int64_t stream_id, ExceptionSink* xsink);
 
     //! Cancel a stream: removes and derefs the action
-    /** @param stream_id the QUIC stream ID
+    /** The action of a stream whose buffered responses the registering thread dispatches (@ref buffered_dispatch) is
+        not called here: the dispatch gives it the cancel's error (endPartialDispatch()), so that the request's result
+        is delivered once (qore#8214)
+
+        @param stream_id the QUIC stream ID
         @param xsink for exception handling
         @return true if the stream was found and cancelled, or if its response had completed while the stream is still
         open (it must then still be reset; qore#7443)
@@ -607,10 +622,14 @@ private:
     /** Their actions stay registered when the connection fails meanwhile (notifyPendingStreams()): the dispatch, which
         uses the action, delivers the responses first, so that a response that arrived whole is the request's only
         result, and a request whose response did not end gets the connection's error after the part that arrived
-        (dispatchBufferedResponses()), once in either case (qore#8200); removed by the dispatch, completeStream() and
-        cancelStream().  Guarded by stream_lock.
+        (dispatchBufferedResponses()), once in either case (qore#8200).  The value is null while the action is
+        registered; a cancel during the dispatch (cancelStream()) takes the action out of @ref stream_actions and keeps
+        it here, with the reference of its registration, for the dispatch, which then delivers no further response and
+        gives the action the cancel's error, as the request's only result, or after the part of the response that it
+        delivered (qore#8214).  Removed by the dispatch (completeStream() or endPartialDispatch()) and cleanup().
+        Guarded by stream_lock.
     */
-    std::unordered_set<std::string> buffered_dispatch;
+    std::unordered_map<std::string, AbstractAsyncAction*> buffered_dispatch;
 
     //! Stream IDs registered for onStreamData() notifications
     /** Populated by registerStreamNotify(); checked in handleReading() to signal
