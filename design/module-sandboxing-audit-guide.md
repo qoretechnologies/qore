@@ -701,8 +701,12 @@ restricted one of shared objects (qore#7879):
   (plain data: scalars, NOTHING, NULL, and lists and hashes of only these): a removal inside a member's value (a key,
   an element, `pop`, `shift`, `extract`, `-=`, a slice) is a registered write of a copy of the member like a change,
   which `qore_registered_changes_check()` checks against the old value before it is committed; a removal of whole
-  members (`takeMember()`, `takeMembers()`) checks the values removed with the same function, with the object's lock
-  held, before anything is removed.  A removal of a member held by accessors, a removal through a weak list or hash
+  members has no copy to commit: it checks the values that it removes with the same function, with the object's
+  lock held, before it removes them.  A slice of the members of an object of a class without a member write gate or
+  accessors (`takeMembers()`) checks all the values first, and removes nothing if one is refused; a slice of an object
+  of a class with a member write gate or accessors (`takeExternalMembers()`) is removed member by member, each one
+  checked as it is taken (`takeMember()`), so the plain-data members removed before a refused one stay removed
+  after the refusal; an object or code is never dropped.  A removal of a member held by accessors, a removal through a weak list or hash
   reference (`refuseRegisteredWeakWrite()`) or a reference, and the deletion of the object stay refused.  A weak
   reference is not a reference held to its target: dropping one prunes nothing that the drop rule sees, and its
   target stays as it is.  Such code registers a new value instead, which the registration checks in full
@@ -728,9 +732,25 @@ still followed, each reference judged on its own.  A governed walk or a checked 
 registration of governed code accepts only references with no provenance, created in a detached call, and marks
 their objects.  The object of a host callback, and what it holds, are the host's (a server's application object
 bound to its signal handler); a host that hands it to governed code is responsible for it, as for references
-(qore#8185).  `QORE_REGISTERED_MARK_TRACE` (`1` or `stderr`, or a file name) logs each object that a marking walk
+(qore#8185).  A call reference created in a detached call is marked in the provenance side table
+(`qore_call_reference_created_detached()`, a set next to the provenance contexts, erased with them), so the
+object that it is bound to is followed whatever its own marks (the object of the host that the host gave the tenant).
+A copy takes the provenance and owner of its source (`setCopyProvenance()`); a copy that code that a sandbox governs
+makes, whose own creation recorded a context or an owner, is marked `created_detached` too, so that a copy of an
+object of the host is not the host's own.  Condition (b) is not tested on its own: its provenance test overlaps the
+provenance test of (c)/(d) and the copy rule, and an object of a class of a sandboxed Program bound in a method
+reference already fails (a), whose code is that class's.  Condition (c) is not decisive on its own either: an
+owner is set only for a creation that recorded provenance or was detached (`setCreatorOwnership()`), and
+`SandboxManager::transferObjectToCaller()` transfers only an object created while the sandboxed caller was served,
+which records its provenance; the test stays, as it is cheap and fails safe.  A governed walk still follows bound objects, also the
+hand-out walk (`qore_registered_object_hand_out()`, governed for code that a sandbox governs): governed code that
+reads a registered value that holds a host callback marks that callback's object then (it fails safe; a server
+whose host callback is reachable from a registered value it hands out to tenants gets its object marked).  `QORE_REGISTERED_MARK_TRACE` (`1` or `stderr`, or a file name) logs each object that a marking walk
 marks, with its class, the registration or change and the member path, for the audit of the roots of a process; it is
-read once at startup, the walk tests one static pointer when it is off, and it records strings only.
+read once at startup, the walk tests one static pointer when it is off, and it records strings only.  A file is
+created with mode 0600 (`open()` with `O_CREAT | O_APPEND | O_CLOEXEC`, then `fdopen()`); an existing file keeps its
+mode and must be protected by the host, as the log names the classes and members of the host.  No Qore API reads
+the log.
 
 Where it is enforced:
 

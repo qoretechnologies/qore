@@ -1463,7 +1463,9 @@ authenticate();
     object of a callback that does not meet all of these conditions, and every object of a value that code that a
     sandbox governs registers.  A host that hands the object of such a callback to code that a sandbox governs is
     responsible for it, as for references (qore#8185); a registry that the object holds stays protected if the host
-    registers it itself.
+    registers it itself.  A callback created in a detached call, and a copy that code that a sandbox governs makes,
+    count as created by that code: the object of such a callback, and such a copy, are marked.  A registered value
+    that code that a sandbox governs reads marks the objects of the callbacks that it holds.
 
     A change of a registered object depends on the code that makes it:
     - code that no sandbox governs changes it as before; what it adds to it (a member value, an appender, a filter,
@@ -1479,7 +1481,9 @@ authenticate();
       adds is registered too, nor drop an object, code or a reference that the object holds (by overwriting it, also
       with plain data or NOTHING, or by removing it: a removal of plain data, such as a \c delete of a key of a
       member's hash that holds a scalar, \c remove of a member that holds plain data, or \c pop of a list of scalars,
-      is allowed), remove a member of the object that its accessors hold, delete the object, nor write or remove
+      is allowed; a removal of several members of an object whose class has a member write gate or accessors is
+      made member by member, so the plain-data members removed before a refused one stay removed, while an object
+      or code is never dropped), remove a member of the object that its accessors hold, delete the object, nor write or remove
       through a reference or a weak list or hash reference that the object holds; to change those, it registers a new
       value, which the registration checks in full.  A weak reference that the object holds counts as no reference to
       its target: a change that drops one is allowed, and its target, which it does not hold, stays as it is
@@ -1508,8 +1512,9 @@ authenticate();
     registration made an object registered, the environment variable \c QORE_REGISTERED_MARK_TRACE, set when the
     process starts, logs every object that a marking walk marks, with its class, the registration or change that the
     walk was made for and the path from the value to the object (\c 1 or \c stderr: to the standard error output,
-    another value: appended to the file of that name); it is set by the host only, and no code of the process can
-    read what it logs.  Two refusals come
+    another value: appended to the file of that name, which is created readable and writable by its owner only;
+    an existing file keeps its permissions); it is set by the host only, and no Qore API reads what it logs, which
+    names the classes and members of the host, so the host must protect the file.  Two refusals come
     from writers of the same member that race, which the code must serialize: while the marking of a member write
     waits for the lock of an object of the new value, the registered object is unlocked, and a write computed from
     the member's value (\c +=, \c push, a write of an element of the member's value, ...) is refused if another
