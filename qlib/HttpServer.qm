@@ -2783,8 +2783,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             try {
                 background runStop(True);
             } catch (hash<ExceptionInfo> ex) {
-                # no thread could be started: the stop is not claimed any more
-                AutoLock al(stop_m);
+                # no thread could be started: the stop is not claimed any more; the lock is pinned, as its release can
+                # let a destructor that waits for the stop return and free the members (qore#8166)
+                Mutex stop_m_pin = stop_m;
+                AutoLock al(stop_m_pin);
                 stopping = False;
                 stop_cond.broadcast();
                 rethrow;
@@ -3098,12 +3100,15 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         \a wait_in_progress, when the stop in progress has ended
     */
     private:internal bool beginStop(bool wait_in_progress) {
-        stop_m.lock();
-        on_exit stop_m.unlock();
+        # pinned: a caller in another thread that waits for the lock while the destructor finishes takes it after the
+        # destructor's stop released it, before the members are freed (qore#8166)
+        Mutex stop_m_pin = stop_m;
+        stop_m_pin.lock();
+        on_exit stop_m_pin.unlock();
         while (stopping && wait_in_progress) {
             # the stop in progress is waited for without the lock, which it takes when it ends
-            stop_m.unlock();
-            on_exit stop_m.lock();
+            stop_m_pin.unlock();
+            on_exit stop_m_pin.lock();
             waitForStopInProgress();
         }
         if (stopped || stopping) {
@@ -3163,10 +3168,13 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
 
     #! Runs a stop claimed with beginStop()
     private runStop(bool drain) {
+        # pinned: the release of the lock in the last on_exit block below lets a destructor that waits for the stop
+        # return and free the members, also the lock (qore#8166)
+        Mutex stop_m_pin = stop_m;
         # the thread of the stop, whose flushes of the callbacks do not wait for a destructor in a callback that waits
         # for the stop (see waitForStopInProgress(), qore#8182)
         {
-            AutoLock al(stop_m);
+            AutoLock al(stop_m_pin);
             stop_tid = gettid();
             stop_cond.broadcast();
         }
@@ -3174,7 +3182,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         # last, after the other on_exit blocks, and after it nothing accesses the server, which a waiting destructor
         # can free once the lock is released (qore#8206)
         on_exit {
-            AutoLock al(stop_m);
+            AutoLock al(stop_m_pin);
             stopping = False;
             remove stop_tid;
             stop_cond.broadcast();
@@ -3284,7 +3292,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         # access to the server: a destructor that waits for the stop returns then and frees the server's members,
         # which the on_exit blocks still use (restoreControllerLogger(), stop_tid; qore#8206)
         {
-            AutoLock al(stop_m);
+            AutoLock al(stop_m_pin);
             stopped = True;
         }
         # test hook (a debug build of the library only): the body of the stop has ended, its on_exit blocks run next
