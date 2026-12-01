@@ -16006,8 +16006,16 @@ int64 qore_rt_dbg_method_fast_entry_count() {
     takes the arguments that need binding.  The object is entered as the helper paths enter it, reading its status once
     (qore_object_private::checkFastCallEntry()): the caller holds a reference to the receiver for the call.
 
-    @param receiver the NaN-boxed receiver of the call
-    @param qc the class of the call: the receiver must be an object of exactly this class
+    This is the check that both entries share (qore_rt_try_enter_native_method_jit_v1() and
+    qore_rt_try_enter_native_method_self_jit_v1()); it is inlined into each, so that the call of the first entry costs
+    no more than it did before the second one existed.
+
+    @param obj the object whose method is called: the receiver of an object's method call (qore#8154), or the current
+    object (qore#8168); nullptr is refused
+    @param qc the class of the call
+    @param exact_class true if the object must be of exactly the class \a qc (a call on a receiver: an override or a
+    subclass takes the dispatch of the runtime); false for a call of a method of the current object, whose target cannot
+    be overridden, so that an object of any class is called
     @return 1 if the context was entered, which qore_rt_leave_native_method_v1() restores; 0 otherwise
 */
 static QORE_INTERN_ALWAYS_INLINE int qore_rt_try_enter_native_method_object_jit(void* storage, QoreObject* obj,
