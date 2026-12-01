@@ -42,30 +42,84 @@ DEAD_CONDITION_MACROS = (
     "OPENSSL_NO_RSA", "NO_MD2", "SSL_OP_IGNORE_UNEXPECTED_EOF",
 )
 
-MIN_VERSION_NUMBER = 0x30500000
-_COMPARISON = re.compile(r"\b(OPENSSL_VERSION_NUMBER|OPENSSL_VERSION_MAJOR)\s*(<=|>=|==|!=|<|>)\s*(0[xX][0-9a-fA-F]+|\d+)L?\b"
-                         r"|\b(0[xX][0-9a-fA-F]+|\d+)L?\s*(<=|>=|==|!=|<|>)\s*(OPENSSL_VERSION_NUMBER|OPENSSL_VERSION_MAJOR)\b")
+# the lowest supported value of each version macro
+MIN_VERSION = {"OPENSSL_VERSION_NUMBER": 0x30500000, "OPENSSL_VERSION_MAJOR": 3}
+_MACRO = r"(OPENSSL_VERSION_NUMBER|OPENSSL_VERSION_MAJOR)"
+# an integer literal with an optional suffix (ex: 0x30500000UL)
+_INT = r"(0[xX][0-9a-fA-F]+|\d+)(?:[uU](?:ll|LL|[lL])?|(?:ll|LL|[lL])[uU]?)?\b"
+_OP = r"(<=|>=|==|!=|<|>)"
+_COMPARISON = re.compile(r"\b" + _MACRO + r"\s*" + _OP + r"\s*" + _INT + r"|\b" + _INT + r"\s*" + _OP + r"\s*" + _MACRO
+                         + r"\b")
 _PREREQ = re.compile(r"\bOPENSSL_VERSION_PREREQ\s*\(\s*(\d+)\s*,\s*(\d+)\s*\)")
+# the minor and patch versions only mean something together with the major version
+_PARTIAL = re.compile(r"\bOPENSSL_VERSION_(MINOR|PATCH)\b")
+_CONDITION = re.compile(r"^\s*#\s*(if|ifdef|ifndef|elif|elifdef|elifndef)\b")
+# the operator that gives the same result with the operands swapped
+_SWAPPED = {"<": ">", ">": "<", "<=": ">=", ">=": "<=", "==": "==", "!=": "!="}
+
+
+def _int(literal):
+    # a decimal with leading zeros is read as a decimal: only the value matters here
+    return int(literal, 16) if literal[:2] in ("0x", "0X") else int(literal, 10)
+
+
+def _fixed(op, value, low):
+    """Returns True if <x> <op> <value> has the same result for every x >= low"""
+    if op in ("<", ">="):
+        return value <= low
+    # <=, >, == and != change their result only at a value >= low
+    return value < low
 
 
 def dead_version_checks(line):
-    """Returns the OpenSSL version checks in a line that compare against a version older than 3.5, which every
-    supported OpenSSL meets; checks against 3.5 and later versions (ex: OpenSSL 4) are allowed"""
+    """Returns the OpenSSL version checks in a line whose result is the same for every supported version (3.5 and
+    later), and the uses of OPENSSL_VERSION_MINOR or OPENSSL_VERSION_PATCH in a preprocessor condition, which a human
+    has to check (or which are written with OPENSSL_VERSION_NUMBER or OPENSSL_VERSION_PREREQ()); checks that tell
+    supported versions apart (ex: OpenSSL 4) are allowed"""
     found = []
     for m in _COMPARISON.finditer(line):
-        macro = m.group(1) or m.group(6)
-        value = int(m.group(3) or m.group(4), 0)
-        if macro == "OPENSSL_VERSION_MAJOR":
-            # major version 3 is ambiguous: only 3.5 and later 3.x versions are supported
-            dead = value < 3 or (value == 3 and (m.group(2) or m.group(5)) in (">=", "<", "!="))
+        if m.group(1):
+            macro, op, value = m.group(1), m.group(2), _int(m.group(3))
         else:
-            dead = value < MIN_VERSION_NUMBER
-        if dead:
+            macro, op, value = m.group(6), _SWAPPED[m.group(5)], _int(m.group(4))
+        if _fixed(op, value, MIN_VERSION[macro]):
             found.append(m.group(0))
     for m in _PREREQ.finditer(line):
+        # OPENSSL_VERSION_PREREQ(maj, min) is true for every version >= maj.min
         if (int(m.group(1)), int(m.group(2))) <= (3, 5):
             found.append(m.group(0))
+    if _CONDITION.search(line):
+        found.extend(m.group(0) for m in _PARTIAL.finditer(line))
     return found
+
+
+def logical_lines(text):
+    """Yields the line number and the text of each logical line, with the backslash-continued lines joined"""
+    start = None
+    parts = []
+    for number, line in enumerate(text.splitlines(), 1):
+        if start is None:
+            start = number
+        if line.endswith("\\"):
+            parts.append(line[:-1])
+            continue
+        parts.append(line)
+        yield start, " ".join(parts)
+        start = None
+        parts = []
+    if parts:
+        yield start, " ".join(parts)
+
+
+_REMOVED = re.compile(r"\b(" + "|".join(REMOVED_MACROS) + r")\b")
+_DEAD_CONDITION = re.compile(_CONDITION.pattern + r".*\b(" + "|".join(DEAD_CONDITION_MACROS) + r")\b")
+
+
+def scan_source(text):
+    """Returns the line number and text of the logical lines that use a removed macro, depend on a macro that
+    OpenSSL 3.5 always or never defines, or check the OpenSSL version with a fixed result"""
+    return [(number, line) for number, line in logical_lines(text)
+            if _REMOVED.search(line) or _DEAD_CONDITION.search(line) or dead_version_checks(line)]
 
 
 class OpenSslVersionCheckTest(unittest.TestCase):
@@ -136,34 +190,74 @@ class OpenSslMinimumSourceTest(unittest.TestCase):
         self.assertEqual(1, len(re.findall(r'find_package\s*\(\s*OpenSSL\b', source)))
 
     def test_no_checks_for_older_openssl_versions(self):
-        pattern = re.compile(r"\b(" + "|".join(REMOVED_MACROS) + r")\b")
         paths = [ROOT / "cmake" / "unix-config.h.cmake", ROOT / "cmake" / "QoreMacrosIntern.cmake"]
         for directory in ("lib", "include"):
             for suffix in ("*.cpp", "*.h", "*.qpp", "*.c", "*.ypp", "*.lpp"):
                 paths.extend((ROOT / directory).rglob(suffix))
-        condition = re.compile(r"^\s*#\s*(if|ifdef|ifndef|elif)\b.*\b(" + "|".join(DEAD_CONDITION_MACROS) + r")\b")
         found = []
         for path in paths:
-            for number, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
-                if pattern.search(line) or condition.search(line) or dead_version_checks(line):
-                    found.append(f"{path.relative_to(ROOT)}:{number}: {line.strip()}")
+            for number, line in scan_source(path.read_text(errors="replace")):
+                found.append(f"{path.relative_to(ROOT)}:{number}: {line.strip()}")
         self.assertEqual([], found)
 
     def test_version_check_classification(self):
         for line in ("#if OPENSSL_VERSION_NUMBER < 0x30000000L", "#if OPENSSL_VERSION_NUMBER >= 0x10101000L",
                      "#if defined(DEBUG) && OPENSSL_VERSION_NUMBER >= 0x30400000",
                      "#if defined(OPENSSL_VERSION_MAJOR) && OPENSSL_VERSION_MAJOR >= 3",
-                     "#if !defined(OPENSSL_VERSION_MAJOR) || OPENSSL_VERSION_MAJOR < 3", "#if OPENSSL_VERSION_MAJOR > 2",
+                     "#if !defined(OPENSSL_VERSION_MAJOR) || OPENSSL_VERSION_MAJOR < 3",
+                     "#if OPENSSL_VERSION_MAJOR > 2",
                      "#if 0x10100000L <= OPENSSL_VERSION_NUMBER", "#if OPENSSL_VERSION_PREREQ(3, 0)",
-                     "#if OPENSSL_VERSION_PREREQ(3,5)"):
+                     "#if OPENSSL_VERSION_PREREQ(3,5)",
+                     # comparisons at exactly 3.5 whose result is the same for every supported version
+                     "#if OPENSSL_VERSION_NUMBER >= 0x30500000L", "#if OPENSSL_VERSION_NUMBER < 0x30500000L",
+                     "#if 0x30500000L <= OPENSSL_VERSION_NUMBER", "#if 0x30500000L > OPENSSL_VERSION_NUMBER",
+                     "#if OPENSSL_VERSION_NUMBER > 0x304000ffL", "#if OPENSSL_VERSION_NUMBER != 0x30000000L",
+                     "#if OPENSSL_VERSION_NUMBER == 0x30000000L", "#if OPENSSL_VERSION_NUMBER <= 0x304fffffL",
+                     # integer suffixes
+                     "#if OPENSSL_VERSION_NUMBER >= 0x10101000UL", "#if OPENSSL_VERSION_NUMBER < 0x30000000U",
+                     "#if OPENSSL_VERSION_NUMBER >= 0x10101000LL", "#if OPENSSL_VERSION_NUMBER >= 0x10101000ULL",
+                     "#if OPENSSL_VERSION_NUMBER >= 0x10101000ul", "#if 0x10100000LU <= OPENSSL_VERSION_NUMBER",
+                     # decimals with leading zeros
+                     "#if OPENSSL_VERSION_MAJOR >= 03", "#if OPENSSL_VERSION_MAJOR < 003",
+                     # the minor and patch versions only mean something with the major version: they are reported
+                     # for a human to check, or to be written with OPENSSL_VERSION_NUMBER or OPENSSL_VERSION_PREREQ()
+                     "#if OPENSSL_VERSION_MAJOR == 3 && OPENSSL_VERSION_MINOR < 5", "#if OPENSSL_VERSION_MINOR >= 5",
+                     "#elif OPENSSL_VERSION_PATCH > 1"):
             with self.subTest(line=line):
                 self.assertNotEqual([], dead_version_checks(line))
         for line in ("#if OPENSSL_VERSION_NUMBER >= 0x40000000L", "#if OPENSSL_VERSION_NUMBER < 0x30600000L",
                      "#if OPENSSL_VERSION_MAJOR >= 4", "#if OPENSSL_VERSION_MAJOR < 4", "#if OPENSSL_VERSION_MAJOR > 3",
                      "#if OPENSSL_VERSION_PREREQ(3, 6)", "#if OPENSSL_VERSION_PREREQ(4, 0)",
-                     "// OpenSSL 3.6.5 stopped doing that"):
+                     "// OpenSSL 3.6.5 stopped doing that",
+                     # comparisons at exactly 3.5 whose result depends on the patch release
+                     "#if OPENSSL_VERSION_NUMBER > 0x30500000L", "#if OPENSSL_VERSION_NUMBER <= 0x30500000L",
+                     "#if OPENSSL_VERSION_NUMBER == 0x30500000L", "#if OPENSSL_VERSION_NUMBER != 0x30500000UL",
+                     "#if 0x30500000L < OPENSSL_VERSION_NUMBER", "#if OPENSSL_VERSION_NUMBER < 0x40000000ULL",
+                     "#if OPENSSL_VERSION_NUMBER >= 0x30600000LU",
+                     # the major version tells 3.x from 4.x
+                     "#if OPENSSL_VERSION_MAJOR == 3", "#if OPENSSL_VERSION_MAJOR != 3",
+                     "#if OPENSSL_VERSION_MAJOR >= 04", "#if OPENSSL_VERSION_MAJOR < 04"):
             with self.subTest(line=line):
                 self.assertEqual([], dead_version_checks(line))
+
+    def test_source_scan(self):
+        source = "\n".join((
+            "#if 1",                                              # 1
+            "#elifdef OPENSSL_NO_SHA256",                         # 2: flagged
+            "#elifndef NO_MD2",                                   # 3: flagged
+            "#elifdef OPENSSL_NO_MDC2",                           # 4: OpenSSL 3.5 can be built without MDC2
+            "#if defined(DEBUG) && \\",                           # 5: flagged with its continuation line
+            "    !defined(OPENSSL_NO_RSA)",                       # 6
+            "#if defined(DEBUG) \\",                              # 7: flagged with its continuation lines
+            "    && OPENSSL_VERSION_NUMBER \\",                     # 8
+            "    >= 0x10101000L",                                 # 9
+            "#if OPENSSL_VERSION_NUMBER >= 0x40000000L \\",       # 10: an OpenSSL 4 check is allowed
+            "    && !defined(OPENSSL_NO_MD2)",                    # 11
+            "#  ifndef  OPENSSL_NO_SHA512",                       # 12: flagged
+            "// OPENSSL_NO_RSA cannot be defined",                # 13: a comment
+            "#endif",                                             # 14
+        ))
+        self.assertEqual([2, 3, 5, 7, 12], [number for number, _ in scan_source(source)])
 
 
 if __name__ == "__main__":

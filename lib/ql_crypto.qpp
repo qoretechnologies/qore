@@ -1866,7 +1866,10 @@ string rc5_decrypt_cbc_to_string(binary[doc] data, data[doc] key, data[doc] iv =
 string str = MD2("hello"); # returns "a9046c73e00331af68917d3804f70655"
     @endcode
 
-    @throw MD2-DIGEST-ERROR error calculating digest (should not normally happen)
+    @throw MISSING-FEATURE-ERROR the OpenSSL library that %Qore was built with does not support MD2
+    (@ref Qore::Option::HAVE_MD2 "HAVE_MD2" is @ref False)
+    @throw MD2-DIGEST-ERROR error calculating digest (ex: OpenSSL's \c legacy provider, which provides MD2, is not
+    available)
 
     @see
     - MD2_bin()
@@ -2178,7 +2181,10 @@ string DSS1(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
 string str = MDC2("hello"); # returns "4517036cf97b2407d6fe22aa5ab878a3"
     @endcode
 
-    @throw MDC2-DIGEST-ERROR error calculating digest (should not normally happen)
+    @throw MISSING-FEATURE-ERROR the OpenSSL library that %Qore was built with does not support MDC2
+    (@ref Qore::Option::HAVE_MDC2 "HAVE_MDC2" is @ref False)
+    @throw MDC2-DIGEST-ERROR error calculating digest (ex: OpenSSL's \c legacy provider, which provides MDC2, is not
+    available)
 
     @see
     - MDC2_bin()
@@ -2237,7 +2243,10 @@ string RIPEMD160(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
 binary bin = MD2_bin("hello");
     @endcode
 
-    @throw MD2-DIGEST-ERROR error calculating digest (should not normally happen)
+    @throw MISSING-FEATURE-ERROR the OpenSSL library that %Qore was built with does not support MD2
+    (@ref Qore::Option::HAVE_MD2 "HAVE_MD2" is @ref False)
+    @throw MD2-DIGEST-ERROR error calculating digest (ex: OpenSSL's \c legacy provider, which provides MD2, is not
+    available)
 
     @see
     - MD2()
@@ -2535,7 +2544,10 @@ binary DSS1_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
 binary bin = MDC2_bin("hello");
     @endcode
 
-    @throw MDC2-DIGEST-ERROR error calculating digest (should not normally happen)
+    @throw MISSING-FEATURE-ERROR the OpenSSL library that %Qore was built with does not support MDC2
+    (@ref Qore::Option::HAVE_MDC2 "HAVE_MDC2" is @ref False)
+    @throw MDC2-DIGEST-ERROR error calculating digest (ex: OpenSSL's \c legacy provider, which provides MDC2, is not
+    available)
 
     @see
     - MDC2()
@@ -2620,6 +2632,10 @@ string str = MD2_hmac("Hello There This is a Test - 1234567890", "a key");
 # returns "27f5f17500b408e97643403ea8ef1413"
     @endcode
 
+    @throw MISSING-FEATURE-ERROR the OpenSSL library that %Qore was built with does not support MD2
+    (@ref Qore::Option::HAVE_MD2 "HAVE_MD2" is @ref False)
+    @throw DIGEST-ERROR the HMAC cannot be set up for MD2 (ex: OpenSSL's \c legacy provider, which provides MD2, is
+    not available)
     @throw MD2-HMAC-ERROR error calculating digest (should not normally happen)
 
     @see
@@ -2953,6 +2969,10 @@ string str = MDC2_hmac("Hello There This is a Test - 1234567890", "a key");
 # returns "e0ef6a6803e58807c5db395e180a999c"
     @endcode
 
+    @throw MISSING-FEATURE-ERROR the OpenSSL library that %Qore was built with does not support MDC2
+    (@ref Qore::Option::HAVE_MDC2 "HAVE_MDC2" is @ref False)
+    @throw DIGEST-ERROR the HMAC cannot be set up for MDC2 (ex: OpenSSL's \c legacy provider, which provides MDC2, is
+    not available)
     @throw MDC2-HMAC-ERROR error calculating digest (should not normally happen)
 
     @see hmac()

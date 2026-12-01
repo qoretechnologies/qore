@@ -76,13 +76,20 @@ public class DigestTest inherits QUnit::Test {
     }
 
     mdc2Test() {
-        # MDC2 is in OpenSSL's legacy provider, and OpenSSL can be built without it
-        if (!has_digest(CRYPTO_DIGEST_MDC2)) {
-            assertFalse(HAVE_MDC2);
-            testSkip("No support for MDC2");
-        }
         # issue #8217: HAVE_MDC2 and the MDC2 functions reflect the OpenSSL support
-        assertTrue(HAVE_MDC2);
+        if (!HAVE_MDC2) {
+            # OpenSSL was built without MDC2
+            assertFalse(has_digest(CRYPTO_DIGEST_MDC2));
+            assertThrows("MISSING-FEATURE-ERROR", \MDC2(), (str,));
+            assertThrows("MISSING-FEATURE-ERROR", \MDC2_bin(), (str,));
+            return;
+        }
+        if (!has_digest(CRYPTO_DIGEST_MDC2)) {
+            # MDC2 is in OpenSSL's legacy provider, which is not available at runtime
+            assertThrows("MDC2-DIGEST-ERROR", \MDC2(), (str,));
+            assertThrows("MDC2-DIGEST-ERROR", \MDC2_bin(), (str,));
+            return;
+        }
         # known MDC2 test vectors
         assertEq("000ed54e093d61679aefbeae05bfe33a", MDC2("The quick brown fox jumps over the lazy dog"));
         assertEq("4517036cf97b2407d6fe22aa5ab878a3", MDC2("hello"));
