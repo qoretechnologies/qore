@@ -355,6 +355,45 @@ string sub weak_extract(string key) {
     return run_desc(sub () { extract kept{key}.w, 0, 1; return 'changed'; });
 }
 
+#! a change through the reference \a r
+sub weak_set_ref(reference<auto> r) {
+    r = 1;
+}
+
+#! the tenant makes the change \a op through the weak list reference in member w, the weak hash reference in member
+#! hw, or the weak references in the hash in member nest
+string sub weak_op(string key, string op) {
+    return run_desc(sub () {
+        auto o = kept{key};
+        switch (op) {
+            case 'ref-param': weak_set_ref(\\o.w[0]); break;
+            case 'ref-var': { reference<auto> r = \\o.w[0]; r = 1; break; }
+            case 'nested-list': o.nest.x[0] = 1; break;
+            case 'nested-hash': o.nest.y.a = 1; break;
+            case 'elem': o.w[0] = 1; break;
+            case 'push': push o.w, 3; break;
+            case 'unshift': unshift o.w, 0; break;
+            case 'splice': splice o.w, 0, 1; break;
+            case 'extract': extract o.w, 0, 1; break;
+            case 'plus-equals': o.w += 5; break;
+            case 'increment': o.w[2]++; break;
+            case 'chomp': chomp o.w; break;
+            case 'trim': trim o.w; break;
+            case 'pop': pop o.w; break;
+            case 'shift': shift o.w; break;
+            case 'hash-key': o.hw.a = 1; break;
+            case 'hash-plus-equals': o.hw += {'z': 1}; break;
+            case 'hash-minus-equals': o.hw -= 'a'; break;
+            case 'hash-increment': o.hw.n++; break;
+            case 'hash-chomp': chomp o.hw; break;
+            case 'hash-trim': trim o.hw; break;
+            case 'hash-remove': remove o.hw.a; break;
+            case 'delete': delete o.w[0]; break;
+        }
+        return 'changed';
+    });
+}
+
 #! the tenant writes key a of the hash that member hw refers to weakly
 string sub weak_hash(string key) {
     return run_desc(sub () { kept{key}.hw.a = 1; return 'changed'; });
@@ -691,6 +730,29 @@ public namespace %s {
         addTestCase("a governed write through a weak container reference of a member", \weakContainerWriteTest());
         addTestCase("governed in-place changes through a weak container reference of a member",
             \weakContainerOpsTest());
+        addTestCase("weak container write: ref-param", \weakOpCase(), "ref-param");
+        addTestCase("weak container write: ref-var", \weakOpCase(), "ref-var");
+        addTestCase("weak container write: nested-list", \weakOpCase(), "nested-list");
+        addTestCase("weak container write: nested-hash", \weakOpCase(), "nested-hash");
+        addTestCase("weak container write: elem", \weakOpCase(), "elem");
+        addTestCase("weak container write: push", \weakOpCase(), "push");
+        addTestCase("weak container write: unshift", \weakOpCase(), "unshift");
+        addTestCase("weak container write: splice", \weakOpCase(), "splice");
+        addTestCase("weak container write: extract", \weakOpCase(), "extract");
+        addTestCase("weak container write: plus-equals", \weakOpCase(), "plus-equals");
+        addTestCase("weak container write: increment", \weakOpCase(), "increment");
+        addTestCase("weak container write: chomp", \weakOpCase(), "chomp");
+        addTestCase("weak container write: trim", \weakOpCase(), "trim");
+        addTestCase("weak container write: pop", \weakOpCase(), "pop");
+        addTestCase("weak container write: shift", \weakOpCase(), "shift");
+        addTestCase("weak container write: hash-key", \weakOpCase(), "hash-key");
+        addTestCase("weak container write: hash-plus-equals", \weakOpCase(), "hash-plus-equals");
+        addTestCase("weak container write: hash-minus-equals", \weakOpCase(), "hash-minus-equals");
+        addTestCase("weak container write: hash-increment", \weakOpCase(), "hash-increment");
+        addTestCase("weak container write: hash-chomp", \weakOpCase(), "hash-chomp");
+        addTestCase("weak container write: hash-trim", \weakOpCase(), "hash-trim");
+        addTestCase("weak container write (regression guard): hash-remove", \weakOpCase(), ("hash-remove", True));
+        addTestCase("weak container write (regression guard): delete", \weakOpCase(), ("delete", True));
         addTestCase("a governed merge of members that share a list, and of a member near the bound",
             \mergeSharedBoundTest());
         addTestCase("the drop rule of a governed merge stops at a checkpoint", \mergeDropStopTest());
@@ -1122,6 +1184,38 @@ public namespace %s {
         assertEq(5, h.v[1]);
         h.hw.c = 3;
         assertEq(3, h.hv.c);
+    }
+
+    #! a governed change through a weak container reference of a member, on an object of its own; \a guard: a case
+    #! that another rule refused before the fix too (a regression guard, not a fail-first case)
+    weakOpCase(string op, *bool guard) {
+        Program p = tenant();
+        HostBox b();
+        string name = "weak-op-" + op;
+        string k = key(name);
+        registerIn(p, k, "host_dyn");
+        object h = get_app_registry(k);
+        h.v = (b, " s \n", 2);
+        h.w := h.v;
+        h.hv = {"a": b, "s": " s \n", "n": 1};
+        h.hw := h.hv;
+        h.nest = {"x": NOTHING, "y": NOTHING};
+        h.nest.x := h.v;
+        h.nest.y := h.hv;
+        string rv = p.callFunction("weak_op", k, op);
+        # the containers are unchanged
+        assertEq(3, h.v.size(), op + ": the list's size");
+        assertTrue(h.v[0] == b, op + ": the list still holds the object");
+        assertEq(" s \n", h.v[1], op + ": the list's string");
+        assertEq(2, h.v[2], op + ": the list's number");
+        assertEq(3, h.hv.size(), op + ": the hash's size");
+        assertTrue(h.hv.a == b, op + ": the hash still holds the object");
+        assertEq(" s \n", h.hv.s, op + ": the hash's string");
+        assertEq(1, h.hv.n, op + ": the hash's number");
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR", rv, op);
+        if (!guard) {
+            assertRegex("a weak list or hash reference|with a reference", rv, op + ": the refusal");
+        }
     }
 
     weakContainerOpsTest() {
