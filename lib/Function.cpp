@@ -4263,6 +4263,12 @@ static int qore_bind_runtime_named_args(const AbstractFunctionSignature* sig, co
     std::vector<bool> supplied(std::max(num_params, nargs), false);
     // the list is held by the caller's holder, which releases it also when the names cannot be bound
     bound_args = new QoreListNode(autoTypeInfo);
+    qore_list_private* bound = qore_list_private::get(**bound_args);
+    // each argument is bound to a parameter or to a position before the end of the arguments: the storage is
+    // allocated once, before any reference is taken
+    if (!supplied.empty()) {
+        bound->reserve(supplied.size());
+    }
     source_to_param.resize(nargs);
     size_t positional = 0;
     bool seen_named = false;
@@ -4289,9 +4295,8 @@ static int qore_bind_runtime_named_args(const AbstractFunctionSignature* sig, co
         }
         supplied[target] = true;
         source_to_param[i] = target;
-        // the slot is made before the argument's reference is taken: a slot whose storage cannot be allocated fails
-        // the call with std::bad_alloc, and the reference would be lost (qore#7466)
-        qore_list_private* bound = qore_list_private::get(**bound_args);
+        // the slot is made before the reference of the argument is taken: a growth of the list that failed with
+        // std::bad_alloc after the reference was taken lost it (qore#7466, qore#8009)
         bound->getEntryReference(target);
         bound->initEntry(target, args->retrieveEntry(i).refSelf());
     }
