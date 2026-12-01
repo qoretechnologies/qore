@@ -241,6 +241,8 @@ QoreCallContext::QoreCallContext(QoreCallContext&& old) noexcept : priv(old.priv
 
 QoreCallContext::~QoreCallContext() {
     if (priv) {
+        // the last copy is released on a thread that Qore knows: it can release the last references to Programs
+        assert(priv->reference_count() > 1 || is_valid_qore_thread());
         // the capture holds dependency references only, whose release raises no exception
         priv->deref();
     }

@@ -284,14 +284,17 @@ while (true) {
       work; it is immutable, copies share the capture, and it can be released on any thread;
     - on the worker thread (a %Qore thread, or a foreign thread registered with \c QoreForeignThreadHelper), apply it
       with \c QoreCallContextHelper around the work, and check the helper: a refused context raises
-      \c CALL-CONTEXT-ERROR (the context is empty, or its application or the %Program it was captured in no longer
-      exists) or \c PERMISSION-DENIED (the worker has restrictions, a sandbox or an application of its own that the
+      \c CALL-CONTEXT-ERROR (the context is empty, its application or the %Program it was captured in no longer
+      exists, or a thread with restrictions, a sandbox or an application runs in another %Program) or \c PERMISSION-DENIED (the worker has restrictions, a sandbox or an application of its own that the
       context does not have) and applies nothing;
     - do not enter the caller's \c QoreProgram first: on a worker thread without restrictions, a sandbox or an
       application of its own, the helper enters the %Program that the context was captured in if the thread does not
       run in it, after checking the context against the worker's own state (a restricted thread can only apply a
       context of the %Program it runs in);
     - release the last copy of a context on a thread that %Qore knows;
+    - make the worker a foreign thread (\c QoreForeignThreadHelper) or a thread started by unrestricted code: a thread
+      started from restricted or sandboxed code inherits its restrictions, and can then only apply contexts of the
+      %Program it runs in;
     - run a callback that the caller submitted with \c QoreCallContext::run(), which also checks the callback as
       @ref Qore::with_call_context() "with_call_context()" does.
 

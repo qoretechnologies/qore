@@ -113,7 +113,7 @@ implementation each) and exported:
 
 Both refuse an empty context with `CALL-CONTEXT-ERROR` before the rules; on a thread that is not known to Qore they
 apply nothing and raise nothing (an exception needs the thread's data): the helper's `operator bool` is false, and
-`run()` returns no value.  The last copy of a capture is released on a thread that Qore knows (it can release the last
+`run()` returns no value.  The last copy of a capture must be released on a thread that Qore knows (asserted in debug builds) (it can release the last
 references to Programs).
 
 `EnterProgram` relaxes rule 1 for a trusted worker only: a binary module has no Program of its own, so its worker
