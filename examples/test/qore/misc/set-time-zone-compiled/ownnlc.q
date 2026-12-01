@@ -40,11 +40,11 @@ sub main() {
     check("own restriction after the header", "TzOwnAfter", "TzOwnAfter");
     check("own restriction before and after the header", "TzOwnBoth", "TzOwnBoth");
     check("own restriction, another domain declared", "TzOwnOther", "TzOwnOther");
-    # with PO_NO_GUI, the module restricts locale control again after its header, in a conditional on it
+    # the loading Program's PO_NO_GUI does not reach the library module, which has its own options (qore#6874): its
+    # conditional on it is not taken, and its zone is set
     check("own restriction again in a conditional on a parse option", "TzOwnCond", "TzOwnCond", PO_NO_GUI);
     # the loading code defines TZ_HOST_DEFINE, which does not reach the module's Program (qore#5810): the module's
-    # conditional is not taken, from source and compiled alike, and its zone is set; the loading code re-restricts a
-    # module through its parse options only (TzOwnCond above)
+    # conditional is not taken, from source and compiled alike, and its zone is set
     check("own restriction again in a conditional on a define of the loading code", "TzOwnHost", "TzOwnHost", 0,
         "TZ_HOST_DEFINE");
     # a copy outside the module path, loaded by its path

@@ -55,8 +55,9 @@ svc.start();
   outer set with `capabilities` added or replaced by name (with `replace`: `capabilities` only); destroying the object
   restores the outer set.  The class is in the `THREAD_CONTROL` domain: code whose Program, or whose caller's
   restrictions (module code running for a restricted caller), forbid thread control cannot set a scope.  The caller's
-  restrictions reach only a module that the restricted Program loaded first; the code of a module that the host loaded
-  runs with its own options and can set a scope for a restricted caller that no sandbox governs, as it can start
+  restrictions reach only a module that is not library code and that the restricted Program loaded first; the code of
+  a library module (parsed with its own options whatever loads it first, qore#6874) runs with its own options and
+  can set a scope for a restricted caller that no sandbox governs, as it can start
   threads for it (`PO_NO_THREAD_CONTROL` without a sandbox is no thread boundary for library modules; see below).
 - A scope cannot be set by code that a sandbox governs, and each capability's code must pass the guard's check
   (below): a host cannot pass on, by mistake, a closure of the restricted code it runs.  Its signature is not checked
@@ -139,8 +140,8 @@ changes anything, so they are `RET_VALUE_ONLY`.
 guard, by whatever path, cannot use the host's implementation to run its own code:
 
 - a restricted or sandboxed Program that loads a user module of its own (S1 of the review), which returns or passes
-  on what it looks up: the module's Program inherits the restrictions of the Program that loads it, so its code is
-  refused too, and the restricted Program's own code is refused anyway;
+  on what it looks up: the module, which is not library code, inherits the restrictions of the Program that loads
+  it, so its code is refused too, and the restricted Program's own code is refused anyway;
 - a restricted subclass of a module class that reads the member where the module keeps the capability (S2), and calls
   it with its own code: refused;
 - the restricted code passed by reference, in a container, or in an object: refused, as is a direct call of the guard
@@ -261,9 +262,9 @@ starts threads for its callers (see the Qore sandboxing documentation): such a c
 run its callbacks, and only a sandbox's thread limit bounds how many run at once.
 
 `examples/test/qore/threads/restricted-first-modules.qtest` checks each module loaded first by a restricted,
-sandboxed Program (its threads start, and the sandbox's thread limit governs them), and the domain rule (a declared
-`NETWORK` domain is granted to the module's thread, an undeclared `FILESYSTEM` domain is not, a module without the
-declaration cannot be loaded, and a sandbox that denies the network denies it in the module's thread).
+sandboxed Program (its threads start, and the sandbox's thread limit governs them), and the domain rule (a library
+module has its own options whatever loads it, qore#6874: its thread uses the network and the filesystem, a module
+without a declaration loads as well, and a sandbox that denies the network denies it in the module's thread).
 
 ### Modules
 

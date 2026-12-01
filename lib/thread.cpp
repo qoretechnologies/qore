@@ -10820,9 +10820,8 @@ static int qore_caller_program_creation_restrictions_intern(QoreParseOptions& re
         int rc = 0;
         // the restrictions of a Program on the call stack: the code of a Program with PO_NO_CHILD_PO_RESTRICTIONS
         // may create Programs with fewer restrictions than its own unless it is restricted sandboxed code (see
-        // qore_program_private_base::restrictForCreator()); a library module's own options are those of the
-        // Program that loaded it first, which say nothing about the code that calls it now (see
-        // qore_get_caller_domain_restrictions())
+        // qore_program_private_base::restrictForCreator()); a library module's own options are its own (qore#6874),
+        // which say nothing about the code that calls it now (see qore_get_caller_domain_restrictions())
         // (for a record, a Program whose restrictions are left out is recorded with it, so that the record holds only
         // while that Program still may lift the restrictions of its children: its sandbox can be tightened, or one
         // added, later; and for a record of module code, the restrictions of a Program whose calls of module code

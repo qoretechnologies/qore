@@ -15785,22 +15785,25 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v3(
 
     QoreProgram* parent_pgm = getProgram();
 
-    // A source module is parsed with the restrictions and permissions of the Program loading it
-    // (QoreModuleManager::loadSeparatedModule()); the AOT module's Program inherits the same ones, and its code is
-    // checked against them below and runs with them (see attachAOTEntryStatementBlock()) (#5556)
+    // A source module is parsed with the restrictions and permissions of the Program loading it, unless it is library
+    // code, which has its own options (qore#6874; QoreModuleManager::loadSeparatedModule()); the AOT module's Program
+    // inherits the same ones, and its code is checked against them below and runs with them (see
+    // attachAOTEntryStatementBlock()) (#5556)
     // The module parse option mask applies as for a source module (see QoreModuleParseOptionMask); PO_ENABLE_DEBUG
     // is not inherited, as AOT code has no debugger hooks
     QoreParseOptions inherited_po;
+    // whether the module is library code: only in its own load (qore#6874), for every decision below that depends on it
+    const bool library_load = qore_module_load_is_own_library_load(mod_name);
     {
         QoreProgram* loader_pgm = aot_module_init_loader_pgm ? aot_module_init_loader_pgm : parent_pgm;
         inherited_po = qore_get_masked_module_parse_options(loader_pgm, PO_REQUIRE_TYPES | PO_NO_GLOBAL_VARS,
-            QMM.getLoadParseOptionMask()) & ~QoreParseOptions(PO_ENABLE_DEBUG);
+            QMM.getLoadParseOptionMask(), mod_name) & ~QoreParseOptions(PO_ENABLE_DEBUG);
     }
     // a module that is not library code that code with restrictions loads gets none of the capabilities of the
     // Program that loads it that that code lacks, and its own options give it none, as for its source module, whose
     // capability directives are refused (qore#8119, qore#7860; see q_module_strip_caller_capabilities() in
     // ModuleManager.cpp); fails closed if the restrictions of the calling code cannot be resolved
-    if (!qore_module_load_is_trusted()) {
+    if (!library_load) {
         QoreParseOptions caller_restrictions;
         QoreParseOptions caller_positive;
         bool caller_lock;
@@ -15920,8 +15923,7 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v3(
             }
         }
         if (own_dom) {
-            int64 removed = qore_program_private::setModuleOwnDomains(*local_pgm, own_dom,
-                qore_module_load_is_trusted());
+            int64 removed = qore_program_private::setModuleOwnDomains(*local_pgm, own_dom, library_load);
             if (removed) {
                 inherited_po &= ~QoreParseOptions(removed);
                 qore_program_private::setAOTInheritedParseOptions(*local_pgm, inherited_po);
