@@ -160,6 +160,17 @@ public class HttpClientStreamHandle {
 
         #! The maximum time without receiving data for a request; 0 means no inactivity timeout
         timeout io_timeout = 0;
+
+        #! True once @ref readData() returned the end of the stream; every later read raises
+        #! \c HTTPCLIENT-STREAM-CLOSED, whether or not the I/O thread has closed the stream's channel yet
+        #! (qore#8145); protected by @ref lock
+        bool stream_end_returned = False;
+    }
+
+    private:internal {
+        #! The test hook that a read of a streamed response calls before it takes the next item from its channel (see
+        #! dbgSetReadWaitHook(); qore#8145): not readable by subclasses
+        static *code<nothing()> dbg_read_wait_hook;
     }
 
     #! Creates a new stream handle
@@ -1701,14 +1712,20 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
           @ref getResponse()
         - \c hash with \c "end_stream": \c True: signals that the stream is complete
         - \c hash with \c "error": stream error information
-        - \c NOTHING: timeout (no data within \c timeout_ms)
+        - any other \c hash: an item of the stream that carries no data, such as an empty body chunk (an empty
+          \c "body"); it is not the end of the stream, and a reader that does not use it reads on
+        - \c NOTHING: timeout (no data within \c timeout_ms); never returned for a stream that has ended
+
+        A read after the end of the stream (\c end_stream or an error) was returned raises
+        \c HTTPCLIENT-STREAM-CLOSED, also when it is made while the end of the stream is still arriving.
 
         @param timeout_ms timeout for waiting for data; if not specified, blocks indefinitely
 
         @return data chunk, end-of-stream sentinel, error hash, or NOTHING on timeout
 
         @throw HTTPCLIENT-STREAMING-NOT-SUPPORTED if the protocol does not support streaming
-        @throw HTTPCLIENT-STREAM-CLOSED if the stream has already been closed
+        @throw HTTPCLIENT-STREAM-CLOSED if the stream has already been closed: its end was returned, or it ended
+        with an error or was cancelled and no more data is queued
 
 
         @see startStreaming()
@@ -1969,6 +1986,102 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
     */
     int getMaxDatagramSize() {
         return 0;
+    }
+
+%ifdef QoreDebug
+    #! @cond nodoc
+    #! Sets the test hook that a read of a streamed response calls before it takes the next item from its channel
+    /** For tests (qore#8145): the hook is process-wide (it is called by @ref readData() of every HTTP/1.1, HTTP/2 and
+        HTTP/3 stream in the process), so only trusted code with process control can set it, and the method exists
+        only in a debug build of the library
+
+        @param hook the hook, called in the reading thread after the read found that the stream has not ended and
+        right before it takes the next item from the channel of the stream (or waits for one), or @ref nothing to
+        remove it; an exception that it raises is logged and ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+    */
+    static dbgSetReadWaitHook(*code<nothing()> hook) [dom=PROCESS_CONTROL] {
+        # the method's functional domain refuses a caller restricted from process control; restricted Programs load
+        # this module, so it does not call Program::getCallerCapabilityMask(), which is of that domain itself
+        SandboxManager::checkProcessWideRegistrationOf("set the read-wait hook of HTTP client streams", hook);
+        dbg_read_wait_hook = hook;
+    }
+    #! @endcond
+%endif
+
+    #! Takes the next item of a streamed response from the channel that the I/O thread fills (qore#8145)
+    /** The I/O thread delivers the end of a stream (\c end_stream or an error) as an item of the channel and closes
+        the channel after it, so a channel that is closed and empty belongs to a stream that has ended.
+        @ref Qore::Thread::Channel::recv() "Channel::recv()" returns @ref nothing for such a channel, also when the
+        channel is closed while it waits, as does @ref Qore::Thread::Channel::tryRecv() "Channel::tryRecv()";
+        this method tells that apart from a timeout, so that a read made while the end of the stream is still
+        arriving raises \c HTTPCLIENT-STREAM-CLOSED like a read made after it.
+
+        @param ch the channel of the stream
+        @param wait_timeout the longest wait for an item; 0 takes an item only if one is queued (for
+        @ref Qore::Thread::Channel::recv() "Channel::recv()", 0 would mean an unlimited wait), and a negative value
+        waits without limit
+        @param closed_desc the description of the \c HTTPCLIENT-STREAM-CLOSED exception
+
+        @return a hash with the item under key \c value, or @ref nothing if no item arrived in the time given
+
+        @throw HTTPCLIENT-STREAM-CLOSED the channel is closed and empty: the stream has ended
+    */
+    private *hash<auto> takeStreamItem(Channel ch, timeout wait_timeout, string closed_desc) {
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_read_wait_hook) {
+            callReadWaitHook();
+        }
+        if (wait_timeout == 0ms) {
+            *hash<auto> tr = ch.tryRecv();
+            if (exists tr) {
+                return {"value": tr.value};
+            }
+        } else {
+            try {
+                auto v = ch.recv(wait_timeout);
+                # nothing is also the result of a channel that is closed and empty, including one that was closed
+                # while recv() waited; the I/O thread queues no such item, and no item is queued after the close
+                if (exists v || !ch.isClosed() || !ch.empty()) {
+                    return {"value": v};
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "CHANNEL-TIMEOUT") {
+                    return NOTHING;
+                }
+                rethrow;
+            }
+        }
+        # a channel that is closed and empty belongs to a stream that has ended; one that is only empty (tryRecv()
+        # found nothing) has no item yet
+        if (ch.isClosed() && ch.empty()) {
+            throw "HTTPCLIENT-STREAM-CLOSED", closed_desc;
+        }
+        return NOTHING;
+    }
+
+    #! Records that @ref readData() returns the end of the stream, and returns the value it returns (qore#8145)
+    /** @note the caller must not hold @ref lock
+    */
+    private hash<auto> returnStreamEnd(hash<auto> end) {
+        AutoLock al(lock);
+        stream_end_returned = True;
+        return end;
+    }
+
+    #! Calls the read-wait test hook, if any (a debug build of the library only; see dbgSetReadWaitHook())
+    /** An exception of the hook is logged and ignored
+    */
+    private callReadWaitHook() {
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_read_wait_hook) {
+            try {
+                dbg_read_wait_hook();
+            } catch (hash<ExceptionInfo> ex) {
+                log(LoggerLevel::ERROR, "the read-wait test hook raised an exception: %s", get_exception_string(ex));
+            }
+        }
     }
 
     #! Internal: logging helper
