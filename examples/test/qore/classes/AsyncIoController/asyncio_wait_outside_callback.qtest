@@ -122,6 +122,13 @@ class AsyncIoWaitOutsideCallbackTest inherits QUnit::Test {
             }, "task"));
         });
         assertEq("task:False", result.get(HangTimeout), "in a task, which is not a callback, the code is called");
+        # a TID that is not positive or does not fit an int (it would be truncated to another thread's TID)
+        foreach int tid in ((0, -1, 2147483648, (1 << 32) + 5)) {
+            assertThrows("ASYNCIOCONTROLLER-WAIT-ERROR", \AsyncIoController::waitOutsideCallback(), (tid, sub () {}),
+                sprintf("TID %d is rejected", tid));
+        }
+        assertEq(1, AsyncIoController::waitOutsideCallback(2147483647, int sub () { return 1; }),
+            "the largest TID is accepted");
         # an exception of the code is raised outside a callback too
         assertThrows("TEST-ERROR", sub () {
             AsyncIoController::waitOutsideCallback(1, sub () {

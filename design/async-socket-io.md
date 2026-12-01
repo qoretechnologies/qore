@@ -432,6 +432,13 @@ child that the code forked; outside a callback, and for the calling thread itsel
 `waitForProgramIdle()` (Program teardown) is not affected: it still waits for a Program's callbacks.  The builtin
 requires `THREAD_CONTROL` (`MODULE_OWNED`): restricted code cannot exempt its callbacks from the flushes of other code.
 
+The exemption is per thread, not per teardown: code that F runs (a stop hook, a log appender, a destructor that the
+stop runs) and that flushes for another teardown also skips the callback.  The thread is identified by its TID only:
+if F ends between waking the callback and the end of its wait, and a new thread gets the same TID, a flush of the new
+thread can skip the callback in that moment (a per-thread generation would close it; there is none to pair the TID
+with).  The builtin rejects a `flusher_tid` that is not positive or does not fit an `int`, which would be truncated
+to another thread's TID.
+
 What remains: a callback that waits for the work of thread F is still waited for by a flush of another thread that F
 waits for (F joins a stop in another thread, or waits for a callback that flushes while the callback waits for F), so
 these wait for each other, as every such wait did before qore#8182.  The cost for F is the flush guarantee: the
