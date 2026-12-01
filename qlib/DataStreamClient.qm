@@ -156,6 +156,8 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
     @section datastreamclientrelnotes Release Notes
 
     @subsection datastreamclient_v1_5_1 DataStreamClient v1.5.1
+    - a server-defined error rethrown by the client carries the HTTP response status in \c ex.arg.status_code
+      and keeps its original code and description (issue #8114)
     - @ref DataStreamClient::DataStreamClient::sendDataStream() "sendDataStream()" and
       @ref DataStreamClient::DataStreamClient::sendAndDecodeResponse() "sendAndDecodeResponse()" return a streamed
       response that the server marks with the @ref datastreamprotocolresponsetype "DataStream-Response-Type" header

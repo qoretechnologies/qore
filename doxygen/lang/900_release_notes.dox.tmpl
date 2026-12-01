@@ -2356,7 +2356,6 @@
 
     @subsection qore_3_0_0_updated_modules Updated Modules
 
-    - @ref ConnectionProvider::ConnectionOptionInfo "Connection option" display labels now use sentence case.
     - @ref astparserintro "astparser" module
       - a <a href="https://tree-sitter.github.io/tree-sitter/">tree-sitter</a> parser backend giving a full concrete
         syntax tree of all %Qore constructs, including brace-delimited regex expressions
@@ -2413,6 +2412,8 @@
         @ref httpclientiointro "HttpClientIo" I/O with HTTP/2 and HTTP/3; the \c http_version option accepts
         \c "auto" (the default), \c "2.0" and \c "3.0"
       - connection texts can be translated (see @ref connectionprovider_presentation)
+      - English @ref connectionprovider_presentation "connection option labels" in bundled providers use
+        sentence case (issue #8120)
       - connection option errors name the options but no longer contain the options provided or the values of
         sensitive options, which can be credentials (see @ref connectionprovider_3_1;
         <a href="https://github.com/qoretechnologies/qore/issues/6467">issue 6467</a>)
@@ -2605,7 +2606,7 @@
         @ref httpserverhttp3)
       - limits on decompressed request bodies, HTTP/1.0 compliance fixes, and the \c after_send callback (see
         @ref httpserver_after_send)
-      - a trusted handler can request closure of an individual HTTP/1.x session during setup (see @ref http_session_token)
+      - a trusted handler can request closure of an individual HTTP/1.x session during setup (see @ref http_session_token, issue #8134)
       - the thread of a persistent HTTP/1.x connection does not count against \c max_handler_threads
         (<a href="https://github.com/qoretechnologies/qore/issues/5758">issue 5758</a>)
       - the \c http_fields_at_top_level option gives the fields of a request only under \c "headers" (see
@@ -3235,7 +3236,7 @@
     - @ref unleashedrestclientintro "UnleashedRestClient": REST client for the Unleashed API
     - @ref unstructureddataproviderintro "UnstructuredDataProvider": Unstructured.io document, workflow and
       @ref unstructureddataproviderextract "structured data extraction" actions with processing
-      locality and billing metadata
+      locality and billing metadata (issue #8146)
     - @ref unstructuredrestclientintro "UnstructuredRestClient": REST client for the Unstructured.io APIs
     - @ref urldownloaderintro "UrlDownloader": URL downloads with progress, time limits and cancellation; the
       engine of \c qget
@@ -3266,6 +3267,9 @@
     - @ref zohoinvoicerestclientintro "ZohoInvoiceRestClient": REST client for the Zoho Invoice API
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
+
+    - @ref Qore::Program::findFunctionVariants() "Program::findFunctionVariants()" could return variants of
+      \c copy() when asked for \c methodGate() on a class without that gate (issue #8102).
 
     - the type in the declaration of a global variable is resolved in the namespace of the variable, before the code
       that uses the variable, not in the namespace of the code that used it first; a use with the namespace path

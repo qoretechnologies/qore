@@ -290,7 +290,7 @@ module HttpServerUtil {
 
     @section httputil1_6 HttpServerUtil 1.6
     - a trusted handler can close an initial HTTP/1.x session attempt with
-      @ref HttpServer::HttpListenerInterface::signalPersistentSessionAttemptClose() "signalPersistentSessionAttemptClose()"
+      @ref HttpServer::HttpListenerInterface::signalPersistentSessionAttemptClose() "signalPersistentSessionAttemptClose()" (issue #8134)
     - a request to a handler whose authenticator (@ref HttpServer::AbstractHttpRequestHandler::auth "auth") was
       deleted fails closed with the response of an authenticator that raises an exception, instead of being served
       without authentication (see
