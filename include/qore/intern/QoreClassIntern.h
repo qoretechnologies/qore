@@ -8644,6 +8644,12 @@ public:
         if (!c->getNamespaceOwner(p, id)) {
             return true;
         }
+        // the Program that the class holds a dependency reference to stays allocated while the class exists (entering
+        // it fails once its teardown has started): no reference is needed; it is the cached owner
+        if (c->holdsNamespaceProgram(p)) {
+            pgm = p;
+            return true;
+        }
         // the ID tells the Program from a later one at the same address
         if (p == ::getProgram() && p->getProgramId() == id) {
             pgm = p;
