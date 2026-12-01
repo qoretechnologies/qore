@@ -43,6 +43,9 @@ class CleanupFrameTableBudgetTest inherits QUnit::Test {
         const TableEnv = "QORE_JIT_CLEANUP_PHI_BUDGET=1 ";
         #! the environment that replaces the calls of the functions with few exits with the inline sequences
         const InlineEnv = "QORE_JIT_EXIT_CLEANUP_INLINE_CAP=1000000 ";
+        #! the environment that makes the places that run handlers and the reload chains use the runtime helpers that
+        #! read and write the slots of the cleanup frame by their indexes
+        const FrameHelperEnv = "QORE_JIT_OBE_TABLE_BUDGET=1 QORE_JIT_RELOAD_CHAIN_CALL_THRESHOLD=1 ";
         #! the temporaries of a function of the fixture without filler statements, and of each filler statement
         const DefaultShape = {"base": 26, "step": 1, "step2": 1};
         #! the number of temporaries of the function whose exception exits hold the value of its return
@@ -74,6 +77,7 @@ class CleanupFrameTableBudgetTest inherits QUnit::Test {
         addTestCase("execution modes match the interpreter", \modes());
         addTestCase("the form of the release at the exits", \forms());
         addTestCase("the early return calls no table helper", \gating());
+        addTestCase("the slots that runtime helpers write by their index", \frameHelpers());
         addTestCase("AOT objects call the table helper unless the calls are inlined", \aotObjects());
         addTestCase("AOT executables match the interpreter", \aot());
         set_return_value(main());
@@ -258,7 +262,7 @@ for (int pass = 0; pass < 2; ++pass) {
         foreach string line in (out.split("\n")) {
             *list<*string> m = line.regexExtract("^IR-OPT-LLVM: temp-exit-cleanup function=([^ ]+) temps=([0-9]+) "
                 "calls=([0-9]+) releases=([0-9]+) table=([01]) gated=([01]) removed=([0-9]+) flagged=([0-9]+) "
-                "narrowed=([0-9]+)(?: kept=([a-z-]+))?(?: gate-fail=([a-z-]+))?$");
+                "narrowed=([0-9]+) frame-writes=([0-9]+)(?: kept=([a-z-]+))?(?: gate-fail=([a-z-]+))?$");
             if (!m) {
                 continue;
             }
@@ -274,7 +278,7 @@ for (int pass = 0; pass < 2; ++pass) {
                 # temporaries, calls and releases of them, and whether any keeps the calls
                 hash<auto> h = {"temps": m[1].toInt(), "calls": m[2].toInt(), "releases": m[3].toInt(),
                     "table": m[4] == "1", "gated": m[5] == "1", "removed": m[6].toInt(), "flagged": m[7].toInt(),
-                    "narrowed": m[8].toInt(), "kept": m[9], "gate_fail": m[10]};
+                    "narrowed": m[8].toInt(), "frame_writes": m[9].toInt(), "kept": m[10], "gate_fail": m[11]};
                 if (*hash<auto> prev = rv{name}) {
                     h = {
                         "temps": max(prev.temps, h.temps),
@@ -285,6 +289,7 @@ for (int pass = 0; pass < 2; ++pass) {
                         "removed": max(prev.removed, h.removed),
                         "flagged": max(prev.flagged, h.flagged),
                         "narrowed": max(prev.narrowed, h.narrowed),
+                        "frame_writes": max(prev.frame_writes, h.frame_writes),
                         "kept": prev.kept ?? h.kept,
                         "gate_fail": prev.gate_fail ?? h.gate_fail,
                     };
@@ -436,6 +441,9 @@ for (int pass = 0; pass < 2; ++pass) {
                 assertGt(stats{f}.removed + stats{f}.flagged, stats{f}.calls, label + " kept calls");
                 # a call that stays releases only the temporaries that may hold a value at its exit
                 assertGe(1, stats{f}.narrowed, label + " narrowed");
+                # the exits after the statements that hold a temporary only on some paths run their call only if
+                # the flag is set
+                assertGe(1, stats{f}.flagged, label + " flagged");
             }
             # the function with many exits keeps the calls for their releases, which exceed the budget; its
             # exception edges read the tables as well, so its calls are not gated
@@ -539,6 +547,86 @@ printf(\"no-debug\\n\");
                     assertGe(100, m[1].toInt(), label + " full");
                 }
             }
+        }
+    }
+
+    #! the code of a fixture with a function of 40 filler statements whose local a call changes through a reference,
+    #! with an on_exit handler that reads the local, called in every mode
+    /** With FrameHelperEnv, the places that run the handler reload and publish the local with the runtime helpers
+        that write its reload slots, which are slots of the cleanup table, by their indexes in the cleanup frame
+    */
+    private static string frameHelperFixtureSource() {
+        list<string> l = (
+            "%modern",
+            "list<string> log;",
+            "class Marker {",
+            "    private { string name; }",
+            "    constructor(string n) { name = n; }",
+            "    destructor() { log += \"~\" + name; }",
+            "    string get() { return name; }",
+            "}",
+            "sub change(reference<auto> r, int mode) { r = new Marker(\"reload:c\" + mode); }",
+            "string sub raise(string loc) { throw \"CLEANUP-ERR\", loc; }",
+            "string sub reload(int mode) {",
+            "    auto m = new Marker(\"reload:m\");",
+            "    on_exit { log += \"reload:exit \" + m.get(); }",
+            "    on_error { log += \"reload:error\"; }",
+            "    if (!mode) {",
+            "        return \"fast\";",
+            "    }",
+            "    string s = \"\";",
+        );
+        for (int i = 0; i < 40; ++i) {
+            l += sprintf("    s += (mode + %d).toString();", i);
+        }
+        l += (
+            "    auto mm = m;",
+            "    change(\\m, mode);",
+            "    if (mode == 3) { return \"reload early \" + s.size(); }",
+            "    s += new Marker(\"reload:t\").get() + (mode == 4 ? raise(\"reload in statement\") : \":ok\");",
+            "    change(\\m, mode);",
+            "    return s.size().toString();",
+            "}",
+            "# native code runs from the second call in tiered execution",
+            "for (int pass = 0; pass < 2; ++pass) {",
+            "    for (int m = 0; m < 5; ++m) {",
+            "        log = ();",
+            "        string r;",
+            "        try {",
+            "            r = reload(m);",
+            "        } catch (hash<ExceptionInfo> ex) {",
+            "            r = ex.err + \": \" + ex.desc;",
+            "        }",
+            "        printf(\"reload(%d): %s %y\\n\", m, r, log);",
+            "    }",
+            "}",
+        );
+        return l.join("\n") + "\n";
+    }
+
+    #! the exits of a function whose reload slots the runtime helpers write by their index release them
+    /** Each instruction that gives the cleanup frame to a helper that can write its slots can put a value in every
+        slot, so the exits after it keep the entries that it can fill (qore#8197): the results and the destructions
+        of the function are those of the AST interpreter in JIT, tiered and AOT executables, with the helpers
+        (FrameHelperEnv) and without
+    */
+    frameHelpers() {
+        string src = writeFixture("frame-helpers", frameHelperFixtureSource());
+        string ast = runFixture((qore, "--exec-mode=ast", src));
+        # checked by hand: the local changed by the call is destroyed after the handler that reads it
+        assertTrue(inlist("reload(1): 82 [\"~reload:t\", \"~reload:c1\", \"reload:exit reload:c1\", \"~reload:m\", "
+            "\"~reload:c1\"]", ast.split("\n")), ast);
+        hash<string, hash<auto>> stats = getStats(run((qore, "--exec-mode=jit", src), "QORE_IR_OPT_STATS=1 "
+            + FrameHelperEnv), ("reload",));
+        assertTrue(stats.reload.gated, "gated");
+        assertGt(0, stats.reload.frame_writes, "frame-writes");
+        string executable = dir.path + "/frame-helpers";
+        foreach string prefix in (("", FrameHelperEnv)) {
+            foreach string mode in (("jit", "tiered")) {
+                assertEq(ast, runFixture((qore, "--exec-mode=" + mode, src), prefix), prefix + mode);
+            }
+            run((qcc, "-O3", "-o", executable, src), prefix);
+            assertEq(ast, runFixture((executable,)), prefix + "aot");
         }
     }
 

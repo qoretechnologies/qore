@@ -1236,8 +1236,9 @@ terminator in every block. Then for each call:
   path);
 - one must: the call stays;
 - otherwise: the call runs only if an i8 flag `temps_held`, cleared at the entry
-  and set before each instruction that can put a value in a slot, is set (not
-  when the added blocks would reach qcc's `--big-fn-threshold`);
+  and set before each instruction that can put a value in a slot (a store each
+  time such an instruction runs, also in a loop), is set (not when the added
+  blocks would reach qcc's `--big-fn-threshold`);
 - a call that stays reads only the entries of its run whose slots may hold a
   value there, in their order, from a table of its own
   (`exit_cleanup_subtables`, made by `finalizeCleanupFrame()`).

@@ -7802,7 +7802,7 @@ void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* 
     if (calls.empty()) {
         if (!invoke_result_allocas.empty() && QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
             fprintf(stderr, "IR-OPT-LLVM: temp-exit-cleanup function=%s temps=%zu calls=0 releases=0 table=0 "
-                "gated=0 removed=0 flagged=0 narrowed=0\n",
+                "gated=0 removed=0 flagged=0 narrowed=0 frame-writes=0\n",
                 llvm_func->getName().str().c_str(), invoke_result_allocas.size());
         }
         return;
@@ -7933,9 +7933,10 @@ void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* 
     if (QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
         // removed and flagged: the calls that gateExitCleanupCalls() removed and guarded
         fprintf(stderr, "IR-OPT-LLVM: temp-exit-cleanup function=%s temps=%zu calls=%zu releases=%zu table=%d "
-            "gated=%d removed=%zu flagged=%zu narrowed=%zu%s%s%s%s\n",
+            "gated=%d removed=%zu flagged=%zu narrowed=%zu frame-writes=%zu%s%s%s%s\n",
             llvm_func->getName().str().c_str(), invoke_result_allocas.size(), calls.size(), releases,
-            kept ? 1 : 0, gating.gated ? 1 : 0, gating.removed, gating.flagged, gating.narrowed, kept ? " kept=" : "",
+            kept ? 1 : 0, gating.gated ? 1 : 0, gating.removed, gating.flagged, gating.narrowed, gating.frame_writes,
+            kept ? " kept=" : "",
             kept ? kept : "", gating.fail ? " gate-fail=" : "", gating.fail ? gating.fail : "");
     }
     if (kept) {
@@ -7988,7 +7989,16 @@ size_t QoreIRToLLVM::getExitCleanupInlineCap() {
     static constinit QoreLazyValue<size_t> inline_cap_setting([]() -> size_t {
         QoreEnvironmentValue s_holder("QORE_JIT_EXIT_CLEANUP_INLINE_CAP");
         const char* s = s_holder.c_str();
-        return s ? static_cast<size_t>(std::atoll(s)) : size_t(0);
+        if (!s || !*s) {
+            return 0;
+        }
+        // a value that is not a number of decimal digits is ignored
+        char* end = nullptr;
+        unsigned long long value = strtoull(s, &end, 10);
+        if (!end || *end || *s == '-' || value > static_cast<unsigned long long>(std::numeric_limits<size_t>::max())) {
+            return 0;
+        }
+        return static_cast<size_t>(value);
     });
     return inline_cap_setting.get();
 }
@@ -8016,13 +8026,37 @@ QoreIRToLLVM::ExitCleanupGating QoreIRToLLVM::gateExitCleanupCalls(llvm::Functio
     // empties it (kill); a load leaves it; any other use can put a value in it: a store of anything else into it,
     // and any other use of its address (a call given it, a store of it, as of the addresses of the arguments that a
     // call consumes, or a value computed from it), as anything written through the address, or through a value
-    // from it, is written after that instruction, so the flow from it covers that write (gen)
+    // from it, is written after that instruction, so the flow from it covers that write (gen).  A write through an
+    // address that escaped can come after a store of NOTHING into the slot, so a store of NOTHING empties a slot
+    // whose address escaped nowhere only.  The runtime helpers that are given the cleanup frame (the reloads and
+    // publications of locals of the places that run handlers, the flushes of the reload chains) read and write its
+    // slots by their indexes, without their addresses: every instruction that uses the frame, other than the calls
+    // themselves and the helpers that only release and clear the slots that they are given, can put a value in
+    // every slot (all)
     struct SlotOp {
         unsigned slot;
         bool gen;
     };
-    std::unordered_map<const llvm::Instruction*, std::vector<SlotOp>> ops;
+    struct InstOps {
+        std::vector<SlotOp> ops;
+        bool all = false;
+    };
+    std::unordered_map<const llvm::Instruction*, InstOps> ops;
     size_t checked = 0;
+    std::vector<char> escaped(slot_index.size(), 0);
+    for (const auto& [slot, index] : slot_index) {
+        for (const llvm::User* user : slot->users()) {
+            if (llvm::isa<llvm::LoadInst>(user)) {
+                continue;
+            }
+            if (auto* store = llvm::dyn_cast<llvm::StoreInst>(user)) {
+                if (store->getPointerOperand() == slot && store->getValueOperand() != slot) {
+                    continue;
+                }
+            }
+            escaped[index] = 1;
+        }
+    }
     for (const auto& [slot, index] : slot_index) {
         for (const llvm::User* user : slot->users()) {
             if (!(++checked % 100) && qore_check_cancel(nullptr, "LLVM exit cleanup gating")) {
@@ -8031,7 +8065,7 @@ QoreIRToLLVM::ExitCleanupGating QoreIRToLLVM::gateExitCleanupCalls(llvm::Functio
             }
             auto* inst = llvm::dyn_cast<llvm::Instruction>(user);
             if (!inst) {
-                // a constant expression: where its value is used is not followed here
+                // an alloca is no operand of a constant expression; where its value is used would not be followed
                 rv.fail = "address-used";
                 return rv;
             }
@@ -8042,10 +8076,44 @@ QoreIRToLLVM::ExitCleanupGating QoreIRToLLVM::gateExitCleanupCalls(llvm::Functio
             if (auto* store = llvm::dyn_cast<llvm::StoreInst>(inst)) {
                 if (store->getPointerOperand() == slot && store->getValueOperand() != slot) {
                     auto* value = llvm::dyn_cast<llvm::ConstantInt>(store->getValueOperand());
-                    gen = !value || value->getZExtValue() != VAL_NOTHING;
+                    if (value && value->getZExtValue() == VAL_NOTHING) {
+                        if (escaped[index]) {
+                            continue;
+                        }
+                        gen = false;
+                    }
                 }
             }
-            ops[inst].push_back(SlotOp{index, gen});
+            ops[inst].ops.push_back(SlotOp{index, gen});
+        }
+    }
+    if (cleanup_frame) {
+        std::unordered_set<const llvm::Value*> exit_calls;
+        for (const ExitCleanupCall& c : calls) {
+            exit_calls.insert(c.call);
+        }
+        for (const llvm::User* user : cleanup_frame->users()) {
+            auto* inst = llvm::dyn_cast<llvm::Instruction>(user);
+            if (!inst) {
+                rv.fail = "address-used";
+                return rv;
+            }
+            if (exit_calls.count(inst)) {
+                continue;
+            }
+            // the helpers that only release the values of the slots that they are given and clear them (the
+            // releases of the locals, iterators and temporaries of other tables) put no value in a slot
+            if (auto* call = llvm::dyn_cast<llvm::CallBase>(inst)) {
+                if (const llvm::Function* callee = call->getCalledFunction()) {
+                    llvm::StringRef name = callee->getName();
+                    if (name == "qore_rt_cleanup_run_frame" || name == "qore_rt_cleanup_release_frame_slots"
+                            || name == "qore_rt_iterator_cleanup_frame" || name == "qore_rt_obe_release") {
+                        continue;
+                    }
+                }
+            }
+            ops[inst].all = true;
+            ++rv.frame_writes;
         }
     }
     // the blocks by index, their predecessors, and their operations on the slots in order
@@ -8059,7 +8127,7 @@ QoreIRToLLVM::ExitCleanupGating QoreIRToLLVM::gateExitCleanupCalls(llvm::Functio
     const size_t nblocks = blocks.size();
     std::vector<std::vector<unsigned>> succs(nblocks);
     std::vector<std::vector<unsigned>> preds(nblocks);
-    std::vector<std::vector<const std::vector<SlotOp>*>> block_ops(nblocks);
+    std::vector<std::vector<const InstOps*>> block_ops(nblocks);
     for (size_t b = 0; b < nblocks; ++b) {
         // the successors of a block with a terminator only: LLVM's successor iterators and graph traversals require
         // one in every block (see qoreForEachSuccessor())
@@ -8084,8 +8152,8 @@ QoreIRToLLVM::ExitCleanupGating QoreIRToLLVM::gateExitCleanupCalls(llvm::Functio
     // cannot be reached, which add values (may) and remove them (must) only, which keeps a call
     std::vector<unsigned> order;
     order.reserve(nblocks);
+    std::vector<char> visited(nblocks, 0);
     {
-        std::vector<char> visited(nblocks, 0);
         std::vector<std::pair<unsigned, size_t>> stack;
         stack.emplace_back(0, 0);
         visited[0] = 1;
@@ -8119,9 +8187,16 @@ QoreIRToLLVM::ExitCleanupGating QoreIRToLLVM::gateExitCleanupCalls(llvm::Functio
     // the state at the start of block b in may and must
     auto block_in = [&](unsigned b) {
         std::fill(may.begin(), may.end(), 0);
-        if (!b || preds[b].empty()) {
-            // the entry block, or one without predecessors: nothing before it
+        if (!b || preds[b].empty() || !visited[b]) {
+            // the entry block, or one without predecessors: nothing before it; a block that cannot be reached: its
+            // predecessors may hold values (may), none must (a cycle of such blocks would keep the top otherwise)
             std::fill(must.begin(), must.end(), 0);
+            for (unsigned pred : preds[b]) {
+                const uint64_t* pm = &out_may[pred * words];
+                for (size_t w = 0; w < words; ++w) {
+                    may[w] |= pm[w];
+                }
+            }
             return;
         }
         std::fill(must.begin(), must.end(), ~uint64_t(0));
@@ -8134,8 +8209,12 @@ QoreIRToLLVM::ExitCleanupGating QoreIRToLLVM::gateExitCleanupCalls(llvm::Functio
             }
         }
     };
-    auto apply = [&](const std::vector<SlotOp>& inst_ops) {
-        for (const SlotOp& op : inst_ops) {
+    auto apply = [&](const InstOps& inst_ops) {
+        if (inst_ops.all) {
+            std::fill(may.begin(), may.end(), ~uint64_t(0));
+            std::fill(must.begin(), must.end(), ~uint64_t(0));
+        }
+        for (const SlotOp& op : inst_ops.ops) {
             uint64_t bit = uint64_t(1) << (op.slot % 64);
             if (op.gen) {
                 may[op.slot / 64] |= bit;
@@ -8154,7 +8233,7 @@ QoreIRToLLVM::ExitCleanupGating QoreIRToLLVM::gateExitCleanupCalls(llvm::Functio
                 return rv;
             }
             block_in(b);
-            for (const std::vector<SlotOp>* inst_ops : block_ops[b]) {
+            for (const InstOps* inst_ops : block_ops[b]) {
                 apply(*inst_ops);
             }
             uint64_t* om = &out_may[b * words];
@@ -8218,9 +8297,11 @@ QoreIRToLLVM::ExitCleanupGating QoreIRToLLVM::gateExitCleanupCalls(llvm::Functio
             }
         }
     }
-    // the flag, cleared at the entry and set before each instruction that can put a value in a slot; it is never
-    // cleared again, so it tells that a temporary may hold a value; this is not cancellable, as a function that
-    // stopped part way would test a flag that not every such instruction sets
+    // the flag, cleared at the entry and set before each instruction that can put a value in a slot (also in a loop:
+    // a store for each run of the instruction); it is never cleared again, so it tells that a temporary may hold a
+    // value; this is not cancellable, as a function that stopped part way would test a flag that not every such
+    // instruction sets.  The map is iterated in no fixed order, but each store goes before its own instruction, so
+    // the IR does not depend on the order (AOT objects are reproducible)
     llvm::AllocaInst* flag = nullptr;
     if (flagged) {
         llvm::IRBuilder<> entry_builder(&llvm_func->getEntryBlock(), llvm_func->getEntryBlock().begin());
@@ -8228,8 +8309,8 @@ QoreIRToLLVM::ExitCleanupGating QoreIRToLLVM::gateExitCleanupCalls(llvm::Functio
         entry_builder.CreateStore(llvm::ConstantInt::get(i8_type, 0), flag);
         llvm::Constant* one = llvm::ConstantInt::get(i8_type, 1);
         for (const auto& [inst, inst_ops] : ops) {
-            bool gen = false;
-            for (const SlotOp& op : inst_ops) {
+            bool gen = inst_ops.all;
+            for (const SlotOp& op : inst_ops.ops) {
                 gen = gen || op.gen;
             }
             if (!gen) {
@@ -8279,6 +8360,13 @@ QoreIRToLLVM::ExitCleanupGating QoreIRToLLVM::gateExitCleanupCalls(llvm::Functio
             b.CreateCondBr(held, call_block, cont);
             br->eraseFromParent();
             ++rv.flagged;
+        }
+    }
+    // the addresses of the first entries of the runs of the calls removed or narrowed are not used any more: an unused
+    // table is not made (finalizeCleanupFrameTable())
+    for (CleanupFrameTable* table : {&invoke_cleanup_table, &exit_temp_cleanup_table}) {
+        if (table->placeholder) {
+            table->placeholder->removeDeadConstantUsers();
         }
     }
     rv.gated = true;

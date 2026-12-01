@@ -1588,7 +1588,7 @@ static thread_local int64 cleanup_run_frame_count = 0;
 
 //! Debug-only: returns the number of calls of qore_rt_cleanup_run_frame() in this thread; for the tests that check
 //! that an exit that no temporary may hold a value at does not call it (qore#8197)
-int64 qore_rt_dbg_cleanup_run_frame_count() {
+DLLLOCAL int64 qore_rt_dbg_cleanup_run_frame_count() {
     return cleanup_run_frame_count;
 }
 #endif
