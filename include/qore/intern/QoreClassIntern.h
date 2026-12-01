@@ -7992,6 +7992,10 @@ private:
     const uint64_t allocation_id = qore_class_next_allocation_id();
 };
 
+//! The tag of the constructor of QoreSourceProgramHolder that always inlines the lookup of the source Program
+struct QoreSourceProgramInlineTag {
+};
+
 //! Holds the Program that user code runs in while the calling thread runs it: the source Program of a class or the
 //! Program that defined a function
 /** User code belongs to the Program that defines it, and runs in that Program when another Program calls it: the
@@ -8013,6 +8017,16 @@ public:
         set(c);
     }
 
+    //! takes the source Program of the class with the lookup always inlined (see setInline())
+    /** For the method calls of the interpreter (executeInterpreterInlineIRMethodTarget() and
+        tryExecuteInterpreterInlineIRStaticMethod()), where an out-of-line call of set() costs every call; the other
+        callers use the constructor above, so that their code (qore_get_method_pgm_context(), for one) is not grown
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreSourceProgramHolder(const qore_class_private* c, ExceptionSink* xsink,
+            QoreSourceProgramInlineTag) : xsink(xsink) {
+        setInline(c);
+    }
+
     DLLLOCAL QORE_INTERN_ALWAYS_INLINE ~QoreSourceProgramHolder() {
         // a call within the Program, or into a module's Program, takes no reference
         if (referenced) {
@@ -8025,6 +8039,11 @@ public:
 
     //! takes the source Program of the class; may be called once
     DLLLOCAL void set(const qore_class_private* c) {
+        setInline(c);
+    }
+
+    //! takes the source Program of the class, always inlined; may be called once
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE void setInline(const qore_class_private* c) {
         assert(!pgm);
         pgm = c ? c->getSourceProgramForCall(referenced, &deleted) : nullptr;
     }
