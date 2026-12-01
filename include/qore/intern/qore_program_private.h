@@ -376,7 +376,9 @@ public:
         return /*runState != DBG_RS_STOPPED &&*/ runState != DBG_RS_DETACH;
     }
 
-    DLLLOCAL bool runtimeCheck() const {
+    //! inlined explicitly: the IR interpreter tests it for each instruction of a function that can be debugged, and
+    //! GCC's decision to inline it depended on the size of the libqore unit (qore#8024; tools/hot-inlining.txt)
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool runtimeCheck() const {
         return runState != DBG_RS_DETACH
             || attachFlag.load(std::memory_order_acquire)
             || breakFlag.load(std::memory_order_acquire);
