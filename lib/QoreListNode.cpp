@@ -1133,23 +1133,23 @@ QoreListNode* qore_list_private::eval(ExceptionSink* xsink) {
         }
         return nl.release();
     }
-    // the storage of the result is allocated before any value is evaluated: a push that grew the list could fail with
-    // std::bad_alloc after the evaluated value had left its holder, which then lost it (qore#8009)
-    if (length) {
-        nl->priv->reserve(length);
-    }
+    qore_list_private* nlp = nl->priv;
+    // the new list cannot have been freed under a weak reference: no other code can reach it
+    assert(nlp->valid);
     for (size_t i = 0; i < length; ++i) {
-        QoreValue v = qore_list_eval_entry(entry[i], xsink);
+        // the value is held until the list holds it
+        ValueHolder v(qore_list_eval_entry(entry[i], xsink), xsink);
         if (*xsink) {
-            // a value that came with the exception is released
-            v.discard(xsink);
+            // a value that came with the exception is released with the holder
             return nullptr;
         }
         //printd(5, "qore_list_private::eval() %d: '%s'\n", i, v->getFullTypeName());
-        // the push does not grow the list
-        assert(i + 1 < nl->priv->allocated);
-        nl->push(v, xsink);
-        assert(!*xsink);
+        // the list grows before the value leaves its holder, and a growth that fails raises MEMORY-ALLOCATION-ERROR:
+        // a push that grew the list could fail with std::bad_alloc after the value had left its holder, which then
+        // lost it (qore#8009)
+        if (nlp->checkValNative(v, xsink) || nlp->pushHeld(v, xsink)) {
+            return nullptr;
+        }
     }
     return nl.release();
 }
