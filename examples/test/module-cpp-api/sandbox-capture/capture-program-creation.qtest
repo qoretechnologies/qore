@@ -222,6 +222,8 @@ int sub borrow(object lender) {
         call_function("dbg_fail_next_program_creation_checks", 1);
         on_exit call_function("dbg_fail_next_program_creation_checks", 0);
         assertEq("PARSE-EXCEPTION", sb_capture_foreign_call(h, \escape()), "the check failed");
+        # the failure injected was taken by that check (qore#8023)
+        assertEq(0, call_function("dbg_fail_next_program_creation_checks", 0), "the injected failure was used");
         assertEq("escaped", sb_capture_foreign_call(h, \escape()), "the check succeeded");
 %else
         testSkip("needs a debug build of the library");

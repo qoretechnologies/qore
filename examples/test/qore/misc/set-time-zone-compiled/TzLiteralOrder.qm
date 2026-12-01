@@ -1,0 +1,23 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+%modern
+
+module TzLiteralOrder {
+    version = "1.0";
+    desc = "date literals before and after a time zone directive";
+    author = "Qore Technologies, s.r.o.";
+}
+
+public namespace TzLiteralOrder {
+    public date sub before() {
+        return 2026-07-01T10:00:00;
+    }
+}
+
+%set-time-zone Asia/Tokyo
+
+public namespace TzLiteralOrder {
+    public date sub after() {
+        return 2026-07-01T10:00:00;
+    }
+}

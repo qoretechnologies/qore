@@ -54,8 +54,11 @@
 # the same stack in a background and a synchronous compile (QORE_JIT_SYNC_COMPILE=1; both run on the JIT's compile
 # thread): the five frames of libLLVM by their object, as they have no names, and the named frames down to Qore's code,
 # eleven frames, within valgrind's default --num-callers of 12 (the frames of the static optimizeModule() are those of
-# a debug build, which the CI test jobs test).  LLVM's own opt reports the same frame of InstCombine, with the same
-# origin, on the code of a Qore module compiled by qcc (the batch entry: qore#7765, seen on aarch64 only).
+# a debug build, which the CI test jobs test).  The last frame is the mangled name of QoreJIT::compileFunctionInternal()
+# or QoreJIT::compileFunctionBatchInternal(), which contains their parameters: a change of their parameters is made here
+# too (the bool* that the JIT split added, qore#6379, made these entries match nothing: qore#8148).  LLVM's own opt
+# reports the same frame of InstCombine, with the same origin, on the code of a Qore module compiled by qcc (the batch
+# entry: qore#7765, seen on aarch64 only).
 {
    llvm21-instcombine-select-binop-arm64-csel
    Memcheck:Cond
@@ -69,7 +72,7 @@
    fun:_ZN4llvm27ModuleToFunctionPassAdaptor3runERNS_6ModuleERNS_15AnalysisManagerIS1_JEEE
    fun:_ZN4llvm11PassManagerINS_6ModuleENS_15AnalysisManagerIS1_JEEEJEE3runERS1_RS3_
    fun:_ZL14optimizeModuleRN4llvm6ModuleEiPKSt6atomicIbE
-   fun:_ZN7QoreJIT23compileFunctionInternalERK14QoreIRFunctionRNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPvPKS8_
+   fun:_ZN7QoreJIT23compileFunctionInternalERK14QoreIRFunctionRNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPvPKS8_Pb
 }
 {
    llvm21-instcombine-select-binop-arm64-csel-batch
@@ -84,5 +87,5 @@
    fun:_ZN4llvm27ModuleToFunctionPassAdaptor3runERNS_6ModuleERNS_15AnalysisManagerIS1_JEEE
    fun:_ZN4llvm11PassManagerINS_6ModuleENS_15AnalysisManagerIS1_JEEEJEE3runERS1_RS3_
    fun:_ZL14optimizeModuleRN4llvm6ModuleEiPKSt6atomicIbE
-   fun:_ZN7QoreJIT28compileFunctionBatchInternalERK14QoreIRFunctionRNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPvRKSt6vectorINS_11BatchCalleeESaISC_EEPS0_
+   fun:_ZN7QoreJIT28compileFunctionBatchInternalERK14QoreIRFunctionRNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEPvRKSt6vectorINS_11BatchCalleeESaISC_EEPS0_Pb
 }
