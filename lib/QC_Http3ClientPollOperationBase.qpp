@@ -1240,8 +1240,7 @@ QoreListNode* Http3ClientPollOperationPriv::registerStream(int64_t stream_id,
     // a connection that died after the whole response of the request arrived (its end is buffered) still delivers the
     // response: a server can answer a request and close the connection before the request's action is registered,
     // as a server that stops accepting does once the request is answered (qore#8180)
-    const bool buffered_end = hasBufferedResponseEndLocked(sid);
-    if (cur_state != H3State::READING && cur_state != H3State::WAIT_READ && !buffered_end) {
+    if (cur_state != H3State::READING && cur_state != H3State::WAIT_READ && !hasBufferedResponseEndLocked(sid)) {
         // Connection died — clean up any buffered responses
         auto pr_it = pending_responses.find(sid);
         if (pr_it != pending_responses.end()) {
