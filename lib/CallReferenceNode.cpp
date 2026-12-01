@@ -1184,10 +1184,12 @@ QoreValue RunTimeResolvedMethodReferenceNode::dispatchValue(const QoreListNode* 
     uintptr_t pgm_val = pgm_ref;
     if (pgm_val & PGM_FLAGS) [[unlikely]] {
         pgm_val &= ~PGM_LENT_CTX;
-        // a reference to a builtin method of an object of another Program, and the reference of class code once a
-        // class whose source Program restricted a lent domain exists (qore#8007), are called out of line
+        // a reference to a builtin method of an object of another Program, and the reference of the code of a class
+        // whose source Program restricted a lent domain (PGM_LENT_CTX: \a qc has a gate; qore#8007), are called out
+        // of line
         if ((pgm_val & PGM_CREATOR)
-                || __builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0)) {
+                || (__builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0)
+                    && qc->lent_gate->load(std::memory_order_relaxed))) {
             return evalFlagged(rc, [this, xsink, &rc, args] (QoreProgram* pc) {
                 return qore_method_private::eval(*method, xsink, rc, obj, args, qc, pc);
             });
@@ -1212,10 +1214,12 @@ QoreValue RunTimeResolvedMethodReferenceNode::execValueTmpArgs(QoreListNode* arg
     uintptr_t pgm_val = pgm_ref;
     if (pgm_val & PGM_FLAGS) [[unlikely]] {
         pgm_val &= ~PGM_LENT_CTX;
-        // a reference to a builtin method of an object of another Program, and the reference of class code once a
-        // class whose source Program restricted a lent domain exists (qore#8007), are called out of line
+        // a reference to a builtin method of an object of another Program, and the reference of the code of a class
+        // whose source Program restricted a lent domain (PGM_LENT_CTX: \a qc has a gate; qore#8007), are called out
+        // of line
         if ((pgm_val & PGM_CREATOR)
-                || __builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0)) {
+                || (__builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0)
+                    && qc->lent_gate->load(std::memory_order_relaxed))) {
             return evalFlagged(rc, [this, xsink, &rc, args] (QoreProgram* pc) {
                 return qore_method_private::evalGivenArgs(*method, xsink, rc, obj, args, qc, pc);
             });
@@ -1242,10 +1246,12 @@ QoreValue RunTimeResolvedMethodReferenceNode::dispatchNamed(const QoreListNode* 
     uintptr_t pgm_val = pgm_ref;
     if (pgm_val & PGM_FLAGS) [[unlikely]] {
         pgm_val &= ~PGM_LENT_CTX;
-        // a reference to a builtin method of an object of another Program, and the reference of class code once a
-        // class whose source Program restricted a lent domain exists (qore#8007), are called out of line
+        // a reference to a builtin method of an object of another Program, and the reference of the code of a class
+        // whose source Program restricted a lent domain (PGM_LENT_CTX: \a qc has a gate; qore#8007), are called out
+        // of line
         if ((pgm_val & PGM_CREATOR)
-                || __builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0)) {
+                || (__builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0)
+                    && qc->lent_gate->load(std::memory_order_relaxed))) {
             return evalFlagged(rc, [this, xsink, &rc, args, policy, &arg_names] (QoreProgram* pc) {
                 return qore_method_private::evalNamed(*method, xsink, rc, obj, args, false, qc, nullptr, nullptr,
                     arg_names, policy, pc);
@@ -1282,10 +1288,12 @@ QoreValue RunTimeResolvedMethodReferenceNode::dispatchLexicalValue(const QoreLis
     uintptr_t pgm_val = pgm_ref;
     if (pgm_val & PGM_FLAGS) [[unlikely]] {
         pgm_val &= ~PGM_LENT_CTX;
-        // a reference to a builtin method of an object of another Program, and the reference of class code once a
-        // class whose source Program restricted a lent domain exists (qore#8007), are called out of line
+        // a reference to a builtin method of an object of another Program, and the reference of the code of a class
+        // whose source Program restricted a lent domain (PGM_LENT_CTX: \a qc has a gate; qore#8007), are called out
+        // of line
         if ((pgm_val & PGM_CREATOR)
-                || __builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0)) {
+                || (__builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0)
+                    && qc->lent_gate->load(std::memory_order_relaxed))) {
             return evalFlagged(rc, [this, xsink, &rc, args, policy] (QoreProgram* pc) {
                 return qore_method_private::eval(policy, *method, xsink, rc, obj, args, qc, pc);
             });
@@ -1473,8 +1481,8 @@ QoreValue RunTimeObjectMethodReferenceNode::evalInContext(F f) const {
     // so does the call of the code of a class whose source Program restricted a lent domain, which is checked as the
     // creator's call (qore#8007)
     if (ctx_check && (missing || !qc || lookup_without_ctx
-            || (__builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0)
-                && qore_call_ref_lent_ctx(qc)))
+            || (lent_ctx && __builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0)
+                && qc->lent_gate->load(std::memory_order_relaxed)))
             && qc != runtime_get_class()) {
         ClassOnlySubstitutionHelper csh(qc);
         return f();
