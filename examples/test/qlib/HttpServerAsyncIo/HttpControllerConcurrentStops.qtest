@@ -124,6 +124,18 @@ class StopLog inherits LoggerAppenderWithLayout {
     }
 }
 
+#! A controller that gives its stopping flag, which a subclass can read
+class TestController inherits HttpAsyncSocketIoController {
+    constructor(AsyncSocketIoController io_ctrl, *LoggerInterface logger)
+            : HttpAsyncSocketIoController(io_ctrl, logger) {
+    }
+
+    #! Returns True while the controller is stopping: no handler task submits a new operation
+    bool isStopping() {
+        return stopping;
+    }
+}
+
 class HttpControllerConcurrentStopsTest inherits QUnit::Test {
     constructor() : QUnit::Test("HTTP I/O controller: concurrent stops, deletion during a stop, stop when cancelled",
             "1.0", \ARGV) {
@@ -137,7 +149,9 @@ class HttpControllerConcurrentStopsTest inherits QUnit::Test {
         addTestCase("a deletion in a callback waits for a stop in progress in another thread",
             \deleteInCallbackDuringStopTest());
         addTestCase("a stop that waits for a stop in progress stops the controller started meanwhile",
-            \restartDuringStopTest());
+            \restartDuringStopTest(), False);
+        addTestCase("a stop after a start, while the stop before the start runs, stops the controller",
+            \restartDuringStopTest(), True);
         addTestCase("a stop in the thread of the stop in progress returns", \stopInOwnStopTest());
         addTestCase("a task stops the controller while its pool is stopped in the stop's thread (no thread)",
             \poolStopNoThreadTest());
@@ -166,7 +180,7 @@ class HttpControllerConcurrentStopsTest inherits QUnit::Test {
     private HttpAsyncSocketIoController createController(AsyncSocketIoController io_ctrl, StopLog log) {
         Logger logger("concurrent-stops", LoggerLevel::getLevelInfo());
         logger.addAppender(log);
-        HttpAsyncSocketIoController ctl(io_ctrl, logger);
+        TestController ctl(io_ctrl, logger);
         ctl.start();
         return ctl;
     }
@@ -452,7 +466,11 @@ class HttpControllerConcurrentStopsTest inherits QUnit::Test {
     /** The stop that waits stops the controller again when the stop in progress has ended (qore#8109); it returned,
         leaving the controller running
     */
-    restartDuringStopTest() {
+    /** @param start_first if @ref True, the controller is started before the second stop starts (it then joins the
+        first stop, as a stop of the running controller); if @ref False, while the second stop waits (it then waits
+        as a stop of the stopped controller)
+    */
+    restartDuringStopTest(bool start_first) {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("needs a debug build of the library for HttpAsyncSocketIoController::dbgSetStopPhaseHook()");
         }
@@ -472,11 +490,16 @@ class HttpControllerConcurrentStopsTest inherits QUnit::Test {
         Queue first_done = stopInThread(ctl);
         assertEq("ended", getOrExit(reached, "the end of the first stop's flushes"));
 
-        # the second stop waits for the first one
+        # the controller is started again before the first stop has ended, before or after the second stop starts,
+        # which waits for the first one
+        if (start_first) {
+            ctl.start();
+        }
         Queue second_done = stopInThread(ctl);
         assertEq("join-wait", getOrExit(joined, "the wait of the second stop"));
-        # the controller is started again, before the first stop has ended
-        ctl.start();
+        if (!start_first) {
+            ctl.start();
+        }
         # released for the first stop, and for the second one, which reaches the phase too
         hold.push(True);
         hold.push(True);
@@ -485,6 +508,8 @@ class HttpControllerConcurrentStopsTest inherits QUnit::Test {
         checkStopped(ctl, True);
         assertEq(2, (select log.getMessages(), $1 =~ /Async HTTP controller stopping/).size(),
             "the second stop stops the controller that was started again");
+        # the stop ends as a stop of the running controller, which clears the flag
+        assertFalse(cast<TestController>(ctl).isStopping(), "the controller is not stopping after the stop");
     }
 
     #! A stop runs a stop of the controller in its own thread (a log appender here; a destructor that the stop runs

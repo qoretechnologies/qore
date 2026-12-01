@@ -245,8 +245,11 @@ public class HttpAsyncSocketIoController {
         *int stop_tid;
 
         #! The number of starts of the controller; a stop that joins a stop in progress stops the controller again if
-        #! it was started while it waited (see joinStop())
+        #! it was started after the stop in progress started (see joinStop())
         int start_gen = 0;
+
+        #! The number of starts of the controller when the stop that runs (\c stop_running) started (see joinStop())
+        int stop_gen = 0;
 
         #! True while the stop that runs stops the handler pool in its own thread, as no thread could be started for
         #! it: a task of the pool that would wait for the stop cannot (see waitPoolStop())
@@ -1216,8 +1219,8 @@ public class HttpAsyncSocketIoController {
         also in a callback: a stop in progress that has a flush of the callbacks left to make then waits for the
         callback, and the two wait for each other, so a controller must not be deleted (or released for the last
         time) in a callback of the async I/O controller while another thread stops it (see the follow-up issue for
-        waiting outside a callback flush).  A stop that started before the controller was started again in another
-        thread, and that waited for a stop in progress, stops it again.
+        waiting outside a callback flush).  A stop that waited for a stop in progress stops the controller again if it
+        was started after the stop in progress started (in another thread, before this stop or while it waited).
 
         The stop runs with thread cancellation deferred, so it also completes in a cancelled thread; the cancellation
         is raised at the next cancellation point after it.  The stop therefore cannot be cancelled for its whole
@@ -1326,17 +1329,18 @@ public class HttpAsyncSocketIoController {
 
         Raises no exception that it does not catch: the stop runs with thread cancellation deferred
 
-        @param gen the number of starts of the controller when the stop started (see start_gen)
-
-        @return @ref True if this stop waited for the stop that runs, and the controller was started again before it
-        ended: the caller stops it again
+        @return @ref True if this stop waited for the stop that runs, and the controller was started after that stop
+        started (before this stop started, or while it waited): the caller stops it again
     */
-    private:internal bool joinStop(int gen) {
+    private:internal bool joinStop() {
+        # the number of starts when the stop that runs started
+        int gen;
         {
             AutoReadLock al(m);
             if (!stop_running) {
                 return False;
             }
+            gen = stop_gen;
             # the stop that runs stops the controller again in its own thread: it would wait for itself
             if (stop_tid == gettid()) {
                 return False;
@@ -1480,11 +1484,8 @@ public class HttpAsyncSocketIoController {
         bool repeated;
         # True if a stop of the running controller runs in another thread
         bool join;
-        # the number of starts of the controller when this stop started
-        int gen;
         {
             AutoWriteLock al(m);
-            gen = start_gen;
             # Guard against multiple stop() calls (e.g., explicit stop + destructor)
             if (pool_stopped) {
                 # the stopped controller keeps no connection for another request, but the response of a request
@@ -1509,6 +1510,7 @@ public class HttpAsyncSocketIoController {
                 # cleared at the end of the stop (see stopDeferred())
                 stop_running = True;
                 stop_tid = gettid();
+                stop_gen = start_gen;
                 claimed = True;
                 stopping = True;
                 has_been_stopped = True;
@@ -1564,15 +1566,21 @@ public class HttpAsyncSocketIoController {
             }
             # the first stop can still run, after its stop of the handler pool: a stop of the stopped controller
             # returns when it has ended, so that the destructor does not free the controller under it (qore#8109); if
-            # the controller was started again meanwhile, it is stopped again
-            if (joinStop(gen)) {
+            # the controller was started again after the first stop started, it is stopped again
+            if (joinStop()) {
+                # stopped as a running controller: this stop no longer counts as a stop of the stopped controller,
+                # which would keep the stopping flag set after the stop (see stopDeferred())
+                {
+                    AutoWriteLock al(m);
+                    --repeated_stops;
+                }
                 return stopIntern(\claimed);
             }
             return StopRepeated;
         }
         if (join) {
-            # the controller is stopped again if it was started while this stop waited (qore#8109)
-            if (joinStop(gen)) {
+            # the controller is stopped again if it was started after the stop in progress started (qore#8109)
+            if (joinStop()) {
                 return stopIntern(\claimed);
             }
             return StopJoined;
