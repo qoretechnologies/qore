@@ -45,7 +45,10 @@ class CMakeOutsideInputsTest inherits CMakeBuildHelpersTestBase::CMakeBuildTest 
     }
 
     #! The project of a case in \a root, which includes \c outside.cmake and copies \c input.txt from \a outside_dir
-    /** The files outside the case are dated an hour back, before every file of the case
+    /** The files outside the case are dated an hour back, before every file of the case.  The rule copies the input
+        with a script of the case, so that its command does not name the path outside the case: CMake writes a
+        literal \c $(EQUALS) of a command argument unescaped, which make expands to \c = and which Ninja rejects (CMake
+        3.31 and 4.5), but escapes it in the prerequisites of the rule
 
         @return the build directory, configured
     */
@@ -56,13 +59,18 @@ class CMakeOutsideInputsTest inherits CMakeBuildHelpersTestBase::CMakeBuildTest 
         write(outside_dir + "/outside.cmake", "set(OUTSIDE_INPUT \"" + outside_dir + "/input.txt\")\n");
         write(outside_dir + "/input.txt", "first\n");
         TestFileTime::set_file_times(now_us() - 1h, (outside_dir + "/outside.cmake", outside_dir + "/input.txt"));
+        write(src_dir + "/copy-input.cmake", sprintf(
+"include(\"%s/outside.cmake\")
+file(READ \"${OUTSIDE_INPUT}\" content)
+file(WRITE \"${OUTPUT}\" \"${content}\")
+", outside_dir));
         write(src_dir + "/CMakeLists.txt", sprintf(
 "cmake_minimum_required(VERSION 3.16)
 project(qore_outside_inputs NONE)
 include(\"%s/outside.cmake\")
 add_custom_command(OUTPUT \"${CMAKE_BINARY_DIR}/output.txt\"
-    COMMAND \"${CMAKE_COMMAND}\" -E copy \"${OUTSIDE_INPUT}\" \"${CMAKE_BINARY_DIR}/output.txt\"
-    DEPENDS \"${OUTSIDE_INPUT}\" \"${CMAKE_SOURCE_DIR}/local.txt\"
+    COMMAND \"${CMAKE_COMMAND}\" \"-DOUTPUT=${CMAKE_BINARY_DIR}/output.txt\" -P \"${CMAKE_SOURCE_DIR}/copy-input.cmake\"
+    DEPENDS \"${OUTSIDE_INPUT}\" \"${CMAKE_SOURCE_DIR}/local.txt\" \"${CMAKE_SOURCE_DIR}/copy-input.cmake\"
     VERBATIM)
 add_custom_target(outside-inputs ALL DEPENDS \"${CMAKE_BINARY_DIR}/output.txt\")
 ", outside_dir));
