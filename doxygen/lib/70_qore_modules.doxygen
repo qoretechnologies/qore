@@ -7,7 +7,7 @@
     Binary modules are shared libraries (<tt>.so</tt> / <tt>.dylib</tt> / <tt>.dll</tt>) that extend the %Qore language with new classes,
     functions, constants, and namespaces.
 
-    Since %Qore 3.0, binary modules use Module API 2.3, which requires a single
+    Since %Qore 3.0, binary modules use Module API 2.4, which requires a single
     \c extern \c "C" module description function instead of the old-style exported global variables.
 
     @subsection module_api_version Module API Version
@@ -20,8 +20,8 @@
     - looked up by its feature name (\c %%requires, @ref Qore::load_module() "load_module()"), only the files of the
       supported module API are considered, so the module is not found; the \c LOAD-MODULE-ERROR exception names each
       file of the feature built for another module API that is in the module path:
-      <tt>...; found '/usr/lib/qore-modules/xml-api-2.2.qmod' built for module API 2.2: rebuild it for module API
-      2.3</tt>
+      <tt>...; found '/usr/lib/qore-modules/xml-api-2.3.qmod' built for module API 2.3: rebuild it for module API
+      2.4</tt>
     - loaded by its path, it is refused with a \c LOAD-MODULE-ERROR exception that reports the API mismatch
 
     Module API 2.1 covers all public ABI changes made during %Qore 3.0 development after module API 2.0 was introduced
@@ -30,7 +30,13 @@
     the source-compatible callback invocation slots for lexical semantics in ResolvedCallReferenceNode; a module built
     with the 2.1 headers is refused.  Module API 2.3 adds QoreModuleInfo::cmd_caller_aware and
     QoreModuleCommandContext, through which a module command handler judges the code that issues a command (see the
-    parse command handler below); a module built with the 2.2 headers is refused.
+    parse command handler below). Module API 2.4 preserves opaque references across value transfers.
+    Rebuild modules with the matching headers so that a transfer to a raw node releases its opaque registration.
+
+    For reflection, use the overloads of \c qore_type_get_code_param_types() and \c qore_type_get_type_arguments()
+    that copy types into a caller-supplied vector (issue #6419). The feature macros \c _QORE_HAS_CODE_PARAM_TYPES_BY_REF
+    and \c _QORE_HAS_TYPE_ARGUMENTS_BY_REF identify these overloads. The library still exports the deprecated
+    one-argument forms (issue #6936).
 
     @note Any change to inline code, or to an exported or inline-visible type or function, in the public headers
     (<tt>include/qore</tt>, outside <tt>include/qore/intern</tt>) that a module compiled with the previous headers would
@@ -189,7 +195,7 @@
     implements module API 2.3; the library then refuses the module for its API version, without the write:
     @code{.cpp}
     // the field exists only in a library that implements module API 2.3
-    if (is_module_api_supported(2, 3)) {
+    if (is_module_api_supported(QORE_MODULE_API_MAJOR, QORE_MODULE_API_MINOR)) {
         mod_info.cmd_caller_aware = true;
     }
     @endcode
@@ -547,6 +553,32 @@ static int my_check_connect(Datasource* ds, ExceptionSink* xsink) {
 
     It does not delay the joins of the other threads, which the library joins on other threads meanwhile, but each
     blocked thread holds its own thread, and a thread of the library joining it, until it ends.
+
+    A module adds its cleanup function with \c tclist.push() in its initialization function and removes it with
+    \c tclist.remove() in its deletion function, giving the same function and argument (check for
+    \c QORE_HAS_THREAD_CLEANUP_REMOVE; issue #8090).  \c tclist.pop() removes the most recently added function,
+    which can belong to another module, as modules are not deleted in the reverse order of their initialization; it
+    is deprecated.  A thread registered with q_register_foreign_thread() runs the cleanup functions when
+    q_deregister_foreign_thread() detaches it, which can happen at any time, also while the library deletes the
+    modules and while the process exits: the list can be changed while threads run its functions, and a function
+    that a module removes while a thread is ending can still run on that thread, at most once, after the module's
+    deletion function has removed it, so the function and its argument must only use what lives as long as the
+    process (binary modules are never unloaded, so the function itself stays valid); see ThreadCleanupList.
+
+    @code{.cpp}
+static QoreStringNode* my_module_init() {
+    tclist.push(my_thread_cleanup, nullptr);
+    // ...
+    return nullptr;
+}
+
+static void my_module_delete() {
+#ifdef QORE_HAS_THREAD_CLEANUP_REMOVE
+    tclist.remove(my_thread_cleanup, nullptr);
+#endif
+    // ...
+}
+    @endcode
 
     @subsection module_cpp_api_dev Sharing a C++ API Between Modules
 

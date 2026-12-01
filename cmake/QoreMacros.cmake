@@ -498,10 +498,23 @@ function(QORE_QCC_SIDECAR_FLAGS _out_var _output)
     set(${_out_var} ${_flags} PARENT_SCOPE)
 endfunction()
 
+# The identity that names a source's objects and sidecars: the same rule as qore_aot_script_source_id() in libqore,
+# which names the objects of a batch compile (qcc -c --output-dir).  It is the real path with every byte outside
+# [A-Za-z0-9_] replaced by "_"; when that is longer than 128 bytes (QORE_AOT_SOURCE_ID_MAX), it is "_h", the first 32
+# hex digits of the SHA-256 digest of the real path, "_" and the last 93 bytes of the replaced path, so that the file
+# names derived from it fit within the file-name limit (NAME_MAX) whatever the length of the path (qore#8136)
 function(QORE_QCC_SOURCE_ID _out_var _path)
     get_filename_component(_qore_qcc_source_id_abs "${_path}" ABSOLUTE)
     get_filename_component(_qore_qcc_source_id_real "${_qore_qcc_source_id_abs}" REALPATH)
     string(REGEX REPLACE "[^A-Za-z0-9_]" "_" _qore_qcc_source_id "${_qore_qcc_source_id_real}")
+    string(LENGTH "${_qore_qcc_source_id}" _qore_qcc_source_id_len)
+    if (_qore_qcc_source_id_len GREATER 128)
+        string(SHA256 _qore_qcc_source_id_hash "${_qore_qcc_source_id_real}")
+        string(SUBSTRING "${_qore_qcc_source_id_hash}" 0 32 _qore_qcc_source_id_hash)
+        math(EXPR _qore_qcc_source_id_tail "${_qore_qcc_source_id_len} - 93")
+        string(SUBSTRING "${_qore_qcc_source_id}" ${_qore_qcc_source_id_tail} -1 _qore_qcc_source_id)
+        set(_qore_qcc_source_id "_h${_qore_qcc_source_id_hash}_${_qore_qcc_source_id}")
+    endif ()
     set(${_out_var} "${_qore_qcc_source_id}" PARENT_SCOPE)
 endfunction()
 

@@ -46,6 +46,7 @@ class ClassConstantConstructionTest inherits QUnit::Test {
         foreach string mode in (ExecModeHarness::ExecModes) {
             string cmd = quote(TestInterpreter::qore_interpreter()) + " --exec-mode=" + mode;
             checkEarly(cmd + " --define=EARLY_CASE " + source, 2);
+            checkEarly(cmd + " --define=EARLY_CASE --define=NESTED_AMBIENT_CASE " + source, 2);
             checkValue(cmd + " " + source);
         }
     }
@@ -58,6 +59,10 @@ class ClassConstantConstructionTest inherits QUnit::Test {
             string cmd = sprintf("%s -O%d -o %s", quote(TestInterpreter::qcc_compiler() ?? "qcc"), opt, quote(exe));
             checkEarly(cmd + " --define=EARLY_CASE " + source, 1);
             assertFalse(is_file(exe), "qcc rejected the early construction");
+            # also after a case whose code has a switch with a case on a date literal without a zone, which qcc
+            # evaluates when it is matched (qore#8045)
+            checkEarly(cmd + " --define=EARLY_CASE --define=NESTED_AMBIENT_CASE " + source, 1);
+            assertFalse(is_file(exe), "qcc rejected the early construction after the nested switch");
             hash<ExecModeHarness::ModeRunResult> result = ExecModeHarness::run_command(cmd + " " + source);
             assertEq(0, result.rc, result.out);
             checkValue(quote(exe));

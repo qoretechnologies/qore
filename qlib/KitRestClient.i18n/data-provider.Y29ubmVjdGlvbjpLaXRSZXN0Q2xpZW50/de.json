@@ -16,7 +16,7 @@
           "message": "Der Kit-API-Schlüssel für die API-Schlüssel-Authentifizierung über den `X-Kit-Api-Key`-Header.\n\n**So erhalten Sie Ihren API-Schlüssel:**\n1. Melden Sie sich bei Ihrem Kit-Konto an\n2. Gehen Sie zu **Einstellungen** > **Entwickler**\n3. Erstellen Sie einen neuen V4-API-Schlüssel\n\nGeschwindigkeitsbegrenzung: 120 Anfragen pro 60 Sekunden mit API-Schlüssel-Authentifizierung"
         },
         "connection.S2l0UmVzdENsaWVudA.scheme.S2l0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API-Schlüssel"
         },
         "connection.S2l0UmVzdENsaWVudA.scheme.S2l0UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

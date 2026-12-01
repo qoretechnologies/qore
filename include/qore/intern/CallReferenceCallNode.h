@@ -71,6 +71,17 @@ protected:
     template <bool LexicalInvocation>
     DLLLOCAL QoreValue evalImplInternal(RuntimeConfig& rc, bool& needs_deref, ExceptionSink* xsink) const;
 
+    //! calls the evaluated call reference or closure \a r with the arguments \a call_args
+    template <bool LexicalInvocation>
+    DLLLOCAL QoreValue invokeResolved(RuntimeConfig& rc, const ResolvedCallReferenceNode* r, QoreListNode* call_args,
+            ExceptionSink* xsink) const;
+
+    //! calls \a r when sandbox provenance is recorded for some call reference: evaluates the arguments first for a
+    //! call of user code that has provenance (qore#8002)
+    template <bool LexicalInvocation>
+    DLLLOCAL QoreValue invokeWithProvenance(RuntimeConfig& rc, const ResolvedCallReferenceNode* r, qore_type_t type,
+            ExceptionSink* xsink) const;
+
     DLLLOCAL QoreValue evalLexical(bool& needs_deref, ExceptionSink* xsink) const;
     DLLLOCAL QoreValue evalLexical(RuntimeConfig& rc, bool& needs_deref, ExceptionSink* xsink) const;
 

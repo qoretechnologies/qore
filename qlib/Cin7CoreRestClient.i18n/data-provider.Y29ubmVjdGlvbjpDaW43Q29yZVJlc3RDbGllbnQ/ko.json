@@ -36,7 +36,7 @@
           "message": "API 인증용 Cin7Core 애플리케이션/API 키입니다.\n\n**API 키를 얻는 방법:**\n1. https://inventory.dearsystems.com/ExternalApi 로 이동합니다\n2. 새 애플리케이션을 생성하거나 기존 애플리케이션을 선택합니다\n3. **설정** 탭에서 귀하의 **애플리케이션 키**를 찾습니다\n\n**참고:** 인증을 위해 계정 ID와 API 키가 모두 필요합니다."
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 키"
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

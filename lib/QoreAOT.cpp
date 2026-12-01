@@ -59,6 +59,8 @@
 #include <unordered_set>
 #include <unistd.h>
 
+#include <openssl/evp.h>
+
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/qore_list_private.h"
 #include "qore/intern/QoreNamespaceIntern.h"
@@ -826,6 +828,36 @@ static bool qore_aot_visit_module_closure(qore_program_private* pp,
     return true;
 }
 
+//! Returns the requests of the failed %try-module directives that code compiled in a Program is compiled without:
+//! those of the Program and of the modules that it requires, directly or not (qore#6157)
+/** A module that requires a module compiled without an optional module is compiled against the declarations that
+    the module has without it, so it is out of date as well once the optional module is available: the module loader
+    refuses it then (AOT-MODULE-STALE), and the build rebuilds it (qcc --check-module-sources); a module loaded from its
+    source has the requests of its Program, one loaded from a qmod those recorded in it, which include those of its own
+    dependencies
+*/
+static bool qore_aot_get_unavailable_try_modules(qore_program_private* pp, std::vector<std::string>& specs,
+        std::string& error) {
+    specs = pp->unavailable_try_modules;
+    auto add = [&specs](const std::string& spec) {
+        if (std::find(specs.begin(), specs.end(), spec) == specs.end()) {
+            specs.emplace_back(spec);
+        }
+    };
+    return qore_aot_visit_module_closure(pp, [&add](const std::string&, QoreAbstractModule* m) {
+        for (const std::string& spec : m->getUnavailableOptionalModules()) {
+            add(spec);
+        }
+        if (m->isUser()) {
+            if (QoreProgram* mpgm = m->getModuleProgram()) {
+                for (const std::string& spec : qore_program_private::get(*mpgm)->unavailable_try_modules) {
+                    add(spec);
+                }
+            }
+        }
+    }, error);
+}
+
 //! Appends the files of everything an AOT module depends on to \a files; see qore_aot_set_module_closure_dep_sink()
 static bool qore_aot_add_module_closure_files(qore_program_private* pp, std::vector<std::string>& files,
         std::string& error) {
@@ -884,8 +916,13 @@ static bool qore_aot_record_module_deps(QoreProgram* pgm,
         // The artifact is compiled without the modules of failed %try-module directives, so the build depends on
         // the files that could provide them: replacing a module that was too old, for example, must rebuild the
         // artifact.  A module that is installed later is detected when the artifact is loaded (see
-        // QoreAOTModuleFileInfo), and by the build through the paths where it could be installed (qore#6145).
-        for (const std::string& spec : pp->unavailable_try_modules) {
+        // QoreAOTModuleFileInfo), and by the build through the paths where it could be installed (qore#6145); those
+        // of the modules that the artifact requires as well (qore#6157)
+        std::vector<std::string> unavailable;
+        if (!qore_aot_get_unavailable_try_modules(pp, unavailable, error)) {
+            return false;
+        }
+        for (const std::string& spec : unavailable) {
             size_t end = spec.find_first_of(" \t<>=!");
             std::string name = spec.substr(0, end);
             if (!name.empty()) {
@@ -1332,8 +1369,9 @@ static bool isAOTNonOverridableMethodTarget(const QoreClass* qc,
     if (QORE_ENV_IS_SET("QORE_DISABLE_IR_FINAL_METHOD_DEVIRTUALIZATION")) {
         return false;
     }
+    // a final variant, or a private:internal one, which is never called virtually (qore#7798)
     const auto* method_variant = dynamic_cast<const MethodVariantBase*>(variant);
-    return method_variant && method_variant->isFinal();
+    return method_variant && method_variant->isNonOverridable();
 }
 
 //! Check if an instance-method body can reuse the caller's implicit self context
@@ -1626,7 +1664,8 @@ struct AOTCompiledFunc {
     //! Owned full function IR for source-stripped debugging and handler IR lifetime.
     std::unique_ptr<QoreIRFunction> debug_ir;
     //! The IR that the native code was lowered from, when it is not debug_ir (see aotLowerUnrewrittenDebugIR())
-    /** The slot map refers to its instructions (QoreIRLValuePathInstruction slots), so it is kept with the function.
+    /** The slot map refers to its instructions and to the local variables owned by its background helpers.
+        Keep the graph alive through serialization.
     */
     std::unique_ptr<QoreIRFunction> native_ir;
     //! the source file of the function's code (the file of its first location; see aotIRFunctionSourceFile())
@@ -2318,8 +2357,12 @@ static bool appendModulePathListSections(QoreAOTBinaryWriter& writer,
     if (!pp) {
         return true;
     }
-    serializeModulePathLists(writer, pp->prepended_module_paths,
-        pp->appended_module_paths, feature_flags);
+    {
+        // read under the Program's lock, as everywhere after the Program is created
+        AutoLocker al(pp->module_path_lock);
+        serializeModulePathLists(writer, pp->prepended_module_paths,
+            pp->appended_module_paths, feature_flags);
+    }
     // the time zone that the code sets with %set-time-zone (qore#6270)
     // a directive for a load as library code only is not recorded if a conditional on a parse option can restrict
     // locale control again where the module is loaded (it fails closed; qore#6351)
@@ -3032,6 +3075,7 @@ static int tryLowerFunction(UserVariantBase* uvb, const char* name, QoreProgram*
     ir_func->emit_debug_statements = qore_program_private::get(*pgm)->checkAllowDebugging(nullptr);
     // the separately lowered debug IR keeps the calls that the serialized IR cannot express otherwise (qore#7733)
     ir_func->lower_call_forms_for_debug_ir = debug_ir;
+    ir_func->native_throw_terminates = !debug_ir;
     // Set source identity before QoreIRBuilder lowers statements; direct-call
     // self-recursion detection requires exact variant identity because
     // overloads share the same QoreFunction family.
@@ -3173,6 +3217,12 @@ static int tryLowerFunction(UserVariantBase* uvb, const char* name, QoreProgram*
     }
     // Classify locals as IR-only vs AST-visible for optimization
     ir_func->computeIROnlyLocals(sig && sig->selfid && private_locals);
+    // in a Program that allows the debugger, the code that the function calls (a callee, or a destructor that a
+    // release runs) can replace its locals and parameters by name with set_local_var_value(): the native code reads
+    // the variables that it keeps on the stack again after such code, as the JIT does (qore#7646, qore#8030); the
+    // variables that it keeps in native code are recorded for set_local_var_value() to refuse
+    // (recordAOTNativeLocals())
+    ir_func->reflective_frame = !private_locals;
     // a read of a plain local that the statement writes later is released after its last use (qore#5712)
     ir_func->releasePlainLocalReadsBeforeWrites();
     if (sig) {
@@ -3656,6 +3706,8 @@ static bool outlineInitExpression(QoreIRFunction* outer,
         h.ir_func = std::make_unique<QoreIRFunction>(helper_name);
         // the helper uses the outer function's slot map, and its slot symbols are named after the outer function
         h.ir_func->aot_symbol_owner = outer->getAOTSymbolOwner();
+        // the moved code runs in the outer function's frame, whose locals reflection can replace (qore#8030)
+        h.ir_func->reflective_frame = outer->reflective_frame;
         auto* h_block = h.ir_func->createBlock("entry");
         // Transfer ownership of each subgraph instruction to the helper.
         uint32_t helper_max_val_id = 0;
@@ -3829,6 +3881,27 @@ static const AOTFnOutlineTunables& aotFnOutlineTunables() {
         t.min_fn_insts = env_size("QORE_AOT_OUTLINE_FN_MIN_INSTS", 3000);
         t.min_fn_blocks = env_size("QORE_AOT_OUTLINE_FN_MIN_BLOCKS", 500);
         t.target_region_insts = env_size("QORE_AOT_OUTLINE_FN_TARGET_INSTS", 1500);
+        return t;
+    });
+    const AOTFnOutlineTunables& tunables = tunables_setting.get();
+    return tunables;
+}
+
+//! The thresholds of the split of a large function into bounded LLVM functions before its JIT compilation (qore#6379)
+/** The JIT outlines the functions that UserVariantBase::attemptJITCompilation() chooses (see
+    QoreJIT::getSplitMinIRInstructions(); QORE_JIT_SPLIT_MIN_INSTS=0 disables the split) into regions of about
+    QORE_JIT_SPLIT_TARGET_INSTS IR instructions, whatever their size
+*/
+static const AOTFnOutlineTunables& jitSplitTunables() {
+    static constinit QoreLazyValue<AOTFnOutlineTunables> tunables_setting([]() -> AOTFnOutlineTunables {
+        AOTFnOutlineTunables t;
+        const size_t min_insts = static_cast<size_t>(QoreJIT::getSplitMinIRInstructions());
+        t.enabled = min_insts > 0;
+        t.transform = true;
+        // the choice is attemptJITCompilation()'s: a function over the handler budget can be smaller
+        t.min_fn_insts = min_insts ? 1 : SIZE_MAX;
+        t.min_fn_blocks = SIZE_MAX;
+        t.target_region_insts = static_cast<size_t>(QoreJIT::getSplitTargetIRInstructions());
         return t;
     });
     const AOTFnOutlineTunables& tunables = tunables_setting.get();
@@ -4204,8 +4277,7 @@ public:
     //! Analyze the function and select outline regions.  Returns false when
     //! the function does not qualify or no safe regions were found.
     bool analyze(const QoreIRFunction& fn, std::vector<AOTFnOutlineRegion>& regions,
-            bool emit_debug = true) {
-        const AOTFnOutlineTunables& tun = aotFnOutlineTunables();
+            bool emit_debug = true, const AOTFnOutlineTunables& tun = aotFnOutlineTunables()) {
         const bool dbg = emit_debug && QORE_ENV_IS_SET("QORE_AOT_DEBUG");
         size_t n = fn.blocks.size();
         if (n < 3) {
@@ -5175,9 +5247,9 @@ public:
     }
 
     //! Analyze and transform; returns true when the function was outlined.
-    bool run(QoreIRFunction* func, bool emit_debug = true) {
+    bool run(QoreIRFunction* func, bool emit_debug = true,
+            const AOTFnOutlineTunables& tun = aotFnOutlineTunables()) {
         const bool dbg = emit_debug && QORE_ENV_IS_SET("QORE_AOT_DEBUG");
-        const AOTFnOutlineTunables& tun = aotFnOutlineTunables();
         if (!tun.enabled || !tun.transform) {
             return false;
         }
@@ -5228,7 +5300,7 @@ public:
         std::vector<AOTFnOutlineRegion> regions;
         {
             AOTFnOutlineAnalysis analysis;
-            if (!analysis.analyze(*func, regions, emit_debug)) {
+            if (!analysis.analyze(*func, regions, emit_debug, tun)) {
                 undo();
                 return false;
             }
@@ -5244,6 +5316,11 @@ public:
         }
         saved_all_body_locals = fn->all_body_locals;
         all_body_locals_saved = true;
+        // the sets of the coordinator's locals that the transform changes: a transform that fails its verification
+        // is undone, and the function is compiled un-outlined with the sets as they were (qore#6379)
+        saved_local_sets = {fn->ir_only_locals, fn->reference_slot_locals, fn->real_reference_locals,
+            fn->real_reference_ir_only_locals, fn->handler_ir_locals};
+        local_sets_saved = true;
         for (size_t k = 0; k < regions.size(); ++k) {
             transformRegion(regions[k], region_blocks[k], k);
         }
@@ -5314,7 +5391,7 @@ public:
         for (size_t k = undo_records.size(); k-- > 0;) {
             UndoRecord& rec = undo_records[k];
             QoreIRFunction* helper = helpers[rec.helper_idx].ir_func.get();
-            QoreIRBasicBlock* first_block = helper->blocks.front().get();
+            QoreIRBasicBlock* first_block = rec.first_block;
             // Restore coordinator predecessor edges: call block -> first block.
             for (auto& b : fn->blocks) {
                 for (auto& inst_ptr : b->instructions) {
@@ -5344,6 +5421,12 @@ public:
             // Drop the synthesized return block (always last in the helper).
             assert(helper->blocks.back().get() == rec.ret_block);
             helper->blocks.pop_back();
+            // and the synthesized entry block (always first)
+            if (rec.entry_block) {
+                assert(helper->blocks.front().get() == rec.entry_block);
+                helper->blocks.erase(helper->blocks.begin());
+            }
+            assert(helper->blocks.front().get() == first_block);
             // Clear the outline return-token marks on in-region returns and
             // drop the synthesized coordinator return block.
             for (QoreIRReturnInstruction* r : rec.signaled_returns) {
@@ -5376,6 +5459,15 @@ public:
             saved_all_body_locals.clear();
             all_body_locals_saved = false;
         }
+        if (local_sets_saved) {
+            fn->ir_only_locals = std::move(saved_local_sets.ir_only_locals);
+            fn->reference_slot_locals = std::move(saved_local_sets.reference_slot_locals);
+            fn->real_reference_locals = std::move(saved_local_sets.real_reference_locals);
+            fn->real_reference_ir_only_locals = std::move(saved_local_sets.real_reference_ir_only_locals);
+            fn->handler_ir_locals = std::move(saved_local_sets.handler_ir_locals);
+            saved_local_sets = {};
+            local_sets_saved = false;
+        }
         undoSplits();
         reattachDebugFlowPaths();
         fn->max_value_id = saved_max_value_id;
@@ -5384,6 +5476,26 @@ public:
         }
         // the debug IR serialized after this is that of the function as it was (#6201)
         assert(shapeOf(*fn) == original_shape);
+        fn = nullptr;
+    }
+
+    //! Keeps the transform after run() returned true: the function stays outlined, and the caller takes the helpers
+    /** For the JIT, which outlines a private copy of a function's IR that is never serialized nor run by the IR
+        interpreter (qore#6379); the function had no paths of the debugger's flow requests, which run() sets aside and
+        only undo() puts back
+    */
+    void commit() {
+        assert(fn);
+        assert(detached_debug_flow.blocks.empty() && detached_debug_flow.targets.empty()
+            && detached_debug_flow.incomings.empty());
+        undo_records.clear();
+        split_records.clear();
+        split_next.clear();
+        split_origin.clear();
+        saved_all_body_locals.clear();
+        all_body_locals_saved = false;
+        saved_local_sets = {};
+        local_sets_saved = false;
         fn = nullptr;
     }
 
@@ -5406,6 +5518,10 @@ private:
         QoreIRBasicBlock* exit_block = nullptr;  //!< original region exit target
         //! synthesized coordinator return block (in-region `return` token)
         QoreIRBasicBlock* return_block = nullptr;
+        //! synthesized helper entry block, when the region's first block is the target of a branch in it
+        QoreIRBasicBlock* entry_block = nullptr;
+        //! the region's first block
+        QoreIRBasicBlock* first_block = nullptr;
         //! region returns marked outline_signal (cleared on undo)
         std::vector<QoreIRReturnInstruction*> signaled_returns;
     };
@@ -5416,6 +5532,19 @@ private:
     std::vector<LocalVar*> saved_all_body_locals;
     bool all_body_locals_saved = false;
     std::vector<SplitRecord> split_records;
+    //! the piece after each head of splitLargeBlocks(), and the original block of each piece, for undoSplits()
+    std::unordered_map<QoreIRBasicBlock*, QoreIRBasicBlock*> split_next;
+    std::unordered_map<const QoreIRBasicBlock*, QoreIRBasicBlock*> split_origin;
+    //! the sets of the coordinator's locals that transformRegion() changes, before the transform, restored by undo()
+    struct SavedLocalSets {
+        std::unordered_set<const void*> ir_only_locals;
+        std::unordered_set<const void*> reference_slot_locals;
+        std::unordered_set<const void*> real_reference_locals;
+        std::unordered_set<const void*> real_reference_ir_only_locals;
+        std::unordered_set<const void*> handler_ir_locals;
+    };
+    SavedLocalSets saved_local_sets;
+    bool local_sets_saved = false;
 
     //! The paths of the debugger's flow requests set aside while the function is outlined (#6201)
     struct DetachedDebugFlow {
@@ -5610,104 +5739,186 @@ private:
         // boundary between two big guarded statement groups is right after
         // that leading discard.temps.
         constexpr size_t SPLIT_MIN_BLOCK_INSTS = 4;  //!< only split blocks >= this
+        // Each block is split into a chain of pieces: the first position is after a statement-end marker cluster
+        // (not at the start, not before the last instruction), and the rest of the block, which keeps the block's
+        // terminator, is split again in the same way while it has SPLIT_MIN_BLOCK_INSTS instructions.  The positions
+        // are found in one scan of the block, the pieces are made once, and the block list is rebuilt once (qore#6379:
+        // each split scanned every Phi of the function and moved the rest of the block list and of the block).
+        // Everything that the split allocates is allocated first, before any block or instruction is moved: an
+        // allocation that fails leaves the function as it was, and the moves after it cannot fail
+        struct BlockSplit {
+            size_t index;  //!< the position of the block in the function
+            std::vector<size_t> cuts;
+            std::vector<std::unique_ptr<QoreIRBasicBlock>> pieces;
+            std::vector<std::unique_ptr<QoreIRBranchInstruction>> branches;
+        };
+        std::vector<BlockSplit> splits;
+        std::vector<size_t> cuts;
+        size_t piece_count = 0;
         for (size_t bi = 0; bi < fn->blocks.size(); ++bi) {
-            QoreIRBasicBlock* b = fn->blocks[bi].get();
-            if (b->instructions.size() < SPLIT_MIN_BLOCK_INSTS) {
+            const std::vector<std::unique_ptr<QoreIRInstruction>>& insts = fn->blocks[bi]->instructions;
+            const size_t n = insts.size();
+            cuts.clear();
+            for (size_t first = 0; n - first >= SPLIT_MIN_BLOCK_INSTS;) {
+                size_t pos = 0;
+                for (size_t k = first + 1; k + 1 < n; ++k) {
+                    if (!insts[k - 1] || !isStatementEndMarker(insts[k - 1].get())) {
+                        continue;
+                    }
+                    if (insts[k] && isStatementEndMarker(insts[k].get())) {
+                        continue;  // stay behind the whole cleanup cluster
+                    }
+                    pos = k;
+                    break;
+                }
+                if (!pos) {
+                    break;
+                }
+                cuts.push_back(pos);
+                first = pos;
+            }
+            if (!cuts.empty()) {
+                splits.push_back({bi, cuts, {}, {}});
+                piece_count += cuts.size();
+            }
+        }
+        if (splits.empty()) {
+            return;
+        }
+        // the pieces and their branches, the new block list, the records and the maps of undoSplits()
+        std::unordered_map<const QoreIRBasicBlock*, QoreIRBasicBlock*> last_piece;
+        last_piece.reserve(splits.size());
+        split_next.reserve(split_next.size() + piece_count);
+        split_origin.reserve(split_origin.size() + piece_count);
+        split_records.reserve(split_records.size() + piece_count);
+        std::vector<std::unique_ptr<QoreIRBasicBlock>> blocks;
+        blocks.reserve(fn->blocks.size() + piece_count);
+        for (BlockSplit& split : splits) {
+            QoreIRBasicBlock* b = fn->blocks[split.index].get();
+            const size_t n = b->instructions.size();
+            split.pieces.reserve(split.cuts.size());
+            split.branches.reserve(split.cuts.size());
+            std::string name = b->name;
+            QoreIRBasicBlock* prev = b;
+            for (size_t i = 0; i < split.cuts.size(); ++i) {
+                name += ".osplit" + std::to_string(split_counter++);
+                auto piece = std::make_unique<QoreIRBasicBlock>(name);
+                piece->debug_flow = b->debug_flow;
+                const size_t piece_end = i + 1 < split.cuts.size() ? split.cuts[i + 1] : n;
+                // the instructions of the piece, and its branch to the next piece
+                piece->instructions.reserve(piece_end - split.cuts[i] + 1);
+                auto br = std::make_unique<QoreIRBranchInstruction>();
+                br->target = piece.get();
+                split_next.emplace(prev, piece.get());
+                split_origin.emplace(piece.get(), b);
+                prev = piece.get();
+                split.pieces.push_back(std::move(piece));
+                split.branches.push_back(std::move(br));
+            }
+            last_piece.emplace(b, prev);
+        }
+        // the moves: no allocation from here on (the storage was reserved above)
+        size_t next_split = 0;
+        for (size_t bi = 0; bi < fn->blocks.size(); ++bi) {
+            std::unique_ptr<QoreIRBasicBlock>& owned = fn->blocks[bi];
+            if (next_split == splits.size() || splits[next_split].index != bi) {
+                blocks.push_back(std::move(owned));
                 continue;
             }
-            // Find the first split position: after a statement-end marker
-            // cluster.  Any further splitting of the tail happens when the
-            // loop reaches the newly-inserted block.
-            size_t n = b->instructions.size();
-            size_t pos = 0;
-            for (size_t k = 1; k + 1 < n; ++k) {
-                if (!b->instructions[k - 1]
-                        || !isStatementEndMarker(b->instructions[k - 1].get())) {
-                    continue;
+            BlockSplit& split = splits[next_split++];
+            QoreIRBasicBlock* b = owned.get();
+            std::vector<std::unique_ptr<QoreIRInstruction>>& insts = b->instructions;
+            const size_t n = insts.size();
+            for (size_t i = 0; i < split.cuts.size(); ++i) {
+                const size_t piece_end = i + 1 < split.cuts.size() ? split.cuts[i + 1] : n;
+                for (size_t k = split.cuts[i]; k < piece_end; ++k) {
+                    split.pieces[i]->instructions.push_back(std::move(insts[k]));
                 }
-                if (b->instructions[k]
-                        && isStatementEndMarker(b->instructions[k].get())) {
-                    continue;  // stay behind the whole cleanup cluster
-                }
-                pos = k;
-                break;
             }
-            if (!pos) {
-                continue;
+            // the head keeps its instructions before the first cut, and has the room of the rest for its branch
+            insts.erase(insts.begin() + split.cuts[0], insts.end());
+            QoreIRBasicBlock* prev = b;
+            for (size_t i = 0; i < split.pieces.size(); ++i) {
+                prev->instructions.push_back(std::move(split.branches[i]));
+                SplitRecord rec;
+                rec.head = prev;
+                rec.tail = split.pieces[i].get();
+                split_records.push_back(rec);
+                prev = split.pieces[i].get();
             }
-            auto tail = std::make_unique<QoreIRBasicBlock>(
-                b->name + ".osplit" + std::to_string(split_counter++));
-            QoreIRBasicBlock* tail_ptr = tail.get();
-            tail->debug_flow = b->debug_flow;
-            tail->instructions.assign(
-                std::make_move_iterator(b->instructions.begin() + pos),
-                std::make_move_iterator(b->instructions.end()));
-            b->instructions.erase(b->instructions.begin() + pos,
-                b->instructions.end());
-            auto br = std::make_unique<QoreIRBranchInstruction>();
-            br->target = tail_ptr;
-            b->instructions.push_back(std::move(br));
-            fn->blocks.insert(fn->blocks.begin() + bi + 1, std::move(tail));
-            // The head's original out-edges now originate from the tail: any
-            // phi naming the head as an incoming predecessor must be updated
-            // (and is unambiguously restored on unsplit, since the tail
-            // disappears again).
-            for (auto& pb : fn->blocks) {
-                for (auto& inst_ptr : pb->instructions) {
-                    if (inst_ptr && inst_ptr->opcode == QoreIROpcode::Phi) {
-                        auto* phi = static_cast<QoreIRPhiInstruction*>(inst_ptr.get());
-                        for (auto& incoming : phi->incoming) {
-                            if (incoming.block == b) {
-                                incoming.block = tail_ptr;
-                            }
+            blocks.push_back(std::move(owned));
+            for (std::unique_ptr<QoreIRBasicBlock>& piece : split.pieces) {
+                blocks.push_back(std::move(piece));
+            }
+        }
+        fn->blocks = std::move(blocks);
+        // The block's out-edges now originate from its last piece: a Phi naming the block as an incoming predecessor
+        // names that piece (and is unambiguously restored by undoSplits(), since the pieces disappear again)
+        for (auto& pb : fn->blocks) {
+            for (auto& inst_ptr : pb->instructions) {
+                if (inst_ptr && inst_ptr->opcode == QoreIROpcode::Phi) {
+                    auto* phi = static_cast<QoreIRPhiInstruction*>(inst_ptr.get());
+                    for (auto& incoming : phi->incoming) {
+                        auto i = last_piece.find(incoming.block);
+                        if (i != last_piece.end()) {
+                            incoming.block = i->second;
                         }
                     }
                 }
             }
-            SplitRecord rec;
-            rec.head = b;
-            rec.tail = tail_ptr;
-            split_records.push_back(rec);
-            // the tail is revisited by the loop for further splitting
         }
     }
 
     //! Reverse splitLargeBlocks(): merge each tail back into its head and
     //! drop the synthesized Br + block.  Must run after regions are undone.
+    /** In one pass over each chain of pieces, the Phis and the block list (qore#6379), with the maps that the split
+        made (split_next, split_origin): it allocates nothing, as it runs in undo(), also from the destructor (the
+        merges append to a block the instructions that the split took from it, within the storage that the block had)
+    */
     void undoSplits() {
-        for (size_t k = split_records.size(); k-- > 0;) {
-            SplitRecord& rec = split_records[k];
-            assert(!rec.head->instructions.empty());
-            assert(rec.head->instructions.back()->opcode == QoreIROpcode::Br);
-            assert(static_cast<QoreIRBranchInstruction*>(
-                rec.head->instructions.back().get())->target == rec.tail);
-            rec.head->instructions.pop_back();  // synthesized Br
-            rec.head->instructions.insert(rec.head->instructions.end(),
-                std::make_move_iterator(rec.tail->instructions.begin()),
-                std::make_move_iterator(rec.tail->instructions.end()));
-            rec.tail->instructions.clear();
-            // Restore phi incoming-predecessor pointers rewritten by the
-            // split (the tail block is about to disappear).
-            for (auto& pb : fn->blocks) {
-                for (auto& inst_ptr : pb->instructions) {
-                    if (inst_ptr && inst_ptr->opcode == QoreIROpcode::Phi) {
-                        auto* phi = static_cast<QoreIRPhiInstruction*>(inst_ptr.get());
-                        for (auto& incoming : phi->incoming) {
-                            if (incoming.block == rec.tail) {
-                                incoming.block = rec.head;
-                            }
+        if (split_records.empty()) {
+            return;
+        }
+        // each original block takes the instructions of its pieces back, in their order
+        for (const SplitRecord& rec : split_records) {
+            if (split_origin.count(rec.head)) {
+                continue;  // not the head of a chain
+            }
+            QoreIRBasicBlock* head = rec.head;
+            for (auto i = split_next.find(head); i != split_next.end(); i = split_next.find(i->second)) {
+                QoreIRBasicBlock* tail = i->second;
+                assert(!head->instructions.empty());
+                assert(head->instructions.back()->opcode == QoreIROpcode::Br);
+                assert(static_cast<QoreIRBranchInstruction*>(head->instructions.back().get())->target == tail);
+                head->instructions.pop_back();  // synthesized Br
+                for (std::unique_ptr<QoreIRInstruction>& inst : tail->instructions) {
+                    head->instructions.push_back(std::move(inst));
+                }
+                tail->instructions.clear();
+            }
+        }
+        // Restore phi incoming-predecessor pointers rewritten by the split (the pieces are about to disappear)
+        for (auto& pb : fn->blocks) {
+            for (auto& inst_ptr : pb->instructions) {
+                if (inst_ptr && inst_ptr->opcode == QoreIROpcode::Phi) {
+                    auto* phi = static_cast<QoreIRPhiInstruction*>(inst_ptr.get());
+                    for (auto& incoming : phi->incoming) {
+                        auto i = split_origin.find(incoming.block);
+                        if (i != split_origin.end()) {
+                            incoming.block = i->second;
                         }
                     }
                 }
             }
-            auto pos = std::find_if(fn->blocks.begin(), fn->blocks.end(),
-                    [&](const std::unique_ptr<QoreIRBasicBlock>& b) {
-                return b.get() == rec.tail;
-            });
-            assert(pos != fn->blocks.end());
-            fn->blocks.erase(pos);  // destroys the tail block
         }
+        // the pieces are destroyed
+        fn->blocks.erase(std::remove_if(fn->blocks.begin(), fn->blocks.end(),
+                [&](const std::unique_ptr<QoreIRBasicBlock>& b) {
+            return split_origin.count(b.get()) > 0;
+        }), fn->blocks.end());
         split_records.clear();
+        split_next.clear();
+        split_origin.clear();
     }
 
     void transformRegion(const AOTFnOutlineRegion& region, const RegionBlocks& rb,
@@ -5759,6 +5970,39 @@ private:
                         }
                     });
                 }
+            }
+        }
+
+        // The lowering emits the prologue of a function in its first block (the instantiation of its locals, the slots
+        // of the thread's runtime location, the state of its catch blocks), which must be its entry: a region that
+        // starts an iteration of a loop has branches back to its first block, which would run the prologue again at
+        // each iteration and use values that its first run defined; the helper then gets an entry block of its own,
+        // whose branch into the first block polls for cancellation once more, as the call block's edge into the
+        // helper did (qore#6379)
+        QoreIRBasicBlock* entry_block = nullptr;
+        {
+            bool first_is_target = false;
+            for (auto& b : helper->blocks) {
+                for (auto& inst_ptr : b->instructions) {
+                    if (inst_ptr) {
+                        aotOutlineForEachBlockTarget(inst_ptr.get(), [&](QoreIRBasicBlock*& target) {
+                            if (target == rb.first) {
+                                first_is_target = true;
+                            }
+                        });
+                    }
+                }
+                if (first_is_target) {
+                    break;
+                }
+            }
+            if (first_is_target) {
+                auto entry = std::make_unique<QoreIRBasicBlock>("outline.entry." + std::to_string(region_no));
+                auto br = std::make_unique<QoreIRBranchInstruction>();
+                br->target = rb.first;
+                entry->instructions.push_back(std::move(br));
+                entry_block = entry.get();
+                helper->blocks.insert(helper->blocks.begin(), std::move(entry));
             }
         }
 
@@ -5839,7 +6083,7 @@ private:
             // Attribute the call to the region's first source location so
             // stack traces through the coordinator stay useful.
             if (!helper->blocks.empty()) {
-                for (const auto& inst_ptr : helper->blocks.front()->instructions) {
+                for (const auto& inst_ptr : rb.first->instructions) {
                     if (inst_ptr && inst_ptr->loc) {
                         call->loc = inst_ptr->loc;
                         call->stmt_loc = inst_ptr->stmt_loc;
@@ -5887,6 +6131,12 @@ private:
         helper->local_var_slots = fn->local_var_slots;
         helper->max_local_slot_id = fn->max_local_slot_id;
         helper->max_value_id = fn->max_value_id;
+        // the helper's values are those of the coordinator, with their facts: a native value read from a local is
+        // unboxed where it is read, as the IR forwards it (qore#7372); the helper had none, and its native code
+        // borrowed such a value from a boxed local that a later write released before its use (qore#6379)
+        helper->value_facts_owner = fn;
+        // the code of the region runs in the coordinator's frame, whose locals reflection can replace (qore#8030)
+        helper->reflective_frame = fn->reflective_frame;
         helper->return_type_info = nullptr;  // helpers return NOTHING
         helper->specialization_receiver_type_info = fn->specialization_receiver_type_info;
         helper->specialization_type_param_instantiation =
@@ -5904,8 +6154,28 @@ private:
                 }
             }
         }
+        // the facts of the coordinator about the uses of a local hold for each of the locals that the helper
+        // references; the helper had none of them: a handler of the helper that runs out of line (on an exception)
+        // read a local of the helper that keeps its value in IR storage from the runtime stack, where the helper had
+        // not published it (handler_ir_locals, #5951), and an on_error handler read a stale value or none (qore#6379)
+        auto copy_local_facts = [&](const void* key) {
+            for (auto member : {&QoreIRFunction::cow_container_locals, &QoreIRFunction::lvalue_path_locals,
+                    &QoreIRFunction::weak_store_locals, &QoreIRFunction::element_store_locals,
+                    &QoreIRFunction::stored_locals, &QoreIRFunction::ast_referenced_locals,
+                    &QoreIRFunction::non_structured_ast_referenced_locals,
+                    &QoreIRFunction::reference_element_locals}) {
+                if ((fn->*member).count(key)) {
+                    (helper->*member).insert(key);
+                }
+            }
+        };
         for (const LocalVar* lv : region.contained_locals) {
             const void* key = reinterpret_cast<const void*>(lv);
+            copy_local_facts(key);
+            // a contained local keeps its storage in the helper
+            if (fn->handler_ir_locals.count(key)) {
+                helper->handler_ir_locals.insert(key);
+            }
             helper->all_body_locals.push_back(const_cast<LocalVar*>(lv));
             helper->pre_instantiated_locals.insert(key);
             if (fn->ir_only_locals.count(key)) {
@@ -5925,9 +6195,16 @@ private:
             if (fn->real_reference_ir_only_locals.count(key)) {
                 helper->real_reference_ir_only_locals.insert(key);
             }
+            // a removed local keeps its storage in the helper too (qore#7791)
+            if (fn->remove_slot_locals.count(key)) {
+                helper->remove_slot_locals.insert(key);
+            }
         }
         for (const LocalVar* lv : region.shared_locals) {
             const void* key = reinterpret_cast<const void*>(lv);
+            copy_local_facts(key);
+            // a shared local is on the runtime stack in both functions, where the handlers find it
+            fn->handler_ir_locals.erase(key);
             helper->pre_instantiated_locals.insert(key);
             // Demote shared locals from the coordinator's IR-only alloca
             // optimization: stores must publish to the TLS stack and loads
@@ -5939,6 +6216,8 @@ private:
             // and an object local is on the runtime stack in both functions, which marks its object as a variable
             fn->real_reference_locals.erase(key);
             fn->real_reference_ir_only_locals.erase(key);
+            // and a removed local, which both functions remove there (qore#7791)
+            fn->remove_slot_locals.erase(key);
             if (fn->reference_store_locals.count(key)) {
                 helper->reference_store_locals.insert(key);
             }
@@ -5980,6 +6259,8 @@ private:
         rec.ret_block = ret_block;
         rec.exit_block = rb.exit;
         rec.return_block = return_block;
+        rec.entry_block = entry_block;
+        rec.first_block = rb.first;
         rec.signaled_returns = std::move(signaled_returns);
         undo_records.push_back(rec);
         helpers.push_back(std::move(h));
@@ -6127,6 +6408,147 @@ static bool aotLowerOutlinedFnHelpers(std::vector<AOTOutlinedHelper>& helpers, b
             f->addFnAttr(llvm::Attribute::NoInline);
         }
     }
+    return true;
+}
+
+// documented in QoreIR.h
+bool qore_jit_split_function(QoreIRFunction& fn, std::string& why) {
+    assert(fn.jit_split_helpers.empty());
+    const AOTFnOutlineTunables& tun = jitSplitTunables();
+    if (!tun.enabled) {
+        why = "the split is disabled";
+        return false;
+    }
+    // the JIT compiles the native body of a function that has one (QoreIRFunction::nativeBody()): a split of the
+    // other body would be lost, and the function compiled whole
+    if (fn.native_throw_body) {
+        why = "the function is compiled from a separate native body";
+        return false;
+    }
+    // a deopt in a helper would leave the coordinator running (v1: never split; no lowering makes a guard with a
+    // deopt target now)
+    if (qore_ir_function_may_deopt(fn)) {
+        why = "the function can deoptimize";
+        return false;
+    }
+    for (const auto& block : fn.blocks) {
+        // JIT IR has no paths of the debugger's flow requests (design/debug-flow-edges.md, decision L1), which
+        // commit() could not keep
+        if (block->debug_flow) {
+            why = "the function has paths of the debugger's flow requests";
+            return false;
+        }
+    }
+    // the body locals of the function and those that have IR storage (QoreIRFunction::hasIRStorage(): IR-only locals,
+    // reference slots and object locals with a real reference) before the split
+    const std::vector<LocalVar*> body_locals = fn.all_body_locals;
+    std::unordered_set<const void*> ir_storage_before;
+    ir_storage_before.reserve(body_locals.size());
+    for (LocalVar* lv : body_locals) {
+        const void* key = reinterpret_cast<const void*>(lv);
+        if (fn.hasIRStorage(key)) {
+            ir_storage_before.insert(key);
+        }
+    }
+    AOTFunctionOutliner outliner;
+    if (!outliner.run(&fn, true, tun)) {
+        why = "no region of the function can be outlined";
+        return false;
+    }
+    outliner.commit();
+    // the coordinator's size is that of what the helpers left of it
+    fn.resetSizeCaches();
+
+    // the locals that a helper shares with its coordinator are on the runtime stack in both (transformRegion() takes
+    // them out of the sets of the locals with IR storage); the wrapper of the native code instantiates only the body
+    // locals of the published IR's list (QoreIRFunction::jit_wrapper_body_locals), so the coordinator instantiates
+    // every other body local that the split code reads on the runtime stack itself (QoreIRFunction::
+    // jit_entry_runtime_locals): the shared locals that had IR storage, and any pre-instantiated local that the
+    // private copy keeps there and the published IR does not (qore#7994); the native code of the coordinator and of
+    // its helpers reads them as pre-instantiated locals, as the locals of a function of a program with a debugger,
+    // which are all there.  Closure-use locals are never pre-instantiated: they are instantiated where they are
+    // declared
+    std::unordered_set<const LocalVar*> wrapper_locals(fn.jit_wrapper_body_locals.begin(),
+        fn.jit_wrapper_body_locals.end());
+    for (LocalVar* lv : body_locals) {
+        const void* key = reinterpret_cast<const void*>(lv);
+        if (lv->closureUse() || wrapper_locals.count(lv)) {
+            continue;
+        }
+        // demoted by a region that shares it, or on the runtime stack in the private copy only (a pre-instantiated
+        // local that keeps IR storage, such as a reference or remove slot, is not read there)
+        if (fn.hasIRStorage(key)) {
+            continue;
+        }
+        bool demoted = ir_storage_before.count(key);
+        if (!demoted && !fn.pre_instantiated_locals.count(key)) {
+            continue;
+        }
+        fn.jit_entry_runtime_locals.push_back(lv);
+        fn.pre_instantiated_locals.insert(key);
+        fn.pre_instantiated_cache.insert(lv);
+    }
+
+    // the helpers run in the coordinator's frame and Program: the JIT lowering reads the function's Program, owner,
+    // variant, statement block and debugger program, as its native code embeds them
+    fn.jit_split_helpers.reserve(outliner.helpers.size());
+    for (AOTOutlinedHelper& h : outliner.helpers) {
+        QoreIRFunction& helper = *h.ir_func;
+        helper.display_name = fn.getDisplayName();
+        helper.source_qf = fn.source_qf;
+        helper.source_variant = fn.source_variant;
+        helper.source_statement_block = fn.source_statement_block;
+        helper.source_dpgm_addr = fn.source_dpgm_addr;
+        helper.pgm = fn.pgm;
+        helper.pgm_id = fn.pgm_id;
+        helper.jit_owner = fn.jit_owner;
+        helper.static_call_context = fn.static_call_context;
+        helper.static_class_ctx = fn.static_class_ctx;
+        helper.needs_call_frame = fn.needs_call_frame;
+        helper.reflective_frame = fn.reflective_frame;
+        helper.param_local_vars = fn.param_local_vars;
+        helper.self_local = fn.self_local;
+        // the JIT code of a function instantiates its IR-only body locals itself (they are not pre-instantiated, see
+        // UserVariantBase::setCachedIR()), also those that its lowering keeps on the runtime stack (the locals of handlers in a function whose handlers run with tables, QoreIRToLLVM); a local that
+        // only the helper references is the helper's, as in the function: transformRegion() made it pre-instantiated,
+        // as the AOT code wants, and the JIT code of the helper used it on the runtime stack without instantiating it
+        for (LocalVar* lv : helper.all_body_locals) {
+            const void* key = reinterpret_cast<const void*>(lv);
+            if (helper.ir_only_locals.count(key)) {
+                helper.pre_instantiated_locals.erase(key);
+                helper.pre_instantiated_cache.erase(lv);
+            }
+        }
+        // the demoted locals are pre-instantiated in the helpers too (transformRegion() makes every shared local one)
+        fn.jit_split_helpers.push_back(std::move(h.ir_func));
+    }
+    outliner.helpers.clear();
+#ifdef DEBUG
+    // every body local that the split code reads as pre-instantiated is instantiated by the wrapper or by the
+    // coordinator, and by only one of them
+    {
+        std::unordered_set<const LocalVar*> entry_locals(fn.jit_entry_runtime_locals.begin(),
+            fn.jit_entry_runtime_locals.end());
+        assert(entry_locals.size() == fn.jit_entry_runtime_locals.size());
+        auto check = [&](const QoreIRFunction& f) {
+            for (LocalVar* lv : f.all_body_locals) {
+                const void* key = reinterpret_cast<const void*>(lv);
+                if (lv->closureUse() || !f.pre_instantiated_locals.count(key) || f.hasIRStorage(key)) {
+                    continue;
+                }
+                assert(wrapper_locals.count(lv) != entry_locals.count(lv));
+            }
+            // and the coordinator instantiates none that the wrapper instantiates
+            for (LocalVar* lv : fn.jit_entry_runtime_locals) {
+                assert(!wrapper_locals.count(lv));
+            }
+        };
+        check(fn);
+        for (const std::unique_ptr<QoreIRFunction>& helper : fn.jit_split_helpers) {
+            check(*helper);
+        }
+    }
+#endif
     return true;
 }
 
@@ -7372,6 +7794,111 @@ static bool qore_aot_fast_entry_args_need_no_binding(
     return true;
 }
 
+//! Returns true if an argument can be a value that its parameter's type takes as no value (qore#7760)
+/** A deleted object (which any reference can see deleted) for a parameter of a type that can take an object, a class
+    type too (qore#7779), or a list or hash freed under a weak reference for a parameter of a type that can take one,
+    unless the argument is a value that the function makes, the result of a call or the read of a local that is never
+    assigned with := nor from the elements of a container (as QoreIRToLLVM::fastEntryArgumentNeedsLiveGuard()
+    decides for a fast-entry call).  An optimization that removes the call (a fold, a projection, a fused predicate)
+    has no generic call to fall back on, so the call is kept for such an argument, and its parameter checks it.
+*/
+static bool qore_aot_operand_may_be_dead_value(const QoreIRFunction& func, const QoreTypeInfo* param_ti,
+        QoreIRValue op) {
+    if (!QoreTypeInfo::hasType(param_ti)) {
+        // auto keeps the value
+        return false;
+    }
+    // a class type too (qore#7779)
+    const bool object_param = QoreTypeInfo::parseReturns(param_ti, NT_OBJECT) != QTI_NOT_EQUAL;
+    const bool container_param = QoreTypeInfo::parseReturns(param_ti, NT_LIST) != QTI_NOT_EQUAL
+        || QoreTypeInfo::parseReturns(param_ti, NT_HASH) != QTI_NOT_EQUAL;
+    if (!object_param && !container_param) {
+        return false;
+    }
+    const QoreIRValueFacts* facts = func.getValueFacts(op);
+    const QoreTypeInfo* ti = facts ? facts->type_info : nullptr;
+    const bool typed = ti && QoreTypeInfo::hasType(ti);
+    const bool may_be_object = object_param && (!typed || QoreTypeInfo::parseReturns(ti, NT_OBJECT) != QTI_NOT_EQUAL);
+    const bool may_be_container = container_param && (!typed
+        || QoreTypeInfo::parseReturns(ti, NT_LIST) != QTI_NOT_EQUAL
+        || QoreTypeInfo::parseReturns(ti, NT_HASH) != QTI_NOT_EQUAL);
+    if (!may_be_object && !may_be_container) {
+        return false;
+    }
+    // the instruction that makes the value
+    const QoreIRInstruction* def = nullptr;
+    for (const auto& block : func.blocks) {
+        for (const auto& inst : block->instructions) {
+            if (inst->result.isValid() && inst->result.id == op.id) {
+                def = inst.get();
+                break;
+            }
+        }
+        if (def) {
+            break;
+        }
+    }
+    if (!def) {
+        return true;
+    }
+    switch (def->opcode) {
+        case QoreIROpcode::NewObject:
+            // a new object is not deleted, and it is no container
+            return false;
+        // a list or hash that the function makes
+        case QoreIROpcode::MakeList:
+        case QoreIROpcode::MakeHash:
+        case QoreIROpcode::MakeHashConstKeys:
+        case QoreIROpcode::NewComplexList:
+        case QoreIROpcode::NewComplexHash:
+        case QoreIROpcode::NewHashDecl:
+        case QoreIROpcode::NewHashDeclFromHash:
+            return may_be_object;
+        case QoreIROpcode::Call:
+        case QoreIROpcode::CallDirect:
+        case QoreIROpcode::CallIndirect:
+        case QoreIROpcode::CallMethod:
+        case QoreIROpcode::CallMethodDirect:
+        case QoreIROpcode::CallStatic:
+        case QoreIROpcode::CallStaticDirect:
+        case QoreIROpcode::CallClosureDirect:
+            // the return type of a call is checked, but an object can be deleted after it is returned
+            return may_be_object;
+        case QoreIROpcode::LoadLocal:
+        case QoreIROpcode::LoadClosure: {
+            if (may_be_object) {
+                return true;
+            }
+            const LocalVar* local = static_cast<const QoreIRLocalInstruction*>(def)->local;
+            if (!local || local->isWeakAssigned()) {
+                return true;
+            }
+            // a local assigned with := or from the elements of a container in this function
+            for (const auto& block : func.blocks) {
+                for (const auto& inst : block->instructions) {
+                    if ((inst->opcode == QoreIROpcode::StoreLocal || inst->opcode == QoreIROpcode::StoreClosure)
+                            && static_cast<const QoreIRLocalInstruction*>(inst.get())->local == local
+                            && static_cast<const QoreIRLocalInstruction*>(inst.get())->mode
+                                != AssignmentMode::Normal) {
+                        return true;
+                    }
+                    if (inst->opcode == QoreIROpcode::LValuePathAssign) {
+                        const auto* path_inst = static_cast<const QoreIRLValuePathInstruction*>(inst.get());
+                        if (path_inst->mode == AssignmentMode::Weak && !path_inst->path.empty()
+                                && path_inst->path[0].kind == LVPathStepKind::LocalVar
+                                && path_inst->path[0].ref_ptr == local) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+        default:
+            return true;
+    }
+}
+
 static bool qore_aot_fast_entry_operands_need_no_binding(
         const AbstractQoreFunctionVariant* variant, const QoreValue& expr,
         const QoreIRFunction& func, const std::vector<QoreIRValue>& operands,
@@ -7382,14 +7909,28 @@ static bool qore_aot_fast_entry_operands_need_no_binding(
                 expr.getInternalNode())) {
         parsed_arg_start = 0;
     }
+    const UserVariantBase* uvb =
+        variant ? variant->getUserVariantBase() : nullptr;
+    const UserSignature* sig = uvb ? uvb->getUserSignature() : nullptr;
+    // an argument that can be no value for its parameter (qore#7760) needs the call, which checks it
+    if (sig && arg_start >= 0 && nargs >= 0) {
+        unsigned n = std::min(static_cast<unsigned>(nargs), sig->numParams());
+        for (unsigned i = 0; i < n && static_cast<size_t>(arg_start + i) < operands.size(); ++i) {
+            if (i && !(i % 100) && qore_check_cancel(nullptr, "AOT fast-entry operand dead-value analysis")) {
+                return false;
+            }
+            if (sig->lv[i] && qore_aot_operand_may_be_dead_value(func, sig->lv[i]->getTypeInfo(),
+                    operands[arg_start + i])) {
+                return false;
+            }
+        }
+    }
+
     if (qore_aot_fast_entry_args_need_no_binding(
             variant, expr, parsed_arg_start, nargs)) {
         return true;
     }
 
-    const UserVariantBase* uvb =
-        variant ? variant->getUserVariantBase() : nullptr;
-    const UserSignature* sig = uvb ? uvb->getUserSignature() : nullptr;
     if (!sig || arg_start < 0 || nargs < 0 || sig->hasVarargs()
             || static_cast<unsigned>(nargs) != sig->numParams()
             || static_cast<size_t>(arg_start + nargs) > operands.size()) {
@@ -8207,9 +8748,10 @@ static bool qore_aot_is_non_overridable_method_call(
     if (QORE_ENV_IS_SET("QORE_DISABLE_IR_FINAL_METHOD_DEVIRTUALIZATION")) {
         return false;
     }
+    // a final variant, or a private:internal one, which is never called virtually (qore#7798)
     const auto* method_variant =
         dynamic_cast<const MethodVariantBase*>(call.variant);
-    return method_variant && method_variant->isFinal();
+    return method_variant && method_variant->isNonOverridable();
 }
 
 struct AOTBoundedSummaryCall {
@@ -17294,6 +17836,8 @@ static bool resolveAOTBatchGenericSpecializations(QoreProgram* pgm, bool preserv
             *ir, sig);
         callee.param_rejects_nothing =
             qore_ir_get_fast_entry_param_rejects_nothing(sig, ir.get());
+        callee.param_dead_value_checks =
+            qore_ir_get_fast_entry_param_dead_value_checks(sig, ir.get());
         if (!previous_fast_name.empty()
                 && previous_fast_name != callee.fast_name) {
             if (llvm::Function* old_fn = module.getFunction(
@@ -17476,6 +18020,7 @@ static bool declareAOTBatchFastEntries(qore_ns_private* ns, QoreProgram* pgm, bo
                 info.num_params = num_params;
                 info.param_kinds = std::move(param_kinds);
                 info.param_rejects_nothing = std::move(param_rejects_nothing);
+                info.param_dead_value_checks = qore_ir_get_fast_entry_param_dead_value_checks(sig);
                 aot_batch_callee_map[variant] = std::move(info);
                 context_candidates.emplace_back(variant, std::unique_ptr<QoreIRFunction>(ir_func));
                 ir_func = nullptr;
@@ -17497,6 +18042,7 @@ static bool declareAOTBatchFastEntries(qore_ns_private* ns, QoreProgram* pgm, bo
                 info.num_params = num_params;
                 info.param_kinds = std::move(param_kinds);
                 info.param_rejects_nothing = qore_ir_get_fast_entry_param_rejects_nothing(sig);
+                info.param_dead_value_checks = qore_ir_get_fast_entry_param_dead_value_checks(sig);
                 qore_ir_clear_runtime_reference_param_nothing_checks(variant, info);
                 aot_batch_callee_map[variant] = std::move(info);
             }
@@ -17510,6 +18056,8 @@ static bool declareAOTBatchFastEntries(qore_ns_private* ns, QoreProgram* pgm, bo
                     qore_ir_get_fast_entry_param_kinds(*ir_func, sig);
                 info.param_rejects_nothing =
                     qore_ir_get_fast_entry_param_rejects_nothing(sig);
+                info.param_dead_value_checks =
+                    qore_ir_get_fast_entry_param_dead_value_checks(sig);
                 aot_batch_callee_map.emplace(variant, std::move(info));
             }
             if (ir_func) {
@@ -17688,6 +18236,7 @@ static bool declareAOTBatchFastEntries(qore_ns_private* ns, QoreProgram* pgm, bo
                     info.num_params = num_params;
                     info.param_kinds = std::move(param_kinds);
                     info.param_rejects_nothing = std::move(param_rejects_nothing);
+                    info.param_dead_value_checks = qore_ir_get_fast_entry_param_dead_value_checks(sig);
                     aot_batch_callee_map[variant] = std::move(info);
                     method_requires_exact_class.emplace(variant, !isAOTNonOverridableMethodTarget(qc, variant));
                     context_candidates.emplace_back(variant,
@@ -17704,6 +18253,8 @@ static bool declareAOTBatchFastEntries(qore_ns_private* ns, QoreProgram* pgm, bo
                         qore_ir_get_fast_entry_param_kinds(*ir_func, sig);
                     info.param_rejects_nothing =
                         qore_ir_get_fast_entry_param_rejects_nothing(sig);
+                    info.param_dead_value_checks =
+                        qore_ir_get_fast_entry_param_dead_value_checks(sig);
                     aot_batch_callee_map.emplace(variant, std::move(info));
                 }
                 if (ir_func) {
@@ -17807,6 +18358,8 @@ static bool declareAOTBatchFastEntries(qore_ns_private* ns, QoreProgram* pgm, bo
                 info.param_kinds = qore_ir_get_fast_entry_param_kinds(*closure_ir, sig);
                 info.param_rejects_nothing =
                     qore_ir_get_fast_entry_param_rejects_nothing(sig);
+                info.param_dead_value_checks =
+                    qore_ir_get_fast_entry_param_dead_value_checks(sig);
                 if (!capture_locals.empty()) {
                     info.capture_locals = std::move(capture_locals);
                     info.capture_kinds.reserve(info.capture_locals.size());
@@ -17965,7 +18518,8 @@ static bool auditAOTBatchFastEntryDefinitions(llvm::Module& module,
 
 static_assert(offsetof(QoreAOTCallRefEntry, fn) == 0 && offsetof(QoreAOTCallRefEntry, cref_fn) == 8
     && offsetof(QoreAOTCallRefEntry, sig_code) == 16 && offsetof(QoreAOTCallRefEntry, nparams) == 20
-    && offsetof(QoreAOTCallRefEntry, kinds) == 21 && sizeof(QoreAOTCallRefEntry) == 40,
+    && offsetof(QoreAOTCallRefEntry, kinds) == 21 && offsetof(QoreAOTCallRefEntry, ncaptures) == 36
+    && offsetof(QoreAOTCallRefEntry, capture_names) == 40 && sizeof(QoreAOTCallRefEntry) == 48,
     "the layout of QoreAOTCallRefEntry is the one that emitAOTCallRefEntries() generates");
 
 //! Returns true if the batch callee gets a call-reference entry (qore#5578)
@@ -17998,14 +18552,256 @@ static bool qore_aot_callref_entry_eligible(const AbstractQoreFunctionVariant* v
     return true;
 }
 
+//! the name of the string attribute of the call-reference entry adapter of a closure that names the closure's
+//! standard native entry (see emitAOTClosureCallRefAdapter() and emitAOTCallRefEntries())
+static constexpr const char* QORE_AOT_CLOSURE_CALLREF_FN_ATTR = "qore.callref.closure.fn";
+//! the name of the string attribute of the adapter of a closure that holds the kinds of its slots (decimal digits:
+//! the return kind, then one digit for each parameter and each captured value) and the number of its parameters
+static constexpr const char* QORE_AOT_CLOSURE_CALLREF_KINDS_ATTR = "qore.callref.closure.kinds";
+static constexpr const char* QORE_AOT_CLOSURE_CALLREF_NPARAMS_ATTR = "qore.callref.closure.nparams";
+//! the name of the string attribute of the adapter of a closure that holds the names of its captured variables in the
+//! order of its slots, each followed by a NUL character
+static constexpr const char* QORE_AOT_CLOSURE_CALLREF_NAMES_ATTR = "qore.callref.closure.names";
+
+//! Emits the adapter with the call-reference ABI (QoreAOTCallRefFn) of a native fast entry (qore#5578)
+/** The adapter takes the raw values of the entry's \a nslots native parameters (the parameters of a function, or those
+    of a closure followed by its captured values) from the array of its first argument in the kinds \a kinds, calls the
+    fast entry with them, the callee's AOT context and the exception sink (never inlined into the adapter: the fast
+    entry checks the stack for its own frame), and returns its value as a raw value of the kind \a ret_kind.
+
+    @return the adapter, or nullptr if the fast entry does not have the ABI of those kinds
+*/
+static llvm::Function* emitAOTCallRefAdapter(llvm::LLVMContext& ctx, llvm::Module& module, llvm::Function* fast_fn,
+        const std::string& name, const uint8_t* kinds, unsigned nslots, BatchCalleeReturnKind ret_kind) {
+    auto* i64_ty = llvm::Type::getInt64Ty(ctx);
+    auto* double_ty = llvm::Type::getDoubleTy(ctx);
+    auto* ptr_ty = llvm::PointerType::get(ctx, 0);
+    // the fast entry's ABI: the parameters in their kinds, then the context and the exception sink
+    llvm::FunctionType* fast_ty = fast_fn->getFunctionType();
+    if (fast_ty->getNumParams() != nslots + 2) {
+        return nullptr;
+    }
+    auto native_type = [&](uint8_t kind) -> llvm::Type* {
+        switch (static_cast<BatchCalleeParamKind>(kind)) {
+            case BatchCalleeParamKind::NativeFloat:
+                return double_ty;
+            case BatchCalleeParamKind::NativeBool:
+                return llvm::Type::getInt1Ty(ctx);
+            default:
+                return i64_ty;
+        }
+    };
+    bool abi_ok = fast_ty->getReturnType() == native_type(static_cast<uint8_t>(ret_kind));
+    for (unsigned i = 0; abi_ok && i < nslots; ++i) {
+        abi_ok = fast_ty->getParamType(i) == native_type(kinds[i]);
+    }
+    if (!abi_ok) {
+        return nullptr;
+    }
+
+    // the adapter: i64 (ptr raw_args, ptr callee_ctx, ptr xsink)
+    auto* adapter_ty = llvm::FunctionType::get(i64_ty, {ptr_ty, ptr_ty, ptr_ty}, false);
+    llvm::Function* adapter = llvm::Function::Create(adapter_ty, llvm::GlobalValue::InternalLinkage, name, module);
+    // not nounwind: the fast entry can unwind with a QoreJITException, which the runtime's helper catches
+    adapter->setUWTableKind(llvm::UWTableKind::Default);
+    auto* bb = llvm::BasicBlock::Create(ctx, "entry", adapter);
+    llvm::IRBuilder<> b(bb);
+    auto arg_it = adapter->arg_begin();
+    llvm::Value* raw_args = &*arg_it++;
+    llvm::Value* callee_ctx = &*arg_it++;
+    llvm::Value* xsink = &*arg_it;
+    std::vector<llvm::Value*> call_args;
+    call_args.reserve(nslots + 2);
+    for (unsigned i = 0; i < nslots; ++i) {
+        llvm::Value* raw = b.CreateLoad(i64_ty, b.CreateConstInBoundsGEP1_64(i64_ty, raw_args, i));
+        switch (static_cast<BatchCalleeParamKind>(kinds[i])) {
+            case BatchCalleeParamKind::NativeFloat:
+                raw = b.CreateBitCast(raw, double_ty);
+                break;
+            case BatchCalleeParamKind::NativeBool:
+                raw = b.CreateICmpNE(raw, llvm::ConstantInt::get(i64_ty, 0));
+                break;
+            default:
+                break;
+        }
+        call_args.push_back(raw);
+    }
+    call_args.push_back(callee_ctx);
+    call_args.push_back(xsink);
+    llvm::CallInst* call = b.CreateCall(fast_fn, call_args);
+    call->setCallingConv(fast_fn->getCallingConv());
+    // the fast entry checks the stack for its frame: inlined here, its frame would be allocated before that
+    call->addFnAttr(llvm::Attribute::NoInline);
+    llvm::Value* rv = call;
+    switch (ret_kind) {
+        case BatchCalleeReturnKind::NativeFloat:
+            rv = b.CreateBitCast(rv, i64_ty);
+            break;
+        case BatchCalleeReturnKind::NativeBool:
+            rv = b.CreateZExt(rv, i64_ty);
+            break;
+        default:
+            break;
+    }
+    b.CreateRet(rv);
+    return adapter;
+}
+
+//! Returns true if the native fast entry of a closure body with captured values can get a call-reference entry: the
+//! body makes no call and has no loop (qore#5578 A2)
+/** The runtime reads the closure's captured values when the call is made and gives them to the entry, which takes them
+    as parameters (qore_rt_call_ref_closure_t()), instead of reading each at its use as the closure's code does (under
+    the variable's lock).  That is indistinguishable from the closure's code only if
+    - nothing that the body runs can write a captured variable or order the call against another thread: the closure
+      writes none of them (qore_ir_get_readonly_scalar_closure_captures()), and a body without calls runs no other
+      code (a context-independent fast entry, qore_aot_fast_entry_is_context_independent(), makes no other call than
+      direct calls of user code: CallDirect, CallStaticDirect);
+    - and the body ends after a bounded number of reads without waiting for a write: a body without loops (a cycle
+      in its control flow); a loop that reads a captured variable that another thread writes (a polling loop) would
+      see the write in the closure's code, which reads it again at each use, and never with the value read once.
+    A write that another thread or the creator makes while the call runs is then ordered after all of the closure's
+    reads, as it can be for its code, which reads each under its lock without any synchronization between the reads;
+    a value read but not used (a branch not taken, or an exception raised before its use) is not observable.
+*/
+static bool qore_aot_closure_body_admits_entry_captures(const QoreIRFunction& ir_func) {
+    size_t inst_count = 0;
+    std::unordered_map<const QoreIRBasicBlock*, size_t> index;
+    index.reserve(ir_func.blocks.size());
+    for (size_t i = 0; i < ir_func.blocks.size(); ++i) {
+        index.emplace(ir_func.blocks[i].get(), i);
+    }
+    // the successors of each block: the normal ones and the exception edges
+    std::vector<std::vector<size_t>> successors(ir_func.blocks.size());
+    for (size_t i = 0; i < ir_func.blocks.size(); ++i) {
+        for (const auto& inst : ir_func.blocks[i]->instructions) {
+            if (++inst_count > 100 && !(inst_count % 100)
+                    && qore_check_cancel(nullptr, "AOT closure call-reference entry body analysis")) {
+                return false;
+            }
+            QoreIROpcode opcode = inst->opcode;
+            if (opcode == QoreIROpcode::Invoke) {
+                opcode = static_cast<const QoreIRInvokeInstruction*>(inst.get())->invoke_opcode;
+            }
+            // a throw's exception edge is the target of its own instruction class; a body that throws is not
+            // context-independent anyway
+            if (opcode == QoreIROpcode::CallDirect || opcode == QoreIROpcode::CallStaticDirect
+                    || inst->opcode == QoreIROpcode::Throw || inst->opcode == QoreIROpcode::Rethrow) {
+                return false;
+            }
+            // the exception edge of the instruction, which a loop can close through as well
+            if (inst->exception_target) {
+                auto it = index.find(inst->exception_target);
+                if (it == index.end()) {
+                    return false;
+                }
+                successors[i].push_back(it->second);
+            }
+            bool unknown = false;
+            qore_ir_visit_successors(*inst, [&](QoreIRBasicBlock* target) {
+                auto it = index.find(target);
+                if (it == index.end()) {
+                    unknown = true;
+                } else {
+                    successors[i].push_back(it->second);
+                }
+            });
+            if (unknown) {
+                return false;
+            }
+        }
+    }
+    // a cycle reachable from any block: an iterative depth-first search (0: not visited, 1: on the path, 2: done)
+    std::vector<uint8_t> state(ir_func.blocks.size(), 0);
+    std::vector<std::pair<size_t, size_t>> stack;
+    for (size_t root = 0; root < ir_func.blocks.size(); ++root) {
+        if (state[root]) {
+            continue;
+        }
+        stack.emplace_back(root, 0);
+        state[root] = 1;
+        while (!stack.empty()) {
+            auto& [block, next] = stack.back();
+            if (next < successors[block].size()) {
+                size_t succ = successors[block][next++];
+                if (state[succ] == 1) {
+                    return false;
+                }
+                if (!state[succ]) {
+                    state[succ] = 1;
+                    stack.emplace_back(succ, 0);
+                }
+                continue;
+            }
+            state[block] = 2;
+            stack.pop_back();
+        }
+    }
+    return true;
+}
+
+//! Emits the call-reference entry adapter of a closure's native fast entry (qore#5578 A2)
+/** \a fast_fn is the closure's <tt>\<closure\>_direct_fast(params..., captures..., ctx, xsink)</tt> entry, which
+    reads nothing of its own AOT context (context-independent); the adapter is tagged with the closure's standard
+    native entry (\a normal_symbol) and the kinds of its slots, so that emitAOTCallRefEntries() adds it to the image's
+    table if the closure's standard entry is defined in the module when the table is emitted (a closure body whose
+    lowering failed has none, and its adapter, which nothing references, is removed).
+
+    @return true if the adapter was emitted
+*/
+static bool emitAOTClosureCallRefAdapter(llvm::LLVMContext& ctx, llvm::Module& module, llvm::Function* fast_fn,
+        const std::string& normal_symbol, const std::vector<BatchCalleeParamKind>& param_kinds,
+        const std::vector<BatchCalleeParamKind>& capture_kinds, const std::vector<const LocalVar*>& capture_locals,
+        BatchCalleeReturnKind ret_kind) {
+    static constinit QoreEnvFlag disabled_env("QORE_DISABLE_AOT_CLOSURE_CALLREF_ENTRY_EMISSION");
+    const size_t nslots = param_kinds.size() + capture_kinds.size();
+    if (disabled_env.get() || nslots > QORE_AOT_CALLREF_MAX_PARAMS
+            || capture_kinds.size() > QORE_AOT_CALLREF_MAX_CAPTURES || capture_locals.size() != capture_kinds.size()) {
+        return false;
+    }
+    // the names of the captured variables, by which the runtime finds them (QoreAOTCallRefEntry::capture_names): each
+    // must be unique among them
+    std::string names;
+    std::set<std::string> seen;
+    for (const LocalVar* local : capture_locals) {
+        if (!local || !seen.insert(local->getName()).second) {
+            return false;
+        }
+        names += local->getName();
+        names.push_back('\0');
+    }
+    std::array<uint8_t, QORE_AOT_CALLREF_MAX_PARAMS> kinds{};
+    std::string kind_digits(1, static_cast<char>('0' + static_cast<uint8_t>(ret_kind)));
+    for (size_t i = 0; i < nslots; ++i) {
+        kinds[i] = static_cast<uint8_t>(i < param_kinds.size() ? param_kinds[i]
+            : capture_kinds[i - param_kinds.size()]);
+        // a captured value is read natively: a NaN-boxed one is not taken (see qore_aot_callref_entry_valid())
+        if (i >= param_kinds.size() && kinds[i] == static_cast<uint8_t>(BatchCalleeParamKind::Boxed)) {
+            return false;
+        }
+        kind_digits.push_back(static_cast<char>('0' + kinds[i]));
+    }
+    llvm::Function* adapter = emitAOTCallRefAdapter(ctx, module, fast_fn, fast_fn->getName().str() + "_cref",
+        kinds.data(), static_cast<unsigned>(nslots), ret_kind);
+    if (!adapter) {
+        return false;
+    }
+    adapter->addFnAttr(QORE_AOT_CLOSURE_CALLREF_FN_ATTR, normal_symbol);
+    adapter->addFnAttr(QORE_AOT_CLOSURE_CALLREF_KINDS_ATTR, kind_digits);
+    adapter->addFnAttr(QORE_AOT_CLOSURE_CALLREF_NPARAMS_ATTR, std::to_string(param_kinds.size()));
+    adapter->addFnAttr(QORE_AOT_CLOSURE_CALLREF_NAMES_ATTR, names);
+    return true;
+}
+
 //! Emits the call-reference entries of the functions defined in \a module and the registration of their table
 /** For each batch callee that qore_aot_callref_entry_eligible() admits, whose standard and fast entries are both
-    defined in the module, emits an adapter with the call-reference ABI (QoreAOTCallRefFn: the raw arguments in an
-    array, the callee's AOT context and the exception sink), which calls the fast entry (never inlined into the adapter:
-    the fast entry checks the stack for its own frame), and a table of QoreAOTCallRefEntry records that a constructor
-    function of the image registers when it is loaded (qore_aot_register_callref_entries_v1()) and a destructor function
-    unregisters when it is unloaded (qore#5578).  Every image (executable, script object or module) registers its own
-    table, so the entries need no other registration path.
+    defined in the module, emits an adapter with the call-reference ABI (emitAOTCallRefAdapter()), and adds the adapters
+    of the closures that emitAOTClosureCallRefAdapter() emitted whose standard entries are defined in the module; then
+    emits a table of QoreAOTCallRefEntry records that a constructor function of the image registers when it is loaded
+    (qore_aot_register_callref_entries_v2()) and a destructor function unregisters when it is unloaded
+    (qore_aot_unregister_callref_entries_v2(), qore#5578).  The _v1 functions take the 40-byte records of the images of
+    qcc of qore#5578 A1b and register nothing: the constructor runs before Qore checks the image, so a layout of the
+    records needs functions of its own.  Every image (executable, script object or module) registers its own table,
+    so the entries need no other registration path.
 
     @return false if the compilation was cancelled
 */
@@ -18013,123 +18809,135 @@ static bool emitAOTCallRefEntries(llvm::LLVMContext& ctx, llvm::Module& module,
         const std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo>* batch_callees,
         std::string& error) {
     static constinit QoreEnvFlag disabled_env("QORE_DISABLE_AOT_CALLREF_ENTRY_EMISSION");
-    if (!batch_callees || batch_callees->empty() || disabled_env.get()) {
-        return true;
-    }
     auto* i8_ty = llvm::Type::getInt8Ty(ctx);
     auto* i32_ty = llvm::Type::getInt32Ty(ctx);
-    auto* i64_ty = llvm::Type::getInt64Ty(ctx);
-    auto* double_ty = llvm::Type::getDoubleTy(ctx);
     auto* ptr_ty = llvm::PointerType::get(ctx, 0);
     auto* void_ty = llvm::Type::getVoidTy(ctx);
     auto* kinds_ty = llvm::ArrayType::get(i8_ty, QORE_AOT_CALLREF_MAX_PARAMS);
-    auto* entry_ty = llvm::StructType::get(ctx, {ptr_ty, ptr_ty, i32_ty, i8_ty, kinds_ty});
-
-    // in the order of the fast entries' names, so that the image does not depend on the order of the map
-    std::vector<std::pair<const AbstractQoreFunctionVariant*, const BatchCalleeInfo*>> infos;
-    size_t check_count = 0;
-    for (const auto& [variant, info] : *batch_callees) {
-        if (++check_count % 100 == 0 && qore_check_cancel(nullptr, "AOT call-reference entries")) {
-            error = "operation cancelled during AOT call-reference entry generation";
-            return false;
-        }
-        if (qore_aot_callref_entry_eligible(variant, info)) {
-            infos.emplace_back(variant, &info);
-        }
-    }
-    std::sort(infos.begin(), infos.end(), [](const auto& a, const auto& b) {
-        return a.second->fast_name < b.second->fast_name;
-    });
+    auto* entry_ty = llvm::StructType::get(ctx, {ptr_ty, ptr_ty, i32_ty, i8_ty, kinds_ty, i8_ty, ptr_ty});
+    llvm::Constant* null_ptr = llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(ptr_ty));
 
     std::vector<llvm::Constant*> table_entries;
-    for (const auto& [variant, info] : infos) {
-        llvm::Function* fn = module.getFunction(info->name);
-        llvm::Function* fast_fn = module.getFunction(info->fast_name);
-        if (!fn || !fast_fn || fn->isDeclaration() || fast_fn->isDeclaration()) {
-            continue;
-        }
-        // the fast entry's ABI: the parameters in their kinds, then the context and the exception sink
-        llvm::FunctionType* fast_ty = fast_fn->getFunctionType();
-        if (fast_ty->getNumParams() != info->num_params + 2) {
-            continue;
-        }
-        auto native_type = [&](uint8_t kind) -> llvm::Type* {
-            switch (static_cast<BatchCalleeParamKind>(kind)) {
-                case BatchCalleeParamKind::NativeFloat:
-                    return double_ty;
-                case BatchCalleeParamKind::NativeBool:
-                    return llvm::Type::getInt1Ty(ctx);
-                default:
-                    return i64_ty;
-            }
-        };
-        bool abi_ok = fast_ty->getReturnType() == native_type(static_cast<uint8_t>(info->return_kind));
-        for (unsigned i = 0; abi_ok && i < info->num_params; ++i) {
-            abi_ok = fast_ty->getParamType(i) == native_type(static_cast<uint8_t>(info->param_kinds[i]));
-        }
-        if (!abi_ok) {
-            continue;
-        }
-
-        // the adapter: i64 (ptr raw_args, ptr callee_ctx, ptr xsink)
-        auto* adapter_ty = llvm::FunctionType::get(i64_ty, {ptr_ty, ptr_ty, ptr_ty}, false);
-        llvm::Function* adapter = llvm::Function::Create(adapter_ty, llvm::GlobalValue::InternalLinkage,
-            info->fast_name + "_cref", module);
-        // not nounwind: the fast entry can unwind with a QoreJITException, which the runtime's helper catches
-        adapter->setUWTableKind(llvm::UWTableKind::Default);
-        auto* bb = llvm::BasicBlock::Create(ctx, "entry", adapter);
-        llvm::IRBuilder<> b(bb);
-        auto arg_it = adapter->arg_begin();
-        llvm::Value* raw_args = &*arg_it++;
-        llvm::Value* callee_ctx = &*arg_it++;
-        llvm::Value* xsink = &*arg_it;
-        std::vector<llvm::Value*> call_args;
-        call_args.reserve(info->num_params + 2);
-        std::array<uint8_t, QORE_AOT_CALLREF_MAX_PARAMS> kinds{};
-        for (unsigned i = 0; i < info->num_params; ++i) {
-            kinds[i] = static_cast<uint8_t>(info->param_kinds[i]);
-            llvm::Value* raw = b.CreateLoad(i64_ty, b.CreateConstInBoundsGEP1_64(i64_ty, raw_args, i));
-            switch (info->param_kinds[i]) {
-                case BatchCalleeParamKind::NativeFloat:
-                    raw = b.CreateBitCast(raw, double_ty);
-                    break;
-                case BatchCalleeParamKind::NativeBool:
-                    raw = b.CreateICmpNE(raw, llvm::ConstantInt::get(i64_ty, 0));
-                    break;
-                default:
-                    break;
-            }
-            call_args.push_back(raw);
-        }
-        call_args.push_back(callee_ctx);
-        call_args.push_back(xsink);
-        llvm::CallInst* call = b.CreateCall(fast_fn, call_args);
-        call->setCallingConv(fast_fn->getCallingConv());
-        // the fast entry checks the stack for its frame: inlined here, its frame would be allocated before that
-        call->addFnAttr(llvm::Attribute::NoInline);
-        llvm::Value* rv = call;
-        switch (info->return_kind) {
-            case BatchCalleeReturnKind::NativeFloat:
-                rv = b.CreateBitCast(rv, i64_ty);
-                break;
-            case BatchCalleeReturnKind::NativeBool:
-                rv = b.CreateZExt(rv, i64_ty);
-                break;
-            default:
-                break;
-        }
-        b.CreateRet(rv);
-
-        const uint8_t ret_kind = static_cast<uint8_t>(info->return_kind);
+    auto add_entry = [&](llvm::Function* fn, llvm::Function* adapter, uint8_t ret_kind, const uint8_t* kinds,
+            unsigned nparams, unsigned ncaptures, llvm::Constant* capture_names) {
         std::vector<llvm::Constant*> kind_consts;
         kind_consts.reserve(QORE_AOT_CALLREF_MAX_PARAMS);
         for (unsigned i = 0; i < QORE_AOT_CALLREF_MAX_PARAMS; ++i) {
-            kind_consts.push_back(llvm::ConstantInt::get(i8_ty, kinds[i]));
+            kind_consts.push_back(llvm::ConstantInt::get(i8_ty, i < nparams + ncaptures ? kinds[i] : 0));
         }
         table_entries.push_back(llvm::ConstantStruct::get(entry_ty, {fn, adapter,
-            llvm::ConstantInt::get(i32_ty, qore_aot_callref_sig_code(ret_kind, kinds.data(), info->num_params)),
-            llvm::ConstantInt::get(i8_ty, info->num_params), llvm::ConstantArray::get(kinds_ty, kind_consts)}));
+            llvm::ConstantInt::get(i32_ty, qore_aot_callref_sig_code(ret_kind, kinds, nparams + ncaptures)),
+            llvm::ConstantInt::get(i8_ty, nparams), llvm::ConstantArray::get(kinds_ty, kind_consts),
+            llvm::ConstantInt::get(i8_ty, ncaptures), capture_names}));
+    };
+
+    if (batch_callees && !batch_callees->empty() && !disabled_env.get()) {
+        // in the order of the fast entries' names, so that the image does not depend on the order of the map
+        std::vector<std::pair<const AbstractQoreFunctionVariant*, const BatchCalleeInfo*>> infos;
+        size_t check_count = 0;
+        for (const auto& [variant, info] : *batch_callees) {
+            if (++check_count % 100 == 0 && qore_check_cancel(nullptr, "AOT call-reference entries")) {
+                error = "operation cancelled during AOT call-reference entry generation";
+                return false;
+            }
+            if (qore_aot_callref_entry_eligible(variant, info)) {
+                infos.emplace_back(variant, &info);
+            }
+        }
+        std::sort(infos.begin(), infos.end(), [](const auto& a, const auto& b) {
+            return a.second->fast_name < b.second->fast_name;
+        });
+
+        for (const auto& [variant, info] : infos) {
+            llvm::Function* fn = module.getFunction(info->name);
+            llvm::Function* fast_fn = module.getFunction(info->fast_name);
+            if (!fn || !fast_fn || fn->isDeclaration() || fast_fn->isDeclaration()) {
+                continue;
+            }
+            std::array<uint8_t, QORE_AOT_CALLREF_MAX_PARAMS> kinds{};
+            for (unsigned i = 0; i < info->num_params; ++i) {
+                kinds[i] = static_cast<uint8_t>(info->param_kinds[i]);
+            }
+            llvm::Function* adapter = emitAOTCallRefAdapter(ctx, module, fast_fn, info->fast_name + "_cref",
+                kinds.data(), info->num_params, info->return_kind);
+            if (!adapter) {
+                continue;
+            }
+            add_entry(fn, adapter, static_cast<uint8_t>(info->return_kind), kinds.data(), info->num_params, 0,
+                null_ptr);
+        }
     }
+
+    // the adapters of the closures (emitAOTClosureCallRefAdapter()), in the order of their names; an adapter whose
+    // closure has no standard entry here (its lowering failed) is removed
+    std::vector<llvm::Function*> closure_adapters;
+    for (llvm::Function& f : module) {
+        if (f.hasFnAttribute(QORE_AOT_CLOSURE_CALLREF_FN_ATTR)) {
+            closure_adapters.push_back(&f);
+        }
+    }
+    std::sort(closure_adapters.begin(), closure_adapters.end(), [](const llvm::Function* a, const llvm::Function* b) {
+        return a->getName() < b->getName();
+    });
+    for (size_t i = 0; i < closure_adapters.size(); ++i) {
+        if (i && !(i % 100) && qore_check_cancel(nullptr, "AOT closure call-reference entries")) {
+            error = "operation cancelled during AOT call-reference entry generation";
+            return false;
+        }
+        llvm::Function* adapter = closure_adapters[i];
+        const std::string normal_symbol = adapter->getFnAttribute(QORE_AOT_CLOSURE_CALLREF_FN_ATTR)
+            .getValueAsString().str();
+        const std::string kind_digits = adapter->getFnAttribute(QORE_AOT_CLOSURE_CALLREF_KINDS_ATTR)
+            .getValueAsString().str();
+        unsigned nparams = 0;
+        const bool nparams_ok = !adapter->getFnAttribute(QORE_AOT_CLOSURE_CALLREF_NPARAMS_ATTR).getValueAsString()
+            .getAsInteger(10, nparams);
+        const std::string names = adapter->getFnAttribute(QORE_AOT_CLOSURE_CALLREF_NAMES_ATTR).getValueAsString().str();
+        // the attributes are only the compiler's own notes
+        adapter->removeFnAttr(QORE_AOT_CLOSURE_CALLREF_FN_ATTR);
+        adapter->removeFnAttr(QORE_AOT_CLOSURE_CALLREF_KINDS_ATTR);
+        adapter->removeFnAttr(QORE_AOT_CLOSURE_CALLREF_NPARAMS_ATTR);
+        adapter->removeFnAttr(QORE_AOT_CLOSURE_CALLREF_NAMES_ATTR);
+        llvm::Function* fn = module.getFunction(normal_symbol);
+        const size_t nslots = kind_digits.empty() ? 0 : kind_digits.size() - 1;
+        // the names, each followed by a NUL character
+        std::vector<std::string> capture_names;
+        for (size_t start = 0; start < names.size();) {
+            size_t end = names.find('\0', start);
+            if (end == std::string::npos) {
+                break;
+            }
+            capture_names.push_back(names.substr(start, end - start));
+            start = end + 1;
+        }
+        if (disabled_env.get() || !fn || fn->isDeclaration() || !nparams_ok || kind_digits.empty()
+                || nparams > nslots || nslots > QORE_AOT_CALLREF_MAX_PARAMS
+                || capture_names.size() != nslots - nparams) {
+            adapter->eraseFromParent();
+            continue;
+        }
+        std::array<uint8_t, QORE_AOT_CALLREF_MAX_PARAMS> kinds{};
+        for (size_t k = 0; k < nslots; ++k) {
+            kinds[k] = static_cast<uint8_t>(kind_digits[k + 1] - '0');
+        }
+        llvm::Constant* names_array = null_ptr;
+        if (!capture_names.empty()) {
+            std::vector<llvm::Constant*> name_consts;
+            for (const std::string& name : capture_names) {
+                llvm::Constant* str = llvm::ConstantDataArray::getString(ctx, name, true);
+                auto* str_gv = new llvm::GlobalVariable(module, str->getType(), true,
+                    llvm::GlobalValue::PrivateLinkage, str, "qore_aot_callref_capture_name");
+                str_gv->setUnnamedAddr(llvm::GlobalValue::UnnamedAddr::Global);
+                name_consts.push_back(str_gv);
+            }
+            auto* names_ty = llvm::ArrayType::get(ptr_ty, name_consts.size());
+            names_array = new llvm::GlobalVariable(module, names_ty, true, llvm::GlobalValue::PrivateLinkage,
+                llvm::ConstantArray::get(names_ty, name_consts), "qore_aot_callref_capture_names");
+        }
+        add_entry(fn, adapter, static_cast<uint8_t>(kind_digits[0] - '0'), kinds.data(), nparams,
+            static_cast<unsigned>(nslots - nparams), names_array);
+    }
+
     if (table_entries.empty()) {
         return true;
     }
@@ -18160,10 +18968,10 @@ static bool emitAOTCallRefEntries(llvm::LLVMContext& ctx, llvm::Module& module,
         fb.CreateRetVoid();
         return f;
     };
-    llvm::appendToGlobalCtors(module, emit_ctor("qore_aot_callref_register", "qore_aot_register_callref_entries_v1"),
+    llvm::appendToGlobalCtors(module, emit_ctor("qore_aot_callref_register", "qore_aot_register_callref_entries_v2"),
         65535);
     llvm::appendToGlobalDtors(module, emit_ctor("qore_aot_callref_unregister",
-        "qore_aot_unregister_callref_entries_v1"), 65535);
+        "qore_aot_unregister_callref_entries_v2"), 65535);
     return true;
 }
 
@@ -20145,10 +20953,13 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
                 const LVarSet* vlist = const_cast<UserClosureFunction*>(ucf)->getVList();
                 if (qoreAOTPrepareClosureIRLocalSlots(serialized_ir.get(), sig, vlist)) {
                     qoreAOTPruneClosureIRBodyLocals(serialized_ir.get(), sig, vlist);
-                    // pair the background helper parameters of both lowerings by position
+                    // The serialized IR starts with the terminating body's slots. Debugger-only paths can
+                    // append more locals, including their own background helper parameters.
+                    const QoreIRFunction& serialized_native = serialized_ir->nativeBody();
+                    // pair the background helper parameters of both native lowerings by position
                     std::vector<const LocalVar*> native_params, serialized_params;
                     qoreAOTCollectBackgroundHelperParams(*ir_func, native_params);
-                    qoreAOTCollectBackgroundHelperParams(*serialized_ir, serialized_params);
+                    qoreAOTCollectBackgroundHelperParams(serialized_native, serialized_params);
                     assert(native_params.size() == serialized_params.size()
                         && "the native closure body and its serialized IR have different background helper parameters");
                     // native variable -> serialized variable: the helper parameters by position, any other variable
@@ -20164,7 +20975,7 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
                                 "differ");
                         translation.emplace(nlv, slv);
                     }
-                    assert(ir_func->local_var_slots.size() == serialized_ir->local_var_slots.size()
+                    assert(ir_func->local_var_slots.size() == serialized_native.local_var_slots.size()
                         && "the native closure body and its serialized IR have different local slot tables");
                     for (const auto& [lv, slot_id] : ir_func->local_var_slots) {
                         auto t = translation.find(lv);
@@ -20218,6 +21029,26 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
             const_cast<UserClosureFunction*>(ucf)->getVList();
         size_t closure_capture_count = closure_captures
             ? closure_captures->size() : 0;
+        // the read-only captured variables of the exact types int, float or bool of a closure that no call site of
+        // its owner calls directly and that the owner's analysis gave no facts for (its owner is not a batch callee):
+        // found here, for the closure's call-reference entry (qore#5578 A2)
+        BatchCalleeInfo local_capture_info;
+        if (!closure_info && closure_capture_count && !dispatch && !native_dispatch && !native_guarded_dispatch
+                && sig) {
+            std::vector<const LocalVar*> capture_locals;
+            if (qore_ir_get_readonly_scalar_closure_captures(*ir_func, closure_captures, capture_locals)) {
+                local_capture_info.capture_kinds.reserve(capture_locals.size());
+                for (const LocalVar* local : capture_locals) {
+                    local_capture_info.capture_kinds.push_back(qore_ir_get_scalar_local_kind(local));
+                }
+                local_capture_info.capture_locals = std::move(capture_locals);
+                closure_info = &local_capture_info;
+            }
+        }
+        // the kinds of the captured values that the native fast entry takes (those of the call sites' dispatch
+        // functions, if any)
+        const std::vector<BatchCalleeParamKind>& entry_capture_kinds =
+            closure_info ? closure_info->capture_kinds : empty_capture_kinds;
         bool supported_captures = !closure_capture_count
             || (closure_info
                 && closure_info->capture_locals.size() == closure_capture_count
@@ -20243,7 +21074,43 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
                 closure_capture_count, supported_captures,
                 closure_fast_eligible);
         }
-        if ((dispatch || native_dispatch || native_guarded_dispatch) && !metadata_only
+        // the facts of the closure that a call-reference entry needs, whatever its call sites: a plain closure (an
+        // object closure, created in a method, keeps the generic path) without varargs, default arguments or
+        // reference parameters, and a body that can take its captured values as parameters
+        // (qore_aot_closure_body_admits_entry_captures())
+        bool callref_closure = sig && !ucf->getClassType() && !sig->hasVarargs()
+            && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_CLOSURE_CALLREF_ENTRY_EMISSION")
+            && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_DIRECT_CLOSURE_FAST_ENTRY")
+            && variant->isStaticallyFastCallEligible()
+            && sig->numParams() + closure_capture_count <= QORE_AOT_CALLREF_MAX_PARAMS
+            && closure_capture_count <= QORE_AOT_CALLREF_MAX_CAPTURES
+            && (!closure_capture_count || qore_aot_closure_body_admits_entry_captures(*ir_func));
+        for (unsigned p = 0; callref_closure && p < sig->numParams(); ++p) {
+            if (QoreTypeInfo::isReference(sig->getParamTypeInfo(p))) {
+                callref_closure = false;
+            }
+        }
+        // a closure whose native fast entry a call through a reference to it can call (qore#5578 A2): the entry is
+        // emitted for its call-reference entry also when no call site of the owner calls the closure directly
+        const bool callref_candidate = callref_closure && closure_fast_eligible;
+        // a closure body without calls that can get a call-reference entry keeps its standard native entry, by which
+        // the entry is registered and found, also if the IR leaf executor could run it (see below): decided from the
+        // facts of the closure alone (its own read-only captured variables, no batch callees, which a body without calls
+        // does not need, and none of its call sites), so in the same way in every compilation of the module (the
+        // metadata-only one of a split compilation too, which has no batch callees and lowers no call sites)
+        bool callref_leaf_body = false;
+        if (callref_closure && isAOTFastEntryEligible(ir_func, variant)
+                && qore_aot_closure_body_admits_entry_captures(*ir_func)) {
+            std::vector<const LocalVar*> leaf_captures;
+            if (!closure_capture_count
+                    || qore_ir_get_readonly_scalar_closure_captures(*ir_func, closure_captures, leaf_captures)) {
+                std::unordered_set<const LocalVar*> leaf_capture_set(leaf_captures.begin(), leaf_captures.end());
+                static const std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo> no_callees;
+                callref_leaf_body = qore_aot_fast_entry_is_context_independent(variant, *ir_func, no_callees,
+                    leaf_capture_set.empty() ? nullptr : &leaf_capture_set);
+            }
+        }
+        if ((dispatch || native_dispatch || native_guarded_dispatch || callref_candidate) && !metadata_only
                 && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_DIRECT_CLOSURE_FAST_ENTRY")
                 && sig && closure_fast_eligible) {
             static const std::unordered_map<const AbstractQoreFunctionVariant*,
@@ -20257,7 +21124,7 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
             bool typed_signature_matches = return_kind == dispatch_return_kind
                 && param_kinds == dispatch_param_kinds
                 && (!closure_info
-                    || closure_info->capture_kinds == dispatch_capture_kinds);
+                    || closure_info->capture_kinds == entry_capture_kinds);
             bool context_independent = qore_aot_fast_entry_is_context_independent(
                 variant, *ir_func, batch_callees,
                 explicit_capture_set.empty() ? nullptr : &explicit_capture_set);
@@ -20286,7 +21153,7 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
                         param_kinds[p], i64_ty, double_ty));
                 }
                 for (size_t capture_index = 0;
-                        capture_index < dispatch_capture_kinds.size(); ++capture_index) {
+                        capture_index < entry_capture_kinds.size(); ++capture_index) {
                     if (capture_index && !(capture_index % 100)
                             && qore_check_cancel(nullptr,
                                 "AOT typed closure capture declaration")) {
@@ -20296,7 +21163,7 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
                         return false;
                     }
                     fast_params.push_back(qore_aot_fast_entry_param_type(
-                        dispatch_capture_kinds[capture_index], i64_ty, double_ty));
+                        entry_capture_kinds[capture_index], i64_ty, double_ty));
                 }
                 fast_params.push_back(ptr_ty);
                 fast_params.push_back(ptr_ty);
@@ -20394,6 +21261,17 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
                             "AOT: direct closure fast entry '%s' lowering skipped: %s\n",
                             fast_name.c_str(), fast_error.c_str());
                     }
+                } else if (callref_candidate) {
+                    // the call-reference entry of the closure, which the image registers with the closure's standard
+                    // native entry once that has been lowered (emitAOTCallRefEntries())
+                    static const std::vector<const LocalVar*> no_capture_locals;
+                    bool emitted = emitAOTClosureCallRefAdapter(ctx, module, direct_fast_fn, llvm_symbol,
+                        param_kinds, entry_capture_kinds,
+                        closure_info ? closure_info->capture_locals : no_capture_locals, return_kind);
+                    if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
+                        fprintf(stderr, "AOT: closure call-reference entry '%s': %s\n", fast_name.c_str(),
+                            emitted ? "emitted" : "not emitted");
+                    }
                 }
             }
         }
@@ -20439,7 +21317,9 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
             return false;
         }
 
-        if (sig && qore_ir_is_native_leaf(ir_func, variant,
+        // a closure with a call-reference entry needs its standard native entry, by which the entry is registered and
+        // found (qore#5578 A2)
+        if (!callref_leaf_body && sig && qore_ir_is_native_leaf(ir_func, variant,
                 static_cast<int>(sig->numParams()))) {
             // The direct native leaf executor remains the generic fallback for
             // call sites that cannot use the internal typed dispatch.
@@ -22553,7 +23433,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                 // (UserVariantBase::materializeLazyAOTFunctionIR()), and the lowering costs compile time only
                 std::unique_ptr<QoreIRFunction> debug_ir_func;
                 const bool rewritten = !will_outline && refine_interprocedural(*ir_func);
-                if (rewritten || ir_func->has_debug_ir_call_forms) {
+                if (rewritten || ir_func->needs_separate_debug_ir) {
                     std::string debug_error;
                     debug_ir_func = aotLowerUnrewrittenDebugIR(*ir_func, uvb, function_name.c_str(), pgm, func,
                         const_reverse_map, debug_error);
@@ -22594,6 +23474,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                 std::string fast_entry_name;
                 std::vector<BatchCalleeParamKind> fast_entry_param_kinds;
                 std::vector<uint8_t> fast_entry_param_rejects_nothing;
+                std::vector<uint8_t> fast_entry_param_dead_value_checks;
                 bool analyzed_fast_entry_eligible = true;
                 // the analysis found the function eligible for a reference parameter fast entry (issue #7271)
                 bool analyzed_ref_fast_entry = false;
@@ -22665,6 +23546,11 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                         generic_specialized_fast_entry
                         ? analyzed_fast_entry->param_rejects_nothing
                         : qore_ir_get_fast_entry_param_rejects_nothing(
+                            sig, fast_ir_func);
+                    fast_entry_param_dead_value_checks =
+                        generic_specialized_fast_entry
+                        ? analyzed_fast_entry->param_dead_value_checks
+                        : qore_ir_get_fast_entry_param_dead_value_checks(
                             sig, fast_ir_func);
 
                     // Forward-declare fast entry: (params..., ptr ctx, ptr xsink) -> i64
@@ -22776,7 +23662,8 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                                 : fast_info_it->second.return_kind;
                         lowerer.setAOTSelfRecursiveFastEntry(fast_entry_name, fe,
                                 &fast_entry_param_kinds,
-                                &fast_entry_param_rejects_nothing, self_return_kind);
+                                &fast_entry_param_rejects_nothing, self_return_kind,
+                                &fast_entry_param_dead_value_checks);
                     }
                     // Debug: dump IR before LLVM lowering if requested
                     if (QORE_ENV_IS_SET("QORE_AOT_DUMP_IR")) {
@@ -22907,7 +23794,8 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                         if (self_rec_eligible) {
                             fast_lowerer.setAOTSelfRecursiveFastEntry(fast_entry_name,
                                     fe, &fast_entry_param_kinds,
-                                    &fast_entry_param_rejects_nothing, fast_return_kind);
+                                    &fast_entry_param_rejects_nothing, fast_return_kind,
+                                    &fast_entry_param_dead_value_checks);
                         }
                         std::string fast_error;
                         if (!fast_lowerer.lowerFunction(
@@ -23101,7 +23989,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                     // the serialized IR cannot express (#7733); also without debugging (see the functions above)
                     std::unique_ptr<QoreIRFunction> debug_ir_func;
                     const bool rewritten = !will_outline && refine_interprocedural(*ir_func);
-                    if (rewritten || ir_func->has_debug_ir_call_forms) {
+                    if (rewritten || ir_func->needs_separate_debug_ir) {
                         std::string debug_error;
                         debug_ir_func = aotLowerUnrewrittenDebugIR(*ir_func, uvb, method_name.c_str(), pgm, nullptr,
                             const_reverse_map, debug_error);
@@ -24977,7 +25865,12 @@ static bool codegenModuleSplit(llvm::Module& module, int jobs, const std::string
                         if (!s.empty() && keep_macho_global.count(s)) {
                             macho_globals.push_back(std::move(s));
                         }
-                    } else if (!s.empty() && !keep_global.count(s)) {
+                    } else if (!s.empty() && !keep_global.count(s)
+                            && !(*fl & llvm::object::SymbolRef::SF_Weak)) {
+                        // a weak symbol that is not in the module is one that the code generator adds in a
+                        // COMDAT group, such as the DW.ref.__gxx_personality_v0 of the landing pads of C++
+                        // unwinding; SplitModule promotes none to weak, and another object that defines the
+                        // group references the definition kept from it, so it stays global (qore#8077)
                         to_localize.push_back(std::move(s));
                     }
                 }
@@ -26182,31 +27075,69 @@ bool QoreAOT::compile(QoreProgram* pgm,
             }
             std::string verify_error;
             if (QoreIRVerifier::verify(*ir_func, verify_error)) {
-                // native code is generated here before computeSlotIdsAndEmbed() runs: the release checks of the values
-                // that cannot hold an object go, and the containers of the others get their handler (qore#6072)
-                qore_ir_prune_release_checks(*ir_func);
-                // the generic += of an "auto" local is paired with its load and its store, as for a function, whose
-                // IR is marked by qore_ir_optimize() or computeSlotIdsAndEmbed(): without the marks, the operation
-                // changed a copy of a list or hash that the local holds alone or that a reference that it holds
-                // designates, which a weak reference to the container showed (qore#7421); the debug IR made from this
-                // IR below is marked again by computeSlotIdsAndEmbed()
-                qore_ir_mark_auto_string_appends(*ir_func);
-                // the LLVM lowering needs the closure-bound locals marked in the instructions: without the flag, a
-                // closure-bound local of a block was not popped at the end of the block, so that the closures of all
-                // iterations of a loop shared one variable (#5869); the slot IDs are not embedded, as the local
-                // slots of the top-level code are those of buildAOTSlotMap() below, which the runtime rebuilds
-                ir_func->embedLocalClosureFlags();
-                // Classify locals as IR-only vs AST-visible for optimization
-                ir_func->computeIROnlyLocals();
+                // The top-level debug graph must still reach the statements after a dismissed throw.
+                // Generate the LLVM body from the same terminating throw as ordinary native code.
+                // Slot identities can refer to locals owned by either graph's background helpers.
+                // Keep the two graphs under one owner through slot-map serialization.
+                auto& separate_native = ir_func->native_throw_body;
+                if (ir_func->has_throw_dismissal) {
+                    separate_native = std::make_unique<QoreIRFunction>("_toplevel");
+                    separate_native->emit_debug_statements = ir_func->emit_debug_statements;
+                    separate_native->lower_call_forms_for_debug_ir = ir_func->lower_call_forms_for_debug_ir;
+                    separate_native->native_throw_terminates = true;
+                    separate_native->all_body_locals = ir_func->all_body_locals;
+                    separate_native->pre_instantiated_locals = ir_func->pre_instantiated_locals;
+                    QoreIRBuilder native_builder(separate_native.get());
+                    native_builder.setBlock(separate_native->createBlock("entry"));
+                    QoreIRLowering native_lowering(native_builder, &parse_context, &const_reverse_map);
+                    if (!native_lowering.lowerStatementBlock(&sb, error)) {
+                        delete ir_func;
+                        return false;
+                    }
+                    auto* tail = native_builder.getBlock();
+                    if (tail && (tail->instructions.empty() || !isTerminator(tail->instructions.back()->opcode))) {
+                        native_builder.createReturnNothing();
+                    }
+                    if (!QoreIRVerifier::verify(*separate_native, error)) {
+                        delete ir_func;
+                        return false;
+                    }
+                }
+                QoreIRFunction* native = separate_native ? separate_native.get() : ir_func;
+                auto prepare_top_level = [](QoreIRFunction& body) {
+                    // native code is generated here before computeSlotIdsAndEmbed() runs: the release checks of the values
+                    // that cannot hold an object go, and the containers of the others get their handler (qore#6072)
+                    qore_ir_prune_release_checks(body);
+                    // the generic += of an "auto" local is paired with its load and its store, as for a function, whose
+                    // IR is marked by qore_ir_optimize() or computeSlotIdsAndEmbed(): without the marks, the operation
+                    // changed a copy of a list or hash that the local holds alone or that a reference that it holds
+                    // designates, which a weak reference to the container showed (qore#7421); the debug IR made from this
+                    // IR below is marked again by computeSlotIdsAndEmbed()
+                    qore_ir_mark_auto_string_appends(body);
+                    // the LLVM lowering needs the closure-bound locals marked in the instructions: without the flag, a
+                    // closure-bound local of a block was not popped at the end of the block, so that the closures of all
+                    // iterations of a loop shared one variable (#5869); the slot IDs are not embedded, as the local
+                    // slots of the top-level code are those of buildAOTSlotMap() below, which the runtime rebuilds
+                    body.embedLocalClosureFlags();
+                    // Classify locals as IR-only vs AST-visible for optimization
+                    body.computeIROnlyLocals();
+                };
+                prepare_top_level(*ir_func);
+                if (separate_native) {
+                    prepare_top_level(*native);
+                }
 
                 // Count toplevel IR instructions
-                for (const auto& block : ir_func->blocks) {
+                for (const auto& block : native->blocks) {
                     total_ir_insts_all += block->instructions.size();
                 }
 
                 // Build slot map for AOT pointer indirection
                 AOTSlotMap slots;
-                buildAOTSlotMap(*ir_func, slots);
+                buildAOTSlotMap(*native, slots);
+                if (separate_native) {
+                    buildAOTSlotMap(*ir_func, slots);
+                }
 
                 QoreIRToLLVM llvm_lowerer(ctx);
                 llvm_lowerer.setAOTMode(&slots, !preserve_debug_calls);
@@ -26218,7 +27149,7 @@ bool QoreAOT::compile(QoreProgram* pgm,
                 llvm_lowerer.setEmitDebugInfo(aotEmitDebugInfo());
                 llvm_lowerer.setDeferredExceptionChecking(false);
                 std::string llvm_error;
-                if (llvm_lowerer.lowerFunction(*ir_func, *module, llvm_error)) {
+                if (llvm_lowerer.lowerFunction(*native, *module, llvm_error)) {
                     AOTCompiledFunc cf;
                     cf.name = "_toplevel";
                     cf.llvm_symbol = ir_func->name;
@@ -26228,7 +27159,11 @@ bool QoreAOT::compile(QoreProgram* pgm,
                     cf.num_regex_cases = static_cast<int>(slots.regex_case_slots.size());
                     cf.num_lv_path_insts = static_cast<int>(slots.lv_path_slots.size());
                     // Extract slot identities (no uvb for toplevel)
-                    extractAOTSlotIdentities(*ir_func, slots, nullptr, cf.slot_ids,
+                    if (separate_native) {
+                        AOTSlotIdentities debug_slots;
+                        extractAOTSlotIdentities(*ir_func, slots, nullptr, debug_slots, &const_reverse_map, pgm);
+                    }
+                    extractAOTSlotIdentities(*native, slots, nullptr, cf.slot_ids,
                         &const_reverse_map, pgm);
                     // Sync counts: ExprTreeSerializer may have grown expr_slots during extraction
                     cf.num_exprs = static_cast<int>(cf.slot_ids.exprs.size());
@@ -26259,7 +27194,7 @@ bool QoreAOT::compile(QoreProgram* pgm,
                         if (lowering.compileAllHandlerIRs(handler_error) < 0) {
                             printd(1, "AOT: no debug IR for _toplevel: handler IR compilation failed: %s\n",
                                 handler_error.c_str());
-                        } else if (ir_func->has_debug_ir_call_forms) {
+                        } else if (ir_func->needs_separate_debug_ir) {
                             // code compiled without debugging made pseudo-method instructions of function calls,
                             // which the debug IR cannot express: the top-level code runs its native code under a
                             // debugger, as a function without debug IR does (qore#7761)
@@ -26270,6 +27205,9 @@ bool QoreAOT::compile(QoreProgram* pgm,
                             ir_func = nullptr;
                         }
                     }
+                    // If there is no serializable debug IR, keep the graph for its slot identities alone.
+                    cf.native_ir.reset(ir_func);
+                    ir_func = nullptr;
                     const size_t owner_index = compiled_funcs.size();
                     compiled_funcs.push_back(std::move(cf));
                     ++compiled_count;
@@ -26649,20 +27587,23 @@ static void aotAppendModuleDirList(std::vector<std::string>& paths,
 static void aotCollectEffectiveModuleDirs(std::vector<std::string>& paths,
         const qore_program_private* pp) {
     std::unordered_set<std::string> seen;
+    // copies taken under the Program's lock, as everywhere after the Program is created
+    std::vector<std::string> prepended, appended;
     if (pp) {
-        for (const std::string& p : pp->prepended_module_paths) {
-            aotAppendUniquePath(paths, seen, p);
-        }
+        AutoLocker al(pp->module_path_lock);
+        prepended = pp->prepended_module_paths;
+        appended = pp->appended_module_paths;
+    }
+    for (const std::string& p : prepended) {
+        aotAppendUniquePath(paths, seen, p);
     }
     aotAppendModuleDirList(paths, seen, QoreEnvironmentValue("QORE_MODULE_DIR").c_str());
     aotAppendUniquePath(paths, seen, qore_user_module_ver_dir);
     aotAppendUniquePath(paths, seen, qore_module_ver_dir);
     aotAppendUniquePath(paths, seen, qore_user_module_dir);
     aotAppendUniquePath(paths, seen, qore_module_dir);
-    if (pp) {
-        for (const std::string& p : pp->appended_module_paths) {
-            aotAppendUniquePath(paths, seen, p);
-        }
+    for (const std::string& p : appended) {
+        aotAppendUniquePath(paths, seen, p);
     }
 }
 
@@ -27728,10 +28669,40 @@ static bool applyAOTModernSourceDefault(QoreParseOptions& po,
 //! identities are therefore unsafe: `lib/qorus.ql` and `bin/qorus.qr`
 //! both used to emit `qorus.qo` plus `qore_qorus_qorus_*` symbols, so one
 //! fragment silently replaced the other.  Use the canonical source path
-//! instead; callers that generate aggregators must mirror this exact
-//! sanitization.
-static std::string scriptBatchSourceId(const std::string& target_canon) {
-    return sanitizeCIdentifier(target_canon);
+//! instead; callers that generate aggregators (qcc's get_batch_object_path(),
+//! QORE_QCC_SOURCE_ID() in cmake/QoreMacros.cmake) must use this same rule.
+//!
+//! The identity is bounded, as it names files: a long source path would
+//! otherwise give a file name longer than the file system allows (NAME_MAX,
+//! qore#8136).
+bool qore_aot_script_source_id(const std::string& canonical_path, std::string& id, std::string& error) {
+    std::string sanitized = sanitizeCIdentifier(canonical_path);
+    if (sanitized.size() <= QORE_AOT_SOURCE_ID_MAX) {
+        id = std::move(sanitized);
+        return true;
+    }
+    unsigned char digest[EVP_MAX_MD_SIZE];
+    unsigned digest_len = 0;
+    if (!EVP_Digest(canonical_path.data(), canonical_path.size(), digest, &digest_len, EVP_sha256(), nullptr)
+            || digest_len * 2 < QORE_AOT_SOURCE_ID_HASH_HEX) {
+        error = "cannot compute the SHA-256 digest of source path '" + canonical_path + "'";
+        return false;
+    }
+    static const char hex[] = "0123456789abcdef";
+    std::string rv = "_h";
+    rv.reserve(QORE_AOT_SOURCE_ID_MAX);
+    for (size_t i = 0; i < QORE_AOT_SOURCE_ID_HASH_HEX / 2; ++i) {
+        rv.push_back(hex[digest[i] >> 4]);
+        rv.push_back(hex[digest[i] & 0xf]);
+    }
+    rv.push_back('_');
+    // the end of the path, which holds the file name
+    assert(rv.size() < QORE_AOT_SOURCE_ID_MAX);
+    size_t tail = QORE_AOT_SOURCE_ID_MAX - rv.size();
+    rv.append(sanitized, sanitized.size() - tail, tail);
+    assert(rv.size() == QORE_AOT_SOURCE_ID_MAX);
+    id = std::move(rv);
+    return true;
 }
 
 //! Phase 4 slice 10d: emit per-file script register entry symbols
@@ -28098,7 +29069,10 @@ static bool buildAOTModuleInfoRecord(const QoreAOTModuleInfo& mod_info, QoreProg
     info.dependencies = mod_info.dependencies;
     // the builtin metadata that the module's code can have built in (qore#7183)
     info.builtin_api_identity = qore_aot_get_compile_builtin_api_identity();
-    info.unavailable_optional_modules = pp->unavailable_try_modules;
+    // and those of the modules that it requires (qore#6157)
+    if (!qore_aot_get_unavailable_try_modules(pp, info.unavailable_optional_modules, error)) {
+        return false;
+    }
     // the modules the module was compiled with, by name: the module loader checks those it loads for the module;
     // the names of the files of a depfile do not say which of them are modules (an %include file can have the name
     // of one)
@@ -28115,8 +29089,12 @@ static bool buildAOTModuleInfoRecord(const QoreAOTModuleInfo& mod_info, QoreProg
     }
     // the module's own module path directives, which its initialization searches as well (the module path lists that
     // appendModulePathListSections() stores for it): the loader finds the modules it checks with them
-    info.prepended_module_paths = pp->prepended_module_paths;
-    info.appended_module_paths = pp->appended_module_paths;
+    {
+        // read under the Program's lock, as everywhere after the Program is created
+        AutoLocker al(pp->module_path_lock);
+        info.prepended_module_paths = pp->prepended_module_paths;
+        info.appended_module_paths = pp->appended_module_paths;
+    }
     // the options that the module's directives gave the modules that they loaded, in directive order, for its
     // dependencies: the loader loads them in that order with these options, as the source does (qore#6406)
     // a module that declares functional domains also records the modules that it requested before its header, in
@@ -30206,7 +31184,10 @@ static bool emitScriptQoFromParsedProgram(QoreProgram* qpgm,
     qore_llvm_initialize_targets();
 
     llvm::LLVMContext ctx;
-    std::string mod_name_san = scriptBatchSourceId(target_canon);
+    std::string mod_name_san;
+    if (!qore_aot_script_source_id(target_canon, mod_name_san, error)) {
+        return false;
+    }
     auto module = std::make_unique<llvm::Module>(
         "qore_aot_script_" + mod_name_san, ctx);
 
@@ -31356,7 +32337,11 @@ bool QoreAOT::compileScriptFilesBatch(
                 XXH64(e.source.data(), e.source.size(), 0)});
         }
         e.source = stripIncludeDirectives(e.source);
-        e.out_path = out_dir + "/" + scriptBatchSourceId(e.canon) + ".qo";
+        std::string source_id;
+        if (!qore_aot_script_source_id(e.canon, source_id, error)) {
+            return false;
+        }
+        e.out_path = out_dir + "/" + source_id + ".qo";
         if (!dep_dir.empty()) {
             e.depfile_path = dep_dir + "/" + fileBasenameKeepExt(e.out_path) + ".d";
         }
@@ -32540,7 +33525,10 @@ bool QoreAOT::compileScriptAggregate(
                     return false;
                 }
                 const SrcEntry& e = entries[i];
-                std::string source_id = scriptBatchSourceId(e.canon);
+                std::string source_id;
+                if (!qore_aot_script_source_id(e.canon, source_id, error)) {
+                    return false;
+                }
                 native_register_symbols.push_back("qore_" + source_id + "_" + source_id
                     + "_script_native_register");
             }

@@ -24,7 +24,7 @@
           "message": "인증에 사용되는 Tally API 키입니다; `Authorization: Bearer` 헤더로 전송됩니다.\n\n[Tally 계정 설정](https://tally.so/settings/api)에서 API 키를 얻으세요"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 키"
         },
         "connection.VGFsbHlSZXN0Q2xpZW50.scheme.VGFsbHlSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

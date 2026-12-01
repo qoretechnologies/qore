@@ -24,7 +24,7 @@
           "message": "Klíč API pro Instantly používaný pro ověření pomocí Bearer tokenu.\n\n**Jak získat svůj klíč API:**\n1. Přihlaste se do svého účtu Instantly na https://app.instantly.ai\n2. Přejděte na Nastavení > Integrace > API\n3. Vytvořte nový klíč API s požadovanými oprávněními\n\n**Poznámka:** Přístup k API vyžaduje plán Growth nebo vyšší."
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klíč API"
         },
         "connection.SW5zdGFudGx5UmVzdENsaWVudA.scheme.SW5zdGFudGx5UmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

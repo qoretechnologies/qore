@@ -24,7 +24,7 @@
           "message": "Token API BaseLinker używany do uwierzytelniania. Jest wysyłany z każdym żądaniem jako nagłówek HTTP `X-BLToken` (token surowy, bez prefiksu `Bearer`).\n\n**Aby uzyskać token API:**\n1. Zaloguj się do panelu BaseLinker\n2. Otwórz **Konto i inne** → **Moje konto**\n3. Otwórz kartę **API**\n4. Wygeneruj nowy token i skopiuj jego wartość"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "Token API"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

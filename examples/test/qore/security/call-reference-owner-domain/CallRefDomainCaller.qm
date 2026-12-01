@@ -1,0 +1,85 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# module code that calls code that it is given, as QUnit's assertThrows() does, for
+# ../call-reference-owner-domain.qtest (qore#8053); each function returns the result or the error
+
+%modern
+
+module CallRefDomainCaller {
+    version = "1.0";
+    desc = "a module for call-reference-owner-domain.qtest";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace CallRefDomainCaller {
+    #! calls the code that it is given
+    public auto sub call(code c) {
+        try {
+            return c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! calls the code that it is given with a builtin function, which calls it from C++ code
+    public auto sub callBuiltin(code c) {
+        try {
+            return call_function_args(c);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! calls a method of an object with a builtin function
+    public auto sub callMethod(object o, string m) {
+        try {
+            return call_object_method(o, m);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! calls a method of an object in a background thread and returns its result or its error
+    public auto sub callInBackground(object o, string m) {
+        Queue q();
+        code c = sub () {
+            try {
+                q.push(call_object_method(o, m));
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        };
+        background c();
+        return q.get();
+    }
+
+    #! calls a method of an object directly
+    public auto sub direct(object o, string m) {
+        try {
+            switch (m) {
+                case "fsTouch": return o.fsTouch();
+                case "touch": return o.touch();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        throw "UNKNOWN-METHOD", m;
+    }
+
+    #! returns a call reference to a method of an object that this module code creates
+    public code sub ref(object o, string m) {
+        switch (m) {
+            case "fsTouch": return \o.fsTouch();
+            case "touch": return \o.touch();
+        }
+        throw "UNKNOWN-METHOD", m;
+    }
+
+    #! returns a call reference that this module code creates at run time
+    public code sub runtimeRef(object o, string m) {
+        return o.getCallReference(m);
+    }
+}

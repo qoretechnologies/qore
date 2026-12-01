@@ -16,7 +16,7 @@
           "message": "Час очікування з'єднання в мілісекундах (за замовчуванням: 30 секунд)"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.display_name": {
-          "source": "Connect Timeout",
+          "source": "Connect timeout",
           "message": "Тайм-аут з'єднання"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.Y29ubmVjdF90aW1lb3V0.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Символьна кодування, що використовується для декодування та кодування тіл повідомлень HL7"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.ZW5jb2Rpbmc.display_name": {
-          "source": "Payload Encoding",
+          "source": "Payload encoding",
           "message": "Кодування повідомлення"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.ZW5jb2Rpbmc.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Відхиляє входящі фрейми MLLP, розмір яких перевищує цю кількість байтів"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.bWF4X2ZyYW1lX3NpemU.display_name": {
-          "source": "Maximum Frame Size",
+          "source": "Maximum frame size",
           "message": "Максимальний розмір фрейму"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.bWF4X2ZyYW1lX3NpemU.short_desc": {
@@ -52,7 +52,7 @@
           "message": "Час очікування читання/запису сокета у мілісекундах (за замовчуванням: 30 секунд)"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.dGltZW91dA.display_name": {
-          "source": "I/O Timeout",
+          "source": "I/O timeout",
           "message": "Таймаут вводу/виводу"
         },
         "connection.TWxscFV0aWw.scheme.TWxscENvbm5lY3Rpb24.option.dGltZW91dA.short_desc": {

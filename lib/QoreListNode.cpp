@@ -532,7 +532,7 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* qore_list_private::newComplexListFromVal
         l = init.get<QoreListNode>();
         lti = qore_list_private::get(*l)->complexTypeInfo;
         if (lti && (QoreTypeInfo::equal(typeInfo, lti) || qore_list_keeps_typed_callables(typeInfo, lti))) {
-            return holder.release().get<QoreListNode>();
+            return holder.releaseAs<QoreListNode>();
         }
         // try to fold the type
         if (!l->is_unique()) {
@@ -558,7 +558,7 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* qore_list_private::newComplexListFromVal
                 return nullptr;
             }
 
-            if (!QoreTypeInfo::superSetOf(vti, entry.getTypeInfo())) {
+            if (!QoreTypeInfo::storesValueUnchecked(vti, entry)) {
                 if (ctor_args) {
                     if (acceptConstructorArg<Lexical>(vti, i.index(), entry, xsink, policy)) {
                         return nullptr;
@@ -584,7 +584,7 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* qore_list_private::newComplexListFromVal
         // value and releases the one it converted, which must not be released or read again (qore#7300)
         if (ctor_args) {
             // a single argument of the constructor, which is the element of the list
-            if (!QoreTypeInfo::superSetOf(vti, holder->getTypeInfo())) {
+            if (!QoreTypeInfo::storesValueUnchecked(vti, *holder)) {
                 acceptConstructorArg<Lexical>(vti, 0, *holder, xsink, policy);
             }
         } else if constexpr (Lexical) {
@@ -611,10 +611,13 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* qore_list_private::newComplexListFromVal
         l->priv->valid = true;
     }
     l->priv->complexTypeInfo = typeInfo;
-    return holder.release().get<QoreListNode>();
+    return holder.releaseAs<QoreListNode>();
 }
 
 #ifdef DEBUG
+std::atomic<int64> qore_dbg_live_lists{0};
+std::atomic<int64> qore_dbg_spare_lists{0};
+
 //! the number of lists that the current thread has created; see q_get_list_create_count()
 static thread_local int64 list_create_count = 0;
 
@@ -1141,14 +1144,10 @@ QoreListNode* qore_list_private::eval(ExceptionSink* xsink) {
             return nullptr;
         }
         //printd(5, "qore_list_private::eval() %d: '%s'\n", i, v->getFullTypeName());
-        // the value evaluated is released if the list cannot grow for it, which lost the reference to it (the argument
-        // of a call, for example) (qore#8117)
-        try {
-            nl->push(v, xsink);
-        } catch (const std::bad_alloc&) {
-            v.discard(xsink);
-            throw;
-        }
+        // the list owns the value whatever the outcome: if the list cannot grow for it (std::bad_alloc), push() has
+        // released it (pushNative(); qore#7950), so the reference to it (the argument of a call, for example) is not
+        // lost (qore#8117)
+        nl->push(v, xsink);
         assert(!*xsink);
     }
     return nl.release();
@@ -1519,29 +1518,42 @@ bool QoreListNode::derefImpl(ExceptionSink* xsink) {
 }
 
 // documented in qore_list_private.h
-bool qore_list_private::releaseForReuse(QoreListNode& list, ExceptionSink* xsink) {
+bool qore_list_private::releaseForReuse(QoreListNode& list, ExceptionSink* xsink, size_t max_allocated) {
     qore_list_private* p = list.priv;
-    if (!p->implicit_argv || list.reference_count() != 1 || p->freed || !p->valid
+    // the reference count is read inline, as QoreReferenceCounter::reference_count() reads it, without the call of
+    // that exported function (qore#7917)
+    if (!p->implicit_argv || list.references.load() != 1 || p->freed || !p->valid
             || p->weak_pinned.load(std::memory_order_relaxed) || p->weak_holders.load(std::memory_order_relaxed)
             || p->weakRefs.hasHolders() || p->eval_pos_map
-            // only storage of the size of a new list's is kept (a list that code kept and grew is freed)
-            || p->allocated > LIST_PAD + 1) {
+            // only storage of the size of a new list's is kept (a list that code kept and grew is freed), or of the
+            // size given (the larger spare list of a thread for calls of many arguments, see thread_take_call_args())
+            || p->allocated > max_allocated) {
         return false;
     }
-    // a list whose values the last release would leave to the loop of free_nested_containers() is released by it, so
-    // that its values are released when they would be (see qore_container_free_helper)
-    unsigned& depth = container_free_depth;
-    if (depth >= QORE_CONTAINER_FREE_RECURSION_DEPTH) {
-        return false;
+    // values that own nothing (ints, floats, bools, NOTHING...) need no release: a list of only such values (the element
+    // of a map over a list of ints, for example) is emptied without the depth of the container frees, which only nested
+    // containers use, and without the release of each value (qore#7917); an enum value owns a reference to its
+    // declaration without a node, and needsRef() is true for it as for a node
+    size_t first_node = 0;
+    while (first_node < p->length && !p->entry[first_node].needsRef()) {
+        ++first_node;
     }
-    // the values are released as QoreListNode::derefImpl() releases them with a qore_container_free_helper that frees
-    // them itself
-    ++depth;
-    for (size_t i = 0; i < p->length; ++i) {
-        p->entry[i].discard(xsink);
+    if (first_node < p->length) {
+        // a list whose values the last release would leave to the loop of free_nested_containers() is released by it,
+        // so that its values are released when they would be (see qore_container_free_helper)
+        unsigned& depth = container_free_depth;
+        if (depth >= QORE_CONTAINER_FREE_RECURSION_DEPTH) {
+            return false;
+        }
+        // the values are released as QoreListNode::derefImpl() releases them with a qore_container_free_helper that
+        // frees them itself
+        ++depth;
+        for (size_t i = first_node; i < p->length; ++i) {
+            p->entry[i].discard(xsink);
+        }
+        assert(depth);
+        --depth;
     }
-    assert(depth);
-    --depth;
     p->length = 0;
     p->obj_count = 0;
     // as a new list (see thread_push_single_implicit_arg())
@@ -1550,7 +1562,7 @@ bool qore_list_private::releaseForReuse(QoreListNode& list, ExceptionSink* xsink
     p->sb.release();
     // code that a destructor ran while the values were released and that took a reference to the list (the thread's
     // current implicit arguments) keeps it: it is not reused, and the caller releases its own reference
-    return list.reference_count() == 1;
+    return list.references.load() == 1;
 }
 
 size_t QoreListNode::size() const {

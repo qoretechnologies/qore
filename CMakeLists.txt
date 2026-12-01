@@ -287,6 +287,7 @@ set(LIBQORE_QPP_SRC
     lib/QC_Promise.qpp
     lib/QC_Semaphore.qpp
     lib/QC_AutoSemaphore.qpp
+    lib/QC_CancellationScope.qpp
     lib/QC_WaitGroup.qpp
     lib/QC_AbstractIterator.qpp
     lib/QC_AbstractQuantifiedIterator.qpp
@@ -1656,6 +1657,10 @@ qore_check_funcs(
     strcasecmp strcasestr strchr strdup strerror strncasecmp strspn strstr
     strtoll strtol symlink system tbbmalloc timegm unsetenv usleep vfork vprintf
 )
+# the atomic rename without replacing the target of rename_no_replace() (qore#8069): renameat2() on Linux (glibc 2.28
+# and later; otherwise the system call), renameatx_np() on macOS
+check_cxx_symbol_exists(renameat2 stdio.h HAVE_RENAMEAT2)
+check_cxx_symbol_exists(renameatx_np stdio.h HAVE_RENAMEATX_NP)
 qore_func_strerror_r()
 qore_gethost_checks()
 qore_find_pthread_setname_np()
@@ -1876,6 +1881,7 @@ set(LIBQORE_CPP_SRC
     lib/NegotiatingConnectionPollOp.cpp
     lib/QoreSandboxManager.cpp
     lib/QoreSandboxLimits.cpp
+    lib/QoreWatchdog.cpp
     lib/QoreSandboxMemory.cpp
     lib/DateTime.cpp
     lib/QoreLib.cpp
@@ -2249,6 +2255,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_SOURCE_DIR}/lib/NegotiatingConnectionPollOp.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreSandboxManager.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreSandboxLimits.cpp\"
+#include \"${CMAKE_SOURCE_DIR}/lib/QoreWatchdog.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreSandboxMemory.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/DateTime.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreLib.cpp\"
@@ -2507,6 +2514,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_BINARY_DIR}/QC_Promise.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_Semaphore.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_AutoSemaphore.cpp\"
+#include \"${CMAKE_BINARY_DIR}/QC_CancellationScope.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_WaitGroup.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_SSLCertificate.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_SSLPrivateKey.cpp\"
@@ -3134,6 +3142,10 @@ add_executable(qore-aot-ir-value-ids-test examples/test/ir/aot_ir_value_ids.cpp)
 target_include_directories(qore-aot-ir-value-ids-test PRIVATE
     ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(qore-aot-ir-value-ids-test PRIVATE libqore)
+add_executable(qore-ir-local-probe-set-test examples/test/ir/ir_local_probe_set.cpp)
+target_include_directories(qore-ir-local-probe-set-test PRIVATE
+    ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(qore-ir-local-probe-set-test PRIVATE libqore)
 add_executable(qore-aot-ir-statement-locations-test examples/test/ir/aot_ir_statement_locations.cpp)
 target_include_directories(qore-aot-ir-statement-locations-test PRIVATE
     ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
@@ -3146,6 +3158,11 @@ add_executable(qore-aot-ir-verify-test examples/test/ir/aot_ir_verify.cpp)
 target_include_directories(qore-aot-ir-verify-test PRIVATE
     ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(qore-aot-ir-verify-test PRIVATE libqore)
+# the late exception-edge elision of an invoke keeps the handler's phis while the block still branches there (qore#7904)
+add_executable(qore-late-exception-edge-phi-test examples/test/ir/late_exception_edge_phi.cpp)
+target_include_directories(qore-late-exception-edge-phi-test PRIVATE
+    ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(qore-late-exception-edge-phi-test PRIVATE libqore)
 add_executable(qore-aot-builtin-type-path-test examples/test/ir/aot_builtin_type_path_cache.cpp)
 target_include_directories(qore-aot-builtin-type-path-test PRIVATE
     ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
@@ -3221,6 +3238,11 @@ add_executable(qore-asn1-time-test EXCLUDE_FROM_ALL
 target_include_directories(qore-asn1-time-test PRIVATE
     ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include ${OPENSSL_INCLUDE_DIR})
 target_link_libraries(qore-asn1-time-test PRIVATE libqore ${OPENSSL_LIBRARIES})
+# the thread cleanup list changed while foreign threads end (qore#8090)
+add_executable(qore-thread-cleanup-list-test examples/test/qore/threads/thread_cleanup_list.cpp)
+target_include_directories(qore-thread-cleanup-list-test PRIVATE
+    ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(qore-thread-cleanup-list-test PRIVATE libqore Threads::Threads)
 add_executable(qore-native-thread-cleanup-test
     examples/test/qore/classes/ThreadPool/native_thread_cleanup.cpp)
 target_include_directories(qore-native-thread-cleanup-test PRIVATE

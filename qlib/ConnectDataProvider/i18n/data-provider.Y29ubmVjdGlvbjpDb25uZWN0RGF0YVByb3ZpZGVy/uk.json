@@ -52,7 +52,7 @@
           "message": "Приймати всі серверні сертифікати TLS без перевірки (тільки для тестування; за замовчуванням: True)"
         },
         "connection.Q29ubmVjdERhdGFQcm92aWRlcg.scheme.Q29ubmVjdENvbm5lY3Rpb24.option.YWNjZXB0X2FsbF9jZXJ0cw.display_name": {
-          "source": "Accept All Certs",
+          "source": "Accept all certs",
           "message": "Приймати всі сертифікати"
         },
         "connection.Q29ubmVjdERhdGFQcm92aWRlcg.scheme.Q29ubmVjdENvbm5lY3Rpb24.option.YWNjZXB0X2FsbF9jZXJ0cw.short_desc": {
@@ -140,7 +140,7 @@
           "message": "Увімкнути автоматичне виявлення служб через Connect рефлексію (за замовчуванням: True)"
         },
         "connection.Q29ubmVjdERhdGFQcm92aWRlcg.scheme.Q29ubmVjdENvbm5lY3Rpb24.option.dXNlX2Rpc2NvdmVyeQ.display_name": {
-          "source": "Use Discovery",
+          "source": "Use discovery",
           "message": "Використовувати виявлення"
         },
         "connection.Q29ubmVjdERhdGFQcm92aWRlcg.scheme.Q29ubmVjdENvbm5lY3Rpb24.option.dXNlX2Rpc2NvdmVyeQ.short_desc": {

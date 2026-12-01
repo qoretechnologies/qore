@@ -98,6 +98,28 @@
     string can be continued on the next line; it was kept as a newline before (see @ref string_escape_chars;
     <a href="https://github.com/qoretechnologies/qore/issues/786">issue 786</a>).
 
+    @par Rebuilding AOT Artifacts from Earlier 3.0 Development Builds
+    Rebuild executables, <tt>.qmod</tt> modules and <tt>.qo</tt> objects generated in AOT format v55 or earlier
+    with the current @ref qcc_tool "qcc" compiler. The runtime and linker require format v56.
+
+    @par Restricted Code Cannot Give a Module It Chose a Library Module's Name
+    A module that restricted or sandboxed code chooses, by its name in a module directory that it added itself or by its
+    path in its own parse directives, cannot take a library module's name and is private to that code, also when trusted
+    code loads it for that code; load library modules by their name (see @ref program_creator_restrictions;
+    <a href="https://github.com/qoretechnologies/qore/issues/7908">issue 7908</a>).
+
+    @par A Deleted Object or a Freed Weak Container Is No Value for a Type
+    A deleted object or a freed weak list or hash is @ref nothing for a type that accepts it (ex: \c *int) and a type
+    error otherwise (ex: a class type), also to select a variant, for a scalar <tt>cast&lt;&gt;</tt> and \c instanceof
+    (see @ref type_deleted_values; <a href="https://github.com/qoretechnologies/qore/issues/7760">issue 7760</a>,
+    <a href="https://github.com/qoretechnologies/qore/issues/7779">7779</a>).
+
+    @par Builtin APIs Raise RUNTIME-OVERLOAD-ERROR for a Deleted Object as a Class-Typed Argument
+    A builtin function or method with a class-typed parameter raises \c RUNTIME-OVERLOAD-ERROR for a deleted object
+    given for it, where it raised \c OBJECT-ALREADY-DELETED before, and @ref Qore::EventLoop::poll() "EventLoop::poll()"
+    leaves out an object deleted while it is polled (see @ref type_deleted_values;
+    <a href="https://github.com/qoretechnologies/qore/issues/7779">issue 7779</a>).
+
     @par Code Restricted from External Information Cannot Change the Environment
     @ref Qore::setenv() "setenv()", @ref Qore::unsetenv() "unsetenv()" and setting the process-information variables
     of another %Program raise \c SANDBOX-ACCESS-ERROR for code restricted with
@@ -451,6 +473,12 @@
     get or place an EDIFACT release in the process-wide registry, or see the locks of standard module classes
     (see @ref sandbox_module_state; <a href="https://github.com/qoretechnologies/qore/issues/6750">issue 6750</a>).
 
+    @par Subclasses of Restricted Code Do Not Reach the Private State of Lent Objects
+    The code of a class that code restricted from the file system, the network or external information declared, also
+    by parse options only, cannot use the non-public members and methods of an object of a trusted class that the host
+    lent it through inheritance (\c SANDBOX-OBJECT-ACCESS-ERROR; see @ref sandbox_lent_object_private_access;
+    <a href="https://github.com/qoretechnologies/qore/issues/8007">issue 8007</a>).
+
     @par Classes Declared by Sandboxed Code Have No Private Access to Trusted Classes
     A class declared by code that its sandbox restricts cannot use the private declarations, private constructors
     included, of a class declared by trusted code but can override them and call an overridden method's base version;
@@ -475,10 +503,10 @@
     @ref Qore::get_app_registry() "get_app_registry()" requires \c PROCESS, a parse error under \c PO_NO_PROCESS_CONTROL
     (@ref sandbox_process_wide_registries; <a href="https://github.com/qoretechnologies/qore/issues/6749">issue 6749</a>).
 
-    @par Sandboxed Code Cannot Change the Process-Wide Registries of Standard Modules
-    The registries of schemes, location handlers, lookups, resolvers, serializers, codecs, schemas, types and YAML tag
-    handlers of the standard modules refuse registrations, replacements and removals from sandboxed code, also when it
-    has the \c PROCESS_CONTROL domain (see @ref sandbox_module_state;
+    @par Restricting Sandboxes Prevent Changes to the Process-Wide Registries of Standard Modules
+    Standard module registries for schemes, location handlers, lookups, resolvers, serializers, codecs, schemas,
+    types and YAML tags refuse changes by code restricted by its sandbox, even with the \c PROCESS_CONTROL domain
+    (see @ref sandbox_module_state and @ref sandbox_process_wide_registries for trusted governed callers;
     <a href="https://github.com/qoretechnologies/qore/issues/6747">issue 6747</a>).
     @par Code That Is Not Trusted Loads Native Code Only From the Module Path
     A binary module (also a module compiled with \c qcc) from outside the process-wide module path is not loaded for
@@ -543,6 +571,10 @@
     A WebSocket text message or close reason that is not valid UTF-8 closes the connection with code 1007 (RFC 6455
     section 8.1) before the application sees it, in @ref websockethandlerintro "WebSocketHandler" and
     @ref websocketclientintro "WebSocketClient" over HTTP/1.1, HTTP/2 and HTTP/3 (issues #6554, #6604).
+
+    @par Reading a WebSocket Text Frame Checks Its Encoding
+    @ref WebSocketUtil::ws_read_message() "ws_read_message()" raises \c WEBSOCKET-INVALID-PAYLOAD when a complete
+    text frame with no extension bits contains invalid UTF-8 (issue #6756).
 
     @par Error Responses Give No Exception Location Unless Debugging Is Enabled
     The error responses for an exception of @ref httpserverintro "HttpServer", @ref resthandlerintro "RestHandler"
@@ -683,11 +715,6 @@
     options and @ref Qore::Program::replaceParseOptions() "Program::replaceParseOptions()" can no longer remove the
     restrictions of a locked child Program, and an independent Program of restricted code takes and locks that code's
     restrictions; see @ref locked_parse_options.
-
-    @par A Deleted Object Keeps Its Class for Overload Selection
-    A deleted object now selects a variant by its class in every execution mode, at parse time and at run time (see
-    @ref overloading_deleted_objects); it matched no class type when the variant was resolved at run time, so such a
-    call raised \c RUNTIME-OVERLOAD-ERROR or selected another variant, depending on the mode and the call form.
 
     @par Undefined or Invalid Types in cast<>() of NOTHING Are Parse Errors
     A @ref cast "cast<>()" of a literal or constant @ref nothing to an or-nothing type or under
@@ -937,11 +964,9 @@
     A program or module built with @ref qcc_tool "qcc" can hand a temporary argument directly to a method that
     reassigns its parameter and requires a runtime supporting the new AOT format (issue #6860).
 
-    @par Binary Modules Implement Module API 2.3
-    Every external binary module must be rebuilt for module API 2.3, which registers its metadata with a
-    \c {name}_qore_module_desc() function, reports initialization errors as exceptions, covers all public ABI changes
-    of %Qore 3.0 and lets a module command handler judge the code that issues a command; a module built for another
-    module API is not found by its feature name (see "Developing Qore Modules" in the C++ API docs; issues #6419, #6936).
+    @par Binary Modules Implement Module API 2.4
+    Rebuild external binary modules against the %Qore 3.0 headers for @ref module_api_version "module API 2.4",
+    which preserves opaque references when value holders transfer ownership (issue #6049).
 
     @par AsyncSocketIo 3.0 Requires an Owner for Each Operation and Has No exec() Method
     @ref AsyncSocketIo::AsyncSocketIoController::submit() "AsyncSocketIoController::submit()" requires an \c owner
@@ -1573,6 +1598,11 @@
     <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par Debuggers Get the Runtime's Warnings
+    @ref Qore::DebugProgram::onWarning() "DebugProgram::onWarning()" gives a debugger the warnings about the programs
+    that it debugs, such as the warning for code compiled without \c qcc \c -g, which DebugProgramControl sends to its
+    clients, \c qdbg shows and the VS Code adapter shows in the debug console (see @ref debugging_warnings).
+
 
     @par Option Descriptions and Usage Text in GetOpt
     A @ref Qore::GetOpt "GetOpt" option can be given with its description (@ref Qore::GetOptOptionInfo
@@ -1642,6 +1672,11 @@
     \c v6only key of the @ref socket_info_hash "socket information hash"
     (<a href="https://github.com/qoretechnologies/qore/issues/7951">issue 7951</a>).
 
+    @par Atomic Rename Without Replacing the Target
+    @ref Qore::rename_no_replace() "rename_no_replace()" renames a path only if the target does not exist, checking
+    and renaming atomically, so that of concurrent renames to one absent target exactly one succeeds
+    (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>).
+
     @par Calls Confined to a Directory
     @ref Qore::SandboxManager::callWithFilesystemRoot() "SandboxManager::callWithFilesystemRoot()" confines the
     file-system access of a call to a directory by real path, pinned against concurrent path changes, in addition to
@@ -1670,6 +1705,17 @@
     capabilities, deferral) apply only to code that a restricting sandbox governs, also code acting for it, which cannot
     send @ref Qore::Program::issueModuleCmd() "module commands" to another Program; trusting sandboxes keep interrupts,
     limits and I/O policies (@ref sandbox_manager_classes; <a href="https://github.com/qoretechnologies/qore/issues/7737">issue 7737</a>).
+
+    @par Builtin Objects Retain Their Creator's Restrictions
+    Objects of builtin classes, including binary module classes, record the restrictions of the code that creates or
+    copies them. A builtin method that checks its caller applies those restrictions when trusted code calls it under
+    @ref Qore::SandboxManager::callWithSystemPolicy() "callWithSystemPolicy()" (issue #7039).
+
+    @par Process-Wide Registrations by Trusted (Governed) Code
+    Code that a trusted (governed) sandbox governs registers process-wide values that it creates in
+    @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()" in the registries of the library and of
+    the standard modules, which check them (@ref Qore::SandboxManager::checkProcessWideRegistrationOf() "checkProcessWideRegistrationOf()")
+    (@ref sandbox_process_wide_registries; <a href="https://github.com/qoretechnologies/qore/issues/7745">issue 7745</a>, <a href="https://github.com/qoretechnologies/qore/issues/7838">issue 7838</a>).
 
     @par Configurable Exception Report Limit
     @ref exception_report_limit "QORE_EXCEPTION_REPORT_LIMIT" controls how many chained exceptions appear in an
@@ -2030,7 +2076,8 @@
       @ref sandbox_resource_limits "wall time", @ref sandbox_cpu_limit "CPU time" and @ref sandbox_stack_limit "stack size"
       limits, a @ref sandbox_memory_limit "memory limit" and safe interruption of running code; see @ref sandboxing (issues
       <a href="https://github.com/qoretechnologies/qore/issues/5000">5000</a>, <a href="https://github.com/qoretechnologies/qore/issues/5581">5581</a>)
-    - @ref thread_cancellation "cooperative thread cancellation" with @ref Qore::cancel_thread() "cancel_thread()"
+    - @ref thread_cancellation "cooperative thread cancellation" with @ref Qore::cancel_thread() "cancel_thread()",
+      whose requests are kept per requester, and @ref cancel_scopes "cancellation scopes"
     - threading primitives @ref Qore::Thread::Future "Future", @ref Qore::Thread::Channel "Channel",
       @ref Qore::Thread::WaitGroup "WaitGroup", @ref Qore::Thread::Semaphore "Semaphore",
       @ref Qore::call_async() "call_async()" and @ref Qore::parallel_map() "parallel_map()"; see
@@ -2163,10 +2210,10 @@
     library code whether it may resolve ambient data or credentials of the host for its caller (see
     @ref sandbox_ambient_host_data; <a href="https://github.com/qoretechnologies/qore/issues/6844">issue 6844</a>).
 
-    @par Process-Wide Registries Refuse Sandboxed Code
+    @par Process-Wide Registries Refuse Changes by Code Restricted by Its Sandbox
     Process-wide callback, hook and handler registries, the async I/O controller settings, the module blacklist and
     options and the factory, child data provider and SSH provider registries of the standard modules refuse changes by
-    sandboxed code (\c SANDBOX-REGISTRATION-ERROR; see @ref sandbox_process_wide_registries; issues <a href="https://github.com/qoretechnologies/qore/issues/6743">6743</a>,
+    code restricted by its sandbox (\c SANDBOX-REGISTRATION-ERROR; see @ref sandbox_process_wide_registries; issues <a href="https://github.com/qoretechnologies/qore/issues/6743">6743</a>,
     <a href="https://github.com/qoretechnologies/qore/issues/6836">6836</a>, <a href="https://github.com/qoretechnologies/qore/issues/6744">6744</a>).
 
     @par Sandbox Enforcement Levels
@@ -2232,10 +2279,16 @@
     sandboxed callers are refused the actions, factories and connections of an app that is not sandbox-aware (see
     @ref sandbox_external_io).
 
+    @par Cancellation Scopes
+    @ref Qore::Thread::CancellationScope "CancellationScope" bounds the code of a thread with a deadline or request of
+    its own that only its release withdraws, so a deadline or budget never discards another requester's cancellation;
+    see @ref cancel_scopes (<a href="https://github.com/qoretechnologies/qore/issues/7941">issue 7941</a>).
+
     @par C++ API: Cancellable Waits in Binary Modules
-    \c qore_cancellable_poll() and the \c QoreCancelWakeupHelper class let a binary module's waits end when the
-    thread is @ref thread_cancellation "cancelled" or its %Program is @ref sandbox_interrupt "interrupted"; see
-    @ref interruptible_io_module_guide "Interruptible I/O in Binary Modules".
+    \c qore_cancellable_poll() and \c QoreCancelWakeupHelper end a binary module's waits when the thread is
+    @ref thread_cancellation "cancelled" or its %Program is @ref sandbox_interrupt "interrupted", and
+    \c qore_cancel_scope_enter() (\c QoreCancelScopeHelper) bounds module code with a cancellation scope; see
+    @ref cancel_scopes and @ref interruptible_io_module_guide "Interruptible I/O in Binary Modules".
 
     @par C++ API: Declarations Report Their Program
     \c TypedHashDecl::getProgram() and \c QoreEnumDecl::getProgram() return the %Program that owns a declaration, and
@@ -2356,6 +2409,7 @@
       @ref debugger_running_code).
 
     @subsection qore_3_0_0_updated_modules Updated Modules
+
     - @ref astparserintro "astparser" module
       - a <a href="https://tree-sitter.github.io/tree-sitter/">tree-sitter</a> parser backend giving a full concrete
         syntax tree of all %Qore constructs, including brace-delimited regex expressions
@@ -2412,6 +2466,8 @@
         @ref httpclientiointro "HttpClientIo" I/O with HTTP/2 and HTTP/3; the \c http_version option accepts
         \c "auto" (the default), \c "2.0" and \c "3.0"
       - connection texts can be translated (see @ref connectionprovider_presentation)
+      - English @ref connectionprovider_presentation "connection option labels" in bundled providers use
+        sentence case (issue #8120)
       - connection option errors name the options but no longer contain the options provided or the values of
         sensitive options, which can be credentials (see @ref connectionprovider_3_1;
         <a href="https://github.com/qoretechnologies/qore/issues/6467">issue 6467</a>)
@@ -2509,6 +2565,8 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/6604">issue 6604</a>)
       - the \c lock of a root directory holds against symbolic links (see @ref filedataprovider_root_lock)
         (<a href="https://github.com/qoretechnologies/qore/issues/7821">issue 7821</a>)
+      - \c create and \c mkdir take the \c exclusive option, and the \c mkdir response the \c created field (see
+        @ref filedataprovider_no_replace; <a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>)
       - see @ref filedataprovider_v2_2 for all changes
 
     - @ref filelocationhandlerintro "FileLocationHandler" module
@@ -2546,6 +2604,9 @@
         (see @ref fsutil_v1_5, issue #3000)
       - @ref FsUtil::remove_tree() and @ref FsUtil::TmpDir can remove entries whose names use a different
         encoding from the process
+      - the new @ref FsUtil::create_file_no_replace() writes a file that appears at its path only complete and never
+        replaces a file there (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>)
+      - see @ref fsutil_v1_4 for all changes
 
     - @ref ftpclientdataproviderintro "FtpClientDataProvider" module
       - the \c get-file request takes the \c encoding_errors field for text (see @ref encoding_errors)
@@ -2601,6 +2662,7 @@
         @ref httpserverhttp3)
       - limits on decompressed request bodies, HTTP/1.0 compliance fixes, and the \c after_send callback (see
         @ref httpserver_after_send)
+      - a trusted handler can request closure of an individual HTTP/1.x session during setup (see @ref http_session_token, issue #8134)
       - the thread of a persistent HTTP/1.x connection does not count against \c max_handler_threads
         (<a href="https://github.com/qoretechnologies/qore/issues/5758">issue 5758</a>)
       - the \c http_fields_at_top_level option gives the fields of a request only under \c "headers" (see
@@ -3228,8 +3290,9 @@
     - @ref unbouncerestclientintro "UnbounceRestClient": REST client for the Unbounce API
     - @ref unleasheddataproviderintro "UnleashedDataProvider": data provider for Unleashed inventory management
     - @ref unleashedrestclientintro "UnleashedRestClient": REST client for the Unleashed API
-    - @ref unstructureddataproviderintro "UnstructuredDataProvider": Unstructured.io document and workflow actions with processing
-      locality and billing metadata
+    - @ref unstructureddataproviderintro "UnstructuredDataProvider": Unstructured.io document, workflow and
+      @ref unstructureddataproviderextract "structured data extraction" actions with processing
+      locality and billing metadata (issue #8146)
     - @ref unstructuredrestclientintro "UnstructuredRestClient": REST client for the Unstructured.io APIs
     - @ref urldownloaderintro "UrlDownloader": URL downloads with progress, time limits and cancellation; the
       engine of \c qget
@@ -3276,6 +3339,36 @@
       day on the target day near a UTC offset change, instead of giving an instant an hour or more away, and resolves a
       local time in a gap or an overlap as date construction does
       (<a href="https://github.com/qoretechnologies/qore/issues/8184">issue 8184</a>)
+
+    - @ref Qore::Program::findFunctionVariants() "Program::findFunctionVariants()" could return variants of
+      \c copy() when asked for \c methodGate() on a class without that gate (issue #8102).
+
+    - the type in the declaration of a global variable is resolved in the namespace of the variable, before the code
+      that uses the variable, not in the namespace of the code that used it first; a use with the namespace path
+      aborted a debug build (see @ref global_variable_type_resolution;
+      <a href="https://github.com/qoretechnologies/qore/issues/8047">issue 8047</a>)
+    - a @ref Qore::Program "Program" created while restricted code is on the call stack takes and locks the
+      functional-domain restrictions of that code whatever code creates it, and no code is parsed for that code in a
+      Program with fewer restrictions (@ref program_creator_restrictions;
+      <a href="https://github.com/qoretechnologies/qore/issues/7860">issue 7860</a>)
+    - the @ref remove "remove" and @ref delete "delete" operators on a variable that holds a reference to a member of
+      an object remove the member of the object that the reference names; in the AST interpreter, code with no object
+      of its own crashed (<a href="https://github.com/qoretechnologies/qore/issues/8094">issue 8094</a>)
+    - @ref Qore::mkdir() "mkdir()" and @ref Qore::mkdir_ex() "mkdir_ex()" with \c parents and
+      @ref Qore::Dir::create() "Dir::create()" failed with \c DIR-CREATE-FAILURE (\c EEXIST) when another thread or
+      process created one of the missing directories at the same time; such a directory is no longer an error
+      (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>)
+    - @ref FsUtil::move_path() "move_path()", @ref FsUtil::copy_path() "copy_path()" and the \c move and \c copy
+      actions of @ref filedataproviderintro "FileDataProvider" without \c overwrite could replace a target created
+      concurrently after their check; they now never replace a target (see @ref fsutil_v1_4;
+      <a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>)
+    - the thread cleanup list of the binary modules can be changed while threads that end run it, and a module can
+      remove its own function with the new \c tclist.remove() (\c tclist.pop() removed the most recently added
+      function, also of another module); see "Thread Cleanup Functions" in the module development guide of the C++ API
+      documentation (<a href="https://github.com/qoretechnologies/qore/issues/8090">issue 8090</a>)
+    - @ref datastreamclientintro "DataStreamClient" now includes the HTTP response status in \c ex.arg.status_code
+      when rethrowing a server-defined error (issue #8114)
+
     - @ref HttpServer::HttpServer::stopListener() "HttpServer::stopListener()" and the other methods that find a
       listener by its name or bind address find the first listener of a server (ID 0), and the stop of a listener
       added on a random port releases its bind address, so that the port can be bound again
@@ -3284,6 +3377,9 @@
       that sets only options in effect, and a @ref Qore::Program::disableParseOptions() "disableParseOptions()" call
       that disables only options that are not, as they change nothing; the lock applies to every change as before
       (<a href="https://github.com/qoretechnologies/qore/issues/8070">issue 8070</a>)
+    - an @ref assignment_operator assignment or other update of an lvalue now releases the value it was holding if
+      memory runs out while saving that value for later release
+      (<a href="https://github.com/qoretechnologies/qore/issues/8081">issue 8081</a>)
     - when the result of the @ref extract "extract operator" is unused, Qore now releases removed values after
       unlocking the lvalue, preventing a deadlock if a destructor reads that lvalue
       (<a href="https://github.com/qoretechnologies/qore/issues/8034">issue 8034</a>)
@@ -3309,7 +3405,13 @@
     - a stack overflow in the primary thread of a process with a large environment raises \c STACK-LIMIT-EXCEEDED on
       Linux and macOS; it crashed the process, as the stack limit did not account for the arguments and environment at
       the top of the stack (see get_stack_size();
+
+    - a stack overflow in the initial thread raises \c STACK-LIMIT-EXCEEDED with a large environment, and where a
+      program initialized the library in a thread with its own stack storage; it crashed the process, as the stack
+      limit was not derived from the bounds of the stack (see get_stack_size();
       <a href="https://github.com/qoretechnologies/qore/issues/8031">issue 8031</a>)
+    - copying a @ref list_type "list" now releases the partially built copy if an element cannot be copied because
+      memory is exhausted (<a href="https://github.com/qoretechnologies/qore/issues/7950">issue 7950</a>)
     - an @ref ftppollerintro "FtpPoller" poller skips a subdirectory of a polled directory by its type in the
       server's listing; on a server that gives the modification time of a directory, it polled it as a file, which
       failed the poll and delayed every file by the error delay; an entry that cannot be retrieved is skipped with an
@@ -3427,6 +3529,12 @@
       as a class created from Java by the \c jni module) gets the ancestors that the parent class gets afterwards,
       so that its objects are instances of them and keep their private data
       (<a href="https://github.com/qoretechnologies/qore/issues/7614">issue 7614</a>)
+    - if allocation fails while @ref Qore::Program::importClass() "Program::importClass()" imports a class or while
+      %Qore copies the classes of a %Program's namespace, it releases the copies made and leaves the source unchanged
+      (<a href="https://github.com/qoretechnologies/qore/issues/7708">issue 7708</a>, issues #7840 and #7841)
+    - a concurrent class import copies a consistent value and initialization state for each
+      @ref static_class_variables "static class variable", including one whose initializer is running
+      (issues #7843 and #7876)
     - @ref Qore::Serializable "Serializable" did not apply the member access of the classes declared by trusted code to
       sandboxed code, which could read and set their non-public state through serialization (see
       @ref sandbox_serialization; <a href="https://github.com/qoretechnologies/qore/issues/7146">issue 7146</a>)
@@ -3452,8 +3560,9 @@
       removeFile()) refuse a name with a slash or backslash, and the @ref sandbox_filesystem "sandbox file-system policy"
       checks the path that is created or removed
       (<a href="https://github.com/qoretechnologies/qore/issues/7662">issue 7662</a>)
-    - Type mismatch and member access errors identify same-named classes by their @ref namespace_paths "namespace
-      paths", including a program's root class and a class in a Qore sub-namespace (issue #7378).
+    - Type mismatch and member access errors identify same-named classes by their
+      @ref namespace_paths "namespace paths", including a program's root class and a class in a Qore sub-namespace
+      (issue #7378).
     - fixed a memory-safety issue with a child @ref Qore::Program "Program" that outlives its parent: the parent's
       classes, hashdecls and enums that the child did not inherit but that its inherited functions, constants,
       typedefs or global variables name are now kept with the child
@@ -3988,7 +4097,7 @@
       handler leaves on a server thread (its persistence, its close notification and its user thread context) is
       kept for that handler only, so that a handler of another tenant that runs on the same thread later neither sees
       nor uses it (see @ref httputil1_6 and @ref http1_7; issue #6847)
-    - @ref httpserverutilintro "HttpServerUtil" module: a request to a handler whose authenticator was deleted fails
+    - @ref httpserverutilintro "HttpServerUtil" module: a request to a handler whose authenticator was deleted after the handler was created fails
       closed with an error response instead of being served without authentication, in every handler family (see
       @ref HttpServer::AbstractHttpRequestHandler::authenticateRequest() "AbstractHttpRequestHandler::authenticateRequest()";
       issue #7903)
@@ -4050,6 +4159,8 @@
     - the parse of a class hierarchy with diamonds (a class inherited through more than one path) visits each
       ancestor of a class once, so that a chain of a few dozen diamonds no longer takes exponential time to parse (see
       @ref inheritance; issue #6499)
+    - when parsing a deep @ref inheritance "class hierarchy" reaches the stack limit, the parser avoids repeated
+      walks of the same ancestors while reporting the error (issue #7964)
     - the creation of an object of a class whose hierarchy reaches a class without a constructor through more than
       one path walks the base classes of that class once, not once per path, which took exponential time in a chain
       of diamonds (see @ref inheritance; issue #6513)
@@ -4232,9 +4343,9 @@
       @ref Qore::hours() "hours()", @ref Qore::minutes() "minutes()", @ref Qore::seconds() "seconds()",
       @ref Qore::milliseconds() "milliseconds()" and @ref Qore::microseconds() "microseconds()" now raise
       \c INVALID-DATE for a value that a relative date cannot hold; it wrapped to another duration (issue #6101)
-    - a float out of the range of an integer, an infinite float and NaN now @ref float_to_int_conversion "convert to an
-      integer" as a number does in every mode, saturated with NaN giving 0; the result was undefined and differed
-      between the execution modes (issue #6181)
+    - a float out of the range of an integer, an infinite float and NaN now
+      @ref float_to_int_conversion "convert to an integer" as a number does in every mode, saturated with NaN giving 0;
+      the result was undefined and differed between the execution modes (issue #6181)
     - an absolute date from an arbitrary-precision numeric value (ex: a \c softdate assignment) has the right
       microseconds (\c 1731690000.5n gave a date 16 seconds later), and a value out of range, infinity and NaN
       @ref conversions "convert to seconds" as an integer conversion does (issue #6212)
@@ -4374,6 +4485,8 @@
     - @ref WebSocketUtil::ws_read_message() "ws_read_message()" read a 64-bit WebSocket frame length with its most
       significant bit set as a negative length, and then read the socket until the peer closed it, buffering without
       limit; such a frame is now an error (issue #5878)
+    - @ref WebSocketUtil::ws_read_message() "ws_read_message()" previously tagged text frames with the socket's
+      encoding and now returns them as UTF-8 (issue #6756)
     - @ref WebSocketUtil::ws_read_message() "ws_read_message()" accepted a close frame with a one-byte payload or a
       close code that a close frame may not have (ex: 1005, 1006, 999); it is now an error (issue #6755)
     - the parse result types of the @ref plus_operator "+", @ref minus_operator "-", @ref multiplication_operator "*"

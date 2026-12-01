@@ -16,8 +16,8 @@
           "message": "A connection to the Mews REST API"
         },
         "connection.TWV3c1Jlc3RDbGllbnQ.scheme.TWV3c1Jlc3RDb25uZWN0aW9u.option.YWNjZXNzX3Rva2Vu.display_name": {
-          "source": "Mews Account Token",
-          "message": "Mews Account Token"
+          "source": "Mews account token",
+          "message": "Mews account token"
         },
         "connection.TWV3c1Jlc3RDbGllbnQ.scheme.TWV3c1Jlc3RDb25uZWN0aW9u.option.YWNjZXNzX3Rva2Vu.short_desc": {
           "source": "The Mews account token for access to the given Mews instance",
@@ -28,8 +28,8 @@
           "message": "The Mews account token for access to the given Mews instance"
         },
         "connection.TWV3c1Jlc3RDbGllbnQ.scheme.TWV3c1Jlc3RDb25uZWN0aW9u.option.Y2xpZW50.display_name": {
-          "source": "Mews Client",
-          "message": "Mews Client"
+          "source": "Mews client",
+          "message": "Mews client"
         },
         "connection.TWV3c1Jlc3RDbGllbnQ.scheme.TWV3c1Jlc3RDb25uZWN0aW9u.option.Y2xpZW50.short_desc": {
           "source": "The Mews client value for requests",
@@ -40,8 +40,8 @@
           "message": "The Mews client value for requests"
         },
         "connection.TWV3c1Jlc3RDbGllbnQ.scheme.TWV3c1Jlc3RDb25uZWN0aW9u.option.Y2xpZW50X3Rva2Vu.display_name": {
-          "source": "Mews Client Token",
-          "message": "Mews Client Token"
+          "source": "Mews client token",
+          "message": "Mews client token"
         },
         "connection.TWV3c1Jlc3RDbGllbnQ.scheme.TWV3c1Jlc3RDb25uZWN0aW9u.option.Y2xpZW50X3Rva2Vu.short_desc": {
           "source": "The Mews client token for access to the given Mews instance",

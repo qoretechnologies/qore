@@ -128,6 +128,19 @@ public:
         return keymap.find(key) != keymap.end();
     }
 
+    //! gives references to the private data with their class IDs (qore#7745), not the virtual entries of base classes,
+    //! which share the private data of the class that created it; each entry is referenced once it is in the vector,
+    //! so that the caller releases every entry given, also when an allocation fails
+    DLLLOCAL void getReferencedEntries(std::vector<std::pair<qore_classid_t, AbstractPrivateData*>>& entries) const {
+        for (const auto& i : keymap) {
+            if (!i.second.first || i.second.second) {
+                continue;
+            }
+            entries.push_back({i.first, i.second.first});
+            i.second.first->ref();
+        }
+    }
+
     DLLLOCAL void addToString(QoreString* str) const {
         for (keymap_t::const_iterator i = keymap.begin(), e = keymap.end(); i != e; ++i)
             str->sprintf("%d=<%p>, ", i->first, i->second.first);
@@ -310,12 +323,20 @@ public:
     QoreProgram* pgm;
     //! Immutable creation context; does not retain a Program or any Qore object
     QoreSandboxContext* sandbox_provenance = nullptr;
+    //! The restrictions of the code that created (or copied) an object of a class of a Program that is not a module's
+    //! that inherits a builtin class, applied for the calls of its builtin methods only (QoreBuiltinOriginFrame), or
+    //! nullptr (qore#7039)
+    /** The class's own methods run with its Program on the stack, which decides for them (they record nothing, see
+        qore_creation_origin_for()); the builtin methods that it inherits run where the creating code is not on the stack
+    */
+    QoreSandboxContext* builtin_origin = nullptr;
     //! The sandbox context that owns the object, or nullptr if no sandbox owns it (qore#6842)
     /** Set if sandboxed code created the object, or trusted class code directly in a method of an object that the
         sandbox that its caller is governed by owns (the object then also takes that object's provenance): then it
         is \c sandbox_provenance (not referenced again); or if trusted code transferred the object to the sandboxed
-        code that it served (qore_transfer_object_to_caller()): then it is the caller's context (referenced), which
-        is set once and never changed
+        code that it served (qore_transfer_object_to_caller()), or created it in a detached call (see
+        setCreatorOwnership(); qore#7745): then it is a context of its own (referenced), which is set once and never
+        changed
     */
     std::atomic<QoreSandboxContext*> sandbox_owner{nullptr};
     //! true if the object is a capability (qore#7052): an object of module code that the host's code created without
@@ -953,7 +974,7 @@ public:
             if (mi->access > Public && class_ctx) {
                 if constexpr (SW == SW_CHECK) {
                     // a load and a branch while no code in the process is sandboxed
-                    if (qore_sandboxed_code_active()
+                    if (qore_owner_rules_active(class_ctx)
                             && checkSandboxedMemberWrite(mem, class_ctx, xsink)) {
                         return -1;
                     }
@@ -1030,18 +1051,40 @@ public:
     //! Returns true if the code of class \a class_ctx may not write the non-public members of the object (qore#6842)
     /** The code of a class that sandboxed code declared (qore_class_private::isSandboxedCode()) may write a non-public
         member of an object that is not of that class or of a subclass of it only if its sandbox created the object
-        (qore_sandbox_current_code_created()).  Looks up the sandboxes of the thread: must be called without the
-        object's lock
+        (qore_sandbox_current_code_created()); the code of a class that code restricted from a lent domain declared
+        never writes one of an object with lent state (lentStateDeniedIntern(), qore#8007).  Looks up the sandboxes
+        of the thread: must be called without the object's lock
 
         @param class_ctx the class of the writing code, or nullptr (no access to non-public members)
     */
     DLLLOCAL bool sandboxedWriterDenied(const qore_class_private* class_ctx) const {
-        return class_ctx && qore_sandboxed_code_active()
+        return class_ctx && qore_owner_rules_active(class_ctx)
             && sandboxedWriterDeniedIntern(*class_ctx);
     }
 
     //! see sandboxedWriterDenied()
     DLLLOCAL bool sandboxedWriterDeniedIntern(const qore_class_private& class_ctx) const;
+
+    //! Returns true if the code of class \a class_ctx, which sandboxed code did not declare, may not use the
+    //! non-public members and methods of the object, which has lent state (qore#8007)
+    /** The owner rule of sandboxed code (sandboxedWriterDeniedIntern()) for an object with lent state (lent_state: an
+        object that trusted code lent, what its methods create, and copies of them): the code of a class that code
+        restricted from a domain that the object is lent for declared (by the parse options of its Program: the file
+        system, the network or external information) does not use the non-public members and methods of the object
+        through inheritance, unless the object is of that class or of a subclass of it (the restricted code's own
+        object).  A builtin class and a class of trusted code are not restricted; the class of a Program that has
+        released it is judged by the options that the Program had then.  Takes no lock but the class's data lock
+        (qore_class_private::dataLock()), so it can be called with the object's lock held
+
+        @param class_ctx the class of the code, which sandboxed code did not declare
+    */
+    DLLLOCAL bool lentStateDeniedIntern(const qore_class_private& class_ctx) const;
+
+    //! Returns true if the object has lent state and lentStateDeniedIntern() refuses the code of class \a class_ctx
+    //! its non-public members and methods (qore#8007)
+    DLLLOCAL bool lentStateDenied(const qore_class_private& class_ctx) const {
+        return lent_state && lentStateDeniedIntern(class_ctx);
+    }
 
     //! Raises \c SANDBOX-OBJECT-ACCESS-ERROR for a write of a non-public member that the sandboxed write rule refuses
     DLLLOCAL void raiseSandboxedMemberWriteError(const char* mem, const qore_class_private* class_ctx,
@@ -1050,7 +1093,9 @@ public:
     //! Returns true if the code of class \a class_ctx may not read the non-public members of the object (qore#7033)
     /** The rule of writes (sandboxedWriterDenied()) applies to reads as well: the code of a class that sandboxed code
         declared reads a non-public member of an object that is not of that class or of a subclass of it only if its
-        sandbox created the object.  Looks up the sandboxes of the thread: must be called without the object's lock
+        sandbox created the object, and the code of a class that code restricted from a lent domain declared never
+        reads one of an object with lent state (qore#8007).  Looks up the sandboxes of the thread: must be called
+        without the object's lock
 
         @param class_ctx the class of the reading code, or nullptr (no access to non-public members)
     */
@@ -1071,7 +1116,7 @@ public:
     */
     DLLLOCAL int checkSandboxedMemberRead(const char* mem, const qore_class_private* lookup_ctx,
             const qore_class_private* reader_ctx, ExceptionSink* xsink) const {
-        if (!reader_ctx || !qore_sandboxed_code_active()) {
+        if (!reader_ctx || !qore_owner_rules_active(reader_ctx)) {
             return 0;
         }
         return checkSandboxedMemberReadIntern(mem, lookup_ctx, *reader_ctx, xsink);
@@ -1086,8 +1131,12 @@ public:
     /** The code of a class that sandboxed code declared cannot call a non-public method of an object that its sandbox
         did not create, with the exemptions of the sandboxed write and read rules (sandboxedWriterDenied()): calling a
         method of an object is a read or a change of its state that the method's class does not offer to every caller.
-        A call of a public method, and one while no code in the process is sandboxed, costs a compare and a load and
-        a branch; must be called before the call switches to the method's class context
+        The code of a class that code restricted from a lent domain declared cannot call one of an object with lent
+        state that is not of its class or of a subclass of it (lentStateDeniedIntern(), qore#8007).  A call of a
+        public method, and one while no code in the process is sandboxed or restricted from a lent domain, costs a
+        compare and a load and a branch; while no code is sandboxed, a call of a non-public method by the code of a
+        class whose source Program never restricted a lent domain is not checked further either
+        (qore_sandboxed_code_active()).  Must be called before the call switches to the method's class context
 
         @param obj the object of the call
         @param access the access of the method variant called
@@ -1097,7 +1146,9 @@ public:
     */
     DLLLOCAL static int checkSandboxedMethodCall(const QoreObject* obj, ClassAccess access, const char* mname,
             ExceptionSink* xsink) {
-        if (!qore_sandboxed_code_active() || access <= Public || !obj) {
+        // the process-wide gate first, then the class context's (qore_sandboxed_code_active()) for a non-public method
+        if (!__builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0) || access <= Public || !obj
+                || !qore_owner_rules_active_for_context()) {
             return 0;
         }
         return checkSandboxedMethodCallIntern(*obj, mname, xsink);
@@ -1121,7 +1172,8 @@ public:
         reads the public members only of an object that is not of its class or of a subclass of it
     */
     DLLLOCAL const qore_class_private* getWholeObjectReadContextHeld(const qore_class_private* class_ctx) const {
-        return class_ctx && qore_sandboxed_code_active() && heldReaderDeniedIntern(*class_ctx) ? nullptr : class_ctx;
+        return class_ctx && qore_owner_rules_active(class_ctx) && heldReaderDeniedIntern(*class_ctx) ? nullptr
+            : class_ctx;
     }
 
     //! see getWholeObjectReadContextHeld()
@@ -1134,7 +1186,7 @@ public:
         without the object's lock
     */
     DLLLOCAL bool callerReadsNonPublicMembers() const {
-        return !qore_sandboxed_code_active() || callerReadsNonPublicMembersIntern();
+        return !qore_sandbox_owner_rules_active() || callerReadsNonPublicMembersIntern();
     }
 
     //! see callerReadsNonPublicMembers()
@@ -1177,6 +1229,19 @@ public:
     DLLLOCAL void setCopyProvenance(const qore_object_private& source);
 
     //! Returns the sandbox context that owns the object, or nullptr if no sandbox owns it (qore#6842)
+    //! Gives references to the values of the members of the object at every access level, from its internal storage
+    //! (also the members of each class, private:internal members), for the value-aware registration checks (qore#7745)
+    /** The caller releases the values.  Nothing for a deleted object.
+
+        @param private_data if not nullptr, also gives references to the private data of the object's builtin
+        classes, with their class IDs (the caller releases them)
+
+        @return 0 for OK, -1 if the members cannot be read now: the current thread holds the object's write lock, or
+        an allocation failed (the values given so far are in \a values)
+    */
+    DLLLOCAL int getMemberValuesForCheck(std::vector<QoreValue>& values,
+            std::vector<std::pair<qore_classid_t, AbstractPrivateData*>>* private_data = nullptr) const;
+
     DLLLOCAL QoreSandboxContext* getSandboxOwner() const {
         return sandbox_owner.load(std::memory_order_acquire);
     }
@@ -1184,8 +1249,17 @@ public:
     //! Marks a new object owned by a sandbox if the code that creates it makes it owned (qore#6842)
     /** See qore_creator_is_sandbox_owner(): an object that trusted class code creates in a method of an object that
         the sandbox owns also takes that object's provenance; called by the constructor while sandboxed code exists
+
+        It is the one place where the owner and the provenance of an object differ for a creation in a detached call
+        (SandboxManager::callDetached(); qore#7745): the owner is the context that the creation would have recorded
+        without the call (\a undetached), which names the trusting managers of the creating code, so the owner rules
+        of tenant isolation are not changed by the call; the provenance, which governs the later users of the object,
+        stays without them, also when the object takes the owner of the object in whose method it is created
+
+        @param undetached the context that the creation would have recorded outside of a detached call (referenced;
+        taken over), or nullptr if the creation was not detached
     */
-    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD void setCreatorOwnership();
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD void setCreatorOwnership(QoreSandboxContext* undetached);
 
     //! the implementation of getReferencedMemberNoMethod() and getReferencedMemberForSelf()
     /** @tparam CheckRead true to check the sandboxed read rule (qore#7033), false for a member of self

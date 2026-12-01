@@ -20,7 +20,7 @@
           "message": "要使用的 API 版本。"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "API 版本"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBp.short_desc": {
@@ -32,7 +32,7 @@
           "message": "用於 Bearer 認證的 Jina AI API 金鑰。請從 [Jina AI 控制台](https://jina.ai/api-dashboard/key-manager) 取得金鑰。"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {
@@ -116,7 +116,7 @@
           "message": "當此連接被選中用於嵌入時，由嵌入客戶端使用的 Jina AI 嵌入模型；會以 `model` 參數傳送至 `/embeddings` 端點。\n\n範例值：`jina-embeddings-v3`（多語言、任務感知；預設），`jina-embeddings-v2-base-en`（僅英文 v2），`jina-embeddings-v2-base-code`（專注程式碼）"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.ZW1iZWRkaW5nLW1vZGVs.display_name": {
-          "source": "Embedding Model",
+          "source": "Embedding model",
           "message": "嵌入模型"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.ZW1iZWRkaW5nLW1vZGVs.short_desc": {
@@ -164,7 +164,7 @@
           "message": "當此連接被選中用於重排序時，由重排序客戶端使用的 Jina AI 重排序模型；會以 `model` 參數傳送至 `/rerank` 端點。\n\n重排序模型與嵌入模型屬於不同系列，無法互相替代。\n\n範例值：`jina-reranker-v2-base-multilingual`（多語言交叉編碼器；預設），`jina-colbert-v2`（晚期互動、多向量）"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.cmVyYW5rLW1vZGVs.display_name": {
-          "source": "Reranking Model",
+          "source": "Reranking model",
           "message": "重排序模型"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.cmVyYW5rLW1vZGVs.short_desc": {

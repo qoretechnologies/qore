@@ -16,7 +16,7 @@
           "message": "선택적 베어러 토큰. 로컬 크로마 서버는 인증이 필요하지 않습니다. 크로마 클라우드 또는 역프록시 배포용으로만 제공하세요."
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 키"
         },
         "connection.Q2hyb21hUmVzdENsaWVudA.scheme.Q2hyb21hUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

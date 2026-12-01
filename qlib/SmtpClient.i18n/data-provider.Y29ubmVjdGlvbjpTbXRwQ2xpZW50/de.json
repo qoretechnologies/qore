@@ -48,7 +48,7 @@
           "message": "Erzwingt einen bestimmten SASL-Authentifizierungsmechanismus anstelle der Auswahl aus den Mechanismen, die der Server in seiner `EHLO`-Antwort anbietet.\n\nLassen Sie dies auf `auto`, es sei denn, ein Server bietet einen Mechanismus an, den er nicht tatsächlich ausführen kann; die automatische Auswahl verwendet immer die Fähigkeitsliste, die nach `STARTTLS` gelesen wird, was die Liste ist, die tatsächlich widerspiegelt, was die sichere Verbindung unterstützt"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.display_name": {
-          "source": "Auth Mechanism",
+          "source": "Auth mechanism",
           "message": "Authentifizierungsmechanismus"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.short_desc": {
@@ -72,7 +72,7 @@
           "message": "Legt die Sicherheitsoption für das Objekt fest; beachte, dass diese Option, falls auf einen Wert gesetzt wird, der nicht `default` ist, jede Sicherheit, die durch das URL-Schema impliziert wird, überschreibt"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.c2VjdXJpdHk.display_name": {
-          "source": "Security Type",
+          "source": "Security type",
           "message": "Sicherheitstyp"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.c2VjdXJpdHk.short_desc": {
@@ -96,7 +96,7 @@
           "message": "Ein OAuth2-Bearertoken zur Authentifizierung.\n\nWenn gesetzt, authentifiziert die Verbindung mit einem Bearertoken-SASL-Mechanismus (`XOAUTH2` oder `OAUTHBEARER`) anstelle eines Passworts, was von Anbietern, die Passwort-Logins abgeschaltet haben, erforderlich ist.\n\n**Erfordert die `username`-Option** und ist mit der `password`-Option sowie mit Anmeldeinformationen in der URL unvereinbar. Zugriffstoken laufen ab; aktualisiere sie bei der Verbindung, anstatt sich auf ein einmal erfasstes Token zu verlassen"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
+          "source": "Authorization token",
           "message": "Autorisierungstoken"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

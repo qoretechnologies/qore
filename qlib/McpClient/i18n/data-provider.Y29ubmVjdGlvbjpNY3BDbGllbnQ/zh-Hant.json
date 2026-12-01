@@ -16,7 +16,7 @@
           "message": "初始化時向 MCP 伺服器報告的客戶端名稱"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.option.Y2xpZW50X25hbWU.display_name": {
-          "source": "Client Name",
+          "source": "Client name",
           "message": "用戶端名稱"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.option.Y2xpZW50X25hbWU.short_desc": {
@@ -28,7 +28,7 @@
           "message": "初始化時向 MCP 伺服器報告的客戶端版本"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.option.Y2xpZW50X3ZlcnNpb24.display_name": {
-          "source": "Client Version",
+          "source": "Client version",
           "message": "客戶端版本"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.option.Y2xpZW50X3ZlcnNpb24.short_desc": {

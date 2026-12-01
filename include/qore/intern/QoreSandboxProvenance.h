@@ -6,12 +6,15 @@
 
 #include <qore/QoreSandboxManager.h>
 #include <qore/QoreParseOptions.h>
+#include <atomic>
+#include <string>
 #include <vector>
 
 class AbstractQoreNode;
 class ResolvedCallReferenceNode;
 class QoreObject;
 class QoreSandboxContext;
+struct QoreProgramCreationRecord;
 
 //! Immutable intersections; the constituent managers remain live, referenced policies.
 class QoreSandboxComposition {
@@ -87,15 +90,94 @@ class QoreObject;
 //! Captures provenance, returning nullptr when no sandbox governs execution and no origin is recorded.
 /** @param code_pgm the Program whose code an object created now runs (its class's), or nullptr for an object of a
     builtin class: the functional-domain restrictions of the creating code are recorded too if the code runs where the
-    creating code is not on the stack (see qore_creation_origin_for()) (qore#6520, qore#6844)
+    creating code is not on the stack (see qore_creation_origin_for()) (qore#6520, qore#6844), with the restrictions
+    that a Program that the creating code would create takes, which the Programs that the object's methods create
+    take instead (qore_record_program_creation_restrictions(), qore#7039)
     @param spans true if a base class of the object's class has the code of another Program
-    @param capability if not nullptr, set to true if the object is lent (qore#7052)
+    @param capability if not nullptr, set to true if the object is a capability (see qore_creation_by_lending_code())
+    @param undetached if not nullptr and the creation is detached from trusting sandboxes (see
+    qore_sandbox_call_detached()), set to the referenced context that the creation would have recorded without it
+    (for the owner of an object, see qore_object_private::setCreatorOwnership(); qore#7745), else left unchanged
+    @param builtin_class true for an object of a builtin class (also one of a binary module): its methods run where
+    the code that creates it is not on the stack, so the restrictions of that code are recorded, and a builtin method
+    that checks its caller when it runs applies them (qore#7039); they are restrictions of the creating code's own, so
+    a detached call does not leave out the context that records them (qore#7745)
     @param lent_state if not nullptr, set to true if the object's state is lent state (qore#7983): its class's code is
     a module's (or spans Programs), and the code that creates it is not restricted from a domain that a host grant
     lends, so that it can hold what that code may use (see qore_object_private::lent_state)
+
+    In a detached call (qore_sandbox_call_detached()), the trusting managers that governed its caller are left out of
+    the context that is returned (nullptr if nothing else is recorded); the context of restricted code, and of code
+    with restrictions of its own, is captured as outside of it (qore#7745)
 */
 DLLLOCAL QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm = nullptr,
-    bool spans = false, bool* capability = nullptr, bool* lent_state = nullptr);
+    bool spans = false, bool* capability = nullptr, QoreSandboxContext** undetached = nullptr,
+    bool builtin_class = false, bool* lent_state = nullptr);
+
+//! Calls code whose creations do not record the trusting sandboxes that govern its caller (qore#7745)
+/** See SandboxManager::callDetached(): refused (\c SANDBOX-CAPABILITY-ERROR) to restricted code and when a sandbox
+    that governs the caller has an isolation domain (or is mixed), and fails closed if the sandboxes cannot be resolved.
+    The code runs governed as its caller is (interrupts, limits, accounting); only the provenance that objects and call
+    references created while it runs record leaves out the managers that governed the caller when it was entered.
+
+    @param code the code to call
+    @param args the arguments, or nullptr
+    @param xsink for exceptions
+
+    @return the value that \a code returns
+*/
+DLLLOCAL QoreValue qore_sandbox_call_detached(const ResolvedCallReferenceNode* code, const QoreListNode* args,
+    ExceptionSink* xsink);
+
+//! Runs code while the creations of the current thread leave out the given managers (qore#7745)
+/** For library code that runs a call detached from sandboxes that it decided are trusting (the build of a
+    process-shared lazy value, see QoreLazySharedBase): nothing is checked here
+*/
+class QoreSandboxDetachHelper {
+public:
+    //! Leaves out the managers that \a ctx records (referenced while the helper exists); \a ctx may be nullptr
+    DLLLOCAL QoreSandboxDetachHelper(const QoreSandboxContext* ctx);
+    DLLLOCAL ~QoreSandboxDetachHelper();
+
+    //! Returns true if \a sm, or every member of it if it is a composition, is left out by this or an outer helper
+    DLLLOCAL bool omits(const QoreSandboxManager* sm) const;
+
+    DLLLOCAL QoreSandboxDetachHelper(const QoreSandboxDetachHelper&) = delete;
+    DLLLOCAL QoreSandboxDetachHelper& operator=(const QoreSandboxDetachHelper&) = delete;
+
+private:
+    //! the context that holds the managers, referenced, or nullptr
+    const QoreSandboxContext* ctx = nullptr;
+    //! the managers left out (the members of compositions)
+    std::vector<const QoreSandboxManager*> managers;
+    //! the outer helper on the thread, or nullptr
+    const QoreSandboxDetachHelper* previous = nullptr;
+    //! true if the helper is on the thread's stack
+    bool pushed = false;
+
+    DLLLOCAL bool omitsOne(const QoreSandboxManager* sm) const;
+};
+
+//! Returns true if a value carries no sandbox provenance and no code of a sandboxed Program (qore#7745)
+/** The rule of the process-wide registrations of trusted (governed) code (see
+    qore_check_process_wide_registration_of()) and of the values that the build of a process-shared lazy value
+    publishes: an object or a call reference (also in lists and hashes, in the members of objects at every access
+    level and in the objects of method references; each visited once; fails closed for a value nested too deeply or
+    too large, or whose members cannot be read now) passes if it
+    records no sandbox provenance and no restrictions of the code that created it, and its code (an object's class, a
+    closure's, function's or method's code) is not the code of a sandboxed Program (D1: such code is governed by that
+    Program's sandbox whoever calls it)
+
+    @param v the value
+    @param desc if not nullptr and the value does not pass, set to a description of the value that does not
+
+    @return true if the value passes
+*/
+DLLLOCAL bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc = nullptr, bool deep = true);
+
+//! Returns true if qore_check_process_wide_registration_of() would allow the registration, without an exception
+//! (SandboxManager::isProcessWideRegistrationAllowedFor(); qore#7745); fails closed
+DLLLOCAL bool qore_process_wide_registration_of_allowed(const QoreValue* values, size_t count);
 //! Returns true if the sandboxes that govern the current code governed the creation of an object (qore#6842)
 /** For sandboxed code: true if every sandbox manager that governs the current code (the members of a composition) is
     one of those that governed the creation of the object, as recorded in its provenance \a creation (the
@@ -279,11 +361,60 @@ DLLLOCAL QoreParseOptions qore_program_authored_restrictions_po(const QoreProgra
 
 //! Returns the functional-domain restrictions of the code that creates an object or call reference now (qore#6520)
 DLLLOCAL QoreParseOptions qore_creation_origin_restrictions();
+//! Records in \a ctx the restrictions that a Program that the code that creates an object now would create takes
+/** For the restrictions that an object records for its methods (qore#7039): if the restrictions of the calling code
+    cannot be resolved, nothing is recorded, and the origin restrictions count (fails closed); see
+    QoreSandboxContext::program_creation
+
+    @param module_code true for an object of a module's class (see qore_resolve_program_creation_record())
+*/
+DLLLOCAL void qore_record_program_creation_restrictions(QoreSandboxContext& ctx, bool module_code = false);
+//! Resolves the restrictions that a Program that the code that runs now would create takes, without its restricted
+//! state (qore_caller_program_creation_restrictions() without the lock; qore#7039)
+/** For the restrictions that an object, a call reference, a thread or continued work records for the Programs that its
+    code creates (qore_record_program_creation_restrictions(), QoreProgramCreationRecord): the Programs whose
+    restrictions are left out, as they may lift the restrictions of their children, are recorded with them, so that
+    the record holds only while they still may (QoreProgramCreationRecord::holds())
+
+    @param rec set to the record if resolved; left unchanged otherwise
+    @param module_code true if the record is for module code (the methods of an object of a module's class, a call
+    reference to module code): the restrictions of a Program whose calls of module code pass its restrictions on (a
+    sandboxed Program, see runtime_module_call_inherits_caller_restrictions()) count then, as they would for the module
+    code that it calls itself
+
+    @return 0 if resolved, -1 if not (the restrictions recorded with it must count then: fails closed)
+*/
+DLLLOCAL int qore_resolve_program_creation_record(QoreProgramCreationRecord& rec, bool module_code = false);
+//! set once a Program ever had a restriction of a functional domain, never cleared (see SyncParseOptions.h)
+DLLLOCAL extern std::atomic<bool> qore_program_restrictions_seen;
+//! qore_thread_carries_program_creation() once a Program ever had a restriction (qore#8023)
+DLLLOCAL bool qore_thread_carries_program_creation_seen();
+//! Returns true if the code that runs now on the current thread runs for restrictions for the creation of Programs
+//! (qore#8023)
+/** The restrictions of the code that started the thread or submitted the work that it runs, the thread's record of
+    the restrictions for the Programs created on it (ThreadData::thread_program_creation), the records of the objects
+    and call references whose code runs now, and the restrictions of the Programs on the call stack (restricted code
+    that calls code without restrictions of its own; looked up only once a Program ever had a restriction): they count
+    for every Program created now, whatever code creates it, and so for what the code makes for later (threads, work,
+    objects and call references of builtin or module code), which records them also when that code has no restrictions
+    of its own
+
+    Every such restriction comes from the options of a Program, so none exists while no Program ever had one
+    (qore_program_restrictions_seen, set once and never cleared): the check then costs one load and a branch on the
+    paths that create objects and call references
+*/
+DLLLOCAL inline bool qore_thread_carries_program_creation() {
+    return qore_program_restrictions_seen.load(std::memory_order_relaxed) && qore_thread_carries_program_creation_seen();
+}
 //! Captures a runtime call reference without changing the public subclass layout.
 DLLLOCAL void qore_capture_call_reference_provenance(const ResolvedCallReferenceNode* ref);
 DLLLOCAL void qore_release_call_reference_provenance(const ResolvedCallReferenceNode* ref);
 //! Returns a referenced context, or nullptr.
 DLLLOCAL QoreSandboxContext* qore_get_call_reference_provenance(const ResolvedCallReferenceNode* ref);
+
+//! Returns true if sandbox provenance or origin restrictions are recorded for the call reference, as
+//! qore_get_call_reference_provenance() would return them; takes no reference
+DLLLOCAL bool qore_call_reference_has_provenance(const ResolvedCallReferenceNode* ref);
 DLLLOCAL ResolvedCallReferenceNode* qore_bind_sandbox_call(const ResolvedCallReferenceNode* callback, bool trusted,
     ExceptionSink* xsink);
 //! Creates a capability that runs a fixed callback as a trusted build (see SandboxManager::createTrustedBuildCall())

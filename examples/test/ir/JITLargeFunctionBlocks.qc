@@ -167,8 +167,9 @@ printf(\"rv:%%d\\n\", t);
         TmpFile tmp(NOTHING, ".qr");
         tmp.file.write(code);
         tmp.file.close();
-        return ExecModeHarness::run(sprintf("%s %s --enable-debug --exec-mode=%s %s", env, qore_bin, exec_mode,
-            tmp.path));
+        # the lowering of one function: not split into bounded functions (qore#6379)
+        return ExecModeHarness::run(sprintf("QORE_JIT_SPLIT_MIN_INSTS=0 %s %s --enable-debug --exec-mode=%s %s", env,
+            qore_bin, exec_mode, tmp.path));
     }
 
     #! Returns the number of LLVM instructions in the entry block, in the largest other block, and in the function
@@ -313,8 +314,8 @@ printf(\"rv:%d\\n\", t);
         TmpFile tmp(NOTHING, ".qr");
         tmp.file.write(code);
         tmp.file.close();
-        return backquote(sprintf("%s QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 QORE_JIT_TIMING=1 "
-            "%s --exec-mode=jit %s 2>&1", env, qore_bin, tmp.path));
+        return backquote(sprintf("QORE_JIT_SPLIT_MIN_INSTS=0 %s QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 "
+            "QORE_JIT_THRESHOLD=1 QORE_JIT_TIMING=1 %s --exec-mode=jit %s 2>&1", env, qore_bin, tmp.path));
     }
 
     #! The code that runs the handlers of a function takes the product of its handlers and locals to compile

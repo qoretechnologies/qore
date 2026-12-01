@@ -99,6 +99,37 @@ class TakenRecord {
     }
 }
 
+#! the host's classes derived from a client and a manager of a trusted module: the host's code keeps its private access
+#! to the objects that it lends (qore#8007), so restricted code that calls it reaches the checks of the manager
+class HostWsRetarget inherits WebSocketClient {
+    constructor(code cb, hash<auto> opts) : WebSocketClient(cb, opts) {}
+    static retarget(WebSocketClient w, string url) {
+        w.url = url;
+        w.http_opts.url = regex_subst(url, "^wss:", "https:");
+    }
+    static setProxy(WebSocketClient w, string proxy) {
+        w.http_opts.proxy = proxy;
+    }
+}
+
+#! see HostWsRetarget
+class HostMgrEdit inherits HttpClientConnectionManager {
+    static setCa(HttpClientConnectionManager m, string file) {
+        m.opts.ssl_ca_file = file;
+    }
+}
+
+#! the host's functions that change a lent object for the restricted code that calls them
+sub host_retarget_ws(object w, string url) {
+    HostWsRetarget::retarget(w, url);
+}
+sub host_set_proxy(object w, string proxy) {
+    HostWsRetarget::setProxy(w, proxy);
+}
+sub host_set_ca(object m, string file) {
+    HostMgrEdit::setCa(m, file);
+}
+
 #! a connection whose async client creation runs restricted code (as a callback can) in the window of the grant
 class CallbackConnection inherits HttpConnection {
     public {
@@ -167,7 +198,11 @@ class LentClientCreatorProofTest inherits QUnit::Test {
         #! the refusals of the binding of a manager to its client's target, proxy and CA locations
         const OriginDenied = "^PERMISSION-DENIED: .*does not create connections to ";
         const ProxyDenied = "^PERMISSION-DENIED: .*through another proxy";
+        #! the refusal of a write of a private member of a lent object by a class that restricted code declared
+        #! (qore#8007)
         const CaDenied = "^PERMISSION-DENIED: .*other CA certificate locations";
+        const SubclassWriteDenied = "^SANDBOX-OBJECT-ACCESS-ERROR: .*restricted from a functional domain that the "
+            "object is lent for declared, cannot change non-public member";
         const LentTargetDenied = "^PERMISSION-DENIED: connection .*may connect only to the target of a connection";
         const UnboundDenied = "^PERMISSION-DENIED: connection .*synchronous client is not bound";
         const EditedDenied = "^PERMISSION-DENIED: (.*does not create connections to |the calling code may not create"
@@ -589,7 +624,8 @@ object sub lookalike() {
 
         #! the restricted code's classes derived from a client and a manager of a trusted module, which change the
         #! private target, proxy and CA certificate locations of a lent client; the restricted Program, which is not
-        #! sandboxed, parses them with #Code: its attempts are refused when the manager creates a connection
+        #! sandboxed, parses them with #Code: their writes of the private members of a lent object are refused
+        #! (qore#8007), and the manager refuses a connection to another target as well
         const WsRetargetCode = "
 class WsRetarget inherits WebSocketClient {
     constructor(code cb, hash<auto> opts) : WebSocketClient(cb, opts) {}
@@ -646,6 +682,46 @@ string sub client_ca_edit(object c, string url, string file) {
         MgrEdit::setCa(m, file);
         m.request(url, \"GET\", \"/\");
         return \"DONE\";
+    } catch (hash<ExceptionInfo> ex) {
+        return why(ex);
+    }
+}
+string sub host_ca_edit(object conn, string file) {
+    try {
+        object m = conn.getAsync(False);
+        host_set_ca(m, file);
+        m.request(conn.url, \"GET\", \"/\");
+        return \"DONE\";
+    } catch (hash<ExceptionInfo> ex) {
+        return why(ex);
+    }
+}
+string sub host_client_ca_edit(object c, string url, string file) {
+    try {
+        object m = c.getConnectionManager();
+        host_set_ca(m, file);
+        m.request(url, \"GET\", \"/\");
+        return \"DONE\";
+    } catch (hash<ExceptionInfo> ex) {
+        return why(ex);
+    }
+}
+string sub host_proxied_ws(object wsc, string proxy) {
+    try {
+        host_set_proxy(wsc, proxy);
+        wsc.connect();
+        wsc.disconnect();
+        return \"CONNECTED\";
+    } catch (hash<ExceptionInfo> ex) {
+        return why(ex);
+    }
+}
+string sub host_retargeted_ws(object wsc, string url) {
+    try {
+        host_retarget_ws(wsc, url);
+        wsc.connect();
+        wsc.disconnect();
+        return \"CONNECTED\";
     } catch (hash<ExceptionInfo> ex) {
         return why(ex);
     }
@@ -781,6 +857,9 @@ string sub client_ca_edit(object c, string url, string file) {
             p.setSandboxManager(sm);
         }
         p.setExecMode(Modes{mode});
+        if (!sm) {
+            map p.importFunction($1), ("host_retarget_ws", "host_set_proxy", "host_set_ca");
+        }
         p.parse(sm ? Code : Code + WsRetargetCode + MgrEditCode, "restricted-" + mode);
         return p;
     }
@@ -852,8 +931,14 @@ string sub client_ca_edit(object c, string url, string file) {
         Program p = getProgram(mode);
         WebSocketClient wsc = getWs();
         on_exit delete wsc;
-        assertRegex(OriginDenied, p.callFunction("retarget_ws", wsc, sprintf("wss://127.0.0.1:%d", closed_port)),
+        assertRegex(SubclassWriteDenied, p.callFunction("retarget_ws", wsc, sprintf("wss://127.0.0.1:%d",
+            closed_port)),
             "a retargeted lent WebSocket client, " + mode);
+        # the host's subclass that restricted code calls retargets it: the manager refuses the connection
+        WebSocketClient wsc2 = getWs();
+        on_exit delete wsc2;
+        assertRegex(OriginDenied, p.callFunction("host_retargeted_ws", wsc2, sprintf("wss://127.0.0.1:%d",
+            closed_port)), "a lent WebSocket client retargeted by the host's code, " + mode);
     }
 
     #! a lent connection whose public URL restricted code changes creates a client bound to the connection's target
@@ -874,8 +959,12 @@ string sub client_ca_edit(object c, string url, string file) {
         Program p = getProgram(mode);
         WebSocketClient wsc = getWs();
         on_exit delete wsc;
-        assertRegex(ProxyDenied, p.callFunction("proxied_ws", wsc, sprintf("http://127.0.0.1:%d", closed_port)),
+        assertRegex(SubclassWriteDenied, p.callFunction("proxied_ws", wsc, sprintf("http://127.0.0.1:%d", closed_port)),
             "a lent WebSocket client with another proxy, " + mode);
+        WebSocketClient wsc2 = getWs();
+        on_exit delete wsc2;
+        assertRegex(ProxyDenied, p.callFunction("host_proxied_ws", wsc2, sprintf("http://127.0.0.1:%d",
+            closed_port)), "a lent WebSocket client given another proxy by the host's code, " + mode);
     }
 
     #! restricted code that changes the proxy of a lent connection reaches no other host
@@ -893,8 +982,10 @@ string sub client_ca_edit(object c, string url, string file) {
     testCaEdit(string mode) {
         Program p = getProgram(mode);
         HttpConnection http("h", "h", sprintf("http://127.0.0.1:%d/", closed_port));
-        assertRegex(CaDenied, p.callFunction("ca_edit", http, "/etc/hosts"),
+        assertRegex(SubclassWriteDenied, p.callFunction("ca_edit", http, "/etc/hosts"),
             "a lent HTTP connection's manager with CA locations, " + mode);
+        assertRegex(CaDenied, p.callFunction("host_ca_edit", http, "/etc/hosts"),
+            "a lent HTTP connection's manager given CA locations by the host's code, " + mode);
     }
 
     #! returns the error code of a result of the restricted code (\c "ERR: description" or a code)
@@ -949,8 +1040,12 @@ string sub client_ca_edit(object c, string url, string file) {
         # the CA locations are checked when the manager creates a connection: a client that has made no request yet
         RestClientIo fresh({"url": base});
         on_exit fresh.close();
-        assertRegex(CaDenied, p.callFunction("client_ca_edit", fresh, base, "/etc/hosts"),
+        assertRegex(SubclassWriteDenied, p.callFunction("client_ca_edit", fresh, base, "/etc/hosts"),
             "CA certificate locations of the manager, " + mode);
+        RestClientIo fresh2({"url": base});
+        on_exit fresh2.close();
+        assertRegex(CaDenied, p.callFunction("host_client_ca_edit", fresh2, base, "/etc/hosts"),
+            "CA certificate locations of the manager given by the host's code, " + mode);
         # trusted code's own client follows the cross-origin redirect and reaches other origins
         assertEq(200, plain.getConnectionManager().request(base, "GET", "/redirect/cross").status_code,
             "trusted code, cross-origin redirect");

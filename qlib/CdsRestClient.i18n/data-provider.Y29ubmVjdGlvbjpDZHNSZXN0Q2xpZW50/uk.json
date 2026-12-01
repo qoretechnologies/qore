@@ -16,7 +16,7 @@
           "message": "Встановлює версію API для CDS"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "Версія API"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Встановлює профіль API відповідно до використовуваного API CDS; цей параметр встановить параметри REST, якщо вони ще не встановлені (`oauth2_scopes`, `ping_body`, `ping_headers`, і `ping_method`); дійсні значення:\n- `none`: параметри не налаштовані (за замовчуванням)\n- `dynamics`: налаштувати параметри для API Dynamics 365\n- `dynamics-business-central`: налаштувати параметри для API Dynamics 365 Business Central"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.display_name": {
-          "source": "API Profile",
+          "source": "API profile",
           "message": "Профіль API"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.short_desc": {
@@ -60,7 +60,7 @@
           "message": "Тип екземпляра Business Central (наприклад, «sandbox», «production» або GUID середовища); обов’язково, коли api_profile — «dynamics-business-central»"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.display_name": {
-          "source": "Instance Type",
+          "source": "Instance type",
           "message": "Тип інстанції"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.short_desc": {

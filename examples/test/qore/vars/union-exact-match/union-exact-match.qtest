@@ -17,7 +17,9 @@
 #! Tests that a union accepts a value of one of its member types as it is, whatever the order of its members (qore#6407)
 /** A member type that comes before the value's own type could accept the value by converting it (an enum value by
     its base type, also of an enum of a module, an int by float, a float by number, a string by softint, an int by
-    softstring, a date by softstring, a hash by softlist, a list<int> by list<float>); the union keeps the value as it
+    softstring, a date by softstring, a hash by softlist, a list<int> by list<float>, an object, a closure, a call
+    reference or a string by softlist for an object, a class, a code or a data member, also an or-nothing one;
+    qore#7782); the union keeps the value as it
     is, as a variable, a list or hash element, a hashdecl member, a parameter, a return value and the result of a
     cast, and += and -= give a union lvalue the result of the arithmetic operator.  The checks are in
     union-exact-match-worker.qr, which is run in each execution mode, on the IR tier and as a program compiled with qcc
@@ -89,6 +91,22 @@ class UnionExactMatchTest inherits QUnit::Test {
             "number-member-minus-equals-number": "number",
             "var-base-sub": "object<D>",
             "var-sub-base": "object<D>",
+            "var-softlist-object": "object<D>",
+            "var-softlist-base": "object<D>",
+            "var-softlist-or-nothing-object": "object<D>",
+            "var-softlist-code-closure": "closure",
+            "var-softlist-code-call-reference": "call reference",
+            "var-softlist-or-nothing-code": "closure",
+            "var-softlist-data-string": "string",
+            "var-softlist-typed-code-closure": "closure",
+            "var-softlist-typed-code-call-reference": "call reference",
+            "var-int-typed-code-wrong-closure": "RUNTIME-TYPE-ERROR",
+            "var-int-typed-code-wrong-call-reference": "RUNTIME-TYPE-ERROR",
+            "var-softlist-typed-code-wrong-closure": "list",
+            "param-softlist-object": "object<D>",
+            "return-softlist-object": "object<D>",
+            "list-softlist-object": "object<D>",
+            "var-softlist-float-int": "list",
         };
     }
 

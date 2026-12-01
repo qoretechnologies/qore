@@ -24,7 +24,7 @@
           "message": "認証に使用される BaseLinker API トークンです。すべてのリクエストで `X-BLToken` HTTP ヘッダーとして送信されます（プレフィックス `Bearer` なしで、そのままのトークン）。\n\n**API トークンの取得方法：**\n1. BaseLinker パネルにログイン\n2. **アカウントとその他** → **マイアカウント** を開く\n3. **API** タブを開く\n4. 新しいトークンを生成し、その値をコピー"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "APIトークン"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

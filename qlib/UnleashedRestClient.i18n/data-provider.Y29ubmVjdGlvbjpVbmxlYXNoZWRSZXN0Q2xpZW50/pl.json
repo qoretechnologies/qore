@@ -36,7 +36,7 @@
           "message": "Twój klucz API Unleashed używany do obliczania sygnatur HMAC-SHA256.\n\n**Aby uzyskać klucz API:**\n1. Zaloguj się do Unleashed jako właściciel konta\n2. Przejdź do Ustawienia > Integracja > Dostęp do API\n3. Skopiuj swój **klucz API**\n\n**Uwaga:** Tylko właściciel konta może uzyskać dostęp do poświadczeń API.\nTrzymaj swój klucz API w bezpiecznym miejscu — daje pełny dostęp do API Twojego konta."
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Klucz API"
         },
         "connection.VW5sZWFzaGVkUmVzdENsaWVudA.scheme.VW5sZWFzaGVkUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {

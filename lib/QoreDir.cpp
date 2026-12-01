@@ -203,6 +203,15 @@ static int create_pinned(QoreSandboxManager& sm, const qore_qd_private& priv, in
         int rc = q_sandbox_pin_path(sm, path.c_str(), QSEC_CREATE, true, pin, x);
         if (!rc) {
             rc = mkdirat(pin.dirfd, pin.leaf.c_str(), mode);
+            if (rc) {
+                int err = errno;
+                // a directory created concurrently since it was found missing is not an error (qore#8069)
+                struct stat sbuf;
+                if (err == EEXIST && !fstatat(pin.dirfd, pin.leaf.c_str(), &sbuf, 0) && S_ISDIR(sbuf.st_mode)) {
+                    continue;
+                }
+                errno = err;
+            }
         }
         if (rc) {
             if (local_xsink) {

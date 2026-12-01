@@ -680,7 +680,8 @@ protected:
                 // no poll info is returned with an exception: a step returns one or the other (#6525)
                 return nullptr;
             }
-            info->setKeyValue("socket", sock, xsink);
+            // a socket deleted while it is polled is kept as it is: the operation sees it closed (qore#7779)
+            qore_hash_private::setKeyValueAsStored(**info, "socket", sock, xsink);
         }
         return info.release();
     }
@@ -1830,6 +1831,12 @@ private:
 
     //! Callback invoked when a stream completes
     DLLLOCAL void onStreamComplete(int32_t stream_id, Http2StreamInfo* stream, ExceptionSink* xsink);
+
+    //! Queues the header and the data that a streaming stream received and did not deliver before its reset
+    /** The outputs precede the stream's error output, which the caller queues next (qore#8130); see
+        Http2Session::takeStreamingUndelivered()
+    */
+    DLLLOCAL void queueStreamingUndelivered(int32_t stream_id, ExceptionSink* xsink);
 };
 
 //! Poll operation for non-blocking UDP recvfrom()

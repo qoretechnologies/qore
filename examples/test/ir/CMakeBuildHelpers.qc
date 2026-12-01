@@ -2043,6 +2043,18 @@ file(WRITE \"${CMAKE_BINARY_DIR}/cycle-vars.txt\"
             "the build after the repair converges: " + repaired);
     }
 
+    #! The identity that names the objects of the source at \a path (QORE_QCC_SOURCE_ID(), qore_aot_script_source_id())
+    /** The path with every character outside [A-Za-z0-9_] replaced by "_", or, when that is longer than 128 bytes,
+        "_h", 32 hex digits of the SHA-256 digest of the path, "_" and the last 93 bytes of the replaced path.
+    */
+    private string qccSourceId(string path) {
+        string id = regex_subst(path, "[^A-Za-z0-9_]", "_", RE_Global);
+        if (id.size() <= 128) {
+            return id;
+        }
+        return "_h" + SHA256(path).substr(0, 32) + "_" + id.substr(id.size() - 93);
+    }
+
     #! How many of \a stamps predate \a token, which is how many look stale.
     private int membersOlderThan(list<string> stamps, date token) {
         int older = 0;
@@ -2193,8 +2205,8 @@ add_dependencies(qo-objects ${QO_ORDER_TARGETS})
         assertTrue(is_file(build_dir + "/qo-scripts/scc-map.cmake"), "configured the object group: " + configure);
         string token = build_dir + "/qo/.qcc-scc/.qcc-batch-bootstrap.stamp";
         # an object is named by the path of its source
-        list<string> objects = map build_dir + "/qo/" + regex_subst(snippets_dir + "/" + $1, "[^A-Za-z0-9_]", "_",
-            RE_Global) + "_qc.qo", ("alpha", "beta", "gamma");
+        list<string> objects = map build_dir + "/qo/" + qccSourceId(snippets_dir + "/" + $1 + ".qc") + ".qo",
+            ("alpha", "beta", "gamma");
         string build = buildCommand(build_dir) + "; echo \"build-status=$?\"";
 
         # a fresh build tree: no ordering token before the bootstrap

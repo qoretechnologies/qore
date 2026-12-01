@@ -1,0 +1,23 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a data provider registration module that code names with setenv() after the process started
+# (program-creator-restrictions-modules.qtest, PcrEnvSetenvChild.q): library code in the module path, but not named
+# by the environment that the process started with
+
+%modern
+
+module PcrDpLate {
+    version = "1.0";
+    desc = "a data provider registration module that the process did not configure at startup";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace PcrDpLate {
+#! no data providers
+public hash<string, string> sub get_data_provider_map() {
+    return {};
+}
+}

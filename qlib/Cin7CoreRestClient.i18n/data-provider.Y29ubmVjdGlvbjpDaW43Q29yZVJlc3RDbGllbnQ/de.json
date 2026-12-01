@@ -36,7 +36,7 @@
           "message": "Ihr Cin7Core Anwendungs-/API-Schlüssel für die Authentifizierung.\n\n**So erhalten Sie Ihren API-Schlüssel:**\n1. Gehen Sie zu https://inventory.dearsystems.com/ExternalApi\n2. Erstellen Sie eine neue Anwendung oder wählen Sie eine bestehende aus\n3. Suchen Sie Ihren **Anwendungsschlüssel** auf der **Einstellungen**-Registerkarte\n\n**Hinweis:** Für die Authentifizierung sind sowohl die Account-ID als auch der API-Schlüssel erforderlich."
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API-Schlüssel"
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

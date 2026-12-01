@@ -118,9 +118,11 @@ DLLLOCAL int reflection_check_class_value_access(const QoreReflectionCaller& cal
 
 //! Checks that the caller may use a method through reflection, whichever of its variants is selected
 /** For callers to which the language's member access applies (QoreReflectionCaller::appliesMemberAccess()), every
-    variant of the method must be accessible, as the variant is selected for the arguments at run time
+    variant of the method must be accessible, as the variant is selected for the arguments at run time.  A method of
+    a class whose owning Program has been deleted is refused if any of its variants has a functional domain (see
+    qore_class_check_deleted_owner())
 
-    @return 0 if allowed, -1 if REFLECTION-ACCESS-ERROR was raised
+    @return 0 if allowed, -1 if REFLECTION-ACCESS-ERROR or PROGRAM-ERROR was raised
 */
 DLLLOCAL int reflection_check_method_access(const QoreReflectionCaller& caller, const QoreMethod* m,
         ExceptionSink* xsink);

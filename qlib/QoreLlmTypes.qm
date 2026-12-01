@@ -976,12 +976,15 @@ public class LlmProviderRegistry {
         @param factory the new provider factory
 
         @throw LLM-CONFIG-ERROR a factory for the same mode is already registered
-        @throw SANDBOX-REGISTRATION-ERROR code that is sandboxed or acts for sandboxed code cannot change the
-            registry, which is process-wide (see @ref sandbox_process_wide_registries)
+        @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
+            registry, which is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs
+            registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them
+            in Qore::SandboxManager::callDetached())
     */
     static registerFactory(AbstractLlmProviderFactory factory) [dom=PROCESS_CONTROL] {
-        # the registry is process-wide: sandboxed code cannot change it (qore#6744)
-        SandboxManager::checkProcessWideRegistration("change the LLM provider factory registry");
+        # the registry is process-wide: restricted code cannot change it, and code that a sandbox governs
+        # registers only values that record no sandbox (qore#6744, qore#7745)
+        SandboxManager::checkProcessWideRegistrationOf("change the LLM provider factory registry", factory);
         factory_cache_lock.lock();
         on_exit factory_cache_lock.unlock();
 
@@ -1004,12 +1007,12 @@ public class LlmProviderRegistry {
 
         @param mode the mode string previously registered via @ref registerFactory()
 
-        @throw SANDBOX-REGISTRATION-ERROR code that is sandboxed or acts for sandboxed code cannot change the
+        @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
             registry, which is process-wide (see @ref sandbox_process_wide_registries)
     */
     static deregisterFactory(string mode) [dom=PROCESS_CONTROL] {
-        # the registry is process-wide: sandboxed code cannot change it (qore#6744)
-        SandboxManager::checkProcessWideRegistration("change the LLM provider factory registry");
+        # the registry is process-wide: restricted code cannot change it (qore#6744, qore#7745)
+        SandboxManager::checkProcessWideRegistrationOf("change the LLM provider factory registry", NOTHING);
         factory_cache_lock.lock();
         on_exit factory_cache_lock.unlock();
 

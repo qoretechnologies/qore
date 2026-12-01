@@ -255,7 +255,7 @@ const SEEK_END = SEEK_END;
     @since %Qore 3.0 writes to a nonblocking descriptor wait for room instead of failing with a
     \c FILE-WRITE-ERROR exception (\c EAGAIN)
  */
-qclass File [system_constructor=FILE_system_constructor; arg=File* f; vparent=ReadOnlyFile; dom=FILESYSTEM];
+qclass File [system_constructor=FILE_system_constructor; arg=File* f; vparent=ReadOnlyFile; dom=FILESYSTEM; values_visitor=qore_file_check_values];
 
 //! Creates the %File object
 /** It accepts one optional argument that will set the default @ref character_encoding "character encoding" for the file (only affects reading and writing string data)

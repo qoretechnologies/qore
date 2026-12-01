@@ -224,13 +224,13 @@ DLLLOCAL int qore_socket_object_wait_stream_flushed(QoreSocketObject* s, bool ht
 */
 DLLLOCAL QoreSandboxManager* qore_socket_ref_policy_sandbox_manager();
 #ifdef DEBUG
-//! Makes the policy lookup of the thread find no policy while it exists (dbg_socket_drop_network_policy(), #6913)
-class QoreSocketDbgDropPolicyHelper {
+//! Makes the policy lookups of the thread find no policy while it exists (dbg_sandbox_drop_policy(), #6913, #6942)
+class QoreSandboxDbgDropPolicyHelper {
 public:
-    DLLLOCAL QoreSocketDbgDropPolicyHelper();
-    DLLLOCAL ~QoreSocketDbgDropPolicyHelper();
-    QoreSocketDbgDropPolicyHelper(const QoreSocketDbgDropPolicyHelper&) = delete;
-    QoreSocketDbgDropPolicyHelper& operator=(const QoreSocketDbgDropPolicyHelper&) = delete;
+    DLLLOCAL QoreSandboxDbgDropPolicyHelper();
+    DLLLOCAL ~QoreSandboxDbgDropPolicyHelper();
+    QoreSandboxDbgDropPolicyHelper(const QoreSandboxDbgDropPolicyHelper&) = delete;
+    QoreSandboxDbgDropPolicyHelper& operator=(const QoreSandboxDbgDropPolicyHelper&) = delete;
 private:
     bool old;
 };
@@ -2763,8 +2763,9 @@ public:
     }
 
     //! Maximum request body size for HTTP/2 streams (0 = unlimited)
-    /** Propagated to Http2Session when created; DATA frame accumulation exceeding
-        this limit causes the stream to be reset with REFUSED_STREAM.
+    /** Propagated to Http2Session when created; the rest of a request body that exceeds this limit is discarded,
+        and the request is answered with an error; the data of an extended CONNECT tunnel that exceeds it resets the
+        tunnel with ENHANCE_YOUR_CALM.
 
         The limit of the socket's HTTP/2 session always has the effect of this value: setting it also sets the
         limit of an existing session, and a new session gets it when it is positive; the session's default of 0 and
@@ -5829,7 +5830,7 @@ public:
             case NT_NOTHING:
                 break;
             case NT_HASH: {
-                hdr = rv.release().get<QoreHashNode>();
+                hdr = rv.releaseAs<QoreHashNode>();
                 break;
             }
             default:
@@ -6585,6 +6586,23 @@ DLLLOCAL extern std::atomic<void (*)()> qore_dbg_connect_before_connected;
 /** For the C++ unit tests of a close of the socket by another thread at that point (qore#7003)
 */
 DLLLOCAL extern std::atomic<void (*)()> qore_dbg_connect_after_connected;
+
+//! Debug builds: the counts of the attempts of happy-eyeballs connects, by address family (index 0: IPv4, 1: IPv6)
+/** For the tests that make a connect race two address families (qore#7054): they show that the race ran, with the
+    attempt of one family started while the attempt of the other was still in progress and given up in progress when
+    the other one won.  Process-wide; read and reset with the dbg_happy_eyeballs_counters*() functions.
+*/
+struct QoreDbgHappyEyeballsCounters {
+    //! the attempts started (connect() called)
+    std::atomic<int64_t> started[2] = {};
+    //! the attempts started while another attempt of the same connect was in progress
+    std::atomic<int64_t> started_while_racing[2] = {};
+    //! the attempts that were still in progress when another attempt won
+    std::atomic<int64_t> lost_in_progress[2] = {};
+    //! the attempts that were still in progress when the connect ended without a winner (closed, canceled, failed)
+    std::atomic<int64_t> ended_in_progress[2] = {};
+};
+DLLLOCAL extern QoreDbgHappyEyeballsCounters qore_dbg_he_counters;
 
 #ifndef _Q_WINDOWS
 //! Debug builds: if not 0, the connect checked fails with this error after its pending error was read as 0
