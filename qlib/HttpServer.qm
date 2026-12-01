@@ -488,7 +488,7 @@ log("started listener on %s", lh.desc);
     - the handler of a request gets the opaque session token of its connection in \c cx.session_token, which
       @ref HttpServer::HttpListenerInterface::signalPersistentSessionClose() "signalPersistentSessionClose()" takes
       (see @ref http_session_token)
-    - a trusted handler can close an individual HTTP/1.x session during setup (see @ref http_session_token)
+    - a trusted handler can close an individual HTTP/1.x session during setup (see @ref http_session_token, issue #8134)
     - the HTML error pages of a server that code restricted from external information created do not show the
       hostname (see @ref sandbox_ambient_host_data)
     - a listener can serve only its own handlers

@@ -331,6 +331,8 @@ message: "Hello, Hello, World!!"
 
 
     @section datastreamutil_v1_4 DataStreamUtil v1.4
+    - the DataStream response callback includes the HTTP response status in \c ex.arg.status_code when it
+      rethrows a server-defined error (issue #8114)
     - added the @ref datastreamprotocolresponsetype "DataStream-Response-Type" header
       (@ref DataStreamUtil::DataStreamResponseType "DataStreamResponseType",
       @ref DataStreamUtil::DataStreamResponseTypeList "DataStreamResponseTypeList") and
