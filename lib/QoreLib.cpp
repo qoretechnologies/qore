@@ -1431,7 +1431,8 @@ bool QoreFormatBoundsContext::elideElements(QoreString& str, size_t count, size_
     return overBudget(str);
 }
 
-int QoreFormatBoundsContext::renderString(QoreString& str, const QoreStringNode* val, ExceptionSink* xsink) {
+int QoreFormatBoundsContext::renderString(QoreString& str, const QoreStringNode* val, int foff,
+        ExceptionSink* xsink) {
     size_t rem = remaining(str);
     if (val->strlen() <= rem) {
         return 0;
@@ -1442,18 +1443,26 @@ int QoreFormatBoundsContext::renderString(QoreString& str, const QoreStringNode*
     }
 
     // the budget is in bytes and substr() takes characters, so the string rendered here can be longer than the
-    // budget in a multi-byte encoding; the budget check made before the next value is rendered ends the output
-    // in any case
+    // budget in a multi-byte encoding, as can the escapes of the YAML formats (up to 6 bytes for a character); the
+    // budget check made before the next value is rendered ends the output in any case
     SimpleRefHolder<QoreStringNode> sub(val->substr(0, static_cast<qore_offset_t>(rem), xsink));
     if (*xsink) {
         return -1;
     }
-    str.concat('"');
-    str.concatEscape(*sub, '"', '\\', xsink);
-    if (*xsink) {
-        return -1;
+    // the YAML formats also escape control characters (qore#301)
+    if (q_yaml_format(foff)) {
+        if (q_concat_yaml_quoted(str, **sub, '"', xsink)) {
+            return -1;
+        }
+    } else {
+        str.concat('"');
+        str.concatEscape(*sub, '"', '\\', xsink);
+        if (*xsink) {
+            return -1;
+        }
+        str.concat('"');
     }
-    str.concat("\"...<truncated>");
+    str.concat("...<truncated>");
     truncated = true;
     return 1;
 }

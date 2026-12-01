@@ -484,7 +484,8 @@ string text = AbstractDebugControl::formatValue({"a": NOTHING, "b": NULL}); # {a
                 case NT_LIST:
                     return "[" + ((map AbstractDebugControl::formatValue($1), val) ?? ()).join(", ") + "]";
                 case NT_HASH:
-                    return "{" + ((map sprintf("%s: %s", $1.key, AbstractDebugControl::formatValue($1.value)),
+                    return "{" + ((map sprintf("%s: %s", AbstractDebugControl::formatKey($1.key),
+                        AbstractDebugControl::formatValue($1.value)),
                         val.pairIterator()) ?? ()).join(", ") + "}";
             }
             return sprintf("%y", val);
@@ -502,11 +503,12 @@ string text = AbstractDebugControl::formatValue({"a": NOTHING, "b": NULL}); # {a
                         break;
                     }
                     foreach hash<auto> i in (val.pairIterator()) {
+                        string key = AbstractDebugControl::formatKey(i.key);
                         if (AbstractDebugControl::isNonEmptyContainer(i.value)) {
-                            push rv, i.key + ":";
+                            push rv, key + ":";
                             rv += map "  " + $1, AbstractDebugControl::formatTree(i.value);
                         } else {
-                            push rv, sprintf("%s: %s", i.key, AbstractDebugControl::formatValue(i.value));
+                            push rv, sprintf("%s: %s", key, AbstractDebugControl::formatValue(i.value));
                         }
                     }
                     return rv;
@@ -584,6 +586,15 @@ string text = AbstractDebugControl::formatValue({"a": NOTHING, "b": NULL}); # {a
                 rv += sprintf("\n  - %s", suggestion);
             }
             return rv;
+        }
+
+        #! Returns a hash key as the \c "%y" and \c "%Y" formats write it: quoted and escaped if it has a character
+        #! that they escape other than a quote or a backslash, or if it starts with a double quote, as it is otherwise
+        private static string formatKey(string key) {
+            string quoted = sprintf("%y", key);
+            # the key in quotes with only its backslashes and double quotes escaped
+            string plain = "\"" + replace(replace(key, "\\", "\\\\"), "\"", "\\\"") + "\"";
+            return (quoted == plain && key !~ /^"/) ? key : quoted;
         }
 
         #! Returns True if the value is a hash or a list with elements

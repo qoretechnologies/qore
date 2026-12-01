@@ -1543,6 +1543,37 @@ static inline bool q_concat_yaml_nonfinite(QoreString& str, double val) {
     return q_concat_yaml_nonfinite(str, std::isnan(val), std::isinf(val), std::signbit(val));
 }
 
+//! concatenates a string to the given string quoted with the escapes of the YAML formats (\c "%y" and \c "%Y")
+/** the quote character and \c "\\" are escaped with a backslash, the control characters with a name in both %Qore
+    and YAML double-quoted strings are written as \c "\\a", \c "\\b", \c "\\t", \c "\\n", \c "\\v", \c "\\f",
+    \c "\\r" and \c "\\e", and the other C0 control characters (including NUL) and DEL as \c "\\xNN" with two
+    upper-case hexadecimal digits; in UTF-8 output, the C1 control characters (U+0080 - U+009F) and the line and
+    paragraph separators (U+2028, U+2029) are written as \c "\\uNNNN"; all other characters are copied unchanged
+    (qore#301)
+
+    the string is converted to the encoding of \a str first; if \a str has an encoding that is not ASCII-compatible,
+    the output is made in UTF-8 and converted to it
+
+    @param str the string to concatenate to
+    @param val the string to quote and escape
+    @param quote the quote character to surround the string with (\c '"' or \c '\'')
+    @param xsink Qore-language exceptions are raised here
+
+    @return 0 for OK, -1 if a Qore-language exception was raised (an encoding conversion error)
+*/
+DLLLOCAL int q_concat_yaml_quoted(QoreString& str, const QoreString& val, char quote, ExceptionSink* xsink);
+
+//! concatenates a hash key or object member name to the given string in the YAML formats (\c "%y" and \c "%Y")
+/** a key with a character that q_concat_yaml_quoted() writes as an escape, other than the quote character and
+    \c "\\", or that starts with a double quote, is quoted with \c '"' and escaped as with q_concat_yaml_quoted(), so
+    that it cannot break the line structure of the output nor be read as another quoted key; all other keys are
+    concatenated unchanged, as their bytes (qore#301)
+
+    @param str the string to concatenate to
+    @param key the key
+*/
+DLLLOCAL void q_concat_yaml_key(QoreString& str, const char* key);
+
 #ifdef _Q_WINDOWS
 // simulated block size for statvfs() on Windows
 #define Q_SVF_BSIZE 4096
