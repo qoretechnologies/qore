@@ -2607,7 +2607,6 @@ if (SINGLE_COMPILATION_UNIT)
 // JIT/IR/AOT compilation support
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreJIT.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/JITRuntime.cpp\"
-#include \"${CMAKE_SOURCE_DIR}/lib/QoreIRInterpreter.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreIRIntrinsic.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreIRBuilder.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreIRAnalysis.cpp\"
@@ -2710,10 +2709,12 @@ if (SINGLE_COMPILATION_UNIT)
     # - QoreAOTStringRuntime.cpp: the AOT calls of the canonical <string>::split() and trim() builtins without an
     #   argument list (issue #5578); in the SCU, it would change how the compiler inlines the call helpers that it
     #   shares with the other calls, and so their code
+    # - QoreIRInterpreter.cpp: compiled with -fsemantic-interposition while the rest of libqore is compiled with
+    #   -fno-semantic-interposition (qore#7936 option B, below)
     set(LIBQORE_EXTRA_SRC lib/qore-main.cpp lib/qore_git_revision.cpp lib/qore_aot_runtime_identity.cpp
         lib/JITRuntimeGivenArgs.cpp lib/QoreIRInterpreterGivenArgs.cpp lib/QoreIRTakeOver.cpp
         lib/QoreClassGivenArgs.cpp lib/JITRuntimeTakeOver.cpp lib/QoreIRToLLVMOwnedEntries.cpp
-        lib/QoreAOTStringRuntime.cpp)
+        lib/QoreAOTStringRuntime.cpp lib/QoreIRInterpreter.cpp)
     if (SINGLE_COMPILATION_UNIT_CHUNKS GREATER 1)
         # sources that cannot share a translation unit with the LLVM users (see cmake/QoreScuChunks.cmake)
         list(APPEND LIBQORE_EXTRA_SRC ${LIBQORE_SCU_ISOLATED_SRC})
@@ -2957,6 +2958,15 @@ if (NOT QORE_DISABLE_SYMBOLIC_FUNCTIONS AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
         target_link_options(libqore PRIVATE -Wl,-Bsymbolic-functions)
         set(_qore_bsymbolic_used 1)
     endif()
+    # EXPERIMENT (qore#7936 option B): libqore is compiled with -fno-semantic-interposition, except
+    # lib/QoreIRInterpreter.cpp (outside the single compilation unit), which keeps -fsemantic-interposition so that
+    # QoreIRInterpreter::execute() inlines none of libqore's exported functions and keeps its frame
+    check_cxx_compiler_flag(-fno-semantic-interposition QORE_HAVE_NO_SEMANTIC_INTERPOSITION)
+    if (QORE_HAVE_NO_SEMANTIC_INTERPOSITION AND _qore_bsymbolic_used)
+        target_compile_options(libqore PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-semantic-interposition>)
+        set_source_files_properties(lib/QoreIRInterpreter.cpp PROPERTIES COMPILE_OPTIONS -fsemantic-interposition)
+    endif()
+    message(STATUS "libqore symbol binding: -fno-semantic-interposition: ${QORE_HAVE_NO_SEMANTIC_INTERPOSITION}")
     message(STATUS "libqore symbol binding: -Bsymbolic-functions: ${_qore_bsymbolic_used}")
 endif()
 

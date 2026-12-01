@@ -216,7 +216,7 @@ set(QORE_SCU_CALL_PATH_FILES
     AbstractQoreNode.cpp AbstractStatement.cpp Function.cpp FunctionCallNode.cpp JITRuntime.cpp QoreAOT.cpp
     QoreAOTBinary.cpp QoreAOTExprNodeRegistry.cpp QoreAOTExprRegistry.cpp QoreAOTExprSlotRegistry.cpp
     QoreAOTInstRegistry.cpp QoreAOTRuntime.cpp QoreClass.cpp QoreClosureNode.cpp QoreClosureParseNode.cpp
-    QoreIRAnalysis.cpp QoreIRBuilder.cpp QoreIRFrameCheck.cpp QoreIRInterpreter.cpp QoreIRIntrinsic.cpp
+    QoreIRAnalysis.cpp QoreIRBuilder.cpp QoreIRFrameCheck.cpp QoreIRIntrinsic.cpp
     QoreIRLowering.cpp QoreIRPrinter.cpp QoreIRToLLVM.cpp QoreIRVerifier.cpp QoreJIT.cpp QoreProgram.cpp QoreValue.cpp
     ReturnStatement.cpp StatementBlock.cpp thread.cpp)
 
