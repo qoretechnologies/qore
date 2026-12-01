@@ -3259,6 +3259,17 @@
       @ref Qore::make_base64_string() "make_base64_string()" writes with a maximum line length, and
       @ref Qore::parse_base64_url_string() "parse_base64_url_string()" a line break at the end of the data
       (<a href="https://github.com/qoretechnologies/qore/issues/8164">issue 8164</a>)
+
+    - @ref <date>::midnight() "<date>::midnight()" and @ref Qore::get_midnight() "get_midnight()" give the first
+      instant of the local day in a time zone whose clock is changed at midnight, instead of a time on the previous
+      day or the second midnight (<a href="https://github.com/qoretechnologies/qore/issues/8165">issue 8165</a>)
+    - a @ref date_local_time_conversion "local time converted to a date" in a time zone whose UTC offset was far from
+      its current standard offset (ex: \c Pacific/Apia in 2011) gives the instant with that local time instead of one
+      an hour or more away (<a href="https://github.com/qoretechnologies/qore/issues/8178">issue 8178</a>)
+    - adding or subtracting @ref date_calendar_arithmetic_local_time "years, months or days" keeps the local time of
+      day on the target day near a UTC offset change, instead of giving an instant an hour or more away, and resolves a
+      local time in a gap or an overlap as date construction does
+      (<a href="https://github.com/qoretechnologies/qore/issues/8184">issue 8184</a>)
     - @ref HttpServer::HttpServer::stopListener() "HttpServer::stopListener()" and the other methods that find a
       listener by its name or bind address find the first listener of a server (ID 0), and the stop of a listener
       added on a random port releases its bind address, so that the port can be bound again

@@ -1175,13 +1175,13 @@ int qore_absolute_time::addRelative(const qore_relative_time& dt) {
             normalize_day(tm.year, tm.month, tm.day);
         }
 
-        // get epoch offset for same time on the target day
+        // the same local time on the target day, converted to an instant as by date construction, so that a local
+        // time that exists keeps its time of day, and one in a gap or an overlap of a transition is resolved as
+        // documented (date_local_time_conversion); the time components are then added in elapsed time (qore#8184)
         epoch = qore_date_info::getEpochSeconds(tm.year, tm.month, tm.day, tm.hour, tm.minute, tm.second);
+        setLocalIntern(tm.us);
 
-        // adjust for new UTC offset for target day at the original time
-        epoch -= AbstractQoreZoneInfo::getUTCOffset(zone, epoch);
-
-        usecs = tm.us;
+        usecs = us;
     } else {
         usecs = us;
     }
@@ -1851,6 +1851,32 @@ int qore_absolute_time::truncate(qore_date_unit_e unit) {
 int qore_absolute_time::round(qore_date_unit_e unit) {
     qore_date_us_t t = static_cast<qore_date_us_t>(epoch) * MICROSECS_PER_SEC + us;
     return qore_date_set_result(t, qore_date_round_us(zone, t, unit), epoch, us);
+}
+
+int64 qore_absolute_time::checkLocal(const AbstractQoreZoneInfo* zone, int64 local, int off, int64 e) {
+    int eoff = AbstractQoreZoneInfo::getUTCOffset(zone, e);
+    if (eoff == off) {
+        return e;
+    }
+    for (int i = 0; i < 2; ++i) {
+        int64 c = sat_sub(local, eoff);
+        int coff = AbstractQoreZoneInfo::getUTCOffset(zone, c);
+        if (coff == eoff) {
+            return c;
+        }
+        eoff = coff;
+    }
+    // a local time in a gap has no instant: the instant given is kept
+    return e;
+}
+
+void qore_absolute_time::setMidnight() {
+    if (truncate(QDU_DAY) != QDO_NONE) {
+        // the local day starts before the range of an absolute date (ex: the first day of the range in a zone with a
+        // UTC offset); the value is unchanged, and its local midnight is set as before qore#8165, without an exception
+        assert(epoch < QORE_DATE_MIN_EPOCH + 2 * SECS_PER_DAY);
+        setTime(0, 0, 0, 0);
+    }
 }
 
 //! returns the hours, minutes, seconds and microseconds of a relative date as one duration in microseconds

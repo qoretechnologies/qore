@@ -219,6 +219,10 @@ int qore_date_time_ops::roundTo(const QoreValue unit, bool round, ExceptionSink*
     return b->priv->roundTo(u, round, xsink);
 }
 
+void qore_date_time_ops::setMidnight() {
+    b->priv->setMidnight();
+}
+
 // return the ISO-8601 calendar week information - note that the ISO-8601 calendar year may be different than the actual year
 void DateTime::getISOWeek(int& yr, int& week, int& wday) const {
     int64 full_year;

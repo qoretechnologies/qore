@@ -37,6 +37,8 @@
 #include <cmath>
 #include <limits>
 
+#include "qore/intern/QoreTimeZoneManager.h"
+
 // note: this implementation does not yet take into account leap seconds,
 //       even if this information is available in the zoneinfo data
 
@@ -590,9 +592,9 @@ protected:
     const AbstractQoreZoneInfo* zone;  // time zone region
 
     //! returns e - off, saturated
-    DLLLOCAL static int64 sat_sub(int64 e, int off) {
+    DLLLOCAL static int64 sat_sub(int64 e, int64 off) {
         int64 rv;
-        if (__builtin_expect(__builtin_sub_overflow(e, static_cast<int64>(off), &rv), 0)) {
+        if (__builtin_expect(__builtin_sub_overflow(e, off, &rv), 0)) {
             return off > 0 ? std::numeric_limits<int64>::min() : std::numeric_limits<int64>::max();
         }
         return rv;
@@ -628,7 +630,25 @@ protected:
         return saturateSeconds(rv);
     }
 
+    //! returns an instant whose local time is \a local, given the instant \a e converted with the UTC offset \a off
+    //! (qore#8178)
+    /** \a e is returned if its UTC offset is \a off (its local time is \a local); otherwise each candidate is the
+        local time with the UTC offset in effect at the previous candidate, and the number of candidates is bounded,
+        as a local time that a transition skipped has none; \a e is returned if no candidate has the local time (an
+        exhaustive comparison of the zoneinfo database found no local time that exists and is not found)
+
+        Not inline, so that the common conversion in setLocalIntern(), which does not need it, stays small
+    */
+    DLLLOCAL __attribute__((noinline)) static int64 checkLocal(const AbstractQoreZoneInfo* zone, int64 local, int off,
+            int64 e);
+
     // epoch is set to local time; needs to be converted to UTC
+    /** The local time is read with the standard UTC offset of the zone and then with the UTC offset in effect at that
+        instant; a local time in a gap or an overlap of a transition is therefore resolved with the UTC offset on the
+        side of the transition that the standard UTC offset leads to.  If the local time of the result is not the one
+        given (the standard UTC offset was so far from the UTC offset at the time that it led to the other side of a
+        transition near it), the UTC offset in effect at the result is tried (qore#8178)
+    */
     DLLLOCAL void setLocalIntern(int n_us) {
         // normalize units in case us > 1000000 or < 0
         normalize_units2<int64, int>(epoch, n_us, 1000000);
@@ -638,12 +658,24 @@ protected:
         int off = AbstractQoreZoneInfo::getUTCOffset(zone);
 
         // saturated: a local time at the limit of the seconds (ex: from a number out of range) overflowed (qore#6212)
-        epoch = sat_sub(epoch, off);
+        int64 local = epoch;
+        epoch = sat_sub(local, off);
 
         // now get actual UTC offset
-        int aoff = AbstractQoreZoneInfo::getUTCOffset(zone, epoch);
+        QoreUTCOffsetSpan span;
+        int aoff = AbstractQoreZoneInfo::getUTCOffset(zone, epoch, span);
         if (aoff != off) {
-            epoch = sat_sub(epoch, aoff - off);
+            // the UTC offsets of a zoneinfo file can be any 32-bit integer but -2^31, so the difference is 64-bit
+            int64 diff = static_cast<int64>(aoff) - off;
+            epoch = sat_sub(epoch, diff);
+            // the local time of the result is the local time given only if the UTC offset there is the one used,
+            // which it is if the UTC offset does not change between the two instants
+            bool same = diff > 0
+                ? static_cast<uint64_t>(diff) <= span.since
+                : static_cast<uint64_t>(-diff) < span.until;
+            if (!same) {
+                epoch = checkLocal(zone, local, aoff, epoch);
+            }
         }
 
         printd(5, "qore_absolute_time::setLocalIntern() epoch: %lld zone: %s\n", epoch,
@@ -774,6 +806,17 @@ public:
     */
     DLLLOCAL int round(qore_date_unit_e unit);
 
+    //! sets the value to the first instant of its local day, with the implementation of truncate(QDU_DAY)
+    //! (qore#8165)
+    /** A day whose midnight occurs twice (when the clock is set back to midnight) starts with the first midnight; a
+        day whose midnight is skipped (when the clock is set forward over midnight) starts with the first instant after
+        the gap.  When the local day starts before the range of an absolute date, where truncate() fails, the value is
+        set to local midnight by setTime(), so that no exception is needed (there is no transition at those dates).
+    */
+    DLLLOCAL void setMidnight();
+
+    //! sets the local time of the value on its local day; a local time in a gap or an overlap of a transition is
+    //! resolved by setLocalIntern()
     DLLLOCAL void setTime(int h, int m, int s, int usecs) {
         qore_simple_tm2 tm(epoch + AbstractQoreZoneInfo::getUTCOffset(zone, epoch), us);
         //printd(5, "qore_absolute_time::setTime(h: %d, m: %d, s: %d, usecs: %d) %04d-%02d-%02d\n", h, m, s, usecs,
@@ -1838,6 +1881,21 @@ public:
             d.rel.setTime(h, m, s, us);
         else
             d.abs.setTime(h, m, s, us);
+    }
+
+    //! sets the value to the start of its day, as truncation to QDU_DAY does: <date>::midnight() and get_midnight()
+    //! (qore#8165)
+    /** A relative date keeps its years, months and days, and its time is removed; an absolute date is set to the
+        first instant of its local day (see qore_absolute_time::setMidnight())
+    */
+    DLLLOCAL void setMidnight() {
+        if (relative) {
+            int code = d.rel.truncate(QDU_DAY);
+            assert(code == QDO_NONE);
+            (void)code;
+        } else {
+            d.abs.setMidnight();
+        }
     }
 
     DLLLOCAL void setDate(const AbstractQoreZoneInfo* n_zone, int year, int month, int day, int hour, int minute,
