@@ -50,9 +50,12 @@ _INT = r"(0[xX][0-9a-fA-F]+|\d+)(?:[uU](?:ll|LL|[lL])?|(?:ll|LL|[lL])[uU]?)?\b"
 _OP = r"(<=|>=|==|!=|<|>)"
 _COMPARISON = re.compile(r"\b" + _MACRO + r"\s*" + _OP + r"\s*" + _INT + r"|\b" + _INT + r"\s*" + _OP + r"\s*" + _MACRO
                          + r"\b")
-_PREREQ = re.compile(r"\bOPENSSL_VERSION_PREREQ\s*\(\s*(\d+)\s*,\s*(\d+)\s*\)")
+_PREREQ = re.compile(r"\bOPENSSL_VERSION_PREREQ\s*\(\s*(\d+)[uUlL]*\s*,\s*(\d+)[uUlL]*\s*\)")
 # the minor and patch versions only mean something together with the major version
 _PARTIAL = re.compile(r"\bOPENSSL_VERSION_(MINOR|PATCH)\b")
+# OpenSSL 3.5 and later define all of these, so a test for them has a fixed result
+_DEFINED = re.compile(r"\bdefined\s*\(?\s*OPENSSL_VERSION_(NUMBER|MAJOR|PREREQ)\b")
+_IFDEF = re.compile(r"^\s*#\s*(?:ifdef|ifndef|elifdef|elifndef)\s+OPENSSL_VERSION_(NUMBER|MAJOR|PREREQ)\b")
 _CONDITION = re.compile(r"^\s*#\s*(if|ifdef|ifndef|elif|elifdef|elifndef)\b")
 # the operator that gives the same result with the operands swapped
 _SWAPPED = {"<": ">", ">": "<", "<=": ">=", ">=": "<=", "==": "==", "!=": "!="}
@@ -64,9 +67,10 @@ _PARENTHESIZED = re.compile(r"\(\s*([A-Za-z_]\w*|(?:0[xX][0-9a-fA-F]+|\d+)[uUlL]
 
 
 def _unparenthesize(line):
-    """Returns the line with the parentheses around single tokens removed, also when nested"""
+    """Returns the line with the parentheses around single tokens replaced by spaces, also when nested; the spaces
+    keep the token apart from a preceding identifier (ex: defined(X) becomes defined X)"""
     while True:
-        unwrapped = _PARENTHESIZED.sub(r"\1", line)
+        unwrapped = _PARENTHESIZED.sub(r" \1 ", line)
         if unwrapped == line:
             return line
         line = unwrapped
@@ -109,11 +113,14 @@ def dead_version_checks(line):
         if value is None or _fixed(op, value, MIN_VERSION[macro]):
             found.append(m.group(0))
     for m in _PREREQ.finditer(line):
-        # OPENSSL_VERSION_PREREQ(maj, min) is true for every version >= maj.min
-        if (int(m.group(1)), int(m.group(2))) <= (3, 5):
+        # OPENSSL_VERSION_PREREQ(maj, min) is true for every version >= maj.min; an invalid literal is reported
+        major, minor = _int(m.group(1)), _int(m.group(2))
+        if major is None or minor is None or (major, minor) <= (3, 5):
             found.append(m.group(0))
     if _CONDITION.search(line):
         found.extend(m.group(0) for m in _PARTIAL.finditer(line))
+        found.extend(m.group(0) for m in _DEFINED.finditer(line))
+        found.extend(m.group(0) for m in _IFDEF.finditer(line))
     return found
 
 
@@ -249,6 +256,12 @@ class OpenSslMinimumSourceTest(unittest.TestCase):
                      "#if OPENSSL_VERSION_NUMBER >= (0x10101000L)", "#if (OPENSSL_VERSION_MAJOR) >= 3",
                      "#if ((OPENSSL_VERSION_NUMBER)) < ( 0x30000000UL )",
                      "#if defined(DEBUG) && (OPENSSL_VERSION_NUMBER >= (0x10101000L))",
+                     # tests of a macro that OpenSSL 3.5 and later always define, and uses of the minor or patch
+                     # version as the argument of defined
+                     "#if defined(OPENSSL_VERSION_MAJOR)", "#ifdef OPENSSL_VERSION_NUMBER",
+                     "#elif !defined OPENSSL_VERSION_PREREQ", "#ifndef OPENSSL_VERSION_NUMBER",
+                     "#if defined(OPENSSL_VERSION_MINOR)", "#if defined(OPENSSL_VERSION_PATCH) && X",
+                     "#if OPENSSL_VERSION_PREREQ(3, 08)",
                      # the minor and patch versions only mean something with the major version: they are reported
                      # for a human to check, or to be written with OPENSSL_VERSION_NUMBER or OPENSSL_VERSION_PREREQ()
                      "#if OPENSSL_VERSION_MAJOR == 3 && OPENSSL_VERSION_MINOR < 5", "#if OPENSSL_VERSION_MINOR >= 5",
