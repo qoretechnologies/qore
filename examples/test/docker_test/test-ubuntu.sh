@@ -330,6 +330,33 @@ qore_ci_suite "Qore tests (run_tests.sh)" gosu qore:qore env \
     LD_LIBRARY_PATH="${TEST_LD_LIBRARY_PATH}:${LD_LIBRARY_PATH}" \
     QORE_TEST_STACK_CAPTURE_HELPER="${QORE_TEST_STACK_CAPTURE_HELPER}" \
     ./run_tests.sh
+# the tests of the CMake build helpers with the Ninja generator, in the one job that sets QORE_CI_NINJA_CMAKE_HELPERS:
+# the tests use the generator that CMake chooses, the Makefile generator in the other jobs, so the Ninja paths of the
+# helpers are tested only here (qore#8175); a missing ninja fails the suite rather than testing the Makefile
+# generator again
+if [ "${QORE_CI_NINJA_CMAKE_HELPERS:-}" = "1" ]; then
+    # runs the command if ninja is in the PATH, and fails otherwise
+    qore_ci_with_ninja() {
+        if ! command -v ninja >/dev/null 2>&1; then
+            echo "ERROR: ninja is not in the PATH of the test image" >&2
+            return 1
+        fi
+        "$@"
+    }
+    qore_ci_suite "CMake build helper tests with Ninja (run_tests.sh)" qore_ci_with_ninja gosu qore:qore env \
+        CMAKE_GENERATOR=Ninja \
+        QORE_DEBUG_BINARY="${QORE_DEBUG_BINARY}" \
+        QORE_RELEASE_BINARY="${QORE_RELEASE_BINARY}" \
+        QORE_BINARY="${QORE_BINARY}" \
+        QORE_LIBDIR="${QORE_LIBDIR}" \
+        QORE_MODULE_DIR="${QORE_MODULE_DIR}" \
+        QORE_MODULE_DIR_ONLY="${QORE_MODULE_DIR_ONLY}" \
+        QORE_TEST_JOBS="${QORE_TEST_JOBS}" \
+        LIBQORE_BINARY="${LIBQORE_BINARY}" \
+        LD_LIBRARY_PATH="${TEST_LD_LIBRARY_PATH}:${LD_LIBRARY_PATH}" \
+        QORE_TEST_STACK_CAPTURE_HELPER="${QORE_TEST_STACK_CAPTURE_HELPER}" \
+        ./run_tests.sh examples/test/ir/CMakeBuildHelpers*.qtest
+fi
 # no process of the job may outlive it (see ci-job-processes.sh)
 qore_ci_stop_stack_capture
 qore_ci_resource_report "after the tests"
