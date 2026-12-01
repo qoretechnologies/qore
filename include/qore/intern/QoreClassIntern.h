@@ -8320,10 +8320,7 @@ public:
     QoreSourceProgramHolder& operator=(const QoreSourceProgramHolder&) = delete;
 
     //! takes the source Program of the class; may be called once
-    /** Always inlined, as setVariant() is: it is on the path of every method call of the interpreter, and an
-        out-of-line call of it costs that path several calls per iteration (the mm and mmse ir rows)
-    */
-    DLLLOCAL QORE_INTERN_ALWAYS_INLINE void set(const qore_class_private* c) {
+    DLLLOCAL void set(const qore_class_private* c) {
         assert(!pgm);
         pgm = c ? c->getSourceProgramForCall(referenced, &deleted) : nullptr;
     }
