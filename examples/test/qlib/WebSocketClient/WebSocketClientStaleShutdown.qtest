@@ -809,8 +809,11 @@ class LifecycleWsClient inherits WebSocketClient {
             close_answer_claimed.push(claimed);
             close_answer_seen.dec();
         }
+        # read before the delivery is scheduled: a delivery scheduled before the test set it (the one of the task that
+        # the test then gates) does not release the gate, also if the gated task started before this call returned
+        bool release = release_gate_on_schedule;
         WebSocketClient::scheduleDelivery(c);
-        if (release_gate_on_schedule) {
+        if (release) {
             release_gate_on_schedule = False;
             release_gated_task.dec();
         }
@@ -2238,7 +2241,7 @@ class WebSocketClientStaleShutdownTest inherits QUnit::Test {
             testSkip("HTTP/3 was not negotiated");
         }
         assertTrue(ctx.wsc.isOpen(), "the connection is open");
-        # the delivery task scheduled for the greeting runs after connect() returned
+        # the delivery task scheduled for the greeting is held when it starts, which can be after connect() returned
         assertEq("task-gated", ctx.wsc.events.get(LifecycleWsClient::HandoffTimeout));
         assertTrue(ctx.wsc.deliveryActive(), "the connection's first delivery task is still running");
         # it is released once the echo of the next message is queued: it delivers it, the connection being open
