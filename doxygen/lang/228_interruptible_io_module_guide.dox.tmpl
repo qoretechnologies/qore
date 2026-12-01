@@ -270,6 +270,53 @@ while (true) {
 
     See <tt>design/thread-sandbox-inheritance.md</tt> for the full model.
 
+    @subsection interruptible_io_call_context Carrying the Whole Call Context onto a Worker Thread
+
+    \c QoreSandboxCapture carries only the sandbox.  A worker thread that runs work <b>for</b> its callers - work
+    whose timers and cancellations must belong to the caller's application, and that must run under the caller's
+    parse-option restrictions as well as its sandbox - carries the whole context of the call instead, with
+    \c QoreCallContext and \c QoreCallContextHelper, declared in \c qore/QoreCallContext.h (feature macro
+    \c _QORE_HAS_CALL_CONTEXT).  They are the C++ counterpart of
+    @ref Qore::get_call_context() "get_call_context()" and @ref Qore::with_call_context() "with_call_context()"
+    (see @ref sandbox_call_context), with the same capture and the same rules:
+
+    - construct a \c QoreCallContext in the call that submits the work (in the caller's thread) and keep it with the
+      work; it is immutable, copies share the capture, and it can be released on any thread;
+    - on the worker thread (a %Qore thread, or a foreign thread registered with \c QoreForeignThreadHelper), apply it
+      with \c QoreCallContextHelper around the work, and check the helper: a refused context raises
+      \c CALL-CONTEXT-ERROR (the context is empty, or its application or the %Program it was captured in no longer
+      exists) or \c PERMISSION-DENIED (the worker has restrictions, a sandbox or an application of its own that the
+      context does not have) and applies nothing;
+    - do not enter the caller's \c QoreProgram first: the helper enters the %Program that the context was captured in
+      if the thread does not run in it, after checking the context against the worker's own state;
+    - run a callback that the caller submitted with \c QoreCallContext::run(), which also checks the callback as
+      @ref Qore::with_call_context() "with_call_context()" does.
+
+    @code{.cpp}
+    // when the work is submitted (in the caller's thread):
+    struct MyWork {
+        QoreCallContext ctx;      // captures the submitting call's context here
+        std::string request;
+    };
+
+    // on the module's worker thread:
+    static void run_work(MyWork& work) {
+        ExceptionSink xsink;
+        {
+            QoreCallContextHelper cch(work.ctx, &xsink);
+            if (cch) {
+                // runs for the submitter's application, under its restrictions and sandbox
+                do_request(work.request, &xsink);
+            }
+        }   // the worker's own context is restored here, also if do_request() throws
+        report_to_submitter(work, xsink);
+    }
+    @endcode
+
+    A worker thread that has no restrictions, sandbox or application of its own can apply any caller's context, which
+    only adds restrictions; a worker with restrictions can only apply a context with the same sandbox, application
+    and restrictions.  Helpers nest and must be destroyed in reverse order on the thread that created them.
+
     @subsection interruptible_io_sandbox_pools Reusing Connections for Other Callers
 
     A connection is checked against the network sandbox of the code that makes it.  A module that keeps open

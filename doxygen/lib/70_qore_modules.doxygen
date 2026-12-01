@@ -548,6 +548,41 @@ static int my_check_connect(Datasource* ds, ExceptionSink* xsink) {
     It does not delay the joins of the other threads, which the library joins on other threads meanwhile, but each
     blocked thread holds its own thread, and a thread of the library joining it, until it ends.
 
+    @subsection module_call_context Running Work for a Caller on a Worker Thread
+
+    A module that hands the work of its callers to a long-lived worker thread of its own must run each piece of work
+    in the context of the call that submitted it: for that call's application (timers and cancellations belong to
+    it), under its parse-option restrictions and its sandbox, with its caller.  A worker thread serves no caller by
+    itself, so without this the work runs for no application under the worker's own restrictions.
+
+    QoreCallContext (\c qore/QoreCallContext.h, feature macro \c _QORE_HAS_CALL_CONTEXT) captures the context in
+    the submitting call; QoreCallContextHelper applies it on the worker around the work and restores the worker's own
+    context in its destructor, also when the work throws; QoreCallContext::run() runs a callback of the caller in it.
+    They are the C++ counterpart of the language API \c get_call_context() and \c with_call_context(), with the same
+    capture and the same fail-closed rules: a refused context (an empty one, one whose application or %Program no
+    longer exists, or one that would remove a restriction or replace the sandbox or application of a restricted
+    worker) raises \c CALL-CONTEXT-ERROR or \c PERMISSION-DENIED and applies nothing.
+
+    @code{.cpp}
+// in the builtin function that submits the work (the caller's thread)
+queue.push(Work{QoreCallContext(), std::move(request)});
+
+// on the worker thread (a Qore thread, or a foreign thread registered with QoreForeignThreadHelper)
+ExceptionSink xsink;
+{
+    QoreCallContextHelper cch(work.ctx, &xsink);
+    if (cch) {
+        process(work.request, &xsink);
+    }
+}
+    @endcode
+
+    The worker does not need to enter the caller's %Program: the helper enters the %Program that the context was
+    captured in, if the thread does not run in it.  QoreSandboxCapture and QoreSandboxCaptureHelper
+    (\c qore/QoreSandboxManager.h) carry the sandbox alone; use them for an object whose later operations must be
+    checked against the policy of the code that created it.  See QoreCallContext for the lifetime and threading
+    rules, and the section on worker threads of the interruptible I/O module guide of the language reference.
+
     @subsection module_cpp_api_dev Sharing a C++ API Between Modules
 
     A module can publish a C++ API for other binary modules to consume, without the API having to be moved into

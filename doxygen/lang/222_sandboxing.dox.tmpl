@@ -305,6 +305,10 @@ while (True) {
     A @ref Qore::CallContext "CallContext" cannot be created otherwise, changed, copied or serialized.  A context that
     waits in a queue does not hold up the cleanup of the modules at the end of the process.
 
+    Binary modules capture and apply the same context from C++ with \c QoreCallContext and \c QoreCallContextHelper
+    (see @ref interruptible_io_call_context), with the same rules, except that the worker thread of a binary module,
+    which has no %Program of its own, enters the %Program that the context was captured in instead of being refused.
+
     @section sandbox_manager SandboxManager Class
 
     The @ref Qore::SandboxManager "SandboxManager" class provides fine-grained, configurable sandboxing

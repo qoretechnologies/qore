@@ -1569,6 +1569,11 @@
     the caller's application under its restrictions (see @ref sandbox_call_context;
     <a href="https://github.com/qoretechnologies/qore/issues/6245">issue 6245</a>).
 
+    @par C++ API for Running Work in the Context of the Submitting Call
+    Binary modules capture and apply the same context with the new \c QoreCallContext and \c QoreCallContextHelper
+    classes (\c qore/QoreCallContext.h; additive in module API 2.3; see @ref interruptible_io_call_context;
+    <a href="https://github.com/qoretechnologies/qore/issues/8158">issue 8158</a>).
+
     @par Machine-readable FTP listings
     @ref Qore::FtpClient::getFeatures() "FtpClient::getFeatures()", @ref Qore::FtpClient::mlsd() "mlsd()", and
     @ref Qore::FtpClient::mlst() "mlst()" expose server capabilities and machine-readable file facts.
