@@ -3278,6 +3278,9 @@
       remove its own function with the new \c tclist.remove() (\c tclist.pop() removed the most recently added
       function, also of another module); see "Thread Cleanup Functions" in the module development guide of the C++ API
       documentation (<a href="https://github.com/qoretechnologies/qore/issues/8090">issue 8090</a>)
+    - @ref datastreamclientintro "DataStreamClient" now includes the HTTP response status in \c ex.arg.status_code
+      when rethrowing a server-defined error (issue #8114)
+
     - @ref HttpServer::HttpServer::stopListener() "HttpServer::stopListener()" and the other methods that find a
       listener by its name or bind address find the first listener of a server (ID 0), and the stop of a listener
       added on a random port releases its bind address, so that the port can be bound again
