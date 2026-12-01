@@ -159,8 +159,8 @@ if (Option::HAVE_LIBRARY_DEBUGGING) {
     printf("threads: %y, count: %d\n", (map errors{$1}, sort(keys errors)), counter.getCount());
 }
 
-# the method lookups of a loop of calls of a resolved call site (the debug library only)
-if (ENV.CTX_COUNT == "1") {
+# the method lookups of a loop of calls of a resolved call site (the debug library only: the counter is a debug builtin)
+if (ENV.CTX_COUNT == "1" && Option::HAVE_LIBRARY_DEBUGGING) {
     Program e = plain("e");
     object maker = e.callFunction("mk_object");
     call_make(maker);
