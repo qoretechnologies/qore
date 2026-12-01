@@ -9582,6 +9582,12 @@ bool qore_class_private::enterMethodEvalContext(const char* nme, QoreProgram* pg
     // the common case: the Program of the lookup is the current one, which inMethodEvalContext() neither checks nor
     // enters: a class whose source Program is the current one, or a class without one (a builtin class) whose
     // namespace's Program is the current one or none
+    // the source Program's deletion (QoreSourceProgramHolder::sourceDeleted()) is not tested here, as the uncached
+    // call does not test it for the current Program either: getSourceProgramForCallImpl() returns the current Program
+    // before it looks at its reference count.  Code runs in a Program being deleted only in the thread that deletes
+    // it (destructors during its teardown, see qore_program_torn_down_by_current_thread()), which runs the code of
+    // its classes by design; another thread in the Program holds a thread count, which the deletion waits for before
+    // it clears anything (qore_program_private::waitForTerminationAndClear(): waitForAllThreadsToTerminateIntern())
     QoreProgram* current = getProgram();
     if (QoreProgram* source = spgm.load()) {
         if (source == current) {
