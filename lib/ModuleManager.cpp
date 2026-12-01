@@ -5334,21 +5334,24 @@ QoreAOTDependencyReliefHelper::~QoreAOTDependencyReliefHelper() {
     @param mask the module parse option mask
     @param added if not nullptr, receives the restrictions that the mask adds and that are not inherited
     @param target the Program container that the API provides for the module, if any
+    @param own_frame false if the innermost load frame of the thread is not known to be the module's own load: the
+    module is then not treated as library code, nor as a dependency of a library AOT module (fails closed)
 */
 static QoreParseOptions get_masked_module_parse_options(QoreProgram* p, const QoreParseOptions& exclude,
-        const QoreModuleParseOptionMask& mask, QoreParseOptions* added = nullptr, const QoreProgram* target = nullptr) {
+        const QoreModuleParseOptionMask& mask, QoreParseOptions* added = nullptr, const QoreProgram* target = nullptr,
+        bool own_frame = true) {
     // a library module is parsed and initialized with its own options, whatever Program loads it, so that it is the
     // same module for every Program that it is given to, whichever loads it first: the restrictions of the loading
     // code apply to that code's own calls into the module (the functional domains that the module's code declares are
     // checked against the calling code: qore#5803, qore#6337), not to the module's code (qore#6874); a module loaded
     // into a Program container that the API provides for it (\a target) keeps the previous rule: the host chose the
     // container for the module, whose options are those of the container or of the Program loading it
-    const bool library = qore_module_load_is_library() && !target;
+    const bool library = own_frame && qore_module_load_is_library() && !target;
     // a dependency of a library AOT module loaded before the module's initialization is required by the module's code,
     // not by the Program given (the one loading the module): it inherits only what the module's code gave it at its
     // directive (qore_module_dependency_restrictions), as when the module's source loads it with its own Program
     const bool own_loader_ignored = library
-        || (qore_module_load_is_library_aot_dependency() && !target);
+        || (own_frame && qore_module_load_is_library_aot_dependency() && !target);
     QoreParseOptions inherited;
     if (p && own_loader_ignored) {
         // PO_ENABLE_DEBUG, which enables assertions and debug statements and restricts nothing, is still inherited from
@@ -5410,8 +5413,13 @@ private:
 };
 
 QoreParseOptions qore_get_masked_module_parse_options(QoreProgram* p, const QoreParseOptions& exclude,
-        const QoreModuleParseOptionMask& mask) {
-    return get_masked_module_parse_options(p, exclude, mask);
+        const QoreModuleParseOptionMask& mask, const char* feature) {
+    // the module is library code, or a dependency of a library AOT module, only if the innermost load in this thread
+    // is its own: an initialization outside its load (an init function called directly by native code, possibly while
+    // another module is being loaded) inherits the restrictions of the loading Program (qore#6874)
+    const QoreModuleLoadFrame* f = module_load_frame;
+    const bool own_frame = f && feature && f->feature && !strcmp(f->feature, feature);
+    return get_masked_module_parse_options(p, exclude, mask, nullptr, nullptr, own_frame);
 }
 
 QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink, ExceptionSink& wsink,

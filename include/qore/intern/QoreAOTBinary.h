@@ -2992,8 +2992,12 @@ private:
     bool old_set;
 };
 
+//! Returns the parse options that the Program of AOT module \a feature inherits from the Program \a p loading it
+/** A library module inherits none of them but PO_ENABLE_DEBUG (qore#6874), if the innermost module load of the thread
+    is the load of \a feature; otherwise the module inherits the restrictions of \a p
+*/
 DLLLOCAL QoreParseOptions qore_get_masked_module_parse_options(QoreProgram* p, const QoreParseOptions& exclude,
-        const QoreModuleParseOptionMask& mask);
+        const QoreModuleParseOptionMask& mask, const char* feature);
 
 //! Serialize the functional domains that the code of a Program uses into the FUNCTIONAL_DOMAIN section
 /** Nothing is written if \a dom is empty.  Loading an AOT module checks the restrictions of the Program loading it
