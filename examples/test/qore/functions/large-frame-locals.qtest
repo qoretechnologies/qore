@@ -33,7 +33,7 @@
     (qore#8106).
 
     The stacks are in blocks of 64 entries, and keep the blocks after the current one that they have used, up to a
-    bound (256 KB of blocks), for the next calls.  These tests check that the entries of the kept blocks, which held
+    bound (16 blocks), for the next calls.  These tests check that the entries of the kept blocks, which held
     the variables of earlier calls, give each new call its own values and keep no value of an earlier call alive, in
     calls of 130 to 1000 parameters matched at run time, in recursions whose frames fill the stack beyond the bound
     (so that blocks are freed as the recursion returns and allocated again by the next one), in exceptions that unwind
@@ -49,15 +49,15 @@ public class LargeFrameLocalsTest inherits QUnit::Test {
         #! the locals of each frame of the recursions
         const RecursionLocals = 70;
 
-        #! the depth of the recursions: 300 frames of 70 locals is about 330 blocks, beyond the bound of the blocks kept
-        const RecursionDepth = 300;
+        #! the depth of the recursions: 100 frames of 74 entries is about 116 blocks, beyond the 16 spare blocks kept
+        const RecursionDepth = 100;
 
         #! the variables that the closures capture
         const ClosureVars = 150;
 
-        #! the depth of the closure recursions: 100 frames of 151 entries is about 236 blocks of the closure variable
-        #! stack, beyond the bound of the blocks kept (168 blocks of 24-byte entries)
-        const ClosureDepth = 100;
+        #! the depth of the closure recursions: 20 frames of 151 entries is about 47 blocks of the closure variable
+        #! stack, beyond the 16 spare blocks kept
+        const ClosureDepth = 20;
 
         #! the threads that run the calls at the same time
         const Threads = 4;
@@ -214,7 +214,8 @@ int sub live() { return live; }
 
     exceptionTest() {
         for (int i = 0; i < 3; ++i) {
-            int throw_at = RecursionDepth - 1 - i * 100;
+            # at the deepest frame, then at shallower ones
+            int throw_at = RecursionDepth - 1 - i * (RecursionDepth / 3);
             try {
                 pgm.callFunction("rec", 0, RecursionDepth, throw_at);
                 fail("no exception");

@@ -2607,12 +2607,14 @@ public:
     arguments of a call do (qore#5728, qore#8056).  A stack that kept only one block after the current one freed all
     the others when the call returned and allocated them again in the next call.
 
-    The bound is in bytes, as the one of the IR interpreter's scratch storage (IRCallScratch, qore#5728), which keeps
-    up to 1 MB when its stack is empty and everything while it is not; a stack here is trimmed as it unwinds, as the
-    stack of a thread's outermost frame never empties while the thread runs, and keeps at most MaxSpareBytes, a
-    quarter of that, as a thread has a stack of each kind for each Program that it runs code of.  The bound holds at
-    all times, so trimming the stack again when it empties would free nothing more; all blocks are freed when the
-    stack is destroyed, at the end of the thread or of the Program.
+    The bound is small, as the blocks kept are never trimmed while the thread runs (the stack of a thread's outermost
+    frame never empties) and a thread has a stack of each kind for each Program that it runs code of: a thread pool
+    that runs the code of many Programs keeps them for each thread and Program.  16 spare blocks (about 58 KB of
+    local variable stack, 25 KB of closure variable stack) cover the locals of calls of up to about 1000 parameters
+    and locals beyond the caller's block; a deeper recursion allocates and frees the blocks beyond them as before.
+    IRCallScratch (qore#5728) keeps up to 1 MB, but only one per thread, and trims it to that when its stack empties.
+    The bound holds at all times, so trimming the stack again when it empties would free nothing more; all blocks are
+    freed when the stack is destroyed, at the end of the thread or of the Program.
 
     The fast paths of instantiation and uninstantiation (the test of the position in the current block) are inline in
     the subclasses; the moves between blocks are out of line (nextBlock(), prevBlock()), so the code of the fast paths
@@ -2624,11 +2626,12 @@ public:
     typedef ThreadBlock<T, S1> Block;
     typedef ThreadLocalDataIterator<T, S1> iterator;
 
-    //! the bytes of the spare blocks after the current one that the stack keeps at most (qore#8106)
-    static constexpr size_t MaxSpareBytes = 256 * 1024;
-    //! the number of spare blocks after the current one that the stack keeps at most: at least 2
-    static constexpr int MaxSpareBlocks = MaxSpareBytes / sizeof(Block) > 2
-        ? static_cast<int>(MaxSpareBytes / sizeof(Block)) : 2;
+    //! the number of spare blocks after the current one that the stack keeps at most (qore#8106)
+    /** 16 blocks of 64 entries cover the locals of a call of up to about 1000 parameters and locals beyond the block
+        of its caller, for about 58 KB (local variable stack) or 25 KB (closure variable stack) kept for each thread
+        and Program; see the class description
+    */
+    static constexpr int MaxSpareBlocks = 16;
 
     //! the block of the top of the stack
     Block* curr;
