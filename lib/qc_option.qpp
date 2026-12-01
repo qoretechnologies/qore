@@ -145,19 +145,15 @@
 #define QORE_CONST_HAVE_STRUCT_FLOCK 0
 #endif
 
-#ifdef HAVE_OPENSSL_SHA
-#define QORE_CONST_HAVE_SHA 1
-#else
 #define QORE_CONST_HAVE_SHA 0
-#endif
 
-#if !defined(OPENSSL_NO_SHA256) && defined(HAVE_OPENSSL_SHA512)
+#if !defined(OPENSSL_NO_SHA256)
 #define QORE_CONST_HAVE_SHA256 1
 #else
 #define QORE_CONST_HAVE_SHA256 0
 #endif
 
-#if !defined(OPENSSL_NO_SHA512) && defined(HAVE_OPENSSL_SHA512)
+#if !defined(OPENSSL_NO_SHA512)
 #define QORE_CONST_HAVE_SHA512 1
 #else
 #define QORE_CONST_HAVE_SHA512 0
@@ -181,11 +177,7 @@
 #define QORE_CONST_HAVE_RC5 0
 #endif
 
-#ifndef HAVE_OPENSSL_INIT_CRYPTO
-#define QORE_CONST_HAVE_DSS 1
-#else
 #define QORE_CONST_HAVE_DSS 0
-#endif
 
 #ifdef HAVE_SYMLINK
 #define QORE_CONST_HAVE_SYMLINK 1

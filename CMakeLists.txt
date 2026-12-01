@@ -555,6 +555,8 @@ if(NOT OPENSSL_ROOT_DIR AND DEFINED ENV{OPENSSL_ROOT_DIR})
     set(OPENSSL_ROOT_DIR $ENV{OPENSSL_ROOT_DIR})
 endif()
 find_package(OpenSSL REQUIRED)
+include("${CMAKE_SOURCE_DIR}/cmake/QoreCheckOpenSslVersion.cmake")
+qore_check_openssl_version("${OPENSSL_VERSION}" "${OPENSSL_INCLUDE_DIR}")
 find_package(ZLIB REQUIRED)
 find_package(MPFR REQUIRED)
 # libqore calls GMP directly (qore#6278): it is linked explicitly, not only through libmpfr
@@ -1555,13 +1557,12 @@ check_cxx_atomic()
 
 # other checks
 qore_os_checks()
-qore_openssl_checks()
 qore_mpfr_checks()
 
 qore_check_headers_cxx(arpa/inet.h cxxabi.h dlfcn.h fcntl.h getopt.h glob.h grp.h iconv.h inttypes.h linux/if_packet.h memory.h netdb.h
     netinet/in.h netinet/tcp.h poll.h pwd.h spawn.h stdbool.h stddef.h stdint.h stdlib.h string.h strings.h sys/select.h
     sys/socket.h sys/socket.h sys/stat.h sys/statvfs.h sys/time.h sys/types.h sys/un.h sys/wait.h termios.h umem.h
-    unistd.h vfork.h winsock2.h ws2tcpip.h openssl/engine.h
+    unistd.h vfork.h winsock2.h ws2tcpip.h
 )
 
 # Build the documentation environment after feature detection. On a fresh

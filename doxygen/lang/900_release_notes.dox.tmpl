@@ -1189,6 +1189,11 @@
     - \c Qore::CFLAGS keeps reusable compiler options with their quoting, without build-machine prefix maps
     @endparblock
 
+    @par OpenSSL 3.5 Is Required
+    %Qore requires OpenSSL 3.5 or later, as its QUIC and HTTP/3 support uses ngtcp2's OpenSSL backend; CMake fails
+    the configuration for an older OpenSSL, LibreSSL or BoringSSL (see the \c BUILDING file;
+    <a href="https://github.com/qoretechnologies/qore/issues/8190">issue 8190</a>).
+
     @par Mime::MimeTypeYaml Is the RFC 9512 Type application/yaml
     @ref Mime::MimeTypeYaml "Mime::MimeTypeYaml" is \c "application/yaml" instead of \c "text/x-yaml"; code that
     sends YAML with it to a %Qore server before 3.0 must send \c "text/x-yaml", and code comparing received media

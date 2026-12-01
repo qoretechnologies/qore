@@ -59,10 +59,6 @@ class Datasource;
 
 #include <openssl/crypto.h>
 
-#if defined(OPENSSL_VERSION_MAJOR) && OPENSSL_VERSION_MAJOR >= 3
-#define OPENSSL_3_PLUS
-#endif
-
 #ifdef HAVE_SYS_STATVFS_H
 #define Q_HAVE_STATVFS
 #include <sys/statvfs.h>
@@ -1279,18 +1275,6 @@ static inline long long atoll(const char* str) {
 // use umem for memory allocation if available
 #ifdef HAVE_UMEM_H
 #include <umem.h>
-#endif
-
-#ifdef HAVE_OPENSSL_CONST
-#define OPENSSL_CONST const
-#else
-#define OPENSSL_CONST
-#endif
-
-#ifdef HAVE_X509_GET0_SIGNATURE_CONST
-#define OPENSSL_X509_GET0_SIGNATURE_CONST const
-#else
-#define OPENSSL_X509_GET0_SIGNATURE_CONST
 #endif
 
 typedef std::set<const AbstractQoreNode*> const_node_set_t;
