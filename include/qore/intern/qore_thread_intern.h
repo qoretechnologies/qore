@@ -4918,6 +4918,9 @@ DLLLOCAL void thread_pop_implicit_args(QoreListNode* old_argv, ExceptionSink* xs
     the loop's list is either nullptr or empty and released (qore_list_private::releaseForReuse()), and the thread's
     implicit arguments and element are those of the code around the loop.
 */
+//! the size in bytes of the slot of native code's frame that holds a QoreImplicitLoopContext (qore#7917)
+#define QORE_IR_IMPLICIT_LOOP_CONTEXT_SIZE 24
+
 struct QoreImplicitLoopContext {
     //! the implicit arguments of the thread before the loop (borrowed: their owner outlives the loop)
     QoreListNode* old_argv = nullptr;

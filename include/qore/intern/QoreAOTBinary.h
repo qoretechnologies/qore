@@ -809,6 +809,10 @@ constexpr uint16_t QORE_AOT_BATCH_AOT4_VERSION = 55;
 //!        gives its exit releases (the accumulator and the element of a foldr with no handler around it, and the
 //!        temporaries of its expression), as for the iterator of a foldl; the reader takes the opcode only in the
 //!        IteratorCreate group (qore#8076)
+//!      - the implicit-argument context of a loop that is set once per loop (qore#7917): opcodes 448
+//!        (PushImplicitLoopContext, no operands, its result the handle), 449 (SetImplicitLoopElement: handle, element,
+//!        index), 450 (ClearImplicitLoopElement: handle) and 451 (PopImplicitLoopContext: handle), written in the Base
+//!        group; 448 and 449 may have an entry in the exit restoration table (restored before the handlers)
 //! The shared format version for the changes of the AOT5 batch (see v56 above).
 constexpr uint16_t QORE_AOT_BATCH_AOT5_VERSION = 56;
 //! First format version with the civil fields of an ambient date literal (VT_AMBIENT_DATE, see v56 above, qore#8045)

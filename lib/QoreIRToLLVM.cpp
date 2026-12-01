@@ -6813,6 +6813,26 @@ void QoreIRToLLVM::emitImplicitContextRestore(llvm::Module& module, const QoreIR
     llvm::Value* deferred = nullptr;
     for (size_t i = pushes.size(); i > 0; --i) {
         const QoreIRInstruction* push = pushes[i - 1];
+        // the element of a loop's implicit-argument context, which is cleared, and the context of the loop, which is
+        // ended (qore#7917): the handle is operand 0 of the set and the result of the begin
+        if (push->opcode == QoreIROpcode::SetImplicitLoopElement) {
+            auto slot_it = values.find(push->operands[0].id);
+            if (slot_it != values.end() && slot_it->second) {
+                auto clear_fn = module.getOrInsertFunction("qore_rt_implicit_loop_clear",
+                        llvm::FunctionType::get(void_type, {ptr_type, ptr_type}, false));
+                builder->CreateCall(clear_fn, {slot_it->second, xsink_arg});
+            }
+            continue;
+        }
+        if (push->opcode == QoreIROpcode::PushImplicitLoopContext) {
+            auto slot_it = values.find(push->result.id);
+            if (slot_it != values.end() && slot_it->second) {
+                auto end_fn = module.getOrInsertFunction("qore_rt_implicit_loop_end",
+                        llvm::FunctionType::get(void_type, {ptr_type}, false));
+                builder->CreateCall(end_fn, {slot_it->second});
+            }
+            continue;
+        }
         auto val_it = values.find(push->result.id);
         if (val_it == values.end() || !val_it->second) {
             continue;
@@ -35490,6 +35510,54 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             auto helper = module.getOrInsertFunction("qore_rt_pop_implicit_element",
                     llvm::FunctionType::get(void_type, {i64_type}, false));
             builder->CreateCall(helper, {old_elem});
+            return true;
+        }
+        // the implicit-argument context of a loop (qore#7917): the context is kept in a slot of the frame, whose
+        // address is the handle; it holds no reference, so the slot needs no cleanup
+        case QoreIROpcode::PushImplicitLoopContext: {
+            llvm::Value* slot;
+            {
+                llvm::IRBuilder<> ab(&llvm_func->getEntryBlock(), llvm_func->getEntryBlock().begin());
+                llvm::AllocaInst* a = ab.CreateAlloca(
+                    llvm::ArrayType::get(i64_type, QORE_IR_IMPLICIT_LOOP_CONTEXT_SIZE / 8), nullptr,
+                    "implicit_loop_ctx");
+                a->setAlignment(llvm::Align(8));
+                slot = a;
+            }
+            auto helper = module.getOrInsertFunction("qore_rt_implicit_loop_begin",
+                    llvm::FunctionType::get(void_type, {ptr_type}, false));
+            builder->CreateCall(helper, {slot});
+            values[inst->result.id] = slot;
+            return true;
+        }
+        case QoreIROpcode::SetImplicitLoopElement: {
+            auto* slot = getVal(inst->operands[0].id, error);
+            if (!slot) { return false; }
+            auto* val = getVal(inst->operands[1].id, error);
+            if (!val) { return false; }
+            auto* idx = getVal(inst->operands[2].id, error);
+            if (!idx) { return false; }
+            llvm::Value* val_boxed = boxValue(val, inst->operands[1].id);
+            llvm::Value* idx_unboxed = ensureIntTypeInline(idx, inst->operands[2].id);
+            auto helper = module.getOrInsertFunction("qore_rt_implicit_loop_set",
+                    llvm::FunctionType::get(void_type, {ptr_type, i64_type, i64_type, ptr_type}, false));
+            builder->CreateCall(helper, {slot, val_boxed, idx_unboxed, xsink_arg});
+            return true;
+        }
+        case QoreIROpcode::ClearImplicitLoopElement: {
+            auto* slot = getVal(inst->operands[0].id, error);
+            if (!slot) { return false; }
+            auto helper = module.getOrInsertFunction("qore_rt_implicit_loop_clear",
+                    llvm::FunctionType::get(void_type, {ptr_type, ptr_type}, false));
+            builder->CreateCall(helper, {slot, xsink_arg});
+            return true;
+        }
+        case QoreIROpcode::PopImplicitLoopContext: {
+            auto* slot = getVal(inst->operands[0].id, error);
+            if (!slot) { return false; }
+            auto helper = module.getOrInsertFunction("qore_rt_implicit_loop_end",
+                    llvm::FunctionType::get(void_type, {ptr_type}, false));
+            builder->CreateCall(helper, {slot});
             return true;
         }
         case QoreIROpcode::CreateEmptyList: {

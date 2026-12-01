@@ -23384,14 +23384,9 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
 
     // Preheader: create empty result list and proceed to loop
     builder.setBlock(preheader_block);
-    QoreIRValue result_list;
-    if (need_result) {
-        result_list = withExceptionTarget(builder.createEmptyList(map->loc, expTypeInfo))->result;
-    }
-    QoreIRValue init_index = builder.createConstInt(0, map->loc)->result;
-    QoreIRValue type_state_init = track_value_type ? builder.createConstInt(0, map->loc)->result : QoreIRValue();
     // a body that needs the implicit arguments runs in an implicit-argument context that the loop begins once and
-    // ends at its exits (qore#7917)
+    // ends at its exits (qore#7917); it begins first, before any instruction whose exception goes to the loop's
+    // cleanup blocks, which end it
     QoreIRValue loop_ctx;
     if (needs_context && useImplicitLoopContext()) {
         QoreIRInstruction* push_ctx = builder.createPushImplicitLoopContext(map->loc);
@@ -23399,6 +23394,12 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
         loop_ctx = push_ctx->result;
         loop_cleanup.setImplicitLoopContext(loop_ctx);
     }
+    QoreIRValue result_list;
+    if (need_result) {
+        result_list = withExceptionTarget(builder.createEmptyList(map->loc, expTypeInfo))->result;
+    }
+    QoreIRValue init_index = builder.createConstInt(0, map->loc)->result;
+    QoreIRValue type_state_init = track_value_type ? builder.createConstInt(0, map->loc)->result : QoreIRValue();
     {
         auto* br = builder.createBranch(header_block, map->loc);
         setLoopCheckpointExceptionTarget(br, header_block);
