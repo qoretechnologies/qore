@@ -1,0 +1,336 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qore#8132: after each step of a poll operation that ran on a callback worker and left the operation pending, the
+    worker called getAndClearDataReadyStreams() on the operation by name, to dispatch onStreamData() for the streams
+    that it returns; for an operation whose class has no such method (most of them), the call raised a missing-method
+    exception, which the worker dropped, on every step.  The controller now looks the method up once per operation and
+    calls it only if the class has a public method of the name.
+
+    The test counts the exceptions that the workers dropped from that call (dbg_async_io_data_ready_streams_dropped(),
+    library-debug builds only) while an operation runs; nothing else runs in the process meanwhile.  The test
+    synchronizes on the operation's result and on the notifications, never on time, and timeouts only bound a failing
+    run.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class AsyncIoDataReadyStreamsProbeTest
+
+#! Upper bound for any wait that a regression turns into a hang
+const HangTimeout = 30s;
+
+#! The steps that an operation on a readable socket makes before it completes
+const Steps = 20;
+
+#! The streams that StreamsOp reports, at its step of this number
+const ReadyStep = 3;
+
+#! The stream keys that StreamsOp reports as ready
+const ReadyStreams = ("s1", "s2");
+
+#! Waits for its socket to become readable without reading it, so that every wait is ready at once and the operation
+#! steps again, until it has made the given number of steps
+/** Implemented in %Qore, so that its steps run on a callback worker; it has no getAndClearDataReadyStreams() method
+*/
+class StepsOp inherits Qore::AbstractPollOperation {
+    public {
+        #! the number of steps made
+        int steps = 0;
+        #! the number of steps made on another thread than the test's, which left the operation pending
+        int worker_pending_steps = 0;
+    }
+
+    private {
+        Socket sock;
+        int max_steps;
+        int test_tid;
+    }
+
+    constructor(Socket sock, int max_steps) {
+        self.sock = sock;
+        self.max_steps = max_steps;
+        test_tid = gettid();
+    }
+
+    string getGoal() {
+        return "steps";
+    }
+
+    string getState() {
+        return goalReached() ? "done" : "stepping";
+    }
+
+    bool goalReached() {
+        return steps >= max_steps;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        if (++steps >= max_steps) {
+            return NOTHING;
+        }
+        if (gettid() != test_tid) {
+            ++worker_pending_steps;
+        }
+        return <SocketPollInfo>{"events": SOCK_POLLIN, "socket": sock};
+    }
+
+    abort() {
+    }
+}
+
+#! An operation with a getAndClearDataReadyStreams() method, which reports streams once, and an onStreamData() method
+class StreamsOp inherits StepsOp {
+    public {
+        #! the number of calls of getAndClearDataReadyStreams()
+        int probe_calls = 0;
+        #! the stream keys given to onStreamData()
+        Queue notified();
+    }
+
+    constructor(Socket sock, int max_steps) : StepsOp(sock, max_steps) {
+    }
+
+    list<string> getAndClearDataReadyStreams() {
+        ++probe_calls;
+        return steps == ReadyStep ? ReadyStreams : ();
+    }
+
+    onStreamData(string key) {
+        notified.push(key);
+    }
+}
+
+#! An operation that inherits getAndClearDataReadyStreams() and onStreamData() from its parent class
+class InheritedStreamsOp inherits StreamsOp {
+    constructor(Socket sock, int max_steps) : StreamsOp(sock, max_steps) {
+    }
+}
+
+#! An operation whose getAndClearDataReadyStreams() method is private: the controller cannot call it
+class PrivateStreamsOp inherits StepsOp {
+    public {
+        #! the number of calls of getAndClearDataReadyStreams()
+        int probe_calls = 0;
+    }
+
+    constructor(Socket sock, int max_steps) : StepsOp(sock, max_steps) {
+    }
+
+    private list<string> getAndClearDataReadyStreams() {
+        ++probe_calls;
+        return ();
+    }
+}
+
+#! An operation with a methodGate() method and no getAndClearDataReadyStreams() method
+class GateOp inherits StepsOp {
+    public {
+        #! the names of the methods that methodGate() was called for
+        list<string> gate_names = ();
+    }
+
+    constructor(Socket sock, int max_steps) : StepsOp(sock, max_steps) {
+    }
+
+    auto methodGate(string name) {
+        gate_names += name;
+    }
+}
+
+#! An operation with a member of the name of the method that holds a call reference
+class MemberRefOp inherits StepsOp {
+    public {
+        #! the member called as getAndClearDataReadyStreams()
+        code getAndClearDataReadyStreams;
+        #! the calls of the member
+        Counter member_calls();
+    }
+
+    constructor(Socket sock, int max_steps) : StepsOp(sock, max_steps) {
+        # the closure does not capture the object
+        Counter calls = member_calls;
+        getAndClearDataReadyStreams = list<string> sub () {
+            calls.inc();
+            return ();
+        };
+    }
+}
+
+class AsyncIoDataReadyStreamsProbeTest inherits QUnit::Test {
+    constructor() : QUnit::Test("AsyncIoDataReadyStreamsProbeTest", "1.0", \ARGV) {
+        addTestCase("the steps of an operation without the method raise no missing-method exception",
+            \noMethodTest());
+        addTestCase("the method of an operation is called after each pending step", \methodTest());
+        addTestCase("an inherited method of an operation is called after each pending step", \inheritedMethodTest());
+        addTestCase("a private method of an operation is not called", \privateMethodTest());
+        addTestCase("the methodGate() of an operation is not called for the method", \methodGateTest());
+        addTestCase("a call reference member of the name of the method is not called", \memberRefTest());
+        set_return_value(main());
+    }
+
+    #! An operation without getAndClearDataReadyStreams() makes its steps without an exception dropped
+    noMethodTest() {
+        checkDebug();
+        Sockets s();
+        on_exit s.close();
+        StepsOp op(s.accepted, Steps);
+        int dropped = run(s.accepted, op, "no-method");
+        assertEq(Steps, op.steps, "the operation made all of its steps");
+        assertGt(0, op.worker_pending_steps, "steps that left the operation pending ran on a callback worker");
+        assertEq(0, dropped, "no exception was raised and dropped for the method");
+    }
+
+    #! An operation with getAndClearDataReadyStreams() has it called after each pending step, and its streams notified
+    methodTest() {
+        checkDebug();
+        Sockets s();
+        on_exit s.close();
+        checkStreamsOp(s, new StreamsOp(s.accepted, Steps), "method");
+    }
+
+    #! An operation that inherits getAndClearDataReadyStreams() has it called as an operation with its own method
+    inheritedMethodTest() {
+        checkDebug();
+        Sockets s();
+        on_exit s.close();
+        checkStreamsOp(s, new InheritedStreamsOp(s.accepted, Steps), "inherited-method");
+    }
+
+    #! An operation with a private getAndClearDataReadyStreams() method makes its steps without the method being called
+    #! or an exception dropped, as the controller cannot call a private method
+    privateMethodTest() {
+        checkDebug();
+        Sockets s();
+        on_exit s.close();
+        PrivateStreamsOp op(s.accepted, Steps);
+        int dropped = run(s.accepted, op, "private-method");
+        assertEq(Steps, op.steps, "the operation made all of its steps");
+        assertGt(0, op.worker_pending_steps, "steps that left the operation pending ran on a callback worker");
+        assertEq(0, op.probe_calls, "the private method was not called");
+        assertEq(0, dropped, "no exception was raised and dropped for the method");
+    }
+
+    #! The methodGate() of an operation without getAndClearDataReadyStreams() is not called for it
+    methodGateTest() {
+        checkDebug();
+        Sockets s();
+        on_exit s.close();
+        GateOp op(s.accepted, Steps);
+        int dropped = run(s.accepted, op, "method-gate");
+        assertEq(Steps, op.steps, "the operation made all of its steps");
+        assertGt(0, op.worker_pending_steps, "steps that left the operation pending ran on a callback worker");
+        assertEq((), op.gate_names, "methodGate() was not called");
+        assertEq(0, dropped, "no exception was raised and dropped for the method");
+    }
+
+    #! A member of an operation of the name of getAndClearDataReadyStreams() that holds a call reference is not called
+    memberRefTest() {
+        checkDebug();
+        Sockets s();
+        on_exit s.close();
+        MemberRefOp op(s.accepted, Steps);
+        int dropped = run(s.accepted, op, "member-ref");
+        assertEq(Steps, op.steps, "the operation made all of its steps");
+        assertGt(0, op.worker_pending_steps, "steps that left the operation pending ran on a callback worker");
+        assertEq(0, op.member_calls.getCount(), "the member was not called");
+        assertEq(0, dropped, "no exception was raised and dropped for the method");
+    }
+
+    #! Runs \a op and checks the calls of its methods
+    private checkStreamsOp(Sockets s, StreamsOp op, string name) {
+        int dropped = run(s.accepted, op, name);
+        assertEq(Steps, op.steps, "the operation made all of its steps");
+        assertGt(0, op.worker_pending_steps, "steps that left the operation pending ran on a callback worker");
+        assertEq(op.worker_pending_steps, op.probe_calls, "the method was called after each step that left the "
+            "operation pending");
+        assertEq(0, dropped, "no exception was raised and dropped for the method");
+        # the streams that the method reported are notified with onStreamData()
+        list<string> notified_keys;
+        for (int i = 0; i < ReadyStreams.size(); ++i) {
+            notified_keys += op.notified.get(HangTimeout);
+        }
+        assertEq(ReadyStreams, sort(notified_keys), "the streams that the method reported were notified");
+    }
+
+    private checkDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_async_io_data_ready_streams_dropped() is only registered in a library-debug build");
+        }
+    }
+
+    #! Runs \a op, waiting for \a sock, to its end
+    /** @param sock the socket that the operation waits for
+        @param op the operation
+        @param name the name of the case, for the operation's key and owner
+
+        @return the exceptions that callback workers raised and dropped for getAndClearDataReadyStreams() while the
+        operation ran
+    */
+    private int run(Socket sock, AbstractPollOperation op, string name) {
+        string owner = sprintf("asyncio-data-ready-streams-probe-%s-%s", name, sock.uniqueHash());
+        # an operation that a regression leaves registered is ended with the test
+        on_exit AsyncIoController::cancelByOwner(owner);
+
+        int dropped = call_function("dbg_async_io_data_ready_streams_dropped");
+        *Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": sock,
+            "spop": op,
+            "key": owner,
+            "owner": owner,
+            "to": -1,
+        });
+        assertEq(Type::Object, q.type(), "the operation is submitted");
+        hash<auto> result = q.get(HangTimeout);
+        assertNothing(result.ex, "the operation completes without an error");
+        return call_function("dbg_async_io_data_ready_streams_dropped") - dropped;
+    }
+}
+
+#! A connected pair of sockets whose accepted socket stays readable
+class Sockets {
+    public {
+        Socket server();
+        Socket client();
+        Socket accepted;
+    }
+
+    constructor() {
+        server.bind("localhost:0");
+        server.listen();
+        client.connect("localhost:" + server.getSocketInfo().port, HangTimeout);
+        accepted = server.accept(HangTimeout);
+        # the accepted socket stays readable, as the operations never read
+        client.send("x");
+    }
+
+    close() {
+        accepted.close();
+        client.close();
+        server.close();
+    }
+}
