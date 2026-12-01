@@ -6914,6 +6914,22 @@ public:
     DLLLOCAL QORE_INTERN_NOINLINE const QoreMethod* raiseInaccessibleMethodError(const char* nme, const QoreMethod* w,
             ExceptionSink* xsink) const;
 
+    //! decides a method lookup of getMethodForEval() in a Program that the isolation of the thread's trusted build
+    //! refuses, and returns nullptr
+    /** Not inlined: called only in a trusted build that a tenant called, for an object of a class of another tenant.
+        Raises the isolation error unless the call goes to a pseudo-method of \c <object> (no method was found and no
+        member of the name would be called instead), which runs in the caller's context as the operators on the
+        object do (qore#8174).
+
+        @param nme the method name
+        @param lookup_pgm the Program refused
+        @param class_ctx the class context of the call
+        @param found true if the lookup found a method of the name
+        @param xsink for the isolation error
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE const QoreMethod* raiseIsolatedMethodLookup(const char* nme, QoreProgram* lookup_pgm,
+            const qore_class_private* class_ctx, bool found, ExceptionSink* xsink) const;
+
     //! returns true if code of the class context can call a method of the method \a m found by a run-time lookup
     /** A method whose variants are all private needs a class context that can access the private declarations of
         the method's class (qore#6759); a private:internal method is only found from its own class
