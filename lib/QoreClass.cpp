@@ -1762,13 +1762,15 @@ extern "C" DLLEXPORT void qore_dbg_abstract_resolve_counters(int64* inside, int6
 
 // runtime version of parseInit() for classes created dynamically (e.g., JNI classes)
 // issue #5056: allows abstract method resolution for classes created at runtime
-bool AbstractMethodMap::runtimeInit(qore_class_private& qc, BCList* scl) {
-    bool changed = false;
+unsigned AbstractMethodMap::runtimeInit(qore_class_private& qc, BCList* scl) {
     //printd(5, "AbstractMethodMap::runtimeInit() this: %p cname: %s scl: %p ae: %d\n", this, qc.name.c_str(), scl,
     //    empty());
     // the methods that the parent classes created by resolving abstract methods are in the inheritance lists of the
-    // class's methods (qore#7307)
-    qc.runtimeUpdateAbstractAncestors();
+    // class's methods (qore#7307); setting abstract_method_created changes the resolutions of the subclasses, which
+    // check it (qore#7993); each change increments the generation of the class at once (once), so that the subclasses
+    // are resolved again also if the resolution fails afterwards
+    unsigned bumps = qc.runtimeUpdateAbstractAncestors() ? 1 : 0;
+    bool resolved_variant = false;
     // the access of the ancestors is computed once for the methods created (qore#7410)
     AncestorAccessCache ancestor_access;
     for (amap_t::iterator i = begin(), e = end(); i != e;) {
@@ -1802,7 +1804,11 @@ bool AbstractMethodMap::runtimeInit(qore_class_private& qc, BCList* scl) {
                 vmap_t::iterator ti = vi++;
 
                 i->second->vlist.erase(ti);
-                changed = true;
+                if (!resolved_variant) {
+                    resolved_variant = true;
+                    qc.bumpAbstractGeneration();
+                    ++bumps;
+                }
 #ifdef DEBUG
                 qore_class_abstract_resolve_write();
 #endif
@@ -1830,7 +1836,7 @@ bool AbstractMethodMap::runtimeInit(qore_class_private& qc, BCList* scl) {
             ++i;
         }
     }
-    return changed;
+    return bumps;
 }
 
 void AbstractMethodMap::parseAddAbstractVariant(const char* name, MethodVariantBase* f) {
@@ -8575,8 +8581,15 @@ int qore_class_private::linkBaseClass(QoreClass* qc, bool virt, AncestryLinkMode
     }
     qore_class_private* parent = qc->priv;
     // the class and its subclasses resolved by QoreClass::runtimeResolveAbstractMethods() are resolved again by its
-    // next call for them (qore#7993)
-    bumpAbstractGeneration();
+    // next call for them (qore#7993): the generation is incremented when the function returns, also with an
+    // exception, after the base class is in the lists, so that a resolution that sees the new generation sees the
+    // new base class too
+    struct GenerationBump {
+        qore_class_private& qc;
+        ~GenerationBump() {
+            qc.bumpAbstractGeneration();
+        }
+    } gen_bump{*this};
     // the registry is locked if the class is registered with a parent class (its list of ancestors can then be
     // changed by another thread), if it will be registered with this one, or if the class is not closed (another
     // thread completing the ancestry of a parent class can walk the base classes of the class while they are added);
@@ -13877,12 +13890,18 @@ void qore_class_private::parseUpdateAbstractAncestors(bool aot) {
     }
 }
 
-void qore_class_private::runtimeUpdateAbstractAncestors() {
+bool qore_class_private::runtimeUpdateAbstractAncestors() {
     if (!scl || !parent_created_abstract_method(*scl)) {
-        return;
+        return false;
     }
-    // as in parseUpdateAbstractAncestors()
-    abstract_method_created = true;
+    // as in parseUpdateAbstractAncestors(); the subclasses check it in their parent classes
+    // (parent_created_abstract_method()): their resolutions depend on it (qore#7993)
+    bool set = !abstract_method_created;
+    if (set) {
+        abstract_method_created = true;
+        // at once, so that the subclasses are resolved again also if the rebuilding of the lists fails
+        bumpAbstractGeneration();
+    }
     AncestorAccessCache ancestor_access;
     for (auto& i : hm) {
         QoreMethod* m = i.second;
@@ -13897,6 +13916,7 @@ void qore_class_private::runtimeUpdateAbstractAncestors() {
 #endif
         scl->addAncestors(m, &ancestor_access);
     }
+    return set;
 }
 
 void qore_class_private::recheckBuiltinMethodHierarchy() {
@@ -14529,12 +14549,11 @@ void QoreClass::runtimeResolveAbstractMethods() {
     AbstractResolveInsideHelper inside;
 #endif
     // a resolution that fails (std::bad_alloc) leaves the recorded generations as they were: the next call resolves
-    // again, which AbstractMethodMap::runtimeInit() supports
-    if (priv->scl && priv->ahm.runtimeInit(*priv, priv->scl)) {
-        // the subclasses resolved with the class are resolved again: a variant was resolved or a method created; the
-        // class itself is resolved with its own change
-        priv->bumpAbstractGeneration();
-        ++gen;
+    // again, which AbstractMethodMap::runtimeInit() supports; the generation of the class is incremented by the
+    // resolution itself when it changes what its subclasses' resolutions read (a variant resolved, a method created,
+    // abstract_method_created set): the class itself is resolved with its own changes
+    if (priv->scl) {
+        gen += priv->ahm.runtimeInit(*priv, priv->scl);
     }
     // mark as resolved so that parseResolveAbstract() in parseCommit() is a no-op;
     // this prevents concurrent modification of shared parent class data when

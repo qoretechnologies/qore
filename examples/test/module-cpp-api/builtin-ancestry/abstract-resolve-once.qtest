@@ -40,6 +40,9 @@ class AbstractResolveOnceTest inherits QUnit::Test {
         addTestCase("threads that resolve copies of a class at the same time", \concurrentTest());
         addTestCase("a class resolved again once its parent class implements the abstract method",
             \parentLaterTest());
+        addTestCase("a subclass resolved again once its parent class is (three levels)", \threeLevelTest());
+        addTestCase("a class resolved again once a base class is added to an ancestor", \baseLaterTest());
+        addTestCase("a class resolved again once its relaxed matching is set", \relaxedTest());
         addTestCase("a copy added to a Program while another copy is resolved", \addSystemWaitTest());
         addTestCase("threads that add copies of a class to their Programs at the same time",
             \addSystemConcurrentTest());
@@ -165,6 +168,46 @@ class AbstractResolveOnceTest inherits QUnit::Test {
         assertEq(42, h.x_m);
         if (exists h.copy_resolutions) {
             # the first copy resolved X, the second found it resolved
+            assertEq(1, h.copy_resolutions);
+        }
+    }
+
+    threeLevelTest() {
+        Program p(PO_NEW_STYLE);
+        hash<auto> h = AncestryProbe::abstractResolveThreeLevel(p);
+        assertFalse(h.g_abstract);
+        assertFalse(h.y_abstract);
+        # Y::m("x") reaches H::m(string) through the inheritance list of Y::m(), which the resolution of Y builds again
+        # once X has the flag that G set: before the fix (qore#7993), the copy of Y resolved before the copy of X
+        # recorded the state of the hierarchy, and X's resolution did not change its generation, so Y was not
+        # resolved again
+        assertEq(42, h.y_m_string);
+        # Y::m() itself
+        assertEq(-1, h.y_m);
+        if (exists h.copy_resolutions) {
+            # Y, X, Y again; then nothing
+            assertEq(3, h.copy_resolutions);
+        }
+    }
+
+    baseLaterTest() {
+        Program p(PO_NEW_STYLE);
+        hash<auto> h = AncestryProbe::abstractResolveBaseLater(p);
+        assertTrue(h.x_abstract_before);
+        assertFalse(h.x_abstract);
+        assertEq(42, h.x_m);
+        if (exists h.copy_resolutions) {
+            assertEq(1, h.copy_resolutions);
+        }
+    }
+
+    relaxedTest() {
+        Program p(PO_NEW_STYLE);
+        hash<auto> h = AncestryProbe::abstractResolveRelaxed(p);
+        assertTrue(h.x_abstract_before);
+        assertFalse(h.x_abstract);
+        assertEq(42, h.x_m);
+        if (exists h.copy_resolutions) {
             assertEq(1, h.copy_resolutions);
         }
     }
