@@ -44,6 +44,7 @@ class NoReplaceConcurrentTest inherits QUnit::Test {
         addTestCase("a failed copy keeps a file created at the target in between", \copyFailureKeepsReplacementTest());
         addTestCase("a copy keeps a target created while it writes", \copyConcurrentTargetTest());
         addTestCase("create_file_no_replace()", \createFileNoReplaceTest());
+        addTestCase("code restricted from process control cannot set the test hook", \restrictedHookTest());
         set_return_value(main());
     }
 
@@ -468,6 +469,39 @@ class NoReplaceConcurrentTest inherits QUnit::Test {
         # a missing directory
         assertThrows("FILE-OPEN2-ERROR", \create_file_no_replace(), (base + DirSep + "none" + DirSep + "f",
             sub (File f) { f.write("x"); }));
+    }
+
+    # code restricted from process control can use FsUtil but cannot set its test hook: the hook's functional domain
+    # refuses it, when the code is parsed and when it calls the hook through call_function() (qore#8069)
+    restrictedHookTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test hook needs a debug build of the library");
+        }
+        string base = mkbase("rh", 0);
+        Program p(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL | PO_NO_THREAD_CONTROL);
+        p.parse("%requires FsUtil
+string sub copy(string src, string dst) { return copy_file(src, dst); }
+string sub set_hook() {
+    try {
+        call_function(\"FsUtil::dbg_set_create_no_replace_hook\", sub (string path) {});
+        return \"set\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+", "restricted-hook");
+        writeFile(base + DirSep + "src", "data");
+        assertEq(base + DirSep + "dst", p.callFunction("copy", base + DirSep + "src", base + DirSep + "dst"),
+            "restricted code uses FsUtil");
+        assertEq("data", readFile(base + DirSep + "dst"));
+        assertEq("INVALID-FUNCTION-ACCESS", p.callFunction("set_hook"), "the hook is refused at run time");
+        Program p2(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL);
+        assertThrows("PARSE-EXCEPTION", \p2.parse(), ("%requires FsUtil
+FsUtil::dbg_set_create_no_replace_hook();
+", "restricted-hook-parse"), "the hook is refused when restricted code is parsed");
+        # nothing was set: a copy runs without a hook
+        assertEq(base + DirSep + "dst2", copy_file(base + DirSep + "src", base + DirSep + "dst2"));
+        assertEq("data", readFile(base + DirSep + "dst2"));
     }
 
     # sets or removes the test hook of FsUtil (a debug build of the library only)
