@@ -8,7 +8,7 @@
           "message": "Jeux de caractères à utiliser pour la connexion (par exemple, utf8)"
         },
         "app.TXlTUUw.connection.option.Y2hhcnNldA.display_name": {
-          "source": "Character Set",
+          "source": "Character set",
           "message": "Jeux de caractères"
         },
         "app.TXlTUUw.connection.option.Y2hhcnNldA.short_desc": {
@@ -20,7 +20,7 @@
           "message": "Chemin vers le fichier JAR du pilote JDBC"
         },
         "app.TXlTUUw.connection.option.Y2xhc3NwYXRo.display_name": {
-          "source": "JDBC Classpath",
+          "source": "JDBC classpath",
           "message": "Chemin de classe JDBC"
         },
         "app.TXlTUUw.connection.option.Y2xhc3NwYXRo.short_desc": {
@@ -92,7 +92,7 @@
           "message": "Nombre maximal de connexions dans le pool"
         },
         "app.TXlTUUw.connection.option.bWF4.display_name": {
-          "source": "Max Pool Size",
+          "source": "Max pool size",
           "message": "Taille maximale du pool"
         },
         "app.TXlTUUw.connection.option.bWF4.short_desc": {
@@ -104,7 +104,7 @@
           "message": "Nombre minimal de connexions dans le pool"
         },
         "app.TXlTUUw.connection.option.bWlu.display_name": {
-          "source": "Min Pool Size",
+          "source": "Min pool size",
           "message": "Taille minimale du pool"
         },
         "app.TXlTUUw.connection.option.bWlu.short_desc": {
