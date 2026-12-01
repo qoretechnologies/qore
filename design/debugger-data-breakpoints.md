@@ -25,8 +25,12 @@ The stop never happens inside a store, which holds the lvalue locks.
 - A write of a global variable that is not watched: +0.  The watched flag is a bit of `Var::write_flags`, which also
   holds the finalized flag; `Var::checkFinalized()`, which every write of a global variable runs
   (`Var::getLValueIntern()`), tests the byte once, as it tested the old `bool finalized`, and calls the out-of-line
-  `Var::checkWriteFlags()` only when a bit is set.  `Var::removeIntern()` (`delete`/`remove` of a global variable),
-  which tests no flag otherwise, tests the watched bit (one load and branch).
+  `Var::checkWriteFlags()` only when a bit is set (tools/hot-inlining.txt checks that `checkFinalized()` stays
+  inline).  The byte is not atomic, as the old flag was not: a write tests it with the variable's lock held, and
+  `Var::setWatched()` changes it with the variable's write lock held; an atomic load would cost an address
+  computation and a test more on aarch64.  A `thread_local` variable, whose writes take no lock, is never watched.
+  `Var::removeIntern()` (`delete`/`remove` of a global variable), which tests no flag otherwise, tests the watched
+  bit (one load and branch): the only exception to +0.
 - A debugger with no watch: one relaxed load per event (`QoreDataWatchRegistry::active()`).
 - With watches: at each event of a thread that wrote a watched global variable, or that owns watches of local
   variables, one comparison per such watch.
@@ -76,7 +80,10 @@ object) gives no value; the members of objects are never read, so no user code r
 - The comparison reads the value with the accessors of the variables view (`Var::eval()`, which takes and releases
   the variable's read lock and returns a reference, or the slot's `eval()` in the thread of the local variable), so
   that no lvalue lock is held while the value is copied or compared.  A thread that writes the variable meanwhile
-  copies the container that the comparison references (copy-on-write) and is not blocked.
+  copies the container that the comparison references (copy-on-write) and is not blocked; as with the variables view
+  (`get_global_vars()`), that copy changes the identity of the container for weak references to it.
+- A NaN that stays a NaN is no change, although a NaN is unequal to itself.  The snapshot's own weak references to
+  objects are told apart from weak references that the value holds.
 
 The old value given to the debugger is the snapshot: the value at the previous stop for the watch, or when it was
 added or enabled.  An object in it is a weak reference, which gives the object while it exists and no value once it
@@ -130,9 +137,13 @@ the code at the event, after an exception that the event already has.
 ## Thread safety and lifetime
 
 - The watched flag of a `Var` is counted over the watches of all Programs (an imported variable can be watched by
-  several), in a global map (`dw_watched_vars`): the first watch sets it and the last one clears it, with
-  `fetch_or`/`fetch_and`, as the finalized bit shares the byte.  It stays set while a watch exists, also when the
-  watch is disabled.
+  several), in a global map (`dw_watched_vars`, whose lock has a fork handler): the first watch sets it and the last
+  one clears it, with the variable's write lock held.  It stays set while a watch exists, also when the watch is
+  disabled.
+- The registry's lock is made usable again in a child process created with `fork()`
+  (`QoreDataWatchRegistry::fixupAfterFork()`, as the other leaf locks of the Program).
+- A thread's set of written variables is shared by the Programs: an event compares the variables that its Program
+  watches and keeps the others, which another Program watches, for that Program's events.
 - A watch can be added, enabled, disabled and removed while the threads of the Program run.  Enabling a watch of a
   global variable takes the snapshot then; a watch of a local variable is enabled with no snapshot, which its thread
   takes at its next event (no other thread reads the local variables of a thread).  A write that races with an enable

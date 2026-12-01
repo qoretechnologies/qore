@@ -93,7 +93,62 @@ sub wait_and_step(Queue q) {
 sub write_gh2() {
     gh2.a[0] = 5;
 }
+
+our float gf = acos(2.0);
+our int g0 = 0;
+our int g1 = 0;
+our int g2 = 0;
+our int g3 = 0;
+our int g4 = 0;
+our int g5 = 0;
+our int g6 = 0;
+our int g7 = 0;
+our int g8 = 0;
+
+sub write_gf_nan() {
+    gf = acos(2.0);
+    int n = 1;
+    n++;
+}
+
+sub write_gf_num() {
+    gf = 1.5;
+    int n = 1;   # L:gf_num_after
+    n++;
+}
+
+int sub local_nan() {
+    float f = acos(2.0);
+    f = acos(2.0);    # L:nan_watch
+    f = acos(2.0);
+    int n = 1;
+    return n;
+}
+
+sub delete_g() {
+    delete g;
+    int n = 1;   # L:delete_after
+    n++;
+}
+
+sub write_many() {
+    g0 = g1 = g2 = g3 = g4 = g5 = g6 = g7 = g8 = 1;
+    int n = 1;   # L:many_after
+    n++;
+}
+
+int sub rec(int n) {
+    int x = n;
+    if (n > 0) {   # L:rec_watch
+        rec(n - 1);
+    }
+    x = 100;
+    return x;      # L:rec_after
+}
 ';
+
+#! a global variable of the test program that a debugged program imports
+our int imported_g;
 
 #! records the events of the debugged threads; steps through every statement
 class DataDebugger inherits DebugProgram {
@@ -222,6 +277,11 @@ class DataBreakpointTest inherits QUnit::Test {
         addTestCase("local variable copy-on-write", \localCowTest());
         addTestCase("objects", \objectTest());
         addTestCase("values set by the debugger", \debuggerSetTest());
+        addTestCase("NaN", \nanTest());
+        addTestCase("delete", \deleteTest());
+        addTestCase("many variables written at once", \manyTest());
+        addTestCase("imported variable", \importedTest());
+        addTestCase("recursion", \recursionTest());
         addTestCase("exception", \exceptionTest());
         addTestCase("writing thread stops", \threadTest());
         addTestCase("no lock held while comparing", \compareGateTest());
@@ -567,6 +627,118 @@ class DataBreakpointTest inherits QUnit::Test {
         assertEq(0, ev[3].hits[0].old_value);
         assertEq(3, ev[3].hits[0].new_value);
         assertEq(42, pgm.getGlobalVariable("g"));
+    }
+
+    nanTest() {
+        Program pgm = makeProgram();
+        DataDebugger d();
+        d.addProgram(pgm.getProgram());
+        on_exit d.removeProgram(pgm.getProgram());
+
+        # a NaN that stays a NaN is no change
+        d.addDataBreakpoint(pgm.getProgram(), <DataBreakpointTarget>{"var": "gf"});
+        runInThread(pgm, "write_gf_nan");
+        assertEq(0, d.data_stops.getCount(), "a NaN replaced by a NaN does not stop");
+        d.setLineAction(lines.nan_watch, sub (ProgramControl p) {
+            d.addDataBreakpoint(p, <DataBreakpointTarget>{"var": "f", "frame": 2});
+        });
+        runInThread(pgm, "local_nan");
+        assertEq(0, d.data_stops.getCount(), "a local NaN does not stop at each event");
+
+        runInThread(pgm, "write_gf_num");
+        list<hash<auto>> ev = d.dataEvents();
+        assertEq(1, ev.size());
+        assertEq(lines.gf_num_after, ev[0].line);
+        float old = ev[0].hits[0].old_value;
+        assertTrue(old != old, "the old value is NaN");
+        assertEq(1.5, ev[0].hits[0].new_value);
+    }
+
+    deleteTest() {
+        Program pgm = makeProgram();
+        DataDebugger d();
+        d.addProgram(pgm.getProgram());
+        on_exit d.removeProgram(pgm.getProgram());
+
+        pgm.setGlobalVarValue("g", 5);
+        d.addDataBreakpoint(pgm.getProgram(), <DataBreakpointTarget>{"var": "g"});
+        int tid = runInThread(pgm, "delete_g");
+        list<hash<auto>> ev = d.dataEvents();
+        assertEq(1, ev.size());
+        assertEq(tid, ev[0].tid);
+        assertEq(lines.delete_after, ev[0].line);
+        assertEq(5, ev[0].hits[0].old_value);
+        assertNothing(ev[0].hits[0].new_value);
+    }
+
+    manyTest() {
+        Program pgm = makeProgram();
+        DataDebugger d();
+        d.addProgram(pgm.getProgram());
+        on_exit d.removeProgram(pgm.getProgram());
+
+        # more watched variables written before one event than a thread records: all are compared
+        hash<string, int> ids;
+        for (int i = 0; i < 9; ++i) {
+            ids{"g" + i} = d.addDataBreakpoint(pgm.getProgram(), <DataBreakpointTarget>{"var": "g" + i});
+        }
+        runInThread(pgm, "write_many");
+        list<hash<auto>> ev = d.dataEvents();
+        assertEq(1, ev.size(), "one stop for all");
+        assertEq(lines.many_after, ev[0].line);
+        assertEq(9, ev[0].hits.size());
+        assertEq(sort(ids.values()), sort(map $1.id, ev[0].hits));
+        assertEq(9, (select ev[0].hits, $1.old_value === 0 && $1.new_value === 1).size());
+    }
+
+    importedTest() {
+        imported_g = 0;
+        Program pgm(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+        pgm.importGlobalVariable("imported_g");
+        pgm.parse("sub write_imported(int v) { imported_g = v; int n = 1; n++; }", "data-breakpoints-imported");
+        DataDebugger d();
+        d.addProgram(pgm.getProgram());
+        on_exit d.removeProgram(pgm.getProgram());
+
+        # the data breakpoint watches the variable of the test program that the debugged program imports
+        int id = d.addDataBreakpoint(pgm.getProgram(), <DataBreakpointTarget>{"var": "imported_g"});
+        int tid = runInThread(pgm, "write_imported", 3);
+        list<hash<auto>> ev = d.dataEvents();
+        assertEq(1, ev.size());
+        assertEq(tid, ev[0].tid);
+        assertEq(id, ev[0].hits[0].id);
+        assertEq(0, ev[0].hits[0].old_value);
+        assertEq(3, ev[0].hits[0].new_value);
+        assertEq(3, imported_g);
+        # a write in the test program, which the debugger does not debug, stops no thread: the change is reported by
+        # the next comparison in a thread of the debugged program, here at a write of the same value
+        imported_g = 4;
+        assertEq(1, d.dataEvents().size());
+        tid = runInThread(pgm, "write_imported", 4);
+        ev = d.dataEvents();
+        assertEq(2, ev.size());
+        assertEq(tid, ev[1].tid);
+        assertEq(3, ev[1].hits[0].old_value);
+        assertEq(4, ev[1].hits[0].new_value);
+    }
+
+    recursionTest() {
+        Program pgm = makeProgram();
+        DataDebugger d();
+        d.addProgram(pgm.getProgram());
+        on_exit d.removeProgram(pgm.getProgram());
+
+        # the variable of the outermost call: the calls that it makes have variables of their own
+        d.setLineAction(lines.rec_watch, sub (ProgramControl p) {
+            d.addDataBreakpoint(p, <DataBreakpointTarget>{"var": "x", "frame": 2});
+        });
+        runInThread(pgm, "rec", 2);
+        list<hash<auto>> ev = d.dataEvents();
+        assertEq(1, ev.size(), sprintf("%y", ev));
+        assertEq(lines.rec_after, ev[0].line);
+        assertEq(2, ev[0].hits[0].old_value);
+        assertEq(100, ev[0].hits[0].new_value);
+        assertFalse(d.getDataBreakpoints(pgm.getProgram())[0].active);
     }
 
     exceptionTest() {

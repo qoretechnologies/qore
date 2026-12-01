@@ -39,8 +39,10 @@
 #include "qore/intern/WeakReferenceNode.h"
 #include "qore/intern/QC_DebugProgram.h"
 #include "qore/intern/LocalVar.h"
+#include "qore/intern/QoreForkHandlers.h"
 
 #include <climits>
+#include <cmath>
 #include <cstring>
 #include <string>
 #include <unordered_map>
@@ -122,6 +124,43 @@ thread_local DataWatchWrites data_watch_writes;
 //! the number of watches of each watched variable, of all Programs; a variable can be imported by several Programs
 std::mutex dw_watched_vars_lock;
 std::unordered_map<const Var*, unsigned> dw_watched_vars;
+//! a leaf lock: its holders take no other registered lock (only the lock of the variable whose flag they change, which
+//! no holder of that lock waits for this one under)
+QoreForkStdMutex dw_watched_vars_fork_handler(dw_watched_vars_lock, QFLR_LEAF, "data_watch_vars");
+
+//! returns true if a data breakpoint of any Program watches the variable; the variable is not dereferenced
+bool dw_var_watched(const Var* v) {
+    std::lock_guard<std::mutex> lg(dw_watched_vars_lock);
+    return dw_watched_vars.find(v) != dw_watched_vars.end();
+}
+
+//! the weak reference to an object in a snapshot, told apart from a weak reference that the value itself holds
+class DataWatchSnapshotRef : public WeakReferenceNode {
+public:
+    DataWatchSnapshotRef(QoreObject* obj) : WeakReferenceNode(obj) {
+    }
+};
+
+//! returns the object of a snapshot's own weak reference, or nullptr if the value is not one
+const QoreObject* dw_snap_object(const QoreValue& snap) {
+    if (snap.getType() != NT_WEAKREF) {
+        return nullptr;
+    }
+    const DataWatchSnapshotRef* r = dynamic_cast<const DataWatchSnapshotRef*>(snap.getInternalNode());
+    return r ? r->get() : nullptr;
+}
+
+//! returns true if a float or number is NaN, which compares unequal to itself
+bool dw_is_nan(const QoreValue& v) {
+    switch (v.getType()) {
+        case NT_FLOAT:
+            return std::isnan(v.getAsFloat());
+        case NT_NUMBER:
+            return v.get<const QoreNumberNode>()->nan();
+        default:
+            return false;
+    }
+}
 
 //! counts a watch of the variable and sets its watched flag; the caller holds a reference to the variable
 void dw_watched_var_ref(const Var* v) {
@@ -202,7 +241,7 @@ bool dw_snap_needs_copy(qore_type_t t) {
 QoreValue dw_snap_copy(const QoreValue& v, ExceptionSink* xsink) {
     switch (v.getType()) {
         case NT_OBJECT:
-            return new WeakReferenceNode(const_cast<QoreObject*>(v.get<const QoreObject>()));
+            return new DataWatchSnapshotRef(const_cast<QoreObject*>(v.get<const QoreObject>()));
 
         case NT_HASH: {
             if (q_check_stack(xsink)) {
@@ -268,8 +307,12 @@ bool dw_snap_equal(const QoreValue& cur, const QoreValue& snap, ExceptionSink* x
     qore_type_t ct = cur.getType();
     switch (ct) {
         case NT_OBJECT:
-            return snap.getType() == NT_WEAKREF
-                && snap.get<const WeakReferenceNode>()->get() == cur.get<const QoreObject>();
+            return dw_snap_object(snap) == cur.get<const QoreObject>();
+
+        case NT_WEAKREF:
+            // a weak reference that the value holds, not the snapshot's own weak reference to an object
+            return snap.getType() == NT_WEAKREF && !dw_snap_object(snap)
+                && snap.get<const WeakReferenceNode>()->get() == cur.get<const WeakReferenceNode>()->get();
 
         case NT_HASH: {
             if (snap.getType() != NT_HASH) {
@@ -309,6 +352,10 @@ bool dw_snap_equal(const QoreValue& cur, const QoreValue& snap, ExceptionSink* x
         }
 
         default:
+            // a NaN is unequal to itself, but a NaN that stays one is no change
+            if (dw_is_nan(cur)) {
+                return ct == snap.getType() && dw_is_nan(snap);
+            }
             return cur.isEqualHard(snap, xsink);
     }
 }
@@ -839,20 +886,48 @@ int QoreDataWatchRegistry::setEnabled(unsigned id, bool enabled, ExceptionSink* 
 }
 
 QoreListNode* QoreDataWatchRegistry::getList(ExceptionSink* xsink) const {
+    // copied under the lock, and the hashes made without it
+    struct Info {
+        unsigned id;
+        QoreHashNode* target;
+        bool enabled;
+        bool active;
+        bool local;
+        int tid;
+    };
+    std::vector<Info> infos;
+    struct InfoGuard {
+        std::vector<Info>& infos;
+        ExceptionSink* xsink;
+        ~InfoGuard() {
+            for (auto& i : infos) {
+                if (i.target) {
+                    i.target->deref(xsink);
+                }
+            }
+        }
+    } iguard{infos, xsink};
+    {
+        std::lock_guard<std::mutex> lg(m);
+        infos.reserve(watches.size());
+        for (auto& i : watches) {
+            const Watch& w = *i.second;
+            infos.push_back({w.id, w.target->hashRefSelf(), w.enabled, !w.expired, w.isLocal(), w.tid});
+        }
+    }
     ReferenceHolder<QoreListNode> rv(new QoreListNode(hashdeclDataBreakpointInfo->getTypeInfo()), xsink);
-    std::lock_guard<std::mutex> lg(m);
-    for (auto& i : watches) {
-        const Watch& w = *i.second;
+    for (auto& i : infos) {
         ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclDataBreakpointInfo, xsink), xsink);
         if (*xsink) {
             return nullptr;
         }
-        h->setKeyValue("id", static_cast<int64>(w.id), xsink);
-        h->setKeyValue("target", w.target->hashRefSelf(), xsink);
-        h->setKeyValue("enabled", w.enabled, xsink);
-        h->setKeyValue("active", !w.expired, xsink);
-        if (w.isLocal()) {
-            h->setKeyValue("tid", static_cast<int64>(w.tid), xsink);
+        h->setKeyValue("id", static_cast<int64>(i.id), xsink);
+        h->setKeyValue("target", i.target, xsink);
+        i.target = nullptr;
+        h->setKeyValue("enabled", i.enabled, xsink);
+        h->setKeyValue("active", i.active, xsink);
+        if (i.local) {
+            h->setKeyValue("tid", static_cast<int64>(i.tid), xsink);
         }
         rv->push(h.release(), xsink);
         if (*xsink) {
@@ -860,6 +935,11 @@ QoreListNode* QoreDataWatchRegistry::getList(ExceptionSink* xsink) const {
         }
     }
     return rv.release();
+}
+
+void QoreDataWatchRegistry::fixupAfterFork() {
+    // a thread of the parent can have held the leaf lock, which is held briefly by the changes of the watches
+    new (&m) std::mutex();
 }
 
 void QoreDataWatchRegistry::clear() {
@@ -907,6 +987,9 @@ QoreListNode* QoreDataWatchRegistry::check(ThreadLocalProgramData* tlpd, Excepti
     DataWatchWrites writes = tw;
     tw.n = 0;
     tw.overflow = false;
+    // the writes of the variables that this Program's watches compare; the others are kept for the events of the
+    // Programs that watch them (an imported variable, or a watch being added)
+    bool matched[DataWatchWrites::MAX] = {};
 
     std::vector<Candidate> cands;
     // releases the references of the candidates
@@ -933,7 +1016,14 @@ QoreListNode* QoreDataWatchRegistry::check(ThreadLocalProgramData* tlpd, Excepti
                     continue;
                 }
             } else {
-                if (!writes.contains(w.gvar)) {
+                bool found = writes.overflow;
+                for (unsigned wi = 0; wi < writes.n; ++wi) {
+                    if (writes.vars[wi] == w.gvar) {
+                        matched[wi] = true;
+                        found = true;
+                    }
+                }
+                if (!found) {
                     continue;
                 }
                 written = true;
@@ -956,6 +1046,15 @@ QoreListNode* QoreDataWatchRegistry::check(ThreadLocalProgramData* tlpd, Excepti
                 c.path = w.path->listRefSelf();
             }
             c.snapshot = w.snapshot.refSelf();
+        }
+    }
+    // a write of a variable that no watch watches any more is dropped; an overflow is not kept, as every watch of a
+    // global variable of this Program was compared
+    if (!writes.overflow) {
+        for (unsigned wi = 0; wi < writes.n; ++wi) {
+            if (!matched[wi] && dw_var_watched(writes.vars[wi])) {
+                qore_data_watch_note_write(writes.vars[wi]);
+            }
         }
     }
     if (cands.empty()) {

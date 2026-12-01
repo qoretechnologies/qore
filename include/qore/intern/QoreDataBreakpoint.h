@@ -110,6 +110,9 @@ public:
     //! ends the watches of the local variables of a thread whose data in the Program is deleted
     DLLLOCAL void dropThread(ThreadLocalProgramData* tlpd);
 
+    //! makes the registry usable in a child process created with fork(), where only the forking thread exists
+    DLLLOCAL void fixupAfterFork();
+
 private:
     struct Watch;
     struct Candidate;

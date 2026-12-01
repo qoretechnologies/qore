@@ -871,6 +871,8 @@ void qore_program_private::fixupAfterFork(int tid, ThreadProgramData* tpd) {
     new (&user_variant_lock) std::mutex();
     // a leaf lock held briefly by the changes and checks of the parse options; a thread of the parent can have held it
     new (&po_mutex) std::mutex();
+    // the leaf lock of the data breakpoints (qore#5565)
+    data_watches.fixupAfterFork();
     // the copies of the external data made by the parent's other threads do not go on in the child, and its waiters
     // do not exist there
     ext_copy_count = getOwnExtDataCopies();
@@ -5281,6 +5283,12 @@ void ThreadLocalProgramData::dbgFunctionExit(const StatementBlock* statement, Qo
 
 void ThreadLocalProgramData::dbgFunctionExitIntern(const StatementBlock* statement, QoreValue& returnValue,
         ExceptionSink* xsink) {
+    // the watches of the local variables of frames that have left the stack of local variables end: this is also the
+    // exit event of a frame that was running when the debugger attached (native code), whose frame boundary has
+    // been removed, or of a frame that ended with an exception (qore#5565)
+    if (dbg_data_watches.load(std::memory_order_relaxed)) {
+        pgm->priv->data_watches.frameExit(this, lvstack.getFrameCount() + 1);
+    }
     if (runState == DBG_RS_STOPPED || runState == DBG_RS_DETACH) {
         // no code
     } else if ((runState == DBG_RS_UNTIL_RETURN && functionCallLevel == 1) || runState == DBG_RS_STEP || (runState == DBG_RS_STEP_OVER && functionCallLevel == 0) || isRunToStatement(statement)) {

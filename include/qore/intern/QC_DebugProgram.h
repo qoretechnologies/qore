@@ -281,7 +281,16 @@ public:
    //! calls DebugProgram::onDataBreakpoint() (qore#5565)
    DLLLOCAL virtual void onDataBreakpoint(QoreProgram* pgm, const AbstractStatement* statement,
          const QoreListNode* hits, DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink) override {
+      // a Program whose last reference has been released is being removed from the debugger; nothing is called (and
+      // the list is not referenced, as callMethod() takes the parameters only when it calls the method)
       ExceptionSink xsink2;
+      {
+         // the object returned is referenced
+         ReferenceHolder<QoreObject> pgm_obj(qore_program_private::getProgramControl(pgm), &xsink2);
+         if (!pgm_obj) {
+            return;
+         }
+      }
       QoreValue params[2];
       params[0] = pgm->getStatementId(statement);
       params[1] = hits->listRefSelf();

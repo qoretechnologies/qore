@@ -255,9 +255,12 @@ private:
         compares the watches at its next debugger event (qore#5565; see design/debugger-data-breakpoints.md).
 
         Both bits are tested in one load by checkFinalized(), as the finalized flag alone was, so a write of a
-        variable that is not watched runs the same instructions.
+        variable that is not watched runs the same instructions.  The flags are not atomic, as the finalized flag
+        was not: the writes of a variable that is not thread_local test them with the variable's lock held, and the
+        flags of such a variable are changed with its write lock held; a thread_local variable is never watched, and
+        its finalized flag is set as before.
     */
-    mutable std::atomic<uint8_t> write_flags{0};
+    mutable uint8_t write_flags = 0;
     bool is_thread_local;               // is this a thread_local var?
     //! the key of the values of a thread_local variable in each thread; never reused, 0 if not thread_local
     /** The address of the variable is not a key: a variable of a Program created after another one was deleted can
@@ -339,7 +342,7 @@ protected:
     DLLLOCAL int checkFinalized(ExceptionSink* xsink) const {
         // a thread_local variable is also finalized in a thread that is ending, for that thread only; one test of the
         // flags covers finalization and data breakpoints (qore#5565)
-        if (write_flags.load(std::memory_order_relaxed) || (is_thread_local && thread_local_vars_finalizing())) {
+        if (write_flags || (is_thread_local && thread_local_vars_finalizing())) {
             return checkWriteFlags(xsink);
         }
         return 0;
@@ -422,16 +425,14 @@ public:
     */
     DLLLOCAL void setWatched(bool watched) const {
         assert(!is_ref);
+        assert(!is_thread_local);
+        // the writes test the flags with the variable's lock held (see write_flags)
+        QoreAutoVarRWWriteLocker al(rwl);
         if (watched) {
-            write_flags.fetch_or(VAR_WATCHED, std::memory_order_relaxed);
+            write_flags |= VAR_WATCHED;
         } else {
-            write_flags.fetch_and(static_cast<uint8_t>(~VAR_WATCHED), std::memory_order_relaxed);
+            write_flags &= static_cast<uint8_t>(~VAR_WATCHED);
         }
-    }
-
-    //! returns true if a data breakpoint watches the variable (qore#5565)
-    DLLLOCAL bool isWatched() const {
-        return write_flags.load(std::memory_order_relaxed) & VAR_WATCHED;
     }
 
     //! returns the variable that holds the value: this one, or the one that it refers to (an imported variable)
@@ -452,7 +453,7 @@ public:
         // the values of every thread are released, while the Program can still run their destructors; the values of
         // the other threads of an imported one are released when the last Program holding it releases it (del())
         if (is_thread_local && reference_count() == 1) {
-            write_flags.fetch_or(VAR_FINALIZED, std::memory_order_relaxed);
+            write_flags |= VAR_FINALIZED;
             printd(5, "Var::clearLocal() clearing thread_local '%s' %p\n", name.c_str(), this);
             release_thread_local_var(tl_serial, xsink);
             return;
@@ -461,7 +462,7 @@ public:
         if (!is_ref) {
             ValueHolder h(xsink);
             QoreAutoVarRWWriteLocker al(rwl);
-            write_flags.fetch_or(VAR_FINALIZED, std::memory_order_relaxed);
+            write_flags |= VAR_FINALIZED;
             printd(5, "Var::clearLocal() clearing '%s' %p\n", name.c_str(), this);
             {
                 h = val.removeValue(true);

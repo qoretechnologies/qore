@@ -580,7 +580,7 @@ int Var::checkModuleVarWrite(ExceptionSink* xsink) const {
 
 int Var::checkWriteFlags(ExceptionSink* xsink) const {
     // a thread_local variable is also finalized in a thread that is ending, for that thread only
-    uint8_t flags = write_flags.load(std::memory_order_relaxed);
+    uint8_t flags = write_flags;
     if ((flags & VAR_FINALIZED) || (is_thread_local && thread_local_vars_finalizing())) {
         xsink->raiseException("DESTRUCTOR-ERROR", "illegal variable assignment after second phase of variable " \
             "destruction");
@@ -661,14 +661,15 @@ void Var::removeIntern(LValueRemoveHelper& lvrh, bool check_import) {
         return;
     }
 
-    // the thread compares the watches of the variable at its next debugger event (qore#5565)
-    if (write_flags.load(std::memory_order_relaxed) & VAR_WATCHED) {
-        qore_data_watch_note_write(this);
-    }
     if (is_thread_local) {
         lvrh.doRemove((QoreLValueGeneric&)val, typeInfo);
     } else {
         QoreAutoVarRWWriteLocker al(rwl);
+        // the thread compares the watches of the variable at its next debugger event (qore#5565); a thread_local
+        // variable is never watched
+        if (write_flags & VAR_WATCHED) {
+            qore_data_watch_note_write(this);
+        }
         lvrh.doRemove((QoreLValueGeneric&)val, typeInfo);
     }
 }
