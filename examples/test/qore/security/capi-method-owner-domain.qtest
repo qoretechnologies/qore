@@ -46,6 +46,13 @@ class CApiMethodOwnerDomainTest inherits QUnit::Test {
             "object-normal-ctx-call", "class-constructor-call", "class-constructor-type-call",
             "class-constructor-class-call", "allowed-domain-class-constructor-call", "function-call");
 
+        #! the cases that the worker runs for each owner Program with the calls that take a variant given none
+        #! (qore#8227)
+        const PerOwnerNullVariantCases = ("object-static-call", "object-static-ctx-call",
+            "allowed-domain-object-static-call", "object-normal-call", "object-normal-ctx-call",
+            "allowed-domain-object-normal-call", "user-method-call", "class-constructor-call",
+            "allowed-domain-class-constructor-call");
+
         #! the cases of a Program given that does not own the class, and of a class that no Program owns
         const OtherProgramCases = ("other-program-normal-call", "other-restricted-program-normal-call",
             "system-class-normal-call");
@@ -86,7 +93,7 @@ class CApiMethodOwnerDomainTest inherits QUnit::Test {
 
     #! returns the cases of the worker, in the order it runs them
     private static list<string> cases() {
-        list<string> per_owner = variants(PerOwnerVariantCases);
+        list<string> per_owner = variants(PerOwnerVariantCases) + (map $1 + "-null-variant", PerOwnerNullVariantCases);
         return (map "restricted-" + $1, per_owner) + (map "unrestricted-" + $1, per_owner)
             + variants(OtherProgramCases)
             + variants(RestrictedCallerCases) + ("restricted-caller-options-kept",)
@@ -100,6 +107,9 @@ class CApiMethodOwnerDomainTest inherits QUnit::Test {
                 "deleted-owner-object-normal-ctx-call", "deleted-owner-class-constructor-call",
                 "deleted-owner-class-constructor-type-call", "deleted-owner-class-constructor-class-call",
                 "deleted-owner-allowed-domain"))
+            + (map $1 + "-null-variant", ("deleted-owner-object-static-call", "deleted-owner-object-static-ctx-call",
+                "deleted-owner-object-normal-call", "deleted-owner-object-normal-ctx-call",
+                "deleted-owner-class-constructor-call"))
             + ("options-restored",);
     }
 
