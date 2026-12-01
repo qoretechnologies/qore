@@ -804,6 +804,11 @@ private:
         the reference does (qore#7220)
     */
     bool lookup_without_ctx = false;
+    //! true if \a qc has a lent-domain gate (qore_class_private::lent_gate, qore#8007): a call is made in that class
+    //! context once the gate is set
+    bool lent_ctx = false;
+    //! true if a call can be made in the class context \a qc (see evalInContext()): one test for the usual call
+    bool ctx_check = false;
 
     //! returns the class context that a call looks the method up with (see lookup_without_ctx)
     DLLLOCAL const qore_class_private* getLookupContext() const {
@@ -976,6 +981,12 @@ private:
     uintptr_t pgm_ref;
     //! set in \c pgm_ref if it is the Program of the code that created the reference
     static constexpr uintptr_t PGM_CREATOR = 1;
+    //! set in \c pgm_ref if the class context of the creator has a lent-domain gate (qore_class_private::lent_gate,
+    //! qore#8007): a call is made in that class context once the gate is set (qore_call_ref_eval_as_creator()); the
+    //! call of a reference without it tests the flags of the value that it loads anyway, as before
+    static constexpr uintptr_t PGM_LENT_CTX = 2;
+    //! the flags of \c pgm_ref
+    static constexpr uintptr_t PGM_FLAGS = PGM_CREATOR | PGM_LENT_CTX;
 
     //! sets up the Program of the reference; \a creator is the Program of the code that creates it
     DLLLOCAL void init(QoreProgram* creator);
