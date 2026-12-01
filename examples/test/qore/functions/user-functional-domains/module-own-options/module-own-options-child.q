@@ -103,6 +103,16 @@ if (order =~ /^dispatch-/) {
         # the constructor's FILESYSTEM domain refuses it, not anything else
         printf("qunit-injected: %s%s\n", ex.err, ex.desc =~ /DependencyInjectedTest.*FILESYSTEM/ ? " FILESYSTEM" : "");
     }
+} else if (order == "code-load") {
+    # the restricted Program's own code loads the module (by name or by path), not the host
+    Program p(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL);
+    p.setExecMode(Modes{mode});
+    p.parse("string sub t(string m, string ns) { load_module(m); return call_function(ns + \"::wait\"); }", "code");
+    try {
+        printf("code-load: %s\n", p.callFunction("t", mod, wait_ns));
+    } catch (hash<ExceptionInfo> ex) {
+        printf("code-load: %s\n", ex.err);
+    }
 } else if (order == "container-importer") {
     # a Program container given with Program::loadUserModuleWithProgram(): the module keeps the previous rule, with the
     # options of the importing Program
