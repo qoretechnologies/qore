@@ -819,6 +819,12 @@ constexpr uint16_t QORE_AOT_BATCH_AOT5_VERSION = 56;
 //!        native code of an image keeps the context in a frame slot of QORE_IR_IMPLICIT_LOOP_CONTEXT_SIZE (24) bytes,
 //!        which the runtime's QoreImplicitLoopContext must fit
 //!        (an AOT5 reader, v56, refuses a v57 image by its version and by its max opcode ID)
+//!      - bit 7 (0x0080, QORE_AOT_CLASS_DEPRECATED) of the 16-bit class flags of a CLASSES record: the class is
+//!        declared deprecated, and the reader sets its deprecated flag, so that a reference to it in code parsed
+//!        against the image gives the same DEPRECATED warning as with the source; the record's layout is unchanged:
+//!        the CLASSES reader ignores flag bits that it does not know, but no reader sees the bit with another
+//!        meaning, as a v56 reader refuses a v57 image by its version and a v57 reader refuses older images
+//!        (qore#8172)
 //! The shared format version for the changes of the AOT6 batch (see v57 above).
 constexpr uint16_t QORE_AOT_BATCH_AOT6_VERSION = 57;
 //! First format version with the civil fields of an ambient date literal (VT_AMBIENT_DATE, see v56 above, qore#8045)
@@ -839,6 +845,9 @@ constexpr uint16_t QORE_AOT_FOLDR_EXIT_RELEASE_VERSION = QORE_AOT_BATCH_AOT5_VER
 //! First format version whose serialized IR functions can have the opcodes of a loop's implicit-argument context
 //! (448-451, see v57 above, qore#7917)
 constexpr uint16_t QORE_AOT_IMPLICIT_LOOP_CONTEXT_VERSION = QORE_AOT_BATCH_AOT6_VERSION;
+//! First format version whose CLASSES records record that a class is deprecated (QORE_AOT_CLASS_DEPRECATED, see v57
+//! above, qore#8172)
+constexpr uint16_t QORE_AOT_DEPRECATED_CLASS_VERSION = QORE_AOT_BATCH_AOT6_VERSION;
 //! The shared format version for the changes in batch AL (see v48 above).
 constexpr uint16_t QORE_AOT_BATCH_AL_VERSION = 48;
 //! The shared format version for the changes in batch AM (see v49 above).
@@ -892,7 +901,8 @@ constexpr uint16_t QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION = QORE_AOT_BATCH_AO
 //! ambient date literals of a v56 image keep their civil fields and are resolved in the loading Program's zone
 //! (qore#8045), and the reverse iterators of its foldr operators have their exit releases (qore#8076)
 //! Old compiled artifacts must be rebuilt (see v57 above): the reader refuses v56 and older images the same way; the
-//! IR functions of a v57 image can have the opcodes of a loop's implicit-argument context (qore#7917)
+//! IR functions of a v57 image can have the opcodes of a loop's implicit-argument context (qore#7917), and its
+//! CLASSES records mark its deprecated classes (QORE_AOT_CLASS_DEPRECATED, qore#8172)
 constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_BATCH_AOT6_VERSION;
 //! First format version whose function variant flags record each variant's public flag (see v25 above).
 constexpr uint16_t QORE_AOT_VARIANT_PUBLIC_VERSION = 25;
@@ -1060,6 +1070,7 @@ static_assert(QORE_AOT_AMBIENT_DATE_VERSION == QORE_AOT_BATCH_AOT5_VERSION
     && QORE_AOT_FOLDR_EXIT_RELEASE_VERSION == QORE_AOT_BATCH_AOT5_VERSION,
     "the format changes of the AOT5 batch share one format version (v56)");
 static_assert(QORE_AOT_IMPLICIT_LOOP_CONTEXT_VERSION == QORE_AOT_BATCH_AOT6_VERSION
+    && QORE_AOT_DEPRECATED_CLASS_VERSION == QORE_AOT_BATCH_AOT6_VERSION
     && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_BATCH_AOT6_VERSION
     && QORE_AOT_BINARY_VERSION == QORE_AOT_BATCH_AOT6_VERSION,
     "the format changes of the AOT6 batch share one format version (v57), which the reader requires");
@@ -1083,6 +1094,9 @@ constexpr uint16_t QORE_AOT_CLASS_FLAGS_VERSION = 22;
 constexpr uint8_t QORE_AOT_CLASS_FLAG_PUBLIC_MEMDECL = 0x01;
 //! The declaring Program is the one serialized in this CLASSES record (16-bit class flags).
 constexpr uint16_t QORE_AOT_CLASS_DECLARED_BY_PROGRAM = 0x0040;
+//! The class is declared deprecated (16-bit class flags of a CLASSES record; QORE_AOT_DEPRECATED_CLASS_VERSION,
+//! qore#8172)
+constexpr uint16_t QORE_AOT_CLASS_DEPRECATED = 0x0080;
 //! First format version whose function records have no location table (see v21 above).
 constexpr uint16_t QORE_AOT_NO_LOCATION_TABLE_VERSION = 21;
 //! First format version in which a serialized background instruction can be of the helper kind.
