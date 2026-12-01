@@ -1015,8 +1015,9 @@ static const QoreProgramLocation* qore_ir_statement_location(const QoreProgramLo
     can change while the expression runs - a global, thread-local or closure-bound variable, a local that a closure
     uses or that a reference is taken of, a variable that holds a reference, a static class variable or a member of
     the current object - which the AST interpreter holds as a temporary (see temporary_lifetime): its release is the
-    last one when the variable is changed, which a destructor can observe (qore#6288).  A read of another local, of
-    an element or of the implicit argument holds a reference only.
+    last one when the variable is changed, which a destructor can observe (qore#6288); and the value of an assignment
+    that an operator holding its operand as a temporary takes (qore#8156).  A read of another local, of an element or
+    of the implicit argument holds a reference only.
 */
 static bool expressionMayCreateIntermediateObservableTemp(const QoreValue& val) {
     return anyOperandMayCreateTemp(val, [](const QoreValue& operand) {
@@ -1035,6 +1036,16 @@ static bool expressionMayCreateIntermediateObservableTemp(const QoreValue& val) 
         }
         if (dynamic_cast<const SelfVarrefNode*>(node) || dynamic_cast<const StaticClassVarRefNode*>(node)) {
             return qore_ir_type_may_hold_object(getExprTypeInfo(operand));
+        }
+        // the value of an assignment (=, :=, @=, a list assignment, +=, -=, *=, unshift), which an operator that holds
+        // its operand as a temporary of the statement (a cast, a method call's receiver, a comparison) takes with a
+        // reference of its own when the assignment gives one: without a scope for each element, the value that the
+        // first element's assignment gave lived until the end of the statement, as an element whose assignment gives
+        // NOTHING does not replace it, where the same operand with a call or a new object is released with its element
+        // (qore#8156)
+        if (dynamic_cast<const QoreBinaryLValueOperatorNode*>(node)) {
+            return qore_ir_type_may_hold_object(getExprTypeInfo(operand))
+                || expressionMayCreateIntermediateObservableTemp(operand);
         }
         return expressionMayCreateIntermediateObservableTemp(operand);
     });
