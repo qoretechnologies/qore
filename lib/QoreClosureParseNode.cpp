@@ -208,6 +208,11 @@ int QoreClosureParseNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
 
         parse_qc = parse_get_class_priv();
         parse_ns = parse_get_ns();
+        if (parse_qc && parse_qc->hasTypeParams()) {
+            if (auto* decl = DeclarationTypeParamScopeHelper::getSharedDeclaration(parse_qc->cls)) {
+                deferred_shared_decl.reset(new SharedDeclaration{decl->getKind(), decl->getName()});
+            }
+        }
         //printd(5, "QoreClosureParseNode::parseInitImpl() this: %p set deferred\n", this);
         // the code and the default values of the closure can refer to constants, so their initialization is
         // deferred (#4903), but the types of its signature are resolved now: the closure has the code type of its
@@ -276,7 +281,6 @@ static std::recursive_mutex deferred_closure_init_lock;
 int QoreClosureParseNode::parseInitDeferred() {
     // a deferred closure (of a constant expression) is initialized out of the code that it is in, which can be the
     // parse of a generic function: it names no type parameters (qore#5733)
-    UserSignatureTypeParamContextHelper type_param_context(nullptr);
     // Idempotent: a closure in a constant expression can have its deferred parse-init forced on demand by exec()
     // when the constant's value is evaluated during parse-commit (before initDeferredCode() flushes the deferred
     // set).  In that case this is called a second time from initDeferredCode(); do nothing the second time.
@@ -304,6 +308,9 @@ int QoreClosureParseNode::parseInitDeferred() {
         const qore_class_private* old_qc;
         qore_ns_private* old_ns;
         thread_set_class_and_ns(parse_qc, parse_ns, old_qc, old_ns);
+        DeclarationTypeParamScopeHelper type_param_scope(deferred_shared_decl ? parse_qc->cls : nullptr,
+            deferred_shared_decl ? deferred_shared_decl->kind : nullptr,
+            deferred_shared_decl ? deferred_shared_decl->name.c_str() : nullptr);
         // the closure is initialized after the code of the Program: the functional operators in it decide which operands
         // are statements of their own when it has been initialized (qore#6288)
         QoreElementScopeParseHelper element_scope_helper;

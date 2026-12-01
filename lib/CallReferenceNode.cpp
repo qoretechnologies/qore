@@ -84,7 +84,12 @@ void qore_capture_call_reference_origin(const ResolvedCallReferenceNode* ref, co
     // only a reference whose code runs where the creating code is not on the stack records anything, and then only
     // for restricted creating code
     QoreParseOptions origin = qore_creation_origin_for(code_pgm);
-    if (!origin) {
+    // or code without restrictions of its own on a thread that carries restrictions for the creation of Programs, which
+    // count for the Programs that that code creates, and so for those that the reference's calls create (qore#8023):
+    // for a reference whose origin is looked up (to builtin code or to module code)
+    // (the process flag first: nothing more is looked up while no Program ever had a restriction)
+    if (!origin && !(qore_program_restrictions_seen.load(std::memory_order_relaxed)
+            && (!code_pgm || qore_program_is_module_inline(code_pgm)) && qore_thread_carries_program_creation_seen())) {
         return;
     }
     // and the restrictions that a Program that the creating code would create takes, which the creation of a Program
@@ -112,7 +117,8 @@ void qore_capture_call_reference_origin(const ResolvedCallReferenceNode* ref, co
         // an object (see qore_object_private::setCopyProvenance()); merged before the registry is locked, as it can
         // allocate (the context is not yet applied by any call)
         // (if the lists of exemptions cannot be merged, no record is kept: all of the origin restrictions count, with
-        // no exemption; fails closed)
+        // no exemption, and all that both records found, which the origin restrictions need not include; fails
+        // closed; qore#8023)
         QoreProgramCreationRecord merged = QoreProgramCreationRecord::mergeOrNone(existing->program_creation,
             existing->origin_restrictions, creation, origin);
         std::unique_lock<std::shared_mutex> lock(registry.mutex);
@@ -1148,6 +1154,25 @@ RunTimeResolvedMethodReferenceNode::~RunTimeResolvedMethodReferenceNode() {
     obj->tDeref();
 }
 
+// inline in the calls of the reference (defined before them); the exceptions are raised out of line
+QORE_INTERN_ALWAYS_INLINE int RunTimeResolvedMethodReferenceNode::checkObject(ExceptionSink* xsink) const {
+    if (!obj) {
+        return 0;
+    }
+    const qore_object_private* opriv = qore_object_private::get(*obj);
+    // the status is read inline, without the exported call of QoreObject::isValid() (#5692)
+    if (opriv->status == OS_DELETED) {
+        // the method of the reference, as the call names it (qore_object_private::startCall())
+        opriv->raiseDeletedCall(qore_class_private::get(*method->getClass()), method->getName(), xsink);
+        return -1;
+    }
+    // the call is decided as a direct call through the object, which looks the method up in the object's class
+    // (qore_class_private::getMethodForEval()): refused once the Program that owns that class has been deleted
+    // (qore#8098)
+    const qore_class_private* cls = qore_class_private::get(*opriv->theclass);
+    return cls->runtimeObjectCallOwnerLive() ? 0 : cls->runtimeCheckObjectCallOwner(*method, xsink);
+}
+
 QoreValue RunTimeResolvedMethodReferenceNode::dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const {
     if (check_background_creator(this, xsink)) {
         return QoreValue();
@@ -1623,17 +1648,6 @@ QoreProgram* RunTimeObjectMethodReferenceNode::getProgram() const {
 
 const QoreMethod* RunTimeObjectMethodReferenceNode::findMethod() const {
     return obj ? obj->getClass()->findMethod(method.c_str()) : nullptr;
-}
-
-int RunTimeResolvedMethodReferenceNode::checkObject(ExceptionSink* xsink) const {
-    // the status is read inline, without the exported call of QoreObject::isValid() (#5692)
-    if (obj && qore_object_private::get(*obj)->status == OS_DELETED) {
-        // the method of the reference, as the call names it (qore_object_private::startCall())
-        qore_object_private::get(*obj)->raiseDeletedCall(qore_class_private::get(*method->getClass()),
-            method->getName(), xsink);
-        return -1;
-    }
-    return 0;
 }
 
 int RunTimeObjectMethodReferenceNode::checkObject(ExceptionSink* xsink) const {

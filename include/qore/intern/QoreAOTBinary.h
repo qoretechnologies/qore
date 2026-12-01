@@ -46,6 +46,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -796,6 +797,22 @@ constexpr uint16_t QORE_AOT_CLOSURE_SIGNATURE_LOCATION_VERSION = QORE_AOT_BATCH_
 //!        iterator then releases its first element when the next accumulator replaces it (qore#7975)
 //! The shared format version for the changes of the AOT4 batch (see v55 above).
 constexpr uint16_t QORE_AOT_BATCH_AOT4_VERSION = 55;
+//! v56 (the AOT5 batch; the reader refuses v55 and older images, also those that a qcc executable embeds):
+//!      - a date literal without an explicit time zone (an absolute date whose zone is the ambient one) is written as
+//!        value tag VT_AMBIENT_DATE (23) with its civil fields: year (u16), month, day, hour, minute and second (u8
+//!        each) and microseconds (u32); the reader resolves them in the time zone that the loading Program has when
+//!        the image is loaded, before any %set-time-zone directive of the image is replayed; a date literal with an
+//!        explicit offset is written as before (qore#8045)
+//!      - the reverse iterator of a foldr (IteratorCreateReverse, opcode 294) is written in the IteratorCreate group
+//!        (45, QoreIRIteratorCreateInstruction) instead of the Base group, with a u32 iterable value id of 0 after its
+//!        common fields (its iterable is its only operand), so that the exit release table of a serialized IR function
+//!        gives its exit releases (the accumulator and the element of a foldr with no handler around it, and the
+//!        temporaries of its expression), as for the iterator of a foldl; the reader takes the opcode only in the
+//!        IteratorCreate group (qore#8076)
+//! The shared format version for the changes of the AOT5 batch (see v56 above).
+constexpr uint16_t QORE_AOT_BATCH_AOT5_VERSION = 56;
+//! First format version with the civil fields of an ambient date literal (VT_AMBIENT_DATE, see v56 above, qore#8045)
+constexpr uint16_t QORE_AOT_AMBIENT_DATE_VERSION = QORE_AOT_BATCH_AOT5_VERSION;
 //! First format version whose user variant signatures record that the variant is deprecated (see v55 above,
 //! qore#7899)
 constexpr uint16_t QORE_AOT_DEPRECATED_VARIANT_VERSION = QORE_AOT_BATCH_AOT4_VERSION;
@@ -806,6 +823,9 @@ constexpr uint16_t QORE_AOT_EXIT_RELEASE_VALUES_VERSION = QORE_AOT_BATCH_AOT4_VE
 //! First format version whose serialized IR functions record the releases of the exception cleanup of their
 //! functional operators (see v55 above, qore#7975)
 constexpr uint16_t QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION = QORE_AOT_BATCH_AOT4_VERSION;
+//! First format version in which the reverse iterator of a foldr is written in the IteratorCreate group with its exit
+//! releases (see v56 above, qore#8076)
+constexpr uint16_t QORE_AOT_FOLDR_EXIT_RELEASE_VERSION = QORE_AOT_BATCH_AOT5_VERSION;
 //! The shared format version for the changes in batch AL (see v48 above).
 constexpr uint16_t QORE_AOT_BATCH_AL_VERSION = 48;
 //! The shared format version for the changes in batch AM (see v49 above).
@@ -854,8 +874,11 @@ constexpr uint16_t QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION = QORE_AOT_BATCH_AO
 //! of a fast entry (qore#7787).
 //! Old compiled artifacts must be rebuilt (see v55 above): the reader refuses v54 and older images the same way; the
 //! signature of each deprecated user variant of a v55 image records that it is deprecated (qore#7899), and its IR
-//! functions record the exit releases of their iterators (qore#7930)
-constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_BATCH_AOT4_VERSION;
+//! functions record the exit releases of their iterators (qore#7930).
+//! Old compiled artifacts must be rebuilt (see v56 above): the reader refuses v55 and older images the same way; the
+//! ambient date literals of a v56 image keep their civil fields and are resolved in the loading Program's zone
+//! (qore#8045), and the reverse iterators of its foldr operators have their exit releases (qore#8076)
+constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_BATCH_AOT5_VERSION;
 //! First format version whose function variant flags record each variant's public flag (see v25 above).
 constexpr uint16_t QORE_AOT_VARIANT_PUBLIC_VERSION = 25;
 //! Variant-flags bit of FUNCTIONS and METHODS records (QORE_AOT_FEAT_METHOD_SYNC): the variant is synchronized
@@ -1007,7 +1030,7 @@ static_assert(QORE_AOT_TEMP_SCOPES_VERSION == QORE_AOT_BATCH_AN_VERSION,
 constexpr uint16_t QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION = 51;
 static_assert(QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION == QORE_AOT_BATCH_AO_VERSION,
     "the format changes of batch AO share one format version (v51)");
-constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_BATCH_AOT4_VERSION;
+constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_BATCH_AOT5_VERSION;
 static_assert(QORE_AOT_EXIT_RESTORE_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION
     && QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION,
     "the format changes of the second AOT-identity batch share one format version (v53)");
@@ -1016,10 +1039,13 @@ static_assert(QORE_AOT_HANDLER_ABANDON_RETURN_VERSION == QORE_AOT_BATCH_AOT3_VER
     && QORE_AOT_CLOSURE_SIGNATURE_LOCATION_VERSION == QORE_AOT_BATCH_AOT3_VERSION,
     "the format changes of the AOT3 batch share one format version (v54)");
 static_assert(QORE_AOT_DEPRECATED_VARIANT_VERSION == QORE_AOT_BATCH_AOT4_VERSION
-    && QORE_AOT_EXIT_RELEASE_VALUES_VERSION == QORE_AOT_BATCH_AOT4_VERSION
-    && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_BATCH_AOT4_VERSION
-    && QORE_AOT_BINARY_VERSION == QORE_AOT_BATCH_AOT4_VERSION,
-    "the format changes of the AOT4 batch share one format version (v55), which the reader requires");
+    && QORE_AOT_EXIT_RELEASE_VALUES_VERSION == QORE_AOT_BATCH_AOT4_VERSION,
+    "the format changes of the AOT4 batch share one format version (v55)");
+static_assert(QORE_AOT_AMBIENT_DATE_VERSION == QORE_AOT_BATCH_AOT5_VERSION
+    && QORE_AOT_FOLDR_EXIT_RELEASE_VERSION == QORE_AOT_BATCH_AOT5_VERSION
+    && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_BATCH_AOT5_VERSION
+    && QORE_AOT_BINARY_VERSION == QORE_AOT_BATCH_AOT5_VERSION,
+    "the format changes of the AOT5 batch share one format version (v56), which the reader requires");
 
 //! The tag of the runtime location of a serialized IR instruction (QORE_AOT_STATEMENT_LOCATIONS_VERSION)
 enum class QoreAOTStmtLocTag : uint8_t {
@@ -1594,6 +1620,8 @@ enum class QoreAOTValueTag : uint8_t {
     //! String in an encoding other than UTF-8 (from format version 24).
     //! Encoded as byte length(u32) + string offset(u32) + encoding name offset(u32).
     VT_STRING_ENC = 22,
+    //! Civil date resolved in the loading Program: year(u16), month/day/hour/minute/second(u8), microseconds(u32).
+    VT_AMBIENT_DATE = 23,
 };
 
 //! Returns true if a string constant cannot be an AOTExprKind::CONST_STRING (see format version 24)
@@ -2292,6 +2320,10 @@ public:
     //! value and fails narrowing.  Mutable so readValue can be called on a
     //! const-referenced reader (common from handler paths).
     mutable bool wrap_const_ref_in_rcr = false;
+
+    //! Zone inherited when loading this image, before replaying any %set-time-zone directive.
+    //! An engaged null pointer represents UTC.
+    std::optional<const AbstractQoreZoneInfo*> ambient_literal_zone;
 
     //! When true, VT_CONST_REF returns a deferred RuntimeConstantRefNode if
     //! the ConstantEntry exists but its value has not been materialized yet.

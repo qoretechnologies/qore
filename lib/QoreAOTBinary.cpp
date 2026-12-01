@@ -29,6 +29,7 @@
     information.
 */
 
+#include "qore/intern/QoreAmbientDateLiteral.h"
 #include "qore/intern/QoreAOTBinary.h"
 #include "qore/intern/QoreIR.h"
 #include "qore/intern/QoreIRAnalysis.h"
@@ -1996,6 +1997,14 @@ static bool skipAOTSerializedValue(const QoreAOTBinaryReader& reader,
 
         case QoreAOTValueTag::VT_CHAR:
             return skip_fixed(4, "char value");
+
+        case QoreAOTValueTag::VT_AMBIENT_DATE:
+            // The AOT5 epoch gates tag 23 during structural validation as well as decoding.
+            if (reader.getHeader().version < QORE_AOT_AMBIENT_DATE_VERSION) {
+                error = "ambient date literal in an earlier AOT format";
+                return false;
+            }
+            return skip_fixed(11, "ambient date literal");
 
         case QoreAOTValueTag::VT_ABS_DATE:
             return skip_fixed(16, "absolute date value");
@@ -4335,6 +4344,19 @@ bool QoreAOTBinaryWriter::writeValue(const QoreValue& v) {
                 writeU8(static_cast<uint8_t>(QoreAOTValueTag::VT_NOTHING));
                 return true;
             }
+            if (const auto* literal = dynamic_cast<const QoreAmbientDateLiteral*>(dt)) {
+                // Tag 23 is emitted only by writers at or above the AOT5 ambient-date epoch.
+                static_assert(QORE_AOT_BINARY_VERSION >= QORE_AOT_AMBIENT_DATE_VERSION);
+                writeU8(static_cast<uint8_t>(QoreAOTValueTag::VT_AMBIENT_DATE));
+                writeU16(literal->year);
+                writeU8(literal->month);
+                writeU8(literal->day);
+                writeU8(literal->hour);
+                writeU8(literal->minute);
+                writeU8(literal->second);
+                writeU32(literal->us);
+                return true;
+            }
             if (dt->isRelative()) {
                 writeU8(static_cast<uint8_t>(QoreAOTValueTag::VT_REL_DATE));
                 // For relative dates, store individual components
@@ -4948,6 +4970,7 @@ static void qore_aot_trace_metadata_decompress(const uint8_t* input, const char*
 }
 
 bool QoreAOTBinaryReader::open(const uint8_t* in_data, uint32_t in_size, std::string& error, bool verify_checksum) {
+    ambient_literal_zone.reset();
     section_stored_sizes.clear();
     // the metadata of an earlier open stays with the other readers that share it (qore#6702)
     decoded.reset();
@@ -5637,6 +5660,28 @@ QoreValue QoreAOTBinaryReader::readValueIntern(const uint8_t*& ptr, const uint8_
                 return QoreValue();
             }
             return QoreValue::makeStringValue(str, len, QEM.findCreate(enc_name));
+        }
+
+        case QoreAOTValueTag::VT_AMBIENT_DATE: {
+            // AOT5 introduced tag 23. Check its epoch before consuming any civil fields.
+            if (getHeader().version < QORE_AOT_AMBIENT_DATE_VERSION || end - ptr < 11) {
+                error = "invalid ambient date literal record";
+                return QoreValue();
+            }
+            int year = readU16(ptr);
+            int month = *ptr++;
+            int day = *ptr++;
+            int hour = *ptr++;
+            int minute = *ptr++;
+            int second = *ptr++;
+            uint32_t us = readU32(ptr);
+            if (year > 9999 || month > 99 || day > 99 || hour > 99 || minute > 99 || second > 99 || us > 999999) {
+                error = "invalid civil fields in ambient date literal";
+                return QoreValue();
+            }
+            const AbstractQoreZoneInfo* zone = ambient_literal_zone ? *ambient_literal_zone
+                : (loading_pgm ? loading_pgm->currentTZ() : currentTZ());
+            return QoreValue(DateTimeNode::makeAbsolute(zone, year, month, day, hour, minute, second, us));
         }
 
         case QoreAOTValueTag::VT_ABS_DATE: {
@@ -23517,13 +23562,25 @@ void applyModulePathListsToProgram(QoreProgram* pgm,
         }
         return false;
     };
+    // the compiled directives of code whose Program is not trusted are that code's choice, as
+    // applyModulePathDirective() records them when they are parsed (qore#7908); a directory is marked before it is
+    // added, so that it is never searched unmarked
+    const bool tenant = !pp->library_module && qore_program_code_is_untrusted(pgm);
+    // another thread can search the module path for the Program or copy its lists meanwhile
+    AutoLocker al(pp->module_path_lock);
     for (const std::string& p : prepended) {
         if (!has(pp->prepended_module_paths, p)) {
+            if (tenant) {
+                pp->tenant_module_paths.insert(p);
+            }
             pp->prepended_module_paths.push_back(p);
         }
     }
     for (const std::string& p : appended) {
         if (!has(pp->appended_module_paths, p)) {
+            if (tenant) {
+                pp->tenant_module_paths.insert(p);
+            }
             pp->appended_module_paths.push_back(p);
         }
     }

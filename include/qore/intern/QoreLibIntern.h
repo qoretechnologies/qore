@@ -581,6 +581,12 @@ DLLLOCAL bool needs_scan(const AbstractQoreNode* n);
 DLLLOCAL bool needs_scan(const QoreValue& v);
 //! returns true if the list or hash \a n gives a new holder a copy (out of line; see qore_weak_shared())
 DLLLOCAL bool qore_weak_shared_container(const AbstractQoreNode* n);
+//! Fills the layout of the fields that JIT and AOT code test inline (qore_rt_value_layout, JITRuntime.h); called once
+//! by qore_init(), before any code runs (qore#7850)
+/** In a debug build of the library, the environment variable \c QORE_DEBUG_VALUE_LAYOUT_UNKNOWN leaves it unknown, so
+    that the tests can check the code that takes the runtime helpers then.
+*/
+DLLLOCAL void qore_init_value_layout();
 //! returns true if the list or hash \a n gives a local variable that it is stored in a copy (out of line; see
 //! qore_weak_shared_local())
 DLLLOCAL bool qore_weak_shared_local_container(const AbstractQoreNode* n);
