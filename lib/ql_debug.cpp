@@ -18404,6 +18404,7 @@ public:
         xsink.clear();
 
         runReadClose(c);
+        runCancelDispatch(c);
     }
 
     //! The close found by a read pass after the pass that buffered the response (qore#8200)
@@ -18607,6 +18608,286 @@ public:
         op->deref(&xsink);
         UT_ASSERT(c, !xsink, "H3: the poll operation is released without an exception");
         xsink.clear();
+    }
+
+    //! An action that records the results delivered to it in their order, and the deliveries that overlap
+    class SequenceAction : public AbstractAsyncAction {
+    public:
+        //! run once during the delivery of the next response, before it is recorded
+        std::function<void()> on_execute;
+
+        DLLLOCAL virtual void execute(QoreValue output, ExceptionSink* xsink) override {
+            enter();
+            std::function<void()> f = std::move(on_execute);
+            on_execute = nullptr;
+            if (f) {
+                f();
+            }
+            record("data");
+            leave();
+            output.discard(xsink);
+        }
+
+        DLLLOCAL virtual void executeError(const char* err, const char* desc, ExceptionSink* xsink) override {
+            enter();
+            record(std::string("error:") + err);
+            leave();
+        }
+
+        DLLLOCAL virtual void cleanup(ExceptionSink* xsink) override {
+        }
+
+        //! returns the results delivered, in their order, separated by commas
+        DLLLOCAL std::string getEvents() {
+            std::lock_guard<std::mutex> l(m);
+            return events;
+        }
+
+        //! the deliveries that started while another one was in progress
+        std::atomic<int> overlaps{0};
+
+    private:
+        std::mutex m;
+        std::string events;
+        std::atomic<int> in_delivery{0};
+
+        DLLLOCAL void enter() {
+            if (in_delivery.fetch_add(1)) {
+                ++overlaps;
+            }
+        }
+
+        DLLLOCAL void leave() {
+            --in_delivery;
+        }
+
+        DLLLOCAL void record(const std::string& event) {
+            std::lock_guard<std::mutex> l(m);
+            if (!events.empty()) {
+                events += ",";
+            }
+            events += event;
+        }
+    };
+
+    //! Asserts that the results delivered to an action, \a actual, are \a expected
+    DLLLOCAL static void assertEvents(UnitTestCounters& c, const std::string& expected, const std::string& actual,
+            const std::string& msg) {
+        UT_ASSERT(c, expected == actual, msg.c_str());
+        if (expected != actual) {
+            printf("    expected \"%s\", got \"%s\"\n", expected.c_str(), actual.c_str());
+        }
+    }
+
+    //! Cancels stream \a r of \a op from another thread, as a requester whose request timed out does, and returns
+    //! the result of cancelStream()
+    DLLLOCAL static bool cancelFromThread(Http3ClientPollOperationPriv* op, int r) {
+        bool rv = false;
+        std::thread t([op, r, &rv] () {
+            ExceptionSink cxsink;
+            rv = op->cancelStream(r, &cxsink);
+            cxsink.clear();
+        });
+        t.join();
+        return rv;
+    }
+
+    //! Buffers \a outputs for stream \a r of \a op, as responses that arrived before the registration, and registers
+    //! \a action for the stream with the connection open; returns the buffered responses for the dispatch
+    DLLLOCAL static QoreListNode* registerWithBuffered(Http3ClientPollOperationPriv* op, int r,
+            const std::vector<std::pair<bool, const char*>>& outputs, AbstractAsyncAction* action,
+            ExceptionSink* xsink) {
+        op->h3_state.store(Http3ClientPollOperationPriv::H3State::READING, std::memory_order_release);
+        op->beginSubmit();
+        op->endSubmitOk(r);
+        std::string sid = std::to_string(r);
+        for (const auto& out : outputs) {
+            ReferenceHolder<QoreHashNode> output(new QoreHashNode(autoTypeInfo), xsink);
+            output->setKeyValue("stream_id", (int64)r, xsink);
+            output->setKeyValue("end_stream", out.first, xsink);
+            if (out.second) {
+                output->setKeyValue("err", new QoreStringNode(out.second), xsink);
+            } else {
+                output->setKeyValue("status_code", 200, xsink);
+            }
+            bool buffered = false;
+            AbstractAsyncAction* taken = op->takeResponseAction(sid, *output, buffered, xsink);
+            assert(!taken);
+            assert(buffered);
+        }
+        bool need_cancel = false;
+        QoreListNode* buffered = op->registerStream(r, action, need_cancel, xsink);
+        assert(!need_cancel);
+        return buffered;
+    }
+
+    //! A cancel from another thread between a request's registration, which took the responses that arrived before
+    //! it, and their dispatch by the registering thread (qore#8214)
+    /** The cancel delivered its error and released the action, and the dispatch then delivered the buffered response
+        as well (or a second error), to the released action: the request's result was delivered twice.  Each case is
+        one fixed interleaving; the test keeps a reference to each action of its own, so that the actions outlive a
+        release by the cancel, and checks that only that reference is left.
+    */
+    DLLLOCAL static void runCancelDispatch(UnitTestCounters& c) {
+        ExceptionSink xsink;
+        Http3ClientPollOperationPriv* op = new Http3ClientPollOperationPriv(nullptr, nullptr, nullptr, nullptr);
+
+        // the cancel between the registration and the dispatch: its error is the request's only result
+        struct CancelCase {
+            int r;
+            std::vector<std::pair<bool, const char*>> outputs;
+            const char* what;
+        };
+        const CancelCase cases[] = {
+            {30, {{true, nullptr}}, "whole response"},
+            {31, {{true, "HTTP3-STREAM-ERROR"}}, "error that ended the stream"},
+            {32, {{false, nullptr}}, "part of a response"},
+            {33, {{false, nullptr}, {true, nullptr}}, "part and end of a response"},
+        };
+        for (const CancelCase& cc : cases) {
+            std::string what = std::string("H3: cancel between the registration and the dispatch, ") + cc.what;
+            SequenceAction* action = new SequenceAction;
+            action->ref();
+            QoreListNode* buffered = registerWithBuffered(op, cc.r, cc.outputs, action, &xsink);
+            UT_ASSERT(c, buffered, (what + ": the registration takes the buffered responses").c_str());
+            UT_ASSERT(c, cancelFromThread(op, cc.r), (what + ": the cancel finds the request").c_str());
+            if (buffered) {
+                op->dispatchBufferedResponses(cc.r, action, buffered, &xsink);
+                buffered->deref(&xsink);
+            }
+            assertEvents(c, std::string("error:HTTP3-CANCELLED"), action->getEvents(),
+                (what + ": the cancel's error is the only result").c_str());
+            UT_ASSERT_EQ(c, 1, action->reference_count(), (what + ": the action is released").c_str());
+            action->deref(&xsink);
+        }
+
+        // the cancel from another thread while the action handles a part of the response: no further part is
+        // delivered, and the cancel's error follows the part, not during its delivery
+        {
+            const char* what = "H3: cancel during the delivery of a part of a response";
+            SequenceAction* action = new SequenceAction;
+            action->ref();
+            QoreListNode* buffered = registerWithBuffered(op, 34, {{false, nullptr}, {false, nullptr}}, action,
+                &xsink);
+            bool cancelled = false;
+            action->on_execute = [op, &cancelled] () {
+                cancelled = cancelFromThread(op, 34);
+            };
+            if (buffered) {
+                op->dispatchBufferedResponses(34, action, buffered, &xsink);
+                buffered->deref(&xsink);
+            }
+            UT_ASSERT(c, cancelled, (std::string(what) + ": the cancel finds the request").c_str());
+            assertEvents(c, std::string("data,error:HTTP3-CANCELLED"), action->getEvents(),
+                (std::string(what) + ": the part, then the cancel's error, once").c_str());
+            UT_ASSERT_EQ(c, 0, action->overlaps.load(), (std::string(what) + ": the cancel's error is not delivered "
+                "during the delivery of the part").c_str());
+            UT_ASSERT_EQ(c, 1, action->reference_count(), (std::string(what) + ": the action is released").c_str());
+            action->deref(&xsink);
+        }
+
+        // the cancel from another thread while the action handles the whole response, which the dispatch claimed:
+        // the response is the only result, and the cancel finds no request
+        {
+            const char* what = "H3: cancel during the delivery of a whole response";
+            SequenceAction* action = new SequenceAction;
+            action->ref();
+            QoreListNode* buffered = registerWithBuffered(op, 35, {{true, nullptr}}, action, &xsink);
+            bool cancelled = true;
+            action->on_execute = [op, &cancelled] () {
+                cancelled = cancelFromThread(op, 35);
+            };
+            if (buffered) {
+                op->dispatchBufferedResponses(35, action, buffered, &xsink);
+                buffered->deref(&xsink);
+            }
+            UT_ASSERT(c, !cancelled, (std::string(what) + ": the cancel finds no request").c_str());
+            assertEvents(c, std::string("data"), action->getEvents(),
+                (std::string(what) + ": the response is the only result").c_str());
+            UT_ASSERT_EQ(c, 1, action->reference_count(), (std::string(what) + ": the action is released").c_str());
+            action->deref(&xsink);
+        }
+
+        // the close is recorded after the registration took a part of the response, then the request is cancelled
+        // before the dispatch: the close leaves the action to the dispatch, and the cancel's error is the only result
+        {
+            const char* what = "H3: cancel after a close, between the registration and the dispatch";
+            SequenceAction* action = new SequenceAction;
+            action->ref();
+            QoreListNode* buffered = registerWithBuffered(op, 36, {{false, nullptr}}, action, &xsink);
+            op->setError("HTTP3-PEER-CLOSE", "QUIC connection closed by peer during read", &xsink);
+            op->cleanupPendingState();
+            UT_ASSERT(c, cancelFromThread(op, 36), (std::string(what) + ": the cancel finds the request").c_str());
+            if (buffered) {
+                op->dispatchBufferedResponses(36, action, buffered, &xsink);
+                buffered->deref(&xsink);
+            }
+            assertEvents(c, std::string("error:HTTP3-CANCELLED"), action->getEvents(),
+                (std::string(what) + ": the cancel's error is the only result").c_str());
+            UT_ASSERT_EQ(c, 1, action->reference_count(), (std::string(what) + ": the action is released").c_str());
+            action->deref(&xsink);
+        }
+
+        // the request is cancelled between the registration and the dispatch, then the close is recorded: the close
+        // does not fail the request that the cancel left to the dispatch, and the cancel's error is the only result
+        for (int end = 0; end < 2; ++end) {
+            std::string what = std::string("H3: close after a cancel, between the registration and the dispatch, ")
+                + (end ? "whole response" : "part of a response");
+            SequenceAction* action = new SequenceAction;
+            action->ref();
+            QoreListNode* buffered = registerWithBuffered(op, 38 + end, {{(bool)end, nullptr}}, action, &xsink);
+            UT_ASSERT(c, cancelFromThread(op, 38 + end), (what + ": the cancel finds the request").c_str());
+            op->setError("HTTP3-PEER-CLOSE", "QUIC connection closed by peer during read", &xsink);
+            op->cleanupPendingState();
+            assertEvents(c, std::string(), action->getEvents(), what + ": nothing is delivered before the dispatch");
+            if (buffered) {
+                op->dispatchBufferedResponses(38 + end, action, buffered, &xsink);
+                buffered->deref(&xsink);
+            }
+            assertEvents(c, std::string("error:HTTP3-CANCELLED"), action->getEvents(),
+                what + ": the cancel's error is the only result");
+            UT_ASSERT_EQ(c, 1, action->reference_count(), (what + ": the action is released").c_str());
+            action->deref(&xsink);
+        }
+
+        {
+            AutoLocker al(op->stream_lock);
+            UT_ASSERT_EQ(c, 0, (int)op->buffered_dispatch.size(), "H3: no stream awaits the dispatch of its response "
+                "after the cancels");
+            UT_ASSERT_EQ(c, 0, op->active_stream_count, "H3: no stream is active after the cancels");
+            UT_ASSERT_EQ(c, 0, (int)op->pending_responses.size(), "H3: no response stays buffered after the cancels");
+            UT_ASSERT_EQ(c, 0, (int)op->stream_actions.size(), "H3: no action stays registered after the cancels");
+            UT_ASSERT_EQ(c, 0, (int)op->pending_stream_ids.size(), "H3: no stream awaits its registration after the "
+                "cancels");
+        }
+        op->cleanup(&xsink);
+        op->deref(&xsink);
+        UT_ASSERT(c, !xsink, "H3: the poll operation is released without an exception after the cancels");
+        xsink.clear();
+
+        // the operation is cleaned up after a cancel between the registration and the dispatch, with no dispatch:
+        // the action kept for the dispatch gets the cancel's error once, and is released
+        {
+            const char* what = "H3: cleanup after a cancel kept for the dispatch";
+            op = new Http3ClientPollOperationPriv(nullptr, nullptr, nullptr, nullptr);
+            SequenceAction* action = new SequenceAction;
+            action->ref();
+            QoreListNode* buffered = registerWithBuffered(op, 37, {{true, nullptr}}, action, &xsink);
+            UT_ASSERT(c, cancelFromThread(op, 37), (std::string(what) + ": the cancel finds the request").c_str());
+            assertEvents(c, std::string(), action->getEvents(),
+                (std::string(what) + ": the cancel leaves its error to the dispatch").c_str());
+            op->cleanup(&xsink);
+            if (buffered) {
+                buffered->deref(&xsink);
+            }
+            assertEvents(c, std::string("error:HTTP3-CANCELLED"), action->getEvents(),
+                (std::string(what) + ": the cleanup delivers the cancel's error once").c_str());
+            UT_ASSERT_EQ(c, 1, action->reference_count(), (std::string(what) + ": the action is released").c_str());
+            action->deref(&xsink);
+            op->deref(&xsink);
+            UT_ASSERT(c, !xsink, (std::string(what) + ": no exception").c_str());
+            xsink.clear();
+        }
     }
 };
 #endif
