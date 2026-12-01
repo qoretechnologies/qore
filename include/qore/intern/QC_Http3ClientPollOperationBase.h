@@ -161,6 +161,12 @@ public:
     DLLLOCAL void dispatchBufferedResponses(int64_t stream_id, AbstractAsyncAction* action,
         QoreListNode* buffered, ExceptionSink* xsink);
 
+    //! Ends the dispatch of buffered responses that did not end the stream (qore#8200)
+    /** The stream no longer awaits the dispatch (@ref buffered_dispatch); if the connection failed during the dispatch,
+        which left the action registered, the action gets the connection's error now, after the responses
+    */
+    DLLLOCAL void endPartialDispatch(int64_t stream_id, AbstractAsyncAction* action, ExceptionSink* xsink);
+
     //! Complete a stream normally: removes and derefs the action without signaling an error
     DLLLOCAL bool completeStream(int64_t stream_id, ExceptionSink* xsink);
 
@@ -590,13 +596,15 @@ private:
     //! Pending responses buffered during submit race window: stream_id -> ref'd hashes
     std::unordered_map<std::string, std::vector<QoreHashNode*>> pending_responses;
 
-    //! The streams whose registration took the end of their response from @ref pending_responses, and whose
-    //! registering thread dispatches it (dispatchBufferedResponses())
-    /** Their actions stay registered when the connection fails meanwhile (notifyPendingStreams()), so that the
-        response that arrived whole is the request's only result, and is not preceded by the connection's error
-        (qore#8200); removed by completeStream() and cancelStream().  Guarded by stream_lock.
+    //! The streams whose registration took their responses from @ref pending_responses, and whose registering thread
+    //! dispatches them (dispatchBufferedResponses())
+    /** Their actions stay registered when the connection fails meanwhile (notifyPendingStreams()): the dispatch, which
+        uses the action, delivers the responses first, so that a response that arrived whole is the request's only
+        result, and a request whose response did not end gets the connection's error after the part that arrived
+        (dispatchBufferedResponses()), once in either case (qore#8200); removed by the dispatch, completeStream() and
+        cancelStream().  Guarded by stream_lock.
     */
-    std::unordered_set<std::string> buffered_end_dispatch;
+    std::unordered_set<std::string> buffered_dispatch;
 
     //! Stream IDs registered for onStreamData() notifications
     /** Populated by registerStreamNotify(); checked in handleReading() to signal

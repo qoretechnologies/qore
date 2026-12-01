@@ -18301,8 +18301,12 @@ public:
         response, the close releases the state of the requests that are not registered, and the response is
         dispatched
     */
+    /** @param end the buffered output ends the stream; otherwise it is a part of the response, and only \a order 0
+        applies (a registration after the close's error was recorded cancels the request)
+        @param use_abort the connection is aborted locally (abort()) instead of closed by the peer
+    */
     DLLLOCAL static void registerRacingClose(Http3ClientPollOperationPriv* op, int r, const char* err, int order,
-            std::atomic<int>& delivered, std::atomic<int>& errors) {
+            std::atomic<int>& delivered, std::atomic<int>& errors, bool end = true, bool use_abort = false) {
         ExceptionSink xsink;
         op->h3_state.store(Http3ClientPollOperationPriv::H3State::READING, std::memory_order_release);
         op->beginSubmit();
@@ -18311,7 +18315,7 @@ public:
         {
             ReferenceHolder<QoreHashNode> output(new QoreHashNode(autoTypeInfo), &xsink);
             output->setKeyValue("stream_id", (int64)r, &xsink);
-            output->setKeyValue("end_stream", true, &xsink);
+            output->setKeyValue("end_stream", end, &xsink);
             if (err) {
                 output->setKeyValue("err", new QoreStringNode(err), &xsink);
             } else {
@@ -18328,8 +18332,13 @@ public:
         QoreListNode* buffered;
         if (!order) {
             buffered = op->registerStream(r, action, need_cancel, &xsink);
-            op->setError("HTTP3-PEER-CLOSE", "QUIC connection closed by peer during read", &xsink);
-            op->cleanupPendingState();
+            if (use_abort) {
+                // fails the registered requests and releases the state of the others, as a read pass's close does
+                op->abort(&xsink);
+            } else {
+                op->setError("HTTP3-PEER-CLOSE", "QUIC connection closed by peer during read", &xsink);
+                op->cleanupPendingState();
+            }
         } else {
             op->setError("HTTP3-PEER-CLOSE", "QUIC connection closed by peer during read", &xsink);
             buffered = op->registerStream(r, action, need_cancel, &xsink);
@@ -18483,6 +18492,30 @@ public:
                 UT_ASSERT_EQ(c, with_err ? 1 : 0, errors.load(), (what + ": errors delivered").c_str());
             }
         }
+        // the registration takes a part of the response with the connection open, and the close is recorded before
+        // the dispatch: the part is delivered, then the close's error, once (the close does not release the action
+        // that the dispatch uses)
+        {
+            std::atomic<int> delivered{0};
+            std::atomic<int> errors{0};
+            registerRacingClose(op, 14, nullptr, 0, delivered, errors, false);
+            UT_ASSERT_EQ(c, 1, delivered.load(), "H3: the part of a response taken by a registration before the close "
+                "is delivered");
+            UT_ASSERT_EQ(c, 1, errors.load(), "H3: the close's error follows the part of a response taken by a "
+                "registration before the close, once");
+        }
+        // the same races with a local abort of the connection
+        for (int end = 0; end < 2; ++end) {
+            std::atomic<int> delivered{0};
+            std::atomic<int> errors{0};
+            registerRacingClose(op, 15 + end, nullptr, 0, delivered, errors, end, true);
+            UT_ASSERT_EQ(c, 1, delivered.load(), end
+                ? "H3: the whole response taken by a registration before an abort is delivered once"
+                : "H3: the part of a response taken by a registration before an abort is delivered");
+            UT_ASSERT_EQ(c, end ? 0 : 1, errors.load(), end
+                ? "H3: the abort's error is not delivered to a request whose whole response was taken"
+                : "H3: the abort's error follows the part of a response taken by a registration before it, once");
+        }
         // a registered request whose response did not arrive gets the close's error once
         {
             ExceptionSink rxsink;
@@ -18507,7 +18540,7 @@ public:
         }
         {
             AutoLocker al(op->stream_lock);
-            UT_ASSERT_EQ(c, 0, (int)op->buffered_end_dispatch.size(), "H3: no stream awaits the dispatch of its "
+            UT_ASSERT_EQ(c, 0, (int)op->buffered_dispatch.size(), "H3: no stream awaits the dispatch of its "
                 "response after a read pass found the close");
             UT_ASSERT_EQ(c, 0, op->active_stream_count, "H3: no stream is active after a read pass found the close");
             UT_ASSERT_EQ(c, 0, (int)op->pending_responses.size(), "H3: no response stays buffered after a read pass "
