@@ -2889,9 +2889,10 @@ struct IList : public ilist_t {
         private:internal inheritance it is reached through (INode::owners), not to the code of the other classes of
         the hierarchy (qore#7410)
 
-        Defined inline in Function.cpp, its only user: the run-time variant search calls it for every call whose
-        variant was not resolved at parse time; an entry that the context can access without the search is taken
-        without a call, and the search past inaccessible ancestors is getNextFunction()
+        Defined inline in Function.cpp, its only translation unit (used by the parse-time and run-time variant
+        walks there): the run-time variant search calls it for every call whose variant was not resolved at parse
+        time, so an entry that the context can access without the search is taken without a call, and the search
+        past inaccessible ancestors is getNextFunction()
     */
     DLLLOCAL inline QoreFunction* getFunction(const qore_class_private* class_ctx,
         const qore_class_private*& last_class, const_iterator& aqfi, const_iterator aqfe, bool& internal_access) const;

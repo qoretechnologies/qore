@@ -6608,7 +6608,6 @@ bool QoreFunction::parseHasExplicitTypeArgsVariant(const qore_class_private* cla
 int64 QoreFunction::getUniqueFlags(QoreParseOptions po, unsigned variant_filter,
         const qore_class_private* class_ctx, bool include_inherited) const {
     assert(!ilist.empty() && ilist.front().func == this);
-    bool nn = static_cast<bool>(po & PO_REQUIRE_TYPES);
     bool first = true;
     int64 rv = QCF_NO_FLAGS;
     const qore_class_private* last_class = nullptr;
@@ -6630,7 +6629,7 @@ int64 QoreFunction::getUniqueFlags(QoreParseOptions po, unsigned variant_filter,
                 continue;
             }
             int64 vf = v->getFlags();
-            if (nn && (vf & QCF_RUNTIME_NOOP)) {
+            if ((vf & QCF_RUNTIME_NOOP) && (v->getParseOptions(po) & (PO_REQUIRE_TYPES | PO_STRICT_ARGS))) {
                 continue;
             }
             rv = first ? vf : (rv & vf);

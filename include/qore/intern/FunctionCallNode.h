@@ -290,12 +290,12 @@ public:
     DLLLOCAL int parseFindCallVariant(const QoreProgramLocation* loc, QoreParseContext& parse_context,
             QoreFunction* func, qore_ns_private* ns, QoreParseCallArgs& call_args,
             bool infer_class_receiver_from_args = false, const char* receiver_inference_call_desc = nullptr,
-            bool dispatch_on_receiver = false);
+            bool dispatch_on_receiver = false, int64* out_call_flags = nullptr);
 
     // ns can be nullptr if the function is a method
     DLLLOCAL int parseArgsVariant(const QoreProgramLocation* loc, QoreParseContext& parse_context, QoreFunction* func,
             qore_ns_private* ns, bool infer_class_receiver_from_args = false,
-            const char* receiver_inference_call_desc = nullptr);
+            const char* receiver_inference_call_desc = nullptr, int64* out_call_flags = nullptr);
 
     DLLLOCAL const AbstractQoreFunctionVariant* getVariant() const {
         return variant;
@@ -465,22 +465,21 @@ public:
     // ns can be nullptr if the function is a method
     DLLLOCAL int parseArgs(QoreParseContext& parse_context, QoreFunction* func, qore_ns_private* ns,
             bool infer_class_receiver_from_args = false, const char* receiver_inference_call_desc = nullptr) {
+        int64 call_flags = QCF_NO_FLAGS;
         int err = parseArgsVariant(loc, parse_context, func, ns, infer_class_receiver_from_args,
-            receiver_inference_call_desc);
-        parseDoCallFlags(func);
+            receiver_inference_call_desc, &call_flags);
+        doFlags(call_flags);
         return err;
     }
 
     //! finds the variant of a call whose arguments parseInitCallArgs() initialized, as parseArgs() does (qore#7411)
     DLLLOCAL int parseArgsFindVariant(QoreParseContext& parse_context, QoreFunction* func, qore_ns_private* ns,
             QoreParseCallArgs& call_args) {
-        int err = parseFindCallVariant(loc, parse_context, func, ns, call_args);
-        parseDoCallFlags(func);
+        int64 call_flags = QCF_NO_FLAGS;
+        int err = parseFindCallVariant(loc, parse_context, func, ns, call_args, false, nullptr, false, &call_flags);
+        doFlags(call_flags);
         return err;
     }
-
-    //! clears the "effect" flag if possible, using the same accessible candidate set as unresolved call diagnostics
-    DLLLOCAL void parseDoCallFlags(QoreFunction* func);
 
    DLLLOCAL virtual const char* getName() const = 0;
 };

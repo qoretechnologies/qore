@@ -933,26 +933,13 @@ int FunctionCallBase::parseCommitVirtualNamedCall() {
     return 1;
 }
 
-void AbstractFunctionCallNode::parseDoCallFlags(QoreFunction* func) {
-    if (variant) {
-        doFlags(variant->getFlags());
-    } else if (func) {
-        const QoreClass* qc = func->getClass();
-        const qore_class_private* class_ctx = qc ? parse_get_class_priv() : nullptr;
-        if (class_ctx && !qore_class_private::parseCheckPrivateClassAccess(*qc, class_ctx)) {
-            class_ctx = nullptr;
-        }
-        doFlags(func->parseGetUniqueCallFlags(class_ctx));
-    }
-}
-
 int FunctionCallBase::parseArgsVariant(const QoreProgramLocation* loc, QoreParseContext& parse_context,
         QoreFunction* func, qore_ns_private* ns, bool infer_class_receiver_from_args,
-        const char* receiver_inference_call_desc) {
+        const char* receiver_inference_call_desc, int64* out_call_flags) {
     QoreParseCallArgs call_args;
     int err = parseInitCallArgs(parse_context, call_args);
     if (parseFindCallVariant(loc, parse_context, func, ns, call_args, infer_class_receiver_from_args,
-            receiver_inference_call_desc) && !err) {
+            receiver_inference_call_desc, false, out_call_flags) && !err) {
         err = -1;
     }
     return err;
@@ -999,7 +986,10 @@ int FunctionCallBase::parseInitCallArgs(QoreParseContext& parse_context, QorePar
 
 int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreParseContext& parse_context,
         QoreFunction* func, qore_ns_private* ns, QoreParseCallArgs& call_args, bool infer_class_receiver_from_args,
-        const char* receiver_inference_call_desc, bool dispatch_on_receiver) {
+        const char* receiver_inference_call_desc, bool dispatch_on_receiver, int64* out_call_flags) {
+    if (out_call_flags) {
+        *out_call_flags = QCF_NO_FLAGS;
+    }
     int err = 0;
     const QoreParseAnalysis& arg_analysis = call_args.arg_analysis;
     const bool named_args = call_args.named_args;
@@ -1130,6 +1120,7 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
             QoreTypeInfo::getName(func->parseGetUniqueReturnTypeInfo()));
         */
 
+        int64 call_flags = QCF_NO_FLAGS;
         if (variant) {
             printd(5, "FunctionCallBase::parseArgsVariant() this: %p (%s::)%s variant: %p f: %lld (%lld) (%lld) " \
                 "rt: %s\n", this, func->className() ? func->className() : "", func->getName(), variant,
@@ -1176,6 +1167,7 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
                 }
                 int64 flags = variant->getFlags();
                 check_flags(loc, func, flags, parse_context.pflag);
+                call_flags = flags;
                 // a local variable that cannot have been assigned gives NOTHING to its parameter (qore#5937): only
                 // checked for a call of a function written in Qore that can resolve to this variant only, as another
                 // variant (an overload with fewer parameters, varargs, a builtin's) or a method of a subclass can
@@ -1202,7 +1194,8 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
                     }
                 }
             }
-            check_flags(loc, func, func->parseGetUniqueCallFlags(class_ctx), parse_context.pflag);
+            call_flags = func->parseGetUniqueCallFlags(class_ctx);
+            check_flags(loc, func, call_flags, parse_context.pflag);
         }
 
         // a call resolved at run time has a type that does not name the callee's type parameters (qore#5896,
@@ -1214,8 +1207,17 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
             receiver_type_info, &type_param_instantiation);
         // a named call of a method that a class can override is resolved at run time, after the checks of its variant
         // and with its type (qore#5990)
+        bool had_variant = variant != nullptr;
         if (parseCommitVirtualNamedCall() || dispatch_on_receiver) {
             variant = nullptr;
+            if (dispatch_on_receiver) {
+                call_flags = QCF_NO_FLAGS;
+            } else if (had_variant) {
+                call_flags = func->parseGetUniqueCallFlags(class_ctx);
+            }
+        }
+        if (out_call_flags) {
+            *out_call_flags = call_flags;
         }
 
         if (dispatch_on_receiver) {
