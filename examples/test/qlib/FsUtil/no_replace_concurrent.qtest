@@ -41,6 +41,9 @@ class NoReplaceConcurrentTest inherits QUnit::Test {
         addTestCase("merge_path() without overwrite keeps the files of the target", \mergeKeepsTest());
         addTestCase("move_path() and copy_path() with overwrite replace the target", \overwriteTest());
         addTestCase("concurrent move_path() with overwrite all succeed", \overwriteConcurrentTest());
+        addTestCase("a failed copy keeps a file created at the target in between", \copyFailureKeepsReplacementTest());
+        addTestCase("a copy keeps a target created while it writes", \copyConcurrentTargetTest());
+        addTestCase("create_file_no_replace()", \createFileNoReplaceTest());
         set_return_value(main());
     }
 
@@ -370,6 +373,106 @@ class NoReplaceConcurrentTest inherits QUnit::Test {
             }
         }
         return -1;
+    }
+
+    # a copy that fails after it created its file removes only its own file, never a file that another process
+    # created at the target path in between (qore#8069): the test hook runs after the copy created its file and before
+    # it writes it; it moves the file at the target path away, if there is one, creates another file there, and
+    # raises an exception, which makes the copy fail
+    copyFailureKeepsReplacementTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test hook needs a debug build of the library");
+        }
+        foreach string func in ("copy_file", "copy_path") {
+            string base = mkbase("cf-" + func, 0);
+            string src = base + DirSep + "src";
+            string dst = base + DirSep + "dst";
+            writeFile(src, "ours");
+            *bool target_existed;
+            setCreateHook(sub (string path) {
+                assertEq(dst, path, func + ": the hook gets the target path");
+                target_existed = path_exists(path);
+                if (target_existed) {
+                    rename(path, base + DirSep + "moved");
+                }
+                writeFile(path, "theirs");
+                throw "TEST-WRITE-FAILURE", "the write of the copy fails";
+            });
+            on_exit setCreateHook();
+            assertThrows("TEST-WRITE-FAILURE", \call_function_args(), ("FsUtil::" + func, (src, dst)), func);
+            assertEq("theirs", readFile(dst), func + ": the file created at the target path in between is kept");
+            assertFalse(target_existed, func + ": the target path is not created before the copy is complete");
+            assertEq(("dst", "src"), sort(listNames(base)), func + ": the copy's own file is removed");
+        }
+    }
+
+    # a copy whose target is created by another process while it writes fails with PATH-EXISTS-ERROR and keeps that
+    # file (qore#8069)
+    copyConcurrentTargetTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test hook needs a debug build of the library");
+        }
+        foreach string func in ("copy_file", "copy_path") {
+            string base = mkbase("ct-" + func, 0);
+            string src = base + DirSep + "src";
+            string dst = base + DirSep + "dst";
+            writeFile(src, "ours");
+            chmod(src, 0640);
+            setCreateHook(sub (string path) {
+                if (path_exists(path)) {
+                    rename(path, base + DirSep + "moved");
+                }
+                writeFile(path, "theirs");
+            });
+            on_exit setCreateHook();
+            assertThrows("PATH-EXISTS-ERROR", \call_function_args(), ("FsUtil::" + func, (src, dst)), func);
+            assertEq("theirs", readFile(dst), func + ": the file created at the target path in between is kept");
+            assertEq(("dst", "src"), sort(listNames(base)), func + ": the copy's own file is removed");
+        }
+        # without the hook, the copy is published with the source's mode
+        string base = mkbase("ct-mode", 0);
+        string src = base + DirSep + "src";
+        writeFile(src, "ours");
+        chmod(src, 0604);
+        string dst = copy_file(src, base + DirSep + "dst");
+        assertEq("ours", readFile(dst));
+        assertEq(0604, hstat(dst).mode & 0777);
+        assertEq(("dst", "src"), sort(listNames(base)), "no temporary file is left");
+    }
+
+    # create_file_no_replace() publishes a complete file and never replaces or removes a file at the target path
+    createFileNoReplaceTest() {
+        string base = mkbase("cfnr", 0);
+        string path = base + DirSep + "f";
+        create_file_no_replace(path, sub (File f) { f.write("data"); }, 0640, True);
+        assertEq("data", readFile(path));
+        assertEq(0640, hstat(path).mode & 0777);
+        assertThrows("PATH-EXISTS-ERROR", \create_file_no_replace(), (path, sub (File f) { f.write("other"); }));
+        assertEq("data", readFile(path), "an existing file is not replaced");
+        # an exception of the writer is raised again, and nothing is left
+        string p2 = base + DirSep + "g";
+        assertThrows("WRITER-ERROR", \create_file_no_replace(), (p2, sub (File f) {
+            f.write("partial");
+            throw "WRITER-ERROR";
+        }));
+        assertEq(("f",), listNames(base), "the temporary file of a failed write is removed");
+        # a dangling symbolic link at the target is an existing target
+        if (Option::HAVE_UNIX_FILEMGT) {
+            string link = base + DirSep + "link";
+            symlink(base + DirSep + "nowhere", link);
+            assertThrows("PATH-EXISTS-ERROR", \create_file_no_replace(), (link, sub (File f) { f.write("x"); }));
+            assertEq("SYMBOLIC-LINK", hlstat(link).type);
+            assertFalse(path_exists(base + DirSep + "nowhere"));
+            assertEq(("f", "link"), sort(listNames(base)));
+        }
+        # a missing directory
+        assertThrows("FILE-OPEN2-ERROR", \create_file_no_replace(), (base + DirSep + "none" + DirSep + "f",
+            sub (File f) { f.write("x"); }));
+    }
+
+    # sets or removes the test hook of FsUtil (a debug build of the library only)
+    private static setCreateHook(*code<nothing(string)> hook) {
+        call_function("FsUtil::dbg_set_create_no_replace_hook", hook);
     }
 
     private string mkbase(string name, int round) {

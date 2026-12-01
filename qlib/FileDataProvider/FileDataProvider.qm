@@ -262,10 +262,10 @@ module FileDataProvider {
     nothing (see <a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>):
 
     |!Action|!Option|!Default|!Effect
-    |\c create|\c exclusive|@ref False|with @ref True, the file is created exclusively (\c O_EXCL) and the request fails with \c PATH-EXISTS-ERROR if it exists; a file that cannot be written then is removed again; without it, an existing file is replaced
+    |\c create|\c exclusive|@ref False|with @ref True, the request fails with \c PATH-EXISTS-ERROR if the file exists; the file is written to a temporary file that is renamed to the path without replacing a file there when it is complete (see @ref FsUtil::create_file_no_replace() "create_file_no_replace()"), so that it appears only complete, and a request that cannot write it removes only its temporary file; without it, an existing file is replaced
     |\c mkdir|\c exclusive|@ref False|with @ref True, the request fails with \c PATH-EXISTS-ERROR if the directory exists; missing parent directories are created in both cases
     |\c move|\c overwrite|@ref False|without it, the path is moved with @ref Qore::rename_no_replace() "rename_no_replace()" (see @ref FsUtil::move_path() "move_path()"), which checks the target and renames atomically
-    |\c copy|\c overwrite|@ref False|without it, the target file or directory is created exclusively, and a file that cannot be copied is removed again (see @ref FsUtil::copy_path() "copy_path()")
+    |\c copy|\c overwrite|@ref False|without it, the target directory is created exclusively, and a file is copied to a temporary file that is renamed to the target without replacing it, and that is removed if the file cannot be copied (see @ref FsUtil::copy_path() "copy_path()")
 
     The response of \c mkdir has the \c created field, which is @ref True if the request created the directory and
     @ref False if it existed already (without \c exclusive).  A \c mkdir that cannot create the directory, or that
