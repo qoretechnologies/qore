@@ -689,6 +689,8 @@ public namespace %s {
         addTestCase("a governed merge is checked once and stops at a checkpoint", \mergeLimitTest());
         addTestCase("a governed merge that fails partway drops no object", \partialMergeTest());
         addTestCase("a governed write through a weak container reference of a member", \weakContainerWriteTest());
+        addTestCase("governed in-place changes through a weak container reference of a member",
+            \weakContainerOpsTest());
         addTestCase("a governed merge of members that share a list, and of a member near the bound",
             \mergeSharedBoundTest());
         addTestCase("the drop rule of a governed merge stops at a checkpoint", \mergeDropStopTest());
@@ -1093,34 +1095,56 @@ public namespace %s {
         assertTrue(h.getInternal() == b, "the internal member still holds the object");
     }
 
-    weakContainerWriteTest() {
-        Program p = tenant();
-        string k = key("weak-container-write");
+    #! a registered object whose members w and hw refer weakly to the list in v and the hash in hv, which hold \a b
+    private object weakSetup(Program p, string name, HostBox b) {
+        string k = key(name);
         registerIn(p, k, "host_dyn");
         object h = get_app_registry(k);
-        HostBox b();
         h.v = (b, 2);
         h.w := h.v;
         h.hv = {"a": b};
         h.hw := h.hv;
+        return h;
+    }
+
+    weakContainerWriteTest() {
+        Program p = tenant();
         # a governed write through a weak container reference that a member holds would change the target in place
-        # before the change is checked: refused before anything is written
+        # before the change is checked: refused before anything is written; each change on an object of its own
         string re = "^error: SANDBOX-REGISTRATION-ERROR: .*a weak list or hash reference";
-        assertRegex(re, p.callFunction("weak_elem", k), "element");
-        assertRegex(re, p.callFunction("weak_push", k), "push");
-        assertRegex(re, p.callFunction("weak_extract", k), "extract");
-        # a delete is refused before as a removal from a registered object, also with nothing written
-        assertRegex("^error: SANDBOX-REGISTRATION-ERROR", p.callFunction("weak_delete", k), "delete");
-        assertRegex(re, p.callFunction("weak_hash", k), "hash key");
-        assertEq(2, h.v.size());
-        assertTrue(h.v[0] == b, "the list still holds the object");
-        assertEq(2, h.v[1]);
-        assertTrue(h.hv.a == b, "the hash still holds the object");
+        HostBox b();
+        object h = weakSetup(p, "weak-elem", b);
+        string rv = p.callFunction("weak_elem", key("weak-elem"));
+        assertTrue(h.v[0] == b, "element: the list still holds the object");
+        assertRegex(re, rv, "element");
         # host code writes through the weak reference as before
         h.w[1] = 5;
         assertEq(5, h.v[1]);
         h.hw.c = 3;
         assertEq(3, h.hv.c);
+    }
+
+    weakContainerOpsTest() {
+        Program p = tenant();
+        string re = "^error: SANDBOX-REGISTRATION-ERROR: .*a weak list or hash reference";
+        HostBox b();
+        object h = weakSetup(p, "weak-push", b);
+        string rv = p.callFunction("weak_push", key("weak-push"));
+        assertEq(2, h.v.size(), "push: nothing pushed");
+        assertRegex(re, rv, "push");
+        h = weakSetup(p, "weak-extract", b);
+        rv = p.callFunction("weak_extract", key("weak-extract"));
+        assertTrue(h.v[0] == b, "extract: the list still holds the object");
+        assertRegex(re, rv, "extract");
+        h = weakSetup(p, "weak-hash", b);
+        rv = p.callFunction("weak_hash", key("weak-hash"));
+        assertTrue(h.hv.a == b, "hash key: the hash still holds the object");
+        assertRegex(re, rv, "hash key");
+        # a delete is refused as a removal from a registered object, with nothing written
+        h = weakSetup(p, "weak-delete", b);
+        rv = p.callFunction("weak_delete", key("weak-delete"));
+        assertTrue(h.v[0] == b, "delete: the list still holds the object");
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR", rv, "delete");
     }
 
     partialMergeTest() {
