@@ -4893,6 +4893,15 @@ static QORE_INTERN_NOINLINE int64 qore_get_runtime_variant_denied_domains(const 
         const QoreProgram* user_dom_code_pgm, const QoreProgram* pgm) {
     assert(pgm);
     int64 denied = qore_get_variant_denied_domains_intern(variant, vflags, ppo, user_dom_po, user_dom_code_pgm);
+    // a call through a call reference (which has no user_dom_code_pgm) runs with the permissions of the context that
+    // created the reference, which may use the explicitly-allowed domains (PO_ALLOW_*) that it has, also when the
+    // code that calls the reference does not have them: library code that runs the reference for its creator (a
+    // dispatcher such as QUnit's assertThrows()), whose Program inherits no options from the Program loading it
+    // (qore#6874); code without such an option cannot create the reference (it is checked when the reference is
+    // parsed), and the restrictive domains are checked as before
+    if ((denied & PO_POSITIVE_OPTIONS) && user_dom_po && !user_dom_code_pgm) {
+        denied &= ~(PO_POSITIVE_OPTIONS & user_dom_po->getLo());
+    }
     // a call that did not enter another Program has the Program of the code that makes it (pgm is not nullptr, so a
     // call through a call reference, which has no user_dom_code_pgm, is included; qore#7543)
     if (user_dom_code_pgm != pgm && user_dom_po) {
