@@ -440,7 +440,10 @@ int sub fibonacci(int num) {
     @see @ref synchronized
 
     @subsection deprecated-functions "Deprecated" Functions
-    Functions declared with the @ref deprecated keyword will cause a @ref deprecated-warning "deprecated warning" to be raised when the function is referenced (but not when it's declared).
+    Functions and methods declared with the @ref deprecated keyword cause a @ref deprecated-warning "deprecated warning"
+    to be raised at parse time when a call resolves to a deprecated variant, or when a call cannot be resolved to a
+    single variant at parse time and every accessible candidate variant is declared @ref deprecated (but not when the
+    function or method is declared).
 
     In this way API functions (or methods) can be declared as @ref deprecated before eventual removal from the API set.
 

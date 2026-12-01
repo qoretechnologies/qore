@@ -689,7 +689,9 @@ int QoreDotEvalOperatorNode::parseReceiverDispatch(QoreParseContext& parse_conte
     }
     // Preserve the lexical signature's normal parse checks. A parent method can accept
     // arguments the lexical method does not, in which case validate against the parent.
+    QoreFunction* other_func = nullptr;
     if (declared && declared->getAccess() != Internal) {
+        QoreFunction* declared_func = qore_method_private::get(*declared)->getFunction();
         bool matches = false;
         if (args.named_args) {
             func->parseRuntimeNamedReturnType(args.arg_type_info, args.arg_names, parse_get_class_priv(),
@@ -700,12 +702,17 @@ int QoreDotEvalOperatorNode::parseReceiverDispatch(QoreParseContext& parse_conte
                 receiver_type, nullptr, nullptr, &runtime_possible) || runtime_possible;
         }
         if (!matches) {
-            func = qore_method_private::get(*declared)->getFunction();
+            func = declared_func;
+        } else if (declared_func != func) {
+            other_func = declared_func;
         }
     }
     m->setAllowRuntimeArgNames();
     m->setVirtualNamedDispatch();
-    int rc = m->parseFindCallVariant(loc, parse_context, func, nullptr, args, false, nullptr, true);
+    int64 call_flags = QCF_NO_FLAGS;
+    int rc = m->parseFindCallVariant(loc, parse_context, func, nullptr, args, false, nullptr, true, other_func,
+        &call_flags);
+    m->applyCallFlags(call_flags);
     returnTypeInfo = parse_context.typeInfo;
     return err ? err : rc;
 }

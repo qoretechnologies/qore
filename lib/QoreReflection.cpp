@@ -615,12 +615,28 @@ const QoreExternalVariant* QoreExternalFunction::getFirstVariant() const {
     return reinterpret_cast<const QoreExternalVariant*>(reinterpret_cast<const QoreFunction*>(this)->first());
 }
 
+static QoreParseOptions get_reflection_parse_options(const QoreFunction& f) {
+    if (is_valid_qore_thread()) {
+        if (QoreProgram* pgm = getProgram()) {
+            return pgm->getParseOptions();
+        }
+    }
+    if (const UserVariantBase* uvb = f.getProgramVariant()) {
+        if (uvb->pgm) {
+            return uvb->pgm->getParseOptions();
+        }
+    }
+    return QoreParseOptions();
+}
+
 int64 QoreExternalFunction::getDomain() const {
-    return reinterpret_cast<const QoreFunction*>(this)->parseGetUniqueFunctionality();
+    const QoreFunction* f = reinterpret_cast<const QoreFunction*>(this);
+    return f->getUniqueFunctionality(get_reflection_parse_options(*f));
 }
 
 int64 QoreExternalFunction::getCodeFlags() const {
-    return reinterpret_cast<const QoreFunction*>(this)->parseGetUniqueFlags();
+    const QoreFunction* f = reinterpret_cast<const QoreFunction*>(this);
+    return f->getUniqueFlags(get_reflection_parse_options(*f));
 }
 
 class qore_external_function_iterator_private {

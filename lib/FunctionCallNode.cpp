@@ -895,11 +895,11 @@ int FunctionCallBase::parseCommitVirtualNamedCall() {
 
 int FunctionCallBase::parseArgsVariant(const QoreProgramLocation* loc, QoreParseContext& parse_context,
         QoreFunction* func, qore_ns_private* ns, bool infer_class_receiver_from_args,
-        const char* receiver_inference_call_desc) {
+        const char* receiver_inference_call_desc, int64* out_call_flags) {
     QoreParseCallArgs call_args;
     int err = parseInitCallArgs(parse_context, call_args);
     if (parseFindCallVariant(loc, parse_context, func, ns, call_args, infer_class_receiver_from_args,
-            receiver_inference_call_desc) && !err) {
+            receiver_inference_call_desc, false, nullptr, out_call_flags) && !err) {
         err = -1;
     }
     return err;
@@ -946,7 +946,11 @@ int FunctionCallBase::parseInitCallArgs(QoreParseContext& parse_context, QorePar
 
 int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreParseContext& parse_context,
         QoreFunction* func, qore_ns_private* ns, QoreParseCallArgs& call_args, bool infer_class_receiver_from_args,
-        const char* receiver_inference_call_desc, bool dispatch_on_receiver) {
+        const char* receiver_inference_call_desc, bool dispatch_on_receiver, QoreFunction* dispatch_other_func,
+        int64* out_call_flags) {
+    if (out_call_flags) {
+        *out_call_flags = QCF_NO_FLAGS;
+    }
     int err = 0;
     const QoreParseAnalysis& arg_analysis = call_args.arg_analysis;
     const bool named_args = call_args.named_args;
@@ -1077,6 +1081,50 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
             QoreTypeInfo::getName(func->parseGetUniqueReturnTypeInfo()));
         */
 
+        // arg_names may have been moved into virtual_named_names or runtime_arg_names above
+        const name_vec_t& active_arg_names = runtime_arg_names ? *runtime_arg_names
+            : (!virtual_named_names.empty() ? virtual_named_names : arg_names);
+
+        // Intersect flags with the alternative receiver-dispatched method family when it can also match (qore#8201)
+        auto intersect_dispatch_other_flags = [&](int64 flags) -> int64 {
+            if (!flags || !dispatch_other_func) {
+                return flags;
+            }
+            const QoreClass* other_qc = dispatch_other_func->getClass();
+            const qore_class_private* other_ctx = other_qc ? parse_get_class_priv() : nullptr;
+            if (other_ctx && !qore_class_private::parseCheckPrivateClassAccess(*other_qc, other_ctx)) {
+                other_ctx = nullptr;
+            }
+            dispatch_other_func->resolvePendingSignatures();
+            if (named_args) {
+                bool other_matched = false;
+                int64 other_flags = dispatch_other_func->parseGetUniqueCallFlags(other_ctx, receiver_type_info,
+                    &argTypeInfo, &active_arg_names, &other_matched);
+                if (other_matched) {
+                    flags &= other_flags;
+                }
+            } else {
+                bool other_rt = false;
+                const AbstractQoreFunctionVariant* other_v = dispatch_other_func->parseFindVariantNoDiagnostics(
+                    argTypeInfo, other_ctx, receiver_type_info, nullptr,
+                    has_explicit_type_args ? &explicit_type_args : nullptr, &other_rt);
+                if (other_v) {
+                    const MethodVariantBase* omv = other_v->getMethodVariantBase();
+                    if (omv && omv->isAbstract()) {
+                        const AbstractQoreFunctionVariant* oimpl =
+                            dispatch_other_func->parseFindConcreteImplementation(omv, other_ctx, receiver_type_info,
+                                false);
+                        flags &= oimpl ? oimpl->getFlags() : omv->getFlags();
+                    } else {
+                        flags &= other_v->getFlags();
+                    }
+                } else if (other_rt) {
+                    flags &= dispatch_other_func->parseGetUniqueCallFlags(other_ctx, receiver_type_info);
+                }
+            }
+            return flags;
+        };
+
         if (variant) {
             printd(5, "FunctionCallBase::parseArgsVariant() this: %p (%s::)%s variant: %p f: %lld (%lld) (%lld) " \
                 "rt: %s\n", this, func->className() ? func->className() : "", func->getName(), variant,
@@ -1088,6 +1136,13 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
                 if (mv->isAbstract()) {
                     //printd(5, "FunctionCallBase::parseArgsVariant() found abstract %s::%s\n", qc->getName(),
                     //    func->getName());
+                    const AbstractQoreFunctionVariant* impl = func->parseFindConcreteImplementation(mv, class_ctx,
+                        receiver_type_info, named_args);
+                    int64 aflags = intersect_dispatch_other_flags(impl ? impl->getFlags() : mv->getFlags());
+                    if (out_call_flags) {
+                        *out_call_flags = aflags;
+                    }
+                    check_flags(loc, func, aflags, parse_context.pflag);
                     // issue #3387: set return type before clearing variant
                     parse_context.typeInfo = qore_substitute_type_params_if_needed(mv->parseGetReturnTypeInfo(),
                         receiver_type_info, &type_param_instantiation);
@@ -1118,7 +1173,10 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
                         }
                     }
                 }
-                int64 flags = variant->getFlags();
+                int64 flags = intersect_dispatch_other_flags(variant->getFlags());
+                if (out_call_flags) {
+                    *out_call_flags = flags;
+                }
                 check_flags(loc, func, flags, parse_context.pflag);
                 // a local variable that cannot have been assigned gives NOTHING to its parameter (qore#5937): only
                 // checked for a call of a function written in Qore that can resolve to this variant only, as another
@@ -1146,7 +1204,13 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
                     }
                 }
             }
-            check_flags(loc, func, func->parseGetUniqueFlags(), parse_context.pflag);
+            int64 flags = intersect_dispatch_other_flags(
+                func->parseGetUniqueCallFlags(class_ctx, receiver_type_info,
+                    named_args ? &argTypeInfo : nullptr, named_args ? &active_arg_names : nullptr));
+            if (out_call_flags) {
+                *out_call_flags = flags;
+            }
+            check_flags(loc, func, flags, parse_context.pflag);
         }
 
         // a call resolved at run time has a type that does not name the callee's type parameters (qore#5896,

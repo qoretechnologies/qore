@@ -126,6 +126,29 @@ void append_variant_objects(QoreListNode& l, QoreProgram* pgm, const QoreExterna
     }
 }
 
+static int64 get_visible_code_flags(const QoreReflectionFunction* f, const QoreReflectionCaller& caller) {
+    if (!f->f->getClass() && caller.appliesModuleExports(f->pgm)) {
+        bool nn = static_cast<bool>(f->pgm->getParseOptions() & PO_REQUIRE_TYPES);
+        bool first = true;
+        int64 rv = QCF_NO_FLAGS;
+        QoreExternalFunctionIterator i(*f->f);
+        while (i.next()) {
+            const QoreExternalVariant* v = i.getVariant();
+            if (!caller.canSeeVariant(f->pgm, v)) {
+                continue;
+            }
+            int64 vf = v->getCodeFlags();
+            if (nn && (vf & QCF_RUNTIME_NOOP)) {
+                continue;
+            }
+            rv = first ? vf : (rv & vf);
+            first = false;
+        }
+        return rv;
+    }
+    return f->f->getCodeFlags();
+}
+
 //! The abstract base class for %Qore functions and class methods
 /**
     This class cannot be instantiated directly and also cannot be directly inherited by user-defined classes.
@@ -360,6 +383,7 @@ int i = f.getCodeFlags();
     @since %Qore 0.9.5
 */
 int AbstractReflectionFunction::getCodeFlags() [flags=CONSTANT] {
+    QoreReflectionCaller caller;
     // get read access to program object
     QoreExternalProgramContextHelper tch(xsink, f->pgm);
     if (*xsink) {
@@ -367,7 +391,7 @@ int AbstractReflectionFunction::getCodeFlags() [flags=CONSTANT] {
     }
 
     // the function ptr must be valid
-    return f->f->getCodeFlags();
+    return get_visible_code_flags(f, caller);
 }
 
 //! returns a list of strings of code flags common to all variants for this function
@@ -397,6 +421,7 @@ list<string> l = f.getCodeFlagList();
     @since %Qore 0.9.5
 */
 list<string> AbstractReflectionFunction::getCodeFlagList() [flags=RET_VALUE_ONLY] {
+    QoreReflectionCaller caller;
     // get read access to program object
     QoreExternalProgramContextHelper tch(xsink, f->pgm);
     if (*xsink) {
@@ -404,7 +429,7 @@ list<string> AbstractReflectionFunction::getCodeFlagList() [flags=RET_VALUE_ONLY
     }
 
     // the function ptr must be valid
-    return get_code_flag_list(f->f->getCodeFlags());
+    return get_code_flag_list(get_visible_code_flags(f, caller));
 }
 
 //! returns the functional domain common to all variants for this function as a bitfield of @ref functional_domain_constants

@@ -3210,8 +3210,8 @@ public:
         return rv;
     }
 
-    DLLLOCAL int64 parseGetUniqueFunctionality() const {
-        bool nn = static_cast<bool>(parse_get_parse_options() & PO_REQUIRE_TYPES);
+    DLLLOCAL int64 getUniqueFunctionality(QoreParseOptions po) const {
+        bool nn = static_cast<bool>(po & PO_REQUIRE_TYPES);
         bool first = true;
         int64 rv = QDOM_DEFAULT;
         for (const AbstractQoreFunctionVariant* v : vlist) {
@@ -3225,10 +3225,43 @@ public:
         return rv;
     }
 
+    DLLLOCAL int64 parseGetUniqueFunctionality() const {
+        return getUniqueFunctionality(parse_get_parse_options());
+    }
+
+    DLLLOCAL int64 getUniqueFlags(QoreParseOptions po) const {
+        bool nn = static_cast<bool>(po & PO_REQUIRE_TYPES);
+        bool first = true;
+        int64 rv = QCF_NO_FLAGS;
+        for (const AbstractQoreFunctionVariant* v : vlist) {
+            int64 vf = v->getFlags();
+            if (nn && (vf & QCF_RUNTIME_NOOP)) {
+                continue;
+            }
+            rv = first ? vf : (rv & vf);
+            first = false;
+        }
+        return rv;
+    }
+
     DLLLOCAL int64 parseGetUniqueFlags() const {
-        if (parse_get_parse_options() & PO_REQUIRE_TYPES)
-            return nn_unique_flags;
-        return unique_flags;
+        return getUniqueFlags(parse_get_parse_options());
+    }
+
+    //! Returns the code flags shared by all accessible candidate variants of an unresolved call (qore#8201)
+    /** For a method or a named-argument call, accessible non-overridden candidate variants are filtered out of line
+        so run-time inlining in Function.cpp is unchanged
+    */
+    DLLLOCAL int64 parseGetUniqueCallFlags(const qore_class_private* class_ctx = nullptr,
+            const QoreTypeInfo* receiver_type_info = nullptr, const type_vec_t* arg_type_info = nullptr,
+            const name_vec_t* arg_names = nullptr, bool* out_matched = nullptr) const {
+        if (!getClass() && !arg_names) {
+            if (out_matched) {
+                *out_matched = !vlist.empty();
+            }
+            return parseGetUniqueFlags();
+        }
+        return parseGetUniqueFilteredCallFlags(class_ctx, receiver_type_info, arg_type_info, arg_names, out_matched);
     }
 
     // object takes ownership of variant or deletes it if it can't be added
@@ -3356,6 +3389,17 @@ public:
     */
     DLLLOCAL __attribute__((noinline, cold)) bool parseHasExplicitTypeArgsVariant(const qore_class_private* class_ctx,
             const type_vec_t* explicit_type_args, const QoreTypeInfo* receiver_type_info) const;
+
+    //! Returns the code flags shared by all accessible, non-overridden candidate variants of a method or named call
+    //! (qore#8201)
+    DLLLOCAL __attribute__((noinline, cold)) int64 parseGetUniqueFilteredCallFlags(
+            const qore_class_private* class_ctx, const QoreTypeInfo* receiver_type_info,
+            const type_vec_t* arg_type_info, const name_vec_t* arg_names, bool* out_matched) const;
+
+    //! Returns the first accessible concrete implementation of \a mv in \a ilist, if any (qore#8201)
+    DLLLOCAL __attribute__((noinline, cold)) const AbstractQoreFunctionVariant* parseFindConcreteImplementation(
+            const MethodVariantBase* mv, const qore_class_private* class_ctx,
+            const QoreTypeInfo* receiver_type_info, bool named_args) const;
 
     // find variant at parse time, throw parse exception if no variant can be matched
     // class_ctx is only for use in a class hierarchy and is only set if there is a current class context and it's
@@ -3624,6 +3668,8 @@ protected:
     // list of inherited methods for variant matching; the first pointer is always a pointer to "this"
     IList ilist;
 
+    // Kept to preserve QoreFunction object size and startup heap layout; getUniqueFunctionality() and getUniqueFlags()
+    // compute from vlist so user variants added via addPendingVariant() or filtered on copy are always reflected
     int64 unique_functionality = QDOM_DEFAULT;
     int64 unique_flags = QCF_NO_FLAGS;
 

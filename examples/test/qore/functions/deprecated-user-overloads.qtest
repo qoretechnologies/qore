@@ -1,0 +1,705 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: parent - checks parse warnings, runtime dispatch, reflection, and qcc AOT modules in its own process
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%try-module reflection
+%define NoReflection
+%endtry
+
+%exec-class DeprecatedUserOverloadsTest
+
+#! Tests DEPRECATED parse warnings and code flags for overloaded user functions and methods (qore#8201)
+public class DeprecatedUserOverloadsTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string qlib_dir;
+        string qcc_bin;
+    }
+
+    constructor() : QUnit::Test("DeprecatedUserOverloadsTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc"
+            : dirname(qore_bin) + "/qcc");
+
+        addTestCase("all-deprecated user function overloads", \testUserFunctions());
+        addTestCase("mixed user function overloads", \testMixedUserFunctions());
+        addTestCase("user class methods, constructors, and abstract methods", \testUserMethods());
+        addTestCase("inherited method overloads", \testInheritedMethods());
+        addTestCase("reflection code flags on user functions and methods", \testReflectionFlags());
+        addTestCase("user modules and AOT compiled modules", \testModules());
+        set_return_value(main());
+    }
+
+    private string shellQuote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+
+    private list<hash<ExceptionInfo>> parseWarnings(string source, int mask = WARN_DEPRECATED,
+            list<string> mod_dirs = ()) {
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+        string prefix = "";
+        foreach string dir in (mod_dirs) {
+            prefix += sprintf("%%prepend-module-path \"%s\"\n", dir);
+        }
+        *hash<ExceptionInfo> w = p.parse(prefix + source, "test-8201", mask);
+        list<hash<ExceptionInfo>> rv = ();
+        while (w) {
+            push rv, w;
+            w = w.next;
+        }
+        return rv;
+    }
+
+    private hash<auto> parseWithProgram(string source, int mask = WARN_DEPRECATED, list<string> mod_dirs = ()) {
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+        string prefix = "";
+        foreach string dir in (mod_dirs) {
+            prefix += sprintf("%%prepend-module-path \"%s\"\n", dir);
+        }
+        *hash<ExceptionInfo> w = p.parse(prefix + source, "test-8201", mask);
+        list<hash<ExceptionInfo>> warnings = ();
+        while (w) {
+            push warnings, w;
+            w = w.next;
+        }
+        return {
+            "pgm": p,
+            "warnings": warnings,
+        };
+    }
+
+    testUserFunctions() {
+        # Unresolved call to two deprecated overloads (auto argument) warns and dispatches at runtime
+        hash<auto> res = parseWithProgram("
+deprecated int sub dep_over(int x) { return x + 10; }
+deprecated int sub dep_over(string s) { return s.size(); }
+
+int sub call_unresolved(auto v) {
+    return dep_over(v);
+}
+");
+        assertEq(1, res.warnings.size());
+        assertEq("DEPRECATED", res.warnings[0].err);
+        assertRegex("call to deprecated function dep_over\\(\\)", res.warnings[0].desc);
+        assertEq(6, res.warnings[0].line);
+        assertEq(17, res.pgm.callFunction("call_unresolved", 7));
+        assertEq(4, res.pgm.callFunction("call_unresolved", "abcd"));
+
+        # Overloaded int/float deprecated user functions called with an int literal (also deferred by parseFindVariant)
+        list<hash<ExceptionInfo>> wl = parseWarnings("
+deprecated int sub dep_num(int x) { return x; }
+deprecated int sub dep_num(float x) { return int(x); }
+int sub run() { return dep_num(10); }
+");
+        assertEq(1, wl.size());
+        assertEq("DEPRECATED", wl[0].err);
+
+        # Single deprecated user variant called with auto (also unresolved at parse time)
+        wl = parseWarnings("
+deprecated int sub dep_single(int x) { return x; }
+int sub run(auto v) { return dep_single(v); }
+");
+        assertEq(1, wl.size());
+        assertEq("DEPRECATED", wl[0].err);
+        assertRegex("call to deprecated function dep_single\\(\\)", wl[0].desc);
+
+        # Namespace-scoped deprecated overloads
+        wl = parseWarnings("
+namespace Ns {
+    deprecated int sub f(int x) { return x; }
+    deprecated int sub f(float x) { return int(x); }
+}
+int sub run(auto v) { return Ns::f(v); }
+");
+        assertEq(1, wl.size());
+        assertEq("DEPRECATED", wl[0].err);
+        assertRegex("call to deprecated function f\\(\\)", wl[0].desc);
+
+        # Named-argument call resolved at runtime to all-deprecated overloads
+        res = parseWithProgram("
+deprecated int sub dep_named(int a, int b = 1) { return a + b; }
+deprecated int sub dep_named(string a, int b = 2) { return a.size() + b; }
+int sub run(auto v) { return dep_named(a: v); }
+");
+        assertEq(1, res.warnings.size());
+        assertEq("DEPRECATED", res.warnings[0].err);
+        assertEq(6, res.pgm.callFunction("run", 5));
+        assertEq(5, res.pgm.callFunction("run", "abc"));
+
+        # Named-argument call with distinct parameter names resolved at runtime
+        res = parseWithProgram("
+deprecated int sub dep_rnames(int x) { return x + 1; }
+deprecated int sub dep_rnames(string y) { return y.size(); }
+int sub run_x(auto v) { return dep_rnames(x: v); }
+int sub run_y(auto v) { return dep_rnames(y: v); }
+");
+        assertEq(2, res.warnings.size());
+        assertEq("DEPRECATED", res.warnings[0].err);
+        assertEq("DEPRECATED", res.warnings[1].err);
+        assertEq(10, res.pgm.callFunction("run_x", 9));
+        assertEq(2, res.pgm.callFunction("run_y", "hi"));
+
+        # Named-argument call where all variants accepting parameter 'x' are deprecated, while 'y' is non-deprecated
+        res = parseWithProgram("
+deprecated int sub dep_pnamed(int x) { return x + 1; }
+deprecated int sub dep_pnamed(float x) { return int(x) + 2; }
+int sub dep_pnamed(string y) { return y.size(); }
+int sub callX(auto v) { return dep_pnamed(x: v); }
+int sub callY(auto v) { return dep_pnamed(y: v); }
+");
+        assertEq(1, res.warnings.size());
+        assertEq("DEPRECATED", res.warnings[0].err);
+        assertEq(5, res.warnings[0].line);
+        assertEq(6, res.pgm.callFunction("callX", 5));
+        assertEq(3, res.pgm.callFunction("callY", "abc"));
+
+        # %disable-warning deprecated suppresses the warning on unresolved calls
+        wl = parseWarnings("
+%disable-warning deprecated
+deprecated int sub dep_over(int x) { return x; }
+deprecated int sub dep_over(string s) { return s.size(); }
+int sub run(auto v) { return dep_over(v); }
+");
+        assertEq(0, wl.size());
+
+        # Constant initializer (defer_body path) calling forward-declared all-deprecated overloads
+        res = parseWithProgram("
+auto sub id_val(auto x) { return x; }
+const KVAL = dep_fwd(id_val(5));
+deprecated int sub dep_fwd(int x) { return x + 20; }
+deprecated int sub dep_fwd(string s) { return s.size(); }
+int sub getK() { return KVAL; }
+");
+        assertEq(1, res.warnings.size());
+        assertEq("DEPRECATED", res.warnings[0].err);
+        assertEq(25, res.pgm.callFunction("getK"));
+    }
+
+    testMixedUserFunctions() {
+        # When only one overload is deprecated, resolved call to deprecated warns,
+        # resolved call to non-deprecated and unresolved call do NOT warn
+        hash<auto> res = parseWithProgram("
+deprecated int sub mixed_fn(int x) { return x + 1; }
+int sub mixed_fn(string s) { return s.size(); }
+
+int sub call_dep() { return mixed_fn(1); }
+int sub call_ok() { return mixed_fn('abc'); }
+int sub call_auto(auto v) { return mixed_fn(v); }
+");
+        assertEq(1, res.warnings.size());
+        assertEq("DEPRECATED", res.warnings[0].err);
+        assertEq(5, res.warnings[0].line);
+        assertEq(2, res.pgm.callFunction("call_dep"));
+        assertEq(3, res.pgm.callFunction("call_ok"));
+        assertEq(4, res.pgm.callFunction("call_auto", "abcd"));
+    }
+
+    testUserMethods() {
+        # Normal methods (external dot call, implicit self call, self.m() call) and static methods
+        hash<auto> res = parseWithProgram("
+class C {
+    deprecated int m(int x) { return x + 1; }
+    deprecated int m(string s) { return s.size(); }
+
+    static deprecated int s(int x) { return x * 2; }
+    static deprecated int s(string v) { return v.size() * 2; }
+
+    int selfImplicit(auto v) { return m(v); }
+    int selfExplicit(auto v) { return self.m(v); }
+}
+
+int sub extCall(C c, auto v) { return c.m(v); }
+int sub statCall(auto v) { return C::s(v); }
+C sub makeC() { return new C(); }
+");
+        assertEq(4, res.warnings.size());
+        foreach hash<ExceptionInfo> w in (res.warnings) {
+            assertEq("DEPRECATED", w.err);
+        }
+        object c = res.pgm.callFunction("makeC");
+        assertEq(6, res.pgm.callFunction("extCall", c, 5));
+        assertEq(3, res.pgm.callFunction("extCall", c, "xyz"));
+        assertEq(8, res.pgm.callFunction("statCall", 4));
+        assertEq(6, res.pgm.callFunction("statCall", "xyz"));
+
+        # Old-style $.m($v) SelfFunctionCallNode
+        {
+            Program p_old(PO_NO_CHILD_PO_RESTRICTIONS);
+            *hash<ExceptionInfo> w_old = p_old.parse("
+class OldC {
+    deprecated int m(int $x) { return $x + 1; }
+    deprecated int m(string $s) { return $s.size(); }
+    int callDot(auto $v) { return $.m($v); }
+}
+", "old-style-8201", WARN_DEPRECATED);
+            assertTrue(exists w_old);
+            assertEq("DEPRECATED", w_old.err);
+        }
+
+        # All-deprecated constructors: new K(v), K k(v), and base constructor initializer : K(v)
+        res = parseWithProgram("
+class K {
+    public { int val; }
+    deprecated constructor(int x) { val = x; }
+    deprecated constructor(string s) { val = s.size(); }
+}
+
+class SubK inherits K {
+    constructor(auto v) : K(v) {}
+}
+
+int sub newExpr(auto v) { K k = new K(v); return k.val; }
+int sub varDecl(auto v) { K k(v); return k.val; }
+int sub subNew(auto v) { SubK k(v); return k.val; }
+");
+        assertEq(3, res.warnings.size());
+        foreach hash<ExceptionInfo> w in (res.warnings) {
+            assertEq("DEPRECATED", w.err);
+            assertRegex("call to deprecated method K::constructor\\(\\)", w.desc);
+        }
+        assertEq(11, res.pgm.callFunction("newExpr", 11));
+        assertEq(5, res.pgm.callFunction("varDecl", "hello"));
+        assertEq(4, res.pgm.callFunction("subNew", "test"));
+
+        # Abstract deprecated methods: both resolved and unresolved calls warn
+        res = parseWithProgram("
+class Abs {
+    abstract deprecated int m(int x);
+    abstract deprecated int m(string s);
+}
+
+class Impl inherits Abs {
+    deprecated int m(int x) { return x + 100; }
+    deprecated int m(string s) { return s.size() + 100; }
+}
+
+int sub callResolved(Abs a) { return a.m(5); }
+int sub callUnresolved(Abs a, auto v) { return a.m(v); }
+Abs sub makeImpl() { return new Impl(); }
+");
+        assertEq(2, res.warnings.size());
+        assertEq("DEPRECATED", res.warnings[0].err);
+        assertEq("DEPRECATED", res.warnings[1].err);
+        object impl = res.pgm.callFunction("makeImpl");
+        assertEq(105, res.pgm.callFunction("callResolved", impl));
+        assertEq(103, res.pgm.callFunction("callUnresolved", impl, "abc"));
+
+        # Private non-deprecated helper alongside all-deprecated public overloads:
+        # outside the class all accessible candidates are deprecated (warns); inside the class private is accessible (no warn)
+        res = parseWithProgram("
+class PrivMix {
+    public deprecated int m(int x) { return x + 1; }
+    public deprecated int m(string s) { return s.size(); }
+    private int m(bool b) { return b ? 1 : 0; }
+
+    int insideCall(auto v) { return m(v); }
+}
+int sub outsideCall(PrivMix p, auto v) { return p.m(v); }
+");
+        assertEq(1, res.warnings.size());
+        assertEq("DEPRECATED", res.warnings[0].err);
+        assertEq(9, res.warnings[0].line);
+
+        # Receiver dispatch (private:internal method in Sub called on Base-typed receiver inside Sub):
+        # 1) Base::m is non-deprecated -> must NOT warn because Base instances dispatch to Base::m
+        res = parseWithProgram("
+class RBase {
+    public int m(int x) { return x + 100; }
+    public int m(string s) { return s.size() + 100; }
+}
+class RSub inherits RBase {
+    private:internal deprecated int m(int x) { return x; }
+    private:internal deprecated int m(string s) { return s.size(); }
+    int callAuto(RBase b, auto v) { return b.m(v); }
+    int callRes(RBase b) { return b.m(5); }
+}
+int sub testBase() { RSub s(); return s.callAuto(new RBase(), 5) + s.callRes(new RBase()); }
+");
+        assertEq(0, res.warnings.size());
+        assertEq(210, res.pgm.callFunction("testBase"));
+
+        # 2) Both RBase::m and RSub::m are deprecated -> MUST warn
+        res = parseWithProgram("
+class RBase2 {
+    public deprecated int m(int x) { return x + 100; }
+    public deprecated int m(string s) { return s.size() + 100; }
+}
+class RSub2 inherits RBase2 {
+    private:internal deprecated int m(int x) { return x; }
+    private:internal deprecated int m(string s) { return s.size(); }
+    int callAuto(RBase2 b, auto v) { return b.m(v); }
+    int callRes(RBase2 b) { return b.m(5); }
+}
+");
+        assertEq(2, res.warnings.size());
+
+        # 3) Named-argument receiver dispatch (virtual_named_names / runtime_arg_names move safety + per-name filtering)
+        res = parseWithProgram("
+class RBase3 {
+    public deprecated int m(int x) { return x + 100; }
+    public int m(string y) { return y.size() + 100; }
+}
+class RSub3 inherits RBase3 {
+    private:internal deprecated int m(int x) { return x; }
+    int callNamedRes(RBase3 b) { return b.m(x: 5); }
+    int callNamedAutoX(RBase3 b, auto v) { return b.m(x: v); }
+    int callNamedAutoY(RBase3 b, auto v) { return b.m(y: v); }
+}
+int sub testR3() {
+    RSub3 s();
+    RBase3 b();
+    return s.callNamedRes(b) + s.callNamedAutoX(b, 7) + s.callNamedAutoY(b, 'hi');
+}
+");
+        assertEq(2, res.warnings.size());
+        assertEq("DEPRECATED", res.warnings[0].err);
+        assertEq("DEPRECATED", res.warnings[1].err);
+        assertEq(314, res.pgm.callFunction("testR3"));
+    }
+
+    testInheritedMethods() {
+        # Case 1: Base has non-deprecated m(string); Sub adds deprecated m(int) and deprecated m(bool).
+        # Unresolved call on Sub can still resolve to Base::m(string), so it must NOT warn.
+        hash<auto> res = parseWithProgram("
+class Base {
+    int m(string s) { return s.size(); }
+}
+class Sub inherits Base {
+    deprecated int m(int i) { return i + 1; }
+    deprecated int m(bool b) { return b ? 2 : 0; }
+}
+
+int sub callDep(Sub s) { return s.m(10); }
+int sub callBase(Sub s) { return s.m('abcd'); }
+int sub callAuto(Sub s, auto v) { return s.m(v); }
+Sub sub makeSub() { return new Sub(); }
+");
+        assertEq(1, res.warnings.size());
+        assertEq("DEPRECATED", res.warnings[0].err);
+        assertEq(10, res.warnings[0].line);
+        object s = res.pgm.callFunction("makeSub");
+        assertEq(11, res.pgm.callFunction("callDep", s));
+        assertEq(4, res.pgm.callFunction("callBase", s));
+        assertEq(3, res.pgm.callFunction("callAuto", s, "xyz"));
+
+        # Case 2: Base has deprecated m(string) AND Sub has deprecated m(int) -> all candidates are deprecated -> warn.
+        res = parseWithProgram("
+class Base {
+    deprecated int m(string s) { return s.size(); }
+}
+class Sub inherits Base {
+    deprecated int m(int i) { return i + 1; }
+}
+int sub callAuto(Sub s, auto v) { return s.m(v); }
+");
+        assertEq(1, res.warnings.size());
+        assertEq("DEPRECATED", res.warnings[0].err);
+
+        # Case 3: Base has non-deprecated m(int), Sub overrides m(int) as deprecated and adds deprecated m(string).
+        # Base::m(int) is shadowed by Sub::m(int), so all reachable candidates on Sub are deprecated -> warn.
+        res = parseWithProgram("
+class Base {
+    int m(int i) { return i; }
+}
+class Sub inherits Base {
+    deprecated int m(int i) { return i + 10; }
+    deprecated int m(string s) { return s.size(); }
+}
+int sub callAuto(Sub s, auto v) { return s.m(v); }
+Sub sub makeSub() { return new Sub(); }
+");
+        assertEq(1, res.warnings.size());
+        assertEq("DEPRECATED", res.warnings[0].err);
+        object s3 = res.pgm.callFunction("makeSub");
+        assertEq(15, res.pgm.callFunction("callAuto", s3, 5));
+        assertEq(2, res.pgm.callFunction("callAuto", s3, "hi"));
+
+        # Case 4: Generic base class Base<T> and generic method m<U>
+        res = parseWithProgram("
+class GBase<T> {
+    int m(T x) { return 100; }
+}
+class GSubStr inherits GBase<string> {
+    deprecated int m(int x) { return x; }
+    deprecated int m(bool b) { return b ? 1 : 0; }
+}
+class GSubInt inherits GBase<int> {
+    deprecated int m(int x) { return x + 10; }
+    deprecated int m(bool b) { return b ? 1 : 0; }
+    int inside(auto v) { return m(v); }
+}
+int sub callStr(GSubStr s, auto v) { return s.m(v); }
+int sub callInt(GSubInt s, auto v) { return s.m(v); }
+int sub runStr() { return callStr(new GSubStr(), 'abc'); }
+int sub runInt() { return callInt(new GSubInt(), 7); }
+");
+        # Only GSubInt::inside and callInt warn (GBase<string>::m(string) is NOT shadowed in GSubStr!)
+        assertEq(2, res.warnings.size());
+        assertEq(100, res.pgm.callFunction("runStr"));
+        assertEq(17, res.pgm.callFunction("runInt"));
+
+        # Generic method m<U>(U x) in base class is not shadowed by concrete m(int)
+        res = parseWithProgram("
+class GMBase {
+    int m<U>(U x) { return 200; }
+}
+class GMSub inherits GMBase {
+    deprecated int m(int x) { return x; }
+}
+int sub callAuto(GMSub s, auto v) { return s.m(v); }
+int sub runGM() { return callAuto(new GMSub(), 'hello'); }
+");
+        assertEq(0, res.warnings.size());
+        assertEq(200, res.pgm.callFunction("runGM"));
+
+        # Case 5: Private deprecated child overload does NOT shadow public non-deprecated base overload outside class
+        res = parseWithProgram("
+class PBase {
+    public int m(int x) { return x + 100; }
+}
+class PSub inherits PBase {
+    private deprecated int m(int x) { return x; }
+    public deprecated int m(string s) { return s.size(); }
+}
+int sub outsideAuto(PSub s, auto v) { return s.m(v); }
+int sub runP() { return outsideAuto(new PSub(), 5); }
+");
+        assertEq(0, res.warnings.size());
+        assertEq(105, res.pgm.callFunction("runP"));
+
+        # Case 6: Multiple inheritance with abstract + concrete variants in both deprecation directions
+        # 6a: Abs has abstract deprecated m(int), Concrete has non-deprecated m(int) -> NO warning on Sub
+        res = parseWithProgram("
+class MIAbs1 { abstract deprecated int m(int x); }
+class MIConc1 { int m(int x) { return x + 100; } }
+class MISub1 inherits MIAbs1, MIConc1 { deprecated int m(string s) { return s.size(); } }
+int sub callAuto1(MISub1 s, auto v) { return s.m(v); }
+int sub callRes1(MISub1 s) { return s.m(5); }
+int sub run1() { MISub1 s(); return callAuto1(s, 5) + callRes1(s); }
+");
+        assertEq(0, res.warnings.size());
+        assertEq(210, res.pgm.callFunction("run1"));
+
+        # 6b: Abs has non-deprecated abstract m(int), Concrete has deprecated m(int) -> BOTH resolved and unresolved warn
+        res = parseWithProgram("
+class MIAbs2 { abstract int m(int x); }
+class MIConc2 { deprecated int m(int x) { return x + 100; } }
+class MISub2 inherits MIAbs2, MIConc2 { deprecated int m(string s) { return s.size(); } }
+int sub callAuto2(MISub2 s, auto v) { return s.m(v); }
+int sub callRes2(MISub2 s) { return s.m(5); }
+int sub run2() { MISub2 s(); return callAuto2(s, 5) + callRes2(s); }
+");
+        assertEq(2, res.warnings.size());
+        assertEq("DEPRECATED", res.warnings[0].err);
+        assertEq("DEPRECATED", res.warnings[1].err);
+        assertEq(210, res.pgm.callFunction("run2"));
+
+        # Case 7: Ancestor default argument vs child non-default argument (NOTHING falls through to Base)
+        res = parseWithProgram("
+class DefBase { int m(int x = 42) { return x + 100; } }
+class DefSub inherits DefBase {
+    deprecated int m(int x) { return x; }
+    deprecated int m(string s) { return s.size(); }
+}
+int sub callDef(DefSub s, auto v) { return s.m(v); }
+int sub runDef() { return callDef(new DefSub(), NOTHING); }
+");
+        assertEq(0, res.warnings.size());
+        assertEq(142, res.pgm.callFunction("runDef"));
+
+        # Case 8: Ancestor uses argv (QCF_USES_EXTRA_ARGS) vs child without varargs
+        res = parseWithProgram("
+class ArgvBase { int m(int x) { return x + argv.size() + 100; } }
+class ArgvSub inherits ArgvBase {
+    deprecated int m(int x) { return x; }
+    deprecated int m(string s) { return s.size(); }
+}
+int sub callTwo(ArgvSub s, auto a, auto b) { return s.m(a, b); }
+int sub runArgv() { return callTwo(new ArgvSub(), 5, 99); }
+");
+        assertEq(0, res.warnings.size());
+        assertEq(106, res.pgm.callFunction("runArgv"));
+
+        # Case 9: Named-argument call resolved at runtime to ancestor parameter name
+        res = parseWithProgram("
+class NmBase { int m(int y) { return y + 100; } }
+class NmSub inherits NmBase {
+    deprecated int m(int x) { return x; }
+    deprecated int m(string x) { return x.size(); }
+}
+int sub callNamed(NmSub s, auto v) { return s.m(y: v); }
+int sub runNamed() { return callNamed(new NmSub(), 5); }
+");
+        assertEq(0, res.warnings.size());
+        assertEq(105, res.pgm.callFunction("runNamed"));
+    }
+
+    testReflectionFlags() {
+%ifdef NoReflection
+        testSkip("reflection module not available");
+%else
+        hash<auto> res = parseWithProgram("
+public deprecated int sub all_dep(int x) { return x; }
+public deprecated int sub all_dep(string s) { return s.size(); }
+
+public deprecated int sub mixed_dep(int x) { return x; }
+public int sub mixed_dep(string s) { return s.size(); }
+
+public int sub varargs_fn(int x, ...) { return x + argv.size(); }
+
+public class ReflCls {
+    deprecated int dm(int x) { return x; }
+    deprecated int dm(string s) { return s.size(); }
+}
+");
+        Reflection::Function f_all = Reflection::Function::forName(res.pgm, "all_dep");
+        assertEq(CF_DEPRECATED, f_all.getCodeFlags() & CF_DEPRECATED);
+        assertTrue(inlist("DEPRECATED", f_all.getCodeFlagList()));
+
+        Reflection::Function f_mixed = Reflection::Function::forName(res.pgm, "mixed_dep");
+        assertEq(0, f_mixed.getCodeFlags() & CF_DEPRECATED);
+        assertFalse(inlist("DEPRECATED", f_mixed.getCodeFlagList()));
+
+        Reflection::Function f_va = Reflection::Function::forName(res.pgm, "varargs_fn");
+        assertEq(CF_USES_EXTRA_ARGS, f_va.getCodeFlags() & CF_USES_EXTRA_ARGS);
+        assertTrue(inlist("USES_EXTRA_ARGS", f_va.getCodeFlagList()));
+
+        Reflection::Class cls = Reflection::Class::forName(res.pgm, "ReflCls");
+        Reflection::AbstractMethod m = cls.getMethod("dm");
+        assertEq(CF_DEPRECATED, m.getCodeFlags() & CF_DEPRECATED);
+        assertTrue(inlist("DEPRECATED", m.getCodeFlagList()));
+%endif
+    }
+
+    testModules() {
+        TmpDir tmp("qore-8201-");
+        string src_dir = tmp.path + "/src";
+        mkdir(src_dir);
+
+        string mod_src = "%modern
+%try-module reflection
+%define ModNoReflection
+%endtry
+
+module DepOverMod {
+    version = '1.0';
+    desc = 'test module for qore#8201';
+    author = 'Qore Technologies, s.r.o.';
+    url = 'https://qore.org';
+    license = 'MIT';
+}
+
+public namespace DepOverMod {
+    # Exported variants are all deprecated; private non-deprecated overload is NOT imported by callers
+    public deprecated int sub exported_only_dep(int x) { return x + 1; }
+    public deprecated int sub exported_only_dep(string s) { return s.size(); }
+    int sub exported_only_dep(float f) { return int(f); }
+
+%ifndef ModNoReflection
+    public Reflection::Function sub getOwnFunctionHandle() {
+        return Reflection::Function::forName('DepOverMod::exported_only_dep');
+    }
+
+    public hash<auto> sub inspectInsideModule() {
+        Reflection::Function f = getOwnFunctionHandle();
+        return {'n': f.numVariants(), 'flags': f.getCodeFlags(), 'list': f.getCodeFlagList()};
+    }
+%endif
+
+    public class ModApi {
+        public deprecated int run(int x) { return x * 3; }
+        public deprecated int run(string s) { return s.size() * 3; }
+    }
+}
+";
+        string mod_path = src_dir + "/DepOverMod.qm";
+        {
+            File f();
+            f.open2(mod_path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(mod_src);
+        }
+
+        string caller_src = "
+%requires DepOverMod
+
+int sub callFn(auto v) { return DepOverMod::exported_only_dep(v); }
+int sub callMeth(DepOverMod::ModApi api, auto v) { return api.run(v); }
+DepOverMod::ModApi sub makeApi() { return new DepOverMod::ModApi(); }
+";
+
+        # 1. Source module
+        hash<auto> res = parseWithProgram(caller_src, WARN_DEPRECATED, (src_dir,));
+        assertEq(2, res.warnings.size(), "source module warnings");
+        assertEq("DEPRECATED", res.warnings[0].err);
+        assertEq("DEPRECATED", res.warnings[1].err);
+        object api = res.pgm.callFunction("makeApi");
+        assertEq(8, res.pgm.callFunction("callFn", 7));
+        assertEq(12, res.pgm.callFunction("callMeth", api, "abcd"));
+
+%ifndef NoReflection
+        # Module's own Program has 3 variants (1 private non-deprecated); a restricted caller whose export boundary
+        # applies (caller.appliesModuleExports(f->pgm) == true) sees only the 2 exported deprecated variants on the
+        # module's own Reflection::Function handle
+        {
+            Program p_restr(PO_MODERN | PO_NO_PROCESS_CONTROL);
+            p_restr.parse(sprintf("%%prepend-module-path \"%s\"\n%%requires DepOverMod\n%%requires reflection\n"
+                "hash<auto> sub checkRestricted() {\n"
+                "    Reflection::Function f = DepOverMod::getOwnFunctionHandle();\n"
+                "    return {'n': f.numVariants(), 'flags': f.getCodeFlags(), 'list': f.getCodeFlagList(),\n"
+                "            'inside': DepOverMod::inspectInsideModule()};\n"
+                "}\n", src_dir), "restr-refl");
+            hash<auto> rinfo = p_restr.callFunction("checkRestricted");
+            assertEq(3, rinfo.inside.n);
+            assertEq(0, rinfo.inside.flags & CF_DEPRECATED);
+            assertEq(2, rinfo.n);
+            assertEq(CF_DEPRECATED, rinfo.flags & CF_DEPRECATED);
+            assertTrue(inlist("DEPRECATED", rinfo."list"));
+        }
+%endif
+
+        # 2. AOT compiled .qmod (-O0 and -O3) when qcc is available
+        if (!is_executable(qcc_bin)) {
+            return;
+        }
+        foreach string opt in ("-O0", "-O3") {
+            string aot_dir = tmp.path + "/aot" + opt;
+            mkdir(aot_dir);
+            string qmod_path = aot_dir + "/DepOverMod.qmod";
+            string mod_env = ENV.QORE_MODULE_DIR ? ENV.QORE_MODULE_DIR + ":" + qlib_dir : qlib_dir;
+            string cmd = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s "
+                "%s %s -m %s -o %s",
+                shellQuote(libqore_dir),
+                shellQuote(libqore_dir),
+                shellQuote(libqore_dir),
+                shellQuote(mod_env),
+                shellQuote(qcc_bin),
+                opt,
+                shellQuote(mod_path),
+                shellQuote(qmod_path));
+            hash<ExecModeHarness::ModeRunResult> cr = ExecModeHarness::run_command(cmd);
+            assertEq(0, cr.rc, sprintf("qcc %s exit: %s", opt, cr.stderr));
+
+            hash<auto> aot_res = parseWithProgram(caller_src, WARN_DEPRECATED, (aot_dir,));
+            assertEq(2, aot_res.warnings.size(), sprintf("AOT %s module warnings", opt));
+            assertEq("DEPRECATED", aot_res.warnings[0].err);
+            assertEq("DEPRECATED", aot_res.warnings[1].err);
+            object aot_api = aot_res.pgm.callFunction("makeApi");
+            assertEq(8, aot_res.pgm.callFunction("callFn", 7));
+            assertEq(12, aot_res.pgm.callFunction("callMeth", aot_api, "abcd"));
+        }
+    }
+}
