@@ -27071,6 +27071,62 @@ static QoreValue f_dbg_http2_client_wait_streaming_delivered(const QoreListNode*
     return QoreHttpClientDrainDebug::get().waitStreamingDelivered(get_param_value(params, 0).getAsBigInt());
 }
 
+//! Debug-only: the variant of dbg_partial_args() with one parameter: returns "one" (qore#7990)
+static QoreValue f_dbg_partial_args_one(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return new QoreStringNode("one");
+}
+
+//! Debug-only: the variant of dbg_partial_args() with two parameters and QCF_NO_PARTIAL_ARGS: returns "two" (qore#7990)
+/** As a method of another language mapped by a module: its second parameter accepts no value (a null), so without the
+    flag a call with one argument matches it and wins over the variant with one parameter
+*/
+static QoreValue f_dbg_partial_args_two(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return new QoreStringNode("two");
+}
+
+//! the number of arguments with a value (the argument list of a builtin variant has an entry for each of its
+//! parameters)
+static int64 dbg_count_args_with_value(const QoreListNode* params) {
+    int64 rv = 0;
+    for (size_t i = 0, e = params ? params->size() : 0; i < e; ++i) {
+        if (!params->retrieveEntry(i).isNothing()) {
+            ++rv;
+        }
+    }
+    return rv;
+}
+
+//! Debug-only: dbg_partial_args_only(): one variant with two parameters without defaults and QCF_NO_PARTIAL_ARGS;
+//! returns the number of arguments with a value (qore#7990)
+static QoreValue f_dbg_partial_args_only(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return dbg_count_args_with_value(params);
+}
+
+//! the class ID of DbgPartialArgs, set when the class is made
+static qore_classid_t dbg_partial_args_class_id = 0;
+
+//! the private data of a DbgPartialArgs object, which its builtin normal method needs
+class DbgPartialArgsPriv : public AbstractPrivateData {
+};
+
+//! Debug-only: DbgPartialArgs::constructor(*int a, *int b) with QCF_NO_PARTIAL_ARGS (qore#7990)
+static void f_dbg_partial_args_class_constructor(QoreObject* self, const QoreListNode* args, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    self->setPrivate(dbg_partial_args_class_id, new DbgPartialArgsPriv);
+}
+
+//! Debug-only: DbgPartialArgs::dbg_partial_args_m(*int a, *int b) with QCF_NO_PARTIAL_ARGS: the number of arguments with a value
+static QoreValue f_dbg_partial_args_class_m(QoreObject* self, AbstractPrivateData* private_data,
+        const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return dbg_count_args_with_value(args);
+}
+
+//! Debug-only: static DbgPartialArgs::dbg_partial_args_sm(*int a, *int b) with QCF_NO_PARTIAL_ARGS: the number of arguments with a
+//! value
+static QoreValue f_dbg_partial_args_class_sm(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return dbg_count_args_with_value(args);
+}
+
 //! Debug-only: holds the completed responses of HTTP/2 and HTTP/3 clients from now on (True), or not (False)
 /** While held, the responses accumulate; the read pass after the hold dispatches them all
 */
@@ -42350,6 +42406,28 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_http2_client_wait_streaming_delivered", f_dbg_http2_client_wait_streaming_delivered,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1,
         timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    // the variants of a call that gives some of the parameters of a variant with QCF_NO_PARTIAL_ARGS (qore#7990)
+    qns.addBuiltinVariant("dbg_partial_args", f_dbg_partial_args_one, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, stringTypeInfo, 1,
+        autoTypeInfo, QORE_PARAM_NO_ARG, "a");
+    qns.addBuiltinVariant("dbg_partial_args", f_dbg_partial_args_two, QCF_NO_PARTIAL_ARGS, QDOM_DEBUG_HOOK,
+        stringTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "i", autoTypeInfo, QORE_PARAM_NO_ARG, "a");
+    qns.addBuiltinVariant("dbg_partial_args_only", f_dbg_partial_args_only, QCF_NO_PARTIAL_ARGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo, 2, bigIntOrNothingTypeInfo, QORE_PARAM_NO_ARG, "i", bigIntOrNothingTypeInfo,
+        QORE_PARAM_NO_ARG, "j");
+    {
+        // a class whose constructor, method and static method take all their parameters or none (qore#7990)
+        QoreClass* qc = new QoreClass("DbgPartialArgs", "::Qore::DbgPartialArgs");
+        dbg_partial_args_class_id = qc->getID();
+        qc->addConstructor(f_dbg_partial_args_class_constructor, Public, QCF_NO_PARTIAL_ARGS, QDOM_DEBUG_HOOK, 2,
+            bigIntOrNothingTypeInfo, QORE_PARAM_NO_ARG, "a", bigIntOrNothingTypeInfo, QORE_PARAM_NO_ARG, "b");
+        qc->addMethod("dbg_partial_args_m", f_dbg_partial_args_class_m, Public, QCF_NO_PARTIAL_ARGS,
+            QDOM_DEBUG_HOOK, bigIntTypeInfo, 2, bigIntOrNothingTypeInfo, QORE_PARAM_NO_ARG, "a", bigIntOrNothingTypeInfo,
+            QORE_PARAM_NO_ARG, "b");
+        qc->addStaticMethod("dbg_partial_args_sm", f_dbg_partial_args_class_sm, Public, QCF_NO_PARTIAL_ARGS,
+            QDOM_DEBUG_HOOK, bigIntTypeInfo, 2, bigIntOrNothingTypeInfo, QORE_PARAM_NO_ARG, "a", bigIntOrNothingTypeInfo,
+            QORE_PARAM_NO_ARG, "b");
+        qns.addSystemClass(qc);
+    }
     qns.addBuiltinVariant("dbg_http_client_hold_outputs", f_dbg_http_client_hold_outputs,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         boolTypeInfo, QORE_PARAM_NO_ARG, "hold");

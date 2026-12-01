@@ -963,6 +963,50 @@ static inline bool qore_parse_infer_candidate_type_args(const AbstractQoreFuncti
     variant of a Java method that takes its variable arguments as separate arguments (module jni), whose parameters
     have no types.  The Program of the call is not known at parse time: such a call is resolved at run time.
 */
+bool qore_partial_call_args(const AbstractFunctionSignature* sig, size_t nargs) {
+    // a call without arguments gives no parameter, and one that gives every parameter is complete
+    if (!nargs) {
+        return false;
+    }
+    const unsigned num_params = sig->numParams();
+    for (unsigned pi = nargs; pi < num_params; ++pi) {
+        if (!sig->hasDefaultArg(pi)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool qore_partial_named_call_args(const AbstractFunctionSignature* sig, const std::vector<bool>& supplied) {
+    const unsigned num_params = sig->numParams();
+    bool given = false;
+    bool missing = false;
+    for (unsigned pi = 0; pi < num_params; ++pi) {
+        if (pi < supplied.size() && supplied[pi]) {
+            given = true;
+        } else if (!sig->hasDefaultArg(pi)) {
+            missing = true;
+        }
+    }
+    return given && missing;
+}
+
+int qore_check_chosen_variant_args(const AbstractQoreFunctionVariant* variant, const QoreListNode* args,
+        const char* class_name, const char* name, ExceptionSink* xsink) {
+    if (!variant || !(variant->getFlags() & QCF_NO_PARTIAL_ARGS)) {
+        return 0;
+    }
+    const AbstractFunctionSignature* sig = variant->getSignature();
+    size_t nargs = args ? args->size() : 0;
+    if (!qore_partial_call_args(sig, nargs)) {
+        return 0;
+    }
+    xsink->raiseException("RUNTIME-OVERLOAD-ERROR", "%s%s%s(%s) takes all its parameters without a default value or "
+        "none, but the call gives %zu argument(s)", class_name ? class_name : "", class_name ? "::" : "",
+        name ? name : "", sig->getSignatureText(), nargs);
+    return -1;
+}
+
 bool qore_variant_takes_call_arity(unsigned num_args, unsigned nparams, bool uses_extra_args) {
     return num_args <= nparams || uses_extra_args;
 }
@@ -5041,9 +5085,20 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
 
             int64 vflags = (*i)->getFlags();
 
-            // ignore "runtime noop" variants if necessary
-            if (qore_runtime_skip_noop_variant(po, vflags)) {
-                continue;
+            // the flags that few variants have are tested together, so the other variants pay one test for them
+            if (vflags & (QCF_NOOP | QCF_RUNTIME_NOOP | QCF_NO_PARTIAL_ARGS)) {
+                // ignore "runtime noop" variants if necessary
+                if (qore_runtime_skip_noop_variant(po, vflags)) {
+                    continue;
+                }
+                // a variant that takes all its parameters or none is not a candidate for a positional call that gives
+                // some of them (qore#7990); a named call is checked once its arguments are bound below
+                if constexpr (!NAMED) {
+                    if ((vflags & QCF_NO_PARTIAL_ARGS) && qore_partial_call_args((*i)->getSignature(), nargs)) {
+                        ++cnt;
+                        continue;
+                    }
+                }
             }
 
             // does the variant accept extra arguments?
@@ -5078,6 +5133,23 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
                     }
                 } else {
                     continue;
+                }
+            }
+
+            // a variant that takes all its parameters or none is not a candidate for a named call that gives some of
+            // them (qore#7990; a positional call is checked above)
+            if constexpr (NAMED) {
+                if (vflags & QCF_NO_PARTIAL_ARGS) {
+                    const AbstractFunctionSignature* sig = (*i)->getSignature();
+                    std::vector<bool> supplied(sig->numParams(), false);
+                    for (size_t p : positions) {
+                        if (p < supplied.size()) {
+                            supplied[p] = true;
+                        }
+                    }
+                    if (qore_partial_named_call_args(sig, supplied)) {
+                        continue;
+                    }
                 }
             }
 
@@ -5754,6 +5826,11 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
                     &candidate_inst, explicit_type_args, keep_plain, bound_deferred)) {
                 continue;
             }
+            // a variant that takes all its parameters or none does not match a call that gives some of them
+            // (qore#7990); it is skipped before the first binding is recorded, which a call resolved at run time keeps
+            if (((*i)->getFlags() & QCF_NO_PARTIAL_ARGS) && qore_partial_named_call_args(sig, cb.supplied)) {
+                continue;
+            }
             if (!first_bound) {
                 first_bound = *i;
                 first_binding = cb;
@@ -5865,6 +5942,7 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
                     && check_extra_args(sig, cb.arg_types)) {
                 continue;
             }
+
 
             if (!npv) {
                 pvariant = variant;
@@ -6377,6 +6455,12 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNoDiagnostics(c
                     continue;
                 }
 
+                // a variant that takes all its parameters or none does not match a call that gives some of them
+                // (qore#7990)
+                if (((*i)->getFlags() & QCF_NO_PARTIAL_ARGS) && qore_partial_call_args(sig, num_args)) {
+                    continue;
+                }
+
                 if (!npv) {
                     pvariant = variant;
                 } else {
@@ -6707,6 +6791,10 @@ bool QoreFunction::parseOtherVariantMayMatch(const AbstractQoreFunctionVariant* 
                     && check_extra_args(sig, argTypeInfo)) {
                 continue;
             }
+            // nor can a variant that takes all its parameters or none for a call that gives some of them (qore#7990)
+            if ((v->getFlags() & QCF_NO_PARTIAL_ARGS) && qore_partial_call_args(sig, num_args)) {
+                continue;
+            }
             // the variant is resolved instead of the chosen one at run time only for an argument without a value
             // that it accepts and the chosen variant does not; for arguments with values of their types, the
             // parse-time match already prefers the chosen one
@@ -6985,6 +7073,17 @@ const AbstractQoreFunctionVariant* QoreFunction::parseNamedBindingConflict(
             AbstractFunctionSignature* sig = v->getSignature();
             if (qore_param_names_match_at(bind_sig, sig, supplied)) {
                 continue;
+            }
+            // nor for a variant that takes all its parameters or none, which the positional resolution of the call never
+            // reaches when its arguments, padded up to the last one given, give some of its parameters (qore#7990)
+            if (v->getFlags() & QCF_NO_PARTIAL_ARGS) {
+                size_t padded = supplied.size();
+                while (padded && !supplied[padded - 1]) {
+                    --padded;
+                }
+                if (qore_partial_call_args(sig, padded)) {
+                    continue;
+                }
             }
             // a variant whose parameters at the positions of the arguments only accept no value (type nothing) is
             // given no value by the call however they are named, so passing the arguments by position gives it the
@@ -7289,6 +7388,12 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariant(const QoreProg
                 // now check if additional args are present
                 if ((sig->numParams() < num_args) && !uses_extra_args && strict_args &&
                     check_extra_args(sig, argTypeInfo)) {
+                    continue;
+                }
+
+                // a variant that takes all its parameters or none does not match a call that gives some of them
+                // (qore#7990)
+                if (((*i)->getFlags() & QCF_NO_PARTIAL_ARGS) && qore_partial_call_args(sig, num_args)) {
                     continue;
                 }
 

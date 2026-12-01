@@ -7037,6 +7037,11 @@ QoreValue QoreClass::evalPseudoMethod(const QoreMethod* m, const QoreExternalMet
         const QoreValue n, const QoreListNode* args, ExceptionSink* xsink) const {
     QORE_DBG_RUNTIME_CHOSEN_VARIANT();
     assert(isPseudoClass());
+    // a variant chosen by the caller is not called with some of its parameters if it takes all or none (qore#7990)
+    if (qore_check_chosen_variant_args(reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), args, getName(),
+            m ? m->getName() : nullptr, xsink)) {
+        return QoreValue();
+    }
     RuntimeConfig& rc = rc_get_current_ref();
     return priv->evalPseudoMethod(m, reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), n, args, rc,
         xsink);
@@ -10727,6 +10732,11 @@ QoreObject* QoreClass::execConstructorVariant(const QoreExternalMethodVariant* m
         ExceptionSink* xsink) const {
     RuntimeConfig& rc = rc_get_current_ref();
     QORE_DBG_RUNTIME_CHOSEN_VARIANT();
+    // a variant chosen by the caller is not called with some of its parameters if it takes all or none (qore#7990)
+    if (qore_check_chosen_variant_args(reinterpret_cast<const AbstractQoreFunctionVariant*>(mv), args, getName(),
+            "constructor", xsink)) {
+        return nullptr;
+    }
     return priv->execConstructor(xsink, rc, reinterpret_cast<const ConstructorMethodVariant*>(mv), args);
 }
 
@@ -16493,6 +16503,10 @@ QoreObject* qore_lexical_reflection_construct(LexicalSemanticPolicy policy, cons
         const QoreExternalMethodVariant* variant, const QoreListNode* args, const QoreTypeInfo* object_type,
         ExceptionSink* xsink) {
     QORE_DBG_RUNTIME_CHOSEN_VARIANT();
+    if (qore_check_chosen_variant_args(reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), args,
+            cls.getName(), "constructor", xsink)) {
+        return nullptr;
+    }
     return qore_class_private::get(cls)->execConstructor(policy, xsink, rc_get_current_ref(),
         reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), args, nullptr, false, object_type);
 }
@@ -16501,6 +16515,10 @@ QoreValue qore_lexical_reflection_method(LexicalSemanticPolicy policy, QoreObjec
         const QoreMethod& method, const QoreClass* class_ctx, const QoreExternalMethodVariant* variant,
         const QoreListNode* args, ExceptionSink* xsink) {
     QORE_DBG_RUNTIME_CHOSEN_VARIANT();
+    if (qore_check_chosen_variant_args(reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), args,
+            method.getClassName(), method.getName(), xsink)) {
+        return QoreValue();
+    }
     auto invoke = [&]() -> QoreValue {
         RuntimeConfig& rc = rc_get_current_ref();
         if (variant) return qore_method_private::evalNormalVariant(policy, method, xsink, rc, self, variant, args);
@@ -16518,6 +16536,10 @@ QoreValue qore_lexical_reflection_pseudo(LexicalSemanticPolicy policy, const Qor
         const QoreListNode* args, ExceptionSink* xsink) {
     QORE_DBG_RUNTIME_CHOSEN_VARIANT();
     assert(cls.isPseudoClass());
+    if (qore_check_chosen_variant_args(reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), args,
+            cls.getName(), method ? method->getName() : nullptr, xsink)) {
+        return QoreValue();
+    }
     return qore_class_private::get(cls)->evalPseudoMethod(policy, method,
         reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), value, args, rc_get_current_ref(), xsink);
 }
