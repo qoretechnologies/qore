@@ -1,0 +1,773 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - threads stopped by the data breakpoints of a debugger, and a thread that writes while another compares
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%allow-debugger
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class DataBreakpointTest
+
+#! the code of the debugged programs; "# L:<name>" marks a line that the tests refer to
+const Code = 'our int g = 0;
+our hash<auto> gh = {"a": 1, "b": {"c": (1, 2, 3)}};
+our hash<auto> gh2 = {"a": (1, 2)};
+our *object go;
+our int destroyed = 0;
+thread_local int tl = 0;
+
+class Foo {
+    public {
+        int x = 0;
+    }
+
+    destructor() {
+        ++destroyed;   # L:dtor
+    }
+}
+
+sub write_g(int v) {   # L:write_g
+    g = v;
+}
+
+sub write_g_twice(int v) {
+    g = v;
+    g = v;       # L:same
+    int n = 1;   # L:after_same
+    n++;         # L:after_same2
+}
+
+sub write_g_throw(int v) {
+    g = v;
+    throw "TEST-ERROR", "test";   # L:throw
+}
+
+sub write_paths() {
+    gh.b.c[1] = 20;
+    gh.a = 5;              # L:path_a
+    gh.b.c[0] = 9;         # L:path_c0
+    hash<auto> h2 = gh;    # L:path_cow
+    gh.b.c[1] = 30;
+    h2.b.c[1] = 99;        # L:path_after_cow
+    int n = 1;             # L:path_end
+    n++;
+}
+
+int sub local_test() {
+    int x = 1;
+    x = 2;        # L:local_watch
+    x = 2;        # L:local_same
+    x = 3;        # L:local_3
+    int y = x;    # L:local_after
+    return y;     # L:local_return
+}
+
+int sub local_cow() {
+    hash<auto> h = {"a": 1};
+    hash<auto> h2 = h;   # L:local_cow_watch
+    h.a = 2;
+    h2.a = 3;            # L:local_cow_after
+    int n = 1;           # L:local_cow_end
+    n++;
+    return h.a;
+}
+
+sub write_obj() {
+    go = new Foo();
+    go.x = 5;          # L:obj_member
+    go = new Foo();    # L:obj_replace
+    int n = 1;         # L:obj_end
+    n++;
+}
+
+sub wait_and_step(Queue q) {
+    int a = q.get();
+    a++;
+    a++;
+}
+
+sub write_gh2() {
+    gh2.a[0] = 5;
+}
+';
+
+#! records the events of the debugged threads; steps through every statement
+class DataDebugger inherits DebugProgram {
+    public {
+        Mutex m();
+        #! the stops for data breakpoints and the exception events, in order
+        list<hash<auto>> events = ();
+        #! closures to run in onStep() at the given lines, once, before the statement runs
+        hash<string, code> line_actions = {};
+        #! the number of stops for data breakpoints
+        Counter data_stops();
+        #! if set, the hits are recorded as this closure returns them, so that the values are not kept
+        *code hit_filter;
+    }
+
+    onAttach(ProgramControl pgm, reference rs, reference rts) {
+        rs = DebugStep;
+    }
+
+    onDetach(ProgramControl pgm, reference rs, reference rts) {
+    }
+
+    onStep(ProgramControl pgm, int bid, *int sid, *int bkid, reference flow, reference rs, reference rts) {
+        rs = DebugStep;
+        if (!sid) {
+            return;
+        }
+        string line = pgm.getStatementIdInfo(sid).start_line.toString();
+        *code action;
+        {
+            m.lock();
+            on_exit m.unlock();
+            action = remove line_actions{line};
+        }
+        if (action) {
+            action(pgm);
+        }
+    }
+
+    onFunctionEnter(ProgramControl pgm, int sid, reference rs, reference rts) {
+        rs = DebugStep;
+    }
+
+    onFunctionExit(ProgramControl pgm, int sid, reference result, reference rs, reference rts) {
+        rs = DebugStep;
+    }
+
+    onException(ProgramControl pgm, int sid, hash<auto> ex, reference dismiss, reference rs, reference rts) {
+        m.lock();
+        on_exit m.unlock();
+        events += {"type": "exception", "tid": gettid(), "line": pgm.getStatementIdInfo(sid).start_line,
+            "err": ex.err};
+        rs = DebugStep;
+    }
+
+    onExit(ProgramControl pgm, int sid, reference result, reference rs, reference rts) {
+    }
+
+    onDataBreakpoint(ProgramControl pgm, int sid, list<hash<DataBreakpointHit>> hits, reference rs,
+            reference rts) {
+        {
+            m.lock();
+            on_exit m.unlock();
+            events += {"type": "data", "tid": gettid(), "line": pgm.getStatementIdInfo(sid).start_line,
+                "hits": hit_filter ? (map hit_filter($1), hits) : hits};
+        }
+        data_stops.inc();
+        rs = DebugStep;
+    }
+
+    #! returns the stops for data breakpoints
+    list<hash<auto>> dataEvents() {
+        m.lock();
+        on_exit m.unlock();
+        return map $1, events, $1.type == "data";
+    }
+
+    setLineAction(int line, code action) {
+        m.lock();
+        on_exit m.unlock();
+        line_actions{line.toString()} = action;
+    }
+}
+
+#! a debugger whose class does not implement onDataBreakpoint(): the default does nothing
+class PlainDebugger inherits DebugProgram {
+    onAttach(ProgramControl pgm, reference rs, reference rts) {
+        rs = DebugRun;
+    }
+    onDetach(ProgramControl pgm, reference rs, reference rts) {
+    }
+    onStep(ProgramControl pgm, int bid, *int sid, *int bkid, reference flow, reference rs, reference rts) {
+    }
+    onFunctionEnter(ProgramControl pgm, int sid, reference rs, reference rts) {
+    }
+    onFunctionExit(ProgramControl pgm, int sid, reference result, reference rs, reference rts) {
+    }
+    onException(ProgramControl pgm, int sid, hash<auto> ex, reference dismiss, reference rs, reference rts) {
+    }
+    onExit(ProgramControl pgm, int sid, reference result, reference rs, reference rts) {
+    }
+}
+
+#! The data breakpoints of the debugger stop the thread that changes a watched value (qore#5565)
+class DataBreakpointTest inherits QUnit::Test {
+    private {
+        #! the lines of the markers in Code
+        hash<string, int> lines;
+    }
+
+    constructor() : QUnit::Test("DataBreakpointTest", "1.0") {
+        list<string> l = Code.split("\n");
+        for (int i = 0; i < l.size(); ++i) {
+            *list<*string> m = (l[i] =~ x/# L:([a-z_0-9]+)/);
+            if (m) {
+                lines{m[0]} = i + 1;
+            }
+        }
+
+        addTestCase("global variable", \globalTest());
+        addTestCase("same value", \sameValueTest());
+        addTestCase("no data breakpoint", \noWatchTest());
+        addTestCase("removed and disabled", \removedDisabledTest());
+        addTestCase("element paths and copy-on-write", \pathTest());
+        addTestCase("local variable", \localTest());
+        addTestCase("local variable copy-on-write", \localCowTest());
+        addTestCase("objects", \objectTest());
+        addTestCase("values set by the debugger", \debuggerSetTest());
+        addTestCase("exception", \exceptionTest());
+        addTestCase("writing thread stops", \threadTest());
+        addTestCase("no lock held while comparing", \compareGateTest());
+        addTestCase("invalid targets", \invalidTest());
+        addTestCase("access types", \accessTest());
+        addTestCase("program deleted or removed with data breakpoints", \lifetimeTest());
+        addTestCase("default onDataBreakpoint()", \defaultCallbackTest());
+        set_return_value(main());
+    }
+
+    private Program makeProgram() {
+        Program pgm(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+        pgm.parse(Code, "data-breakpoints");
+        pgm.run();
+        return pgm;
+    }
+
+    #! runs a function of the program in a new thread and returns the thread's ID
+    private int runInThread(Program pgm, string func, softlist<auto> args = ()) {
+        Queue q();
+        background sub () {
+            try {
+                pgm.callFunctionArgs(func, args);
+            } catch (hash<ExceptionInfo> ex) {
+                # the exception of write_g_throw()
+            }
+            q.push(gettid());
+        }();
+        return q.get();
+    }
+
+    globalTest() {
+        Program pgm = makeProgram();
+        DataDebugger d();
+        d.addProgram(pgm.getProgram());
+        on_exit d.removeProgram(pgm.getProgram());
+
+        int id = d.addDataBreakpoint(pgm.getProgram(), <DataBreakpointTarget>{"var": "g"});
+        assertGt(0, id);
+        list<hash<DataBreakpointInfo>> l = d.getDataBreakpoints(pgm.getProgram());
+        assertEq(1, l.size());
+        assertEq(id, l[0].id);
+        assertEq("g", l[0].target.var);
+        assertEq("write", l[0].target.access);
+        assertTrue(l[0].enabled);
+        assertTrue(l[0].active);
+        assertNothing(l[0].tid);
+
+        int tid = runInThread(pgm, "write_g", 5);
+        list<hash<auto>> ev = d.dataEvents();
+        assertEq(1, ev.size(), "one stop");
+        assertEq(tid, ev[0].tid, "the writing thread stops");
+        # the change in the last statement of the function is reported at its exit, at its block, which starts with
+        # its first statement
+        assertEq(lines.write_g + 1, ev[0].line);
+        assertEq(1, ev[0].hits.size());
+        assertEq(id, ev[0].hits[0].id);
+        assertEq(0, ev[0].hits[0].old_value);
+        assertEq(5, ev[0].hits[0].new_value);
+        assertEq("g", ev[0].hits[0].target.var);
+
+        # the next change has the previous value as its old value
+        runInThread(pgm, "write_g", 6);
+        ev = d.dataEvents();
+        assertEq(2, ev.size());
+        assertEq(5, ev[1].hits[0].old_value);
+        assertEq(6, ev[1].hits[0].new_value);
+    }
+
+    sameValueTest() {
+        Program pgm = makeProgram();
+        DataDebugger d();
+        d.addProgram(pgm.getProgram());
+        on_exit d.removeProgram(pgm.getProgram());
+
+        d.addDataBreakpoint(pgm.getProgram(), <DataBreakpointTarget>{"var": "g"});
+        runInThread(pgm, "write_g_twice", 3);
+        list<hash<auto>> ev = d.dataEvents();
+        # the first write stops before the second; the second, of the same value, does not stop
+        assertEq(1, ev.size());
+        assertEq(lines.same, ev[0].line);
+        assertEq(0, ev[0].hits[0].old_value);
+        assertEq(3, ev[0].hits[0].new_value);
+
+        # writing the value that the variable has does not stop
+        runInThread(pgm, "write_g", 3);
+        assertEq(1, d.dataEvents().size());
+    }
+
+    noWatchTest() {
+        Program pgm = makeProgram();
+        DataDebugger d();
+        d.addProgram(pgm.getProgram());
+        on_exit d.removeProgram(pgm.getProgram());
+
+        runInThread(pgm, "write_g", 3);
+        runInThread(pgm, "write_paths");
+        runInThread(pgm, "local_test");
+        assertEq(0, d.data_stops.getCount(), "no stop without a data breakpoint");
+        assertEq((), d.getDataBreakpoints(pgm.getProgram()));
+    }
+
+    removedDisabledTest() {
+        Program pgm = makeProgram();
+        DataDebugger d();
+        d.addProgram(pgm.getProgram());
+        on_exit d.removeProgram(pgm.getProgram());
+
+        int id = d.addDataBreakpoint(pgm.getProgram(), <DataBreakpointTarget>{"var": "g"});
+        d.setDataBreakpointEnabled(pgm.getProgram(), id, False);
+        assertFalse(d.getDataBreakpoints(pgm.getProgram())[0].enabled);
+        runInThread(pgm, "write_g", 1);
+        assertEq(0, d.data_stops.getCount(), "a disabled data breakpoint does not stop");
+
+        # enabled again: the value then is the old value
+        d.setDataBreakpointEnabled(pgm.getProgram(), id, True);
+        assertTrue(d.getDataBreakpoints(pgm.getProgram())[0].enabled);
+        runInThread(pgm, "write_g", 2);
+        list<hash<auto>> ev = d.dataEvents();
+        assertEq(1, ev.size());
+        assertEq(1, ev[0].hits[0].old_value);
+        assertEq(2, ev[0].hits[0].new_value);
+
+        d.removeDataBreakpoint(pgm.getProgram(), id);
+        assertEq((), d.getDataBreakpoints(pgm.getProgram()));
+        runInThread(pgm, "write_g", 3);
+        assertEq(1, d.data_stops.getCount(), "a removed data breakpoint does not stop");
+        assertThrows("DATA-BREAKPOINT-ERROR", \d.removeDataBreakpoint(), (pgm.getProgram(), id));
+        assertThrows("DATA-BREAKPOINT-ERROR", \d.setDataBreakpointEnabled(), (pgm.getProgram(), id, True));
+        assertThrows("DATA-BREAKPOINT-ERROR", \d.removeDataBreakpoint(), (pgm.getProgram(), 0));
+        assertThrows("DATA-BREAKPOINT-ERROR", \d.setDataBreakpointEnabled(), (pgm.getProgram(), -1, True));
+    }
+
+    pathTest() {
+        Program pgm = makeProgram();
+        DataDebugger d();
+        d.addProgram(pgm.getProgram());
+        on_exit d.removeProgram(pgm.getProgram());
+
+        int id = d.addDataBreakpoint(pgm.getProgram(), <DataBreakpointTarget>{"var": "gh", "path": ("b", "c", 1)});
+        int idh = d.addDataBreakpoint(pgm.getProgram(), <DataBreakpointTarget>{"var": "gh", "path": ("a",)});
+        assertEq(("b", "c", 1), d.getDataBreakpoints(pgm.getProgram())[0].target.path);
+        runInThread(pgm, "write_paths");
+        list<hash<auto>> ev = d.dataEvents();
+        # gh.b.c[1] = 20 stops before "gh.a = 5"; gh.a = 5 stops before the next statement; gh.b.c[0] = 9 does not
+        # stop; gh.b.c[1] = 30 after h2 = gh stops (the data breakpoint follows the variable); h2.b.c[1] = 99 does not
+        assertEq(3, ev.size(), sprintf("%y", ev));
+        assertEq(lines.path_a, ev[0].line);
+        assertEq(id, ev[0].hits[0].id);
+        assertEq(2, ev[0].hits[0].old_value);
+        assertEq(20, ev[0].hits[0].new_value);
+
+        assertEq(lines.path_c0, ev[1].line);
+        assertEq(idh, ev[1].hits[0].id);
+        assertEq(1, ev[1].hits[0].old_value);
+        assertEq(5, ev[1].hits[0].new_value);
+
+        assertEq(lines.path_after_cow, ev[2].line);
+        assertEq(id, ev[2].hits[0].id);
+        assertEq(20, ev[2].hits[0].old_value);
+        assertEq(30, ev[2].hits[0].new_value);
+
+        # a path that reaches no element gives no value
+        int idn = d.addDataBreakpoint(pgm.getProgram(), <DataBreakpointTarget>{"var": "gh", "path": ("b", "c", 10)});
+        int idk = d.addDataBreakpoint(pgm.getProgram(), <DataBreakpointTarget>{"var": "gh", "path": ("a", "x")});
+        assertEq(4, d.getDataBreakpoints(pgm.getProgram()).size());
+        pgm.setGlobalVarValue("gh", {"a": {"x": 1}, "b": {"c": (0,)}});
+        runInThread(pgm, "write_g", 1);
+        # the program's code did not write gh: a write in a thread with no debugger event stops no thread
+        assertEq(3, d.dataEvents().size());
+        d.removeDataBreakpoint(pgm.getProgram(), idn);
+        d.removeDataBreakpoint(pgm.getProgram(), idk);
+
+        # a container replaced as a whole
+        int idw = d.addDataBreakpoint(pgm.getProgram(), <DataBreakpointTarget>{"var": "gh2"});
+        runInThread(pgm, "write_gh2");
+        ev = d.dataEvents();
+        assertEq(4, ev.size());
+        assertEq(idw, ev[3].hits[0].id);
+        assertEq({"a": (1, 2)}, ev[3].hits[0].old_value);
+        assertEq({"a": (5, 2)}, ev[3].hits[0].new_value);
+    }
+
+    localTest() {
+        Program pgm = makeProgram();
+        DataDebugger d();
+        d.addProgram(pgm.getProgram());
+        on_exit d.removeProgram(pgm.getProgram());
+
+        int id;
+        # frame 0 is the closure, 1 onStep(), 2 the debugged function
+        d.setLineAction(lines.local_watch, sub (ProgramControl p) {
+            id = d.addDataBreakpoint(p, <DataBreakpointTarget>{"var": "x", "frame": 2});
+        });
+        int tid = runInThread(pgm, "local_test");
+        assertGt(0, id);
+        list<hash<auto>> ev = d.dataEvents();
+        assertEq(2, ev.size(), sprintf("%y", ev));
+        assertEq(tid, ev[0].tid);
+        assertEq(lines.local_same, ev[0].line);
+        assertEq(id, ev[0].hits[0].id);
+        assertEq(1, ev[0].hits[0].old_value);
+        assertEq(2, ev[0].hits[0].new_value);
+        assertEq(2, ev[0].hits[0].target.frame);
+        assertEq("x", ev[0].hits[0].target.var);
+
+        assertEq(lines.local_after, ev[1].line);
+        assertEq(2, ev[1].hits[0].old_value);
+        assertEq(3, ev[1].hits[0].new_value);
+
+        # the data breakpoint ended with the frame
+        list<hash<DataBreakpointInfo>> l = d.getDataBreakpoints(pgm.getProgram());
+        assertEq(1, l.size());
+        assertFalse(l[0].active);
+        assertEq(tid, l[0].tid);
+        assertThrows("DATA-BREAKPOINT-ERROR", "out of scope", \d.setDataBreakpointEnabled(), (pgm.getProgram(), id, True));
+        d.setDataBreakpointEnabled(pgm.getProgram(), id, False);
+        assertFalse(d.getDataBreakpoints(pgm.getProgram())[0].enabled);
+
+        # a new call has a new variable, which the ended data breakpoint does not watch
+        runInThread(pgm, "local_test");
+        assertEq(2, d.dataEvents().size());
+        d.removeDataBreakpoint(pgm.getProgram(), id);
+        assertEq((), d.getDataBreakpoints(pgm.getProgram()));
+
+        # a local variable that does not exist, a frame that does not exist
+        hash<auto> errs;
+        d.setLineAction(lines.local_same, sub (ProgramControl p) {
+            try {
+                d.addDataBreakpoint(p, <DataBreakpointTarget>{"var": "nonexistent", "frame": 2});
+            } catch (hash<ExceptionInfo> ex) {
+                errs.var = ex.err + ": " + ex.desc;
+            }
+            try {
+                d.addDataBreakpoint(p, <DataBreakpointTarget>{"var": "x", "frame": 1000});
+            } catch (hash<ExceptionInfo> ex) {
+                errs.frame = ex.err + ": " + ex.desc;
+            }
+            try {
+                # frame 0 is the closure of the debugger: not a frame of the debugged program
+                d.addDataBreakpoint(p, <DataBreakpointTarget>{"var": "p", "frame": 0});
+            } catch (hash<ExceptionInfo> ex) {
+                errs.other = ex.err + ": " + ex.desc;
+            }
+        });
+        runInThread(pgm, "local_test");
+        assertRegex("^DATA-BREAKPOINT-ERROR: there is no local variable 'nonexistent'", errs.var);
+        assertRegex("^DATA-BREAKPOINT-ERROR: frame 1000", errs.frame);
+        assertRegex("^DATA-BREAKPOINT-ERROR: frame 0 of the current thread is not a frame of the program",
+            errs.other);
+        assertEq((), d.getDataBreakpoints(pgm.getProgram()));
+    }
+
+    localCowTest() {
+        Program pgm = makeProgram();
+        DataDebugger d();
+        d.addProgram(pgm.getProgram());
+        on_exit d.removeProgram(pgm.getProgram());
+
+        int id;
+        d.setLineAction(lines.local_cow_watch, sub (ProgramControl p) {
+            id = d.addDataBreakpoint(p, <DataBreakpointTarget>{"var": "h", "path": ("a",), "frame": 2});
+        });
+        runInThread(pgm, "local_cow");
+        list<hash<auto>> ev = d.dataEvents();
+        # h.a = 2 after h2 = h stops; h2.a = 3 does not
+        assertEq(1, ev.size(), sprintf("%y", ev));
+        assertEq(lines.local_cow_after, ev[0].line);
+        assertEq(1, ev[0].hits[0].old_value);
+        assertEq(2, ev[0].hits[0].new_value);
+    }
+
+    objectTest() {
+        Program pgm = makeProgram();
+        DataDebugger d();
+        d.addProgram(pgm.getProgram());
+        on_exit d.removeProgram(pgm.getProgram());
+
+        # the debugger keeps no value: the objects live as long as the program keeps them
+        d.hit_filter = hash<auto> sub (hash<DataBreakpointHit> h) {
+            return {
+                "id": h.id,
+                "old_type": h.old_value.type(),
+                "new_type": h.new_value.type(),
+                "destroyed": pgm.getGlobalVariable("destroyed"),
+            };
+        };
+        int id = d.addDataBreakpoint(pgm.getProgram(), <DataBreakpointTarget>{"var": "go"});
+        runInThread(pgm, "write_obj");
+        list<hash<auto>> ev = d.dataEvents();
+        # the assignments of the objects stop; the change of a member does not
+        assertEq(2, ev.size(), sprintf("%y", ev));
+        assertEq(lines.obj_member, ev[0].line);
+        assertEq(id, ev[0].hits[0].id);
+        assertEq(Type::NothingType, ev[0].hits[0].old_type);
+        assertEq(Type::Object, ev[0].hits[0].new_type);
+        assertEq(0, ev[0].hits[0].destroyed);
+        # the snapshot does not keep the replaced object, which is destroyed by the assignment: the first debugger
+        # event after the assignment is the first statement of its destructor
+        assertEq(lines.dtor, ev[1].line);
+        assertEq(0, ev[1].hits[0].destroyed);
+        assertEq(Type::Object, ev[1].hits[0].new_type);
+        assertEq(1, pgm.getGlobalVariable("destroyed"));
+        assertEq(Type::Object, pgm.getGlobalVariable("go").type());
+    }
+
+    debuggerSetTest() {
+        Program pgm = makeProgram();
+        DataDebugger d();
+        d.addProgram(pgm.getProgram());
+        on_exit d.removeProgram(pgm.getProgram());
+
+        # a local variable set by the debugger while the thread is stopped
+        d.setLineAction(lines.local_watch, sub (ProgramControl p) {
+            d.addDataBreakpoint(p, <DataBreakpointTarget>{"var": "x", "frame": 2});
+        });
+        d.setLineAction(lines.local_same, sub (ProgramControl p) {
+            set_local_var_value(2, "x", 7);
+        });
+        runInThread(pgm, "local_test");
+        list<hash<auto>> ev = d.dataEvents();
+        # the value set by the debugger does not stop the thread, and is the old value of the next change
+        assertEq(3, ev.size(), sprintf("%y", ev));
+        assertEq(lines.local_same, ev[0].line);
+        assertEq(1, ev[0].hits[0].old_value);
+        assertEq(2, ev[0].hits[0].new_value);
+        assertEq(lines.local_3, ev[1].line);
+        assertEq(7, ev[1].hits[0].old_value);
+        assertEq(2, ev[1].hits[0].new_value);
+        assertEq(lines.local_after, ev[2].line);
+        assertEq(2, ev[2].hits[0].old_value);
+        assertEq(3, ev[2].hits[0].new_value);
+
+        # a global variable set by the debugger while the thread is stopped
+        d.addDataBreakpoint(pgm.getProgram(), <DataBreakpointTarget>{"var": "g"});
+        d.setLineAction(lines.after_same, sub (ProgramControl p) {
+            pgm.setGlobalVarValue("g", 42);
+        });
+        runInThread(pgm, "write_g_twice", 3);
+        ev = d.dataEvents();
+        assertEq(4, ev.size(), sprintf("%y", ev));
+        assertEq(lines.same, ev[3].line);
+        assertEq(0, ev[3].hits[0].old_value);
+        assertEq(3, ev[3].hits[0].new_value);
+        assertEq(42, pgm.getGlobalVariable("g"));
+    }
+
+    exceptionTest() {
+        Program pgm = makeProgram();
+        DataDebugger d();
+        d.addProgram(pgm.getProgram());
+        on_exit d.removeProgram(pgm.getProgram());
+
+        d.addDataBreakpoint(pgm.getProgram(), <DataBreakpointTarget>{"var": "g"});
+        runInThread(pgm, "write_g_throw", 7);
+        list<hash<auto>> ev;
+        {
+            d.m.lock();
+            on_exit d.m.unlock();
+            ev = d.events;
+        }
+        # the change stops the thread at the statement that raises the exception, before the exception event
+        assertEq("data", ev[0].type, sprintf("%y", ev));
+        assertEq(lines.throw, ev[0].line);
+        assertEq(7, ev[0].hits[0].new_value);
+        assertEq("exception", ev[1].type);
+        assertEq("TEST-ERROR", ev[1].err);
+        assertEq(1, d.data_stops.getCount());
+    }
+
+    threadTest() {
+        Program pgm = makeProgram();
+        DataDebugger d();
+        d.addProgram(pgm.getProgram());
+        on_exit d.removeProgram(pgm.getProgram());
+
+        d.addDataBreakpoint(pgm.getProgram(), <DataBreakpointTarget>{"var": "g"});
+        # a thread that steps while another thread writes the variable
+        Queue q();
+        Queue done();
+        background sub () {
+            pgm.callFunction("wait_and_step", q);
+            done.push(gettid());
+        }();
+        list<int> writers = ();
+        for (int i = 1; i <= 5; ++i) {
+            writers += runInThread(pgm, "write_g", i);
+        }
+        q.push(1);
+        int stepper = done.get();
+        list<hash<auto>> ev = d.dataEvents();
+        assertEq(5, ev.size());
+        for (int i = 0; i < 5; ++i) {
+            assertEq(writers[i], ev[i].tid, "the writing thread stops");
+            assertEq(i, ev[i].hits[0].old_value);
+            assertEq(i + 1, ev[i].hits[0].new_value);
+        }
+        assertEq((), (select ev, $1.tid == stepper), "the stepping thread does not stop");
+
+        # threads that write concurrently: each change is reported once, in a writing thread
+        list<int> tids = ();
+        Counter c(10);
+        for (int i = 0; i < 10; ++i) {
+            background sub () {
+                pgm.callFunction("write_g", 100 + i);
+                c.dec();
+            }();
+        }
+        c.waitForZero();
+        ev = d.dataEvents();
+        assertGe(6, ev.size());
+        assertLe(15, ev.size());
+        for (int i = 5; i < ev.size(); ++i) {
+            assertNeq(ev[i].hits[0].old_value, ev[i].hits[0].new_value);
+            assertNeq(stepper, ev[i].tid);
+        }
+        # the final value was reported by one of the stops
+        auto final_value = pgm.getGlobalVariable("g");
+        assertTrue(boolean(select ev, $1.hits[0].new_value == final_value), sprintf("%y in %y", final_value, ev));
+    }
+
+    compareGateTest() {
+        if (!exists_function("dbg_arm_data_breakpoint_gate")) {
+            testSkip("needs a debug build of the library");
+        }
+        Program pgm = makeProgram();
+        DataDebugger d();
+        d.addProgram(pgm.getProgram());
+        on_exit d.removeProgram(pgm.getProgram());
+
+        d.addDataBreakpoint(pgm.getProgram(), <DataBreakpointTarget>{"var": "gh2"});
+        call_function("dbg_arm_data_breakpoint_gate");
+        on_error call_function("dbg_release_data_breakpoint_gate");
+        Queue started();
+        Queue finished();
+        background sub () {
+            pgm.callFunction("write_gh2");
+            finished.push(gettid());
+        }();
+        # the debugged thread has read the value and stops before copying and comparing it
+        assertTrue(call_function("dbg_wait_data_breakpoint_gate", 60000), "the comparison reached the gate");
+        # another thread writes the watched variable meanwhile: no lock is held by the comparison
+        Queue written();
+        background sub () {
+            pgm.setGlobalVarValue("gh2", {"a": (7, 7)});
+            written.push(True);
+        }();
+        assertTrue(written.get(60000), "the write did not wait for the comparison");
+        call_function("dbg_release_data_breakpoint_gate");
+        int tid = finished.get();
+        list<hash<auto>> ev = d.dataEvents();
+        assertEq(1, ev.size());
+        assertEq(tid, ev[0].tid);
+        assertEq({"a": (1, 2)}, ev[0].hits[0].old_value);
+        assertEq({"a": (5, 2)}, ev[0].hits[0].new_value, "the value that was read");
+        assertEq({"a": (7, 7)}, pgm.getGlobalVariable("gh2"));
+    }
+
+    invalidTest() {
+        Program pgm = makeProgram();
+        DataDebugger d();
+        # not a debug target of the debugger
+        assertThrows("DATA-BREAKPOINT-ERROR", "not a debug target", \d.addDataBreakpoint(),
+            (pgm.getProgram(), <DataBreakpointTarget>{"var": "g"}));
+        assertThrows("DATA-BREAKPOINT-ERROR", "not a debug target", \d.getDataBreakpoints(), (pgm.getProgram(),));
+        assertThrows("DATA-BREAKPOINT-ERROR", "not a debug target", \d.removeDataBreakpoint(), (pgm.getProgram(), 1));
+        assertThrows("DATA-BREAKPOINT-ERROR", "not a debug target", \d.setDataBreakpointEnabled(), (pgm.getProgram(), 1, True));
+
+        d.addProgram(pgm.getProgram());
+        on_exit d.removeProgram(pgm.getProgram());
+        assertThrows("DATA-BREAKPOINT-ERROR", "no global variable 'nonexistent'", \d.addDataBreakpoint(),
+            (pgm.getProgram(), <DataBreakpointTarget>{"var": "nonexistent"}));
+        assertThrows("DATA-BREAKPOINT-ERROR", "no variable name", \d.addDataBreakpoint(),
+            (pgm.getProgram(), <DataBreakpointTarget>{"var": ""}));
+        assertThrows("DATA-BREAKPOINT-ERROR", "thread_local", \d.addDataBreakpoint(),
+            (pgm.getProgram(), <DataBreakpointTarget>{"var": "tl"}));
+        assertThrows("DATA-BREAKPOINT-ERROR", "list index must be >= 0", \d.addDataBreakpoint(),
+            (pgm.getProgram(), <DataBreakpointTarget>{"var": "gh", "path": ("b", -1)}));
+        assertThrows("DATA-BREAKPOINT-ERROR", "expecting a hash key", \d.addDataBreakpoint(),
+            (pgm.getProgram(), <DataBreakpointTarget>{"var": "gh", "path": (1.5,)}));
+        assertThrows("DATA-BREAKPOINT-ERROR", "frame", \d.addDataBreakpoint(),
+            (pgm.getProgram(), <DataBreakpointTarget>{"var": "x", "frame": -1}));
+        # a frame of the current thread, which is not a frame of the program
+        assertThrows("DATA-BREAKPOINT-ERROR", "not a frame of the program", \d.addDataBreakpoint(),
+            (pgm.getProgram(), <DataBreakpointTarget>{"var": "pgm", "frame": 0}));
+        # no data breakpoint was added
+        assertEq((), d.getDataBreakpoints(pgm.getProgram()));
+    }
+
+    accessTest() {
+        Program pgm = makeProgram();
+        DataDebugger d();
+        d.addProgram(pgm.getProgram());
+        on_exit d.removeProgram(pgm.getProgram());
+
+        assertThrows("DATA-BREAKPOINT-ERROR", "access type 'read' is not supported", \d.addDataBreakpoint(),
+            (pgm.getProgram(), <DataBreakpointTarget>{"var": "g", "access": "read"}));
+        assertThrows("DATA-BREAKPOINT-ERROR", "access type 'readWrite' is not supported", \d.addDataBreakpoint(),
+            (pgm.getProgram(), <DataBreakpointTarget>{"var": "g", "access": "readWrite"}));
+        assertThrows("DATA-BREAKPOINT-ERROR", "unknown access type 'other'", \d.addDataBreakpoint(),
+            (pgm.getProgram(), <DataBreakpointTarget>{"var": "g", "access": "other"}));
+        int id = d.addDataBreakpoint(pgm.getProgram(), <DataBreakpointTarget>{"var": "g", "access": "write"});
+        assertEq(1, d.getDataBreakpoints(pgm.getProgram()).size());
+        assertEq(id, d.getDataBreakpoints(pgm.getProgram())[0].id);
+    }
+
+    lifetimeTest() {
+        DataDebugger d();
+        {
+            Program pgm = makeProgram();
+            d.addProgram(pgm.getProgram());
+            d.addDataBreakpoint(pgm.getProgram(), <DataBreakpointTarget>{"var": "g"});
+            d.addDataBreakpoint(pgm.getProgram(), <DataBreakpointTarget>{"var": "gh", "path": ("b",)});
+            runInThread(pgm, "write_g", 1);
+            # the program is deleted with its data breakpoints, while it is a debug target
+            delete pgm;
+        }
+        assertEq(1, d.data_stops.getCount());
+
+        # a program removed from the debugger loses its data breakpoints
+        Program pgm = makeProgram();
+        d.addProgram(pgm.getProgram());
+        int id = d.addDataBreakpoint(pgm.getProgram(), <DataBreakpointTarget>{"var": "g"});
+        d.removeProgram(pgm.getProgram());
+        d.addProgram(pgm.getProgram());
+        on_exit d.removeProgram(pgm.getProgram());
+        assertEq((), d.getDataBreakpoints(pgm.getProgram()));
+        assertThrows("DATA-BREAKPOINT-ERROR", \d.removeDataBreakpoint(), (pgm.getProgram(), id));
+        runInThread(pgm, "write_g", 2);
+        assertEq(1, d.data_stops.getCount());
+
+        # the IDs of data breakpoints and breakpoints are distinct
+        Breakpoint b();
+        int id2 = d.addDataBreakpoint(pgm.getProgram(), <DataBreakpointTarget>{"var": "g"});
+        assertGt(id, id2);
+        assertGt(b.getBreakpointId(), id2);
+        assertThrows("BREAKPOINT-ERROR", \Breakpoint::resolveBreakpointId(), id2);
+    }
+
+    defaultCallbackTest() {
+        Program pgm = makeProgram();
+        PlainDebugger d();
+        d.addProgram(pgm.getProgram());
+        on_exit d.removeProgram(pgm.getProgram());
+        d.addDataBreakpoint(pgm.getProgram(), <DataBreakpointTarget>{"var": "g"});
+        runInThread(pgm, "write_g", 4);
+        assertEq(4, pgm.getGlobalVariable("g"));
+    }
+}

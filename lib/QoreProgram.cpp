@@ -4934,6 +4934,19 @@ void qore_program_private::onException(const AbstractStatement *statement, Debug
     }
 }
 
+void qore_program_private::onDataBreakpoint(const AbstractStatement* statement, const QoreListNode* hits,
+        DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink) {
+    AutoQoreCounterDec ad(&debug_program_counter, false);
+    qore_debug_program_private* p = getDebugProgram(ad);
+    if (p) {
+        // a warning for code registered while the debugger is attached (qore#7789)
+        deliverPendingDebuggerWarning();
+        p->onDataBreakpoint(pgm, statement, hits, rs, rts, xsink);
+    } else {
+        rs = DBG_RS_DETACH;
+    }
+}
+
 void qore_program_private::onExit(const StatementBlock *statement, QoreValue& returnValue, DebugRunStateEnum &rs, const AbstractStatement *&rts, ExceptionSink* xsink) {
     AutoQoreCounterDec ad(&debug_program_counter, false);
     qore_debug_program_private* p = getDebugProgram(ad);
@@ -5139,6 +5152,13 @@ int ThreadLocalProgramData::dbgStep(const StatementBlock* blockStatement, const 
     if (*xsink) {
         return 0;
     }
+    // the data breakpoints: a change made by the previous statement stops the thread before this one (qore#5565)
+    if (pgm->priv->data_watches.active()) {
+        dbgDataBreakpoints(statement ? statement : blockStatement, xsink);
+        if (*xsink || runState == DBG_RS_DETACH) {
+            return 0;
+        }
+    }
     int rc = 0;
     unsigned bkptId = 0;
     bool cond = runState == DBG_RS_STEP || (runState == DBG_RS_STEP_OVER && functionCallLevel == 0);
@@ -5160,6 +5180,7 @@ int ThreadLocalProgramData::dbgStep(const StatementBlock* blockStatement, const 
         runToStatement = nullptr;
         getProgram()->priv->onStep(blockStatement, statement, bkptId, rc, rs, rts, xsink);
         setRunState(rs, rts);
+        dbgDataBreakpointsResync(xsink);
         printd(5, "ThreadLocalProgramData::dbgStep() this: %p, rs: %d, rts: %p, rc: %d, xsink:%d\n", this, runState, runToStatement, rc, xsink && xsink->isEvent());
     }
     return rc;
@@ -5189,6 +5210,7 @@ int ThreadLocalProgramData::dbgSyntheticBlockStep(const StatementBlock* blockSta
         runToStatement = nullptr;
         getProgram()->priv->onStep(blockStatement, nullptr, 0, rc, rs, rts, xsink);
         setRunState(rs, rts);
+        dbgDataBreakpointsResync(xsink);
         printd(5, "ThreadLocalProgramData::dbgSyntheticBlockStep() this: %p, rs: %d, rts: %p, rc: %d, xsink:%d\n",
             this, runState, runToStatement, rc, xsink && xsink->isEvent());
     }
@@ -5205,6 +5227,13 @@ void ThreadLocalProgramData::dbgFunctionEnter(const StatementBlock* statement, E
         if (*xsink) {
             return;
         }
+        // a change made before the call stops the thread at the entry of the function (qore#5565)
+        if (pgm->priv->data_watches.active()) {
+            dbgDataBreakpoints(statement, xsink);
+            if (*xsink) {
+                return;
+            }
+        }
     }
     if (runState == DBG_RS_STOPPED || runState == DBG_RS_DETACH) {
         // no code
@@ -5217,6 +5246,7 @@ void ThreadLocalProgramData::dbgFunctionEnter(const StatementBlock* statement, E
         runToStatement = nullptr;
         getProgram()->priv->onFunctionEnter(statement, rs, rts, xsink);
         setRunState(rs, rts);
+        dbgDataBreakpointsResync(xsink);
         printd(5, "ThreadLocalProgramData::dbgFunctionEnter() this: %p, rs: %d, rts: %p, xsink: %d\n", this, runState, runToStatement, xsink && xsink->isEvent());
     } else if (runState == DBG_RS_STEP_OVER && functionCallLevel == 0) {
         functionCallLevel = 1;
@@ -5236,6 +5266,16 @@ void ThreadLocalProgramData::dbgFunctionExit(const StatementBlock* statement, Qo
             dbgDropAttachFrames(live - 1);
         }
     }
+    qore_program_private* pp = pgm->priv;
+    // a change made by the last statement of the function stops the thread at its exit (qore#5565)
+    if (pp->data_watches.active() && runState != DBG_RS_STOPPED && runState != DBG_RS_DETACH) {
+        dbgDataBreakpoints(statement, xsink);
+    }
+    // the watches of the local variables of the frame end with it, also those that are disabled: the frame boundary
+    // of the function is still on the stack of local variables
+    if (dbg_data_watches.load(std::memory_order_relaxed)) {
+        pp->data_watches.frameExit(this, lvstack.getFrameCount());
+    }
     dbgFunctionExitIntern(statement, returnValue, xsink);
 }
 
@@ -5252,6 +5292,7 @@ void ThreadLocalProgramData::dbgFunctionExitIntern(const StatementBlock* stateme
         runToStatement = nullptr;
         getProgram()->priv->onFunctionExit(statement, returnValue, rs, rts, xsink);
         setRunState(rs, rts);
+        dbgDataBreakpointsResync(xsink);
         printd(5, "ThreadLocalProgramData::dbgFunctionExit() this: %p, rs: %d, rts: %p, xsink: %d\n", this, runState, runToStatement, xsink && xsink->isEvent());
     } else if (functionCallLevel > 0) {
         functionCallLevel--;
@@ -5278,6 +5319,13 @@ void ThreadLocalProgramData::dbgException(const AbstractStatement* statement, Ex
             dbgFlushReturnedFrames(&frame_xsink);
             xsink->assimilate(frame_xsink);
         }
+        // a change made before the exception stops the thread first (qore#5565)
+        if (pgm->priv->data_watches.active() && runState != DBG_RS_STOPPED && runState != DBG_RS_DETACH) {
+            dbgDataBreakpoints(statement, xsink);
+            if (runState == DBG_RS_DETACH) {
+                return;
+            }
+        }
         functionCallLevel = 0;
         DebugRunStateEnum rs = runState;
         const AbstractStatement* rts = runToStatement;
@@ -5285,8 +5333,73 @@ void ThreadLocalProgramData::dbgException(const AbstractStatement* statement, Ex
         runToStatement = nullptr;
         getProgram()->priv->onException(statement, rs, rts, xsink);
         setRunState(rs, rts);
+        dbgDataBreakpointsResync(xsink);
         printd(5, "ThreadLocalProgramData::dbgException() this: %p, rs: %d, rts: %p, xsink: %d\n", this, runState, runToStatement, xsink && xsink->isEvent());
     }
+}
+
+void ThreadLocalProgramData::dbgDataBreakpoints(const AbstractStatement* statement, ExceptionSink* xsink) {
+    assert(runState != DBG_RS_STOPPED && runState != DBG_RS_DETACH);
+    qore_program_private* pp = pgm->priv;
+    // an error of the comparison is raised to the code at the event, after an exception that it raises already
+    ExceptionSink wsink;
+    ReferenceHolder<QoreListNode> hits(pp->data_watches.check(this, &wsink), &wsink);
+    if (hits) {
+        printd(5, "ThreadLocalProgramData::dbgDataBreakpoints() this: %p, rs: %d, hits: %d, tid: %d\n", this, runState,
+            (int)hits->size(), q_gettid());
+        functionCallLevel = 0;
+        DebugRunStateEnum rs = runState;
+        const AbstractStatement* rts = runToStatement;
+        // restores the run state if the callback ends with a C++ exception
+        class RunStateGuard {
+        public:
+            RunStateGuard(ThreadLocalProgramData& tlpd, DebugRunStateEnum rs, const AbstractStatement* rts)
+                    : tlpd(tlpd), rs(rs), rts(rts) {
+            }
+            ~RunStateGuard() {
+                if (active) {
+                    tlpd.runState = rs;
+                    tlpd.runToStatement = rts;
+                }
+            }
+            bool active = true;
+        private:
+            ThreadLocalProgramData& tlpd;
+            DebugRunStateEnum rs;
+            const AbstractStatement* rts;
+        } rsg(*this, rs, rts);
+        runState = DBG_RS_STOPPED;
+        runToStatement = nullptr;
+        pp->onDataBreakpoint(statement, *hits, rs, rts, xsink);
+        rsg.active = false;
+        setRunState(rs, rts);
+        // the values that the debugger set while the thread was stopped
+        hits = nullptr;
+        dbgDataBreakpointsResync(&wsink);
+        printd(5, "ThreadLocalProgramData::dbgDataBreakpoints() this: %p, rs: %d, rts: %p, xsink: %d\n", this,
+            runState, runToStatement, xsink && xsink->isEvent());
+    }
+    hits = nullptr;
+    if (wsink) {
+        xsink->assimilate(wsink);
+    }
+}
+
+void ThreadLocalProgramData::dbgDataBreakpointsResync(ExceptionSink* xsink) {
+    qore_program_private* pp = pgm->priv;
+    if (!pp->data_watches.active()) {
+        return;
+    }
+    // the snapshots of the values that the debugger set while the thread was stopped, which do not stop the thread
+    ExceptionSink wsink;
+    pp->data_watches.check(this, &wsink, false);
+    if (wsink) {
+        xsink->assimilate(wsink);
+    }
+}
+
+void ThreadLocalProgramData::dbgDropDataWatches() {
+    pgm->priv->data_watches.dropThread(this);
 }
 
 void qore_program_private::dbgRunExit(QoreValue& rv, ExceptionSink* xsink) {
@@ -7295,6 +7408,26 @@ void QoreDebugProgram::onException(QoreProgram *pgm, const AbstractStatement *st
 void QoreDebugProgram::onExit(QoreProgram *pgm, const StatementBlock *statement, QoreValue& returnValue, DebugRunStateEnum &rs, const AbstractStatement* &rts, ExceptionSink* xsink) {
 }
 
+void QoreDebugProgram::onDataBreakpoint(QoreProgram* pgm, const AbstractStatement* statement,
+        const QoreListNode* hits, DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink) {
+}
+
+unsigned QoreDebugProgram::addDataBreakpoint(QoreProgram* pgm, const QoreHashNode* target, ExceptionSink* xsink) {
+    return priv->addDataBreakpoint(pgm, target, xsink);
+}
+
+int QoreDebugProgram::removeDataBreakpoint(QoreProgram* pgm, unsigned id, ExceptionSink* xsink) {
+    return priv->removeDataBreakpoint(pgm, id, xsink);
+}
+
+int QoreDebugProgram::setDataBreakpointEnabled(QoreProgram* pgm, unsigned id, bool enabled, ExceptionSink* xsink) {
+    return priv->setDataBreakpointEnabled(pgm, id, enabled, xsink);
+}
+
+QoreListNode* QoreDebugProgram::getDataBreakpoints(QoreProgram* pgm, ExceptionSink* xsink) {
+    return priv->getDataBreakpoints(pgm, xsink);
+}
+
 void QoreDebugProgram::onWarning(QoreProgram* pgm, const char* err, const char* desc, const QoreHashNode* info,
         ExceptionSink* xsink) {
     // the warning as the runtime wrote it before qore#7789
@@ -7945,6 +8078,11 @@ static QoreForkRWLock breakpoint_fork_handler(qore_program_private::getBreakpoin
     "breakpoints");
 bkp_list_t QoreBreakpoint::breakpointList;
 unsigned QoreBreakpoint::breakpointIdCounter = 1;
+
+unsigned qore_breakpoint_ops::allocateBreakpointId() {
+    QoreAutoRWWriteLocker al(&QoreBreakpoint::lck_breakpoint);
+    return QoreBreakpoint::breakpointIdCounter++;
+}
 
 void qore_breakpoint_ops::unassignAllStatementsImpl(QoreBreakpoint* b) {
     for (std::list<AbstractStatement*>::iterator it = b->statementList.begin(); it != b->statementList.end(); ++it) {

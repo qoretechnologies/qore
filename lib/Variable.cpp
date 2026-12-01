@@ -326,7 +326,7 @@ int qore_gvar_ref_u::write(ExceptionSink* xsink) const {
 Var::Var(Var* ref, bool ro, bool is_thread_local, const char* import_as) : loc(ref->loc), val(QV_Ref),
         is_ref(true),
         name(import_as ? import_as : ref->name),
-        typeInfo(ref->typeInfo), pub(false), finalized(false), is_thread_local(false) {
+        typeInfo(ref->typeInfo), pub(false), is_thread_local(false) {
     ref->ROreference();
     // set local reference
     val.v.setPtr(ref, ro);
@@ -578,6 +578,21 @@ int Var::checkModuleVarWrite(ExceptionSink* xsink) const {
     return -1;
 }
 
+int Var::checkWriteFlags(ExceptionSink* xsink) const {
+    // a thread_local variable is also finalized in a thread that is ending, for that thread only
+    uint8_t flags = write_flags.load(std::memory_order_relaxed);
+    if ((flags & VAR_FINALIZED) || (is_thread_local && thread_local_vars_finalizing())) {
+        xsink->raiseException("DESTRUCTOR-ERROR", "illegal variable assignment after second phase of variable " \
+            "destruction");
+        return -1;
+    }
+    // the thread compares the watches of the variable at its next debugger event (qore#5565)
+    if (flags & VAR_WATCHED) {
+        qore_data_watch_note_write(this);
+    }
+    return 0;
+}
+
 int Var::getLValue(LValueHelper& lvh, bool for_remove) const {
     return getLValueIntern(lvh, for_remove, true);
 }
@@ -646,6 +661,10 @@ void Var::removeIntern(LValueRemoveHelper& lvrh, bool check_import) {
         return;
     }
 
+    // the thread compares the watches of the variable at its next debugger event (qore#5565)
+    if (write_flags.load(std::memory_order_relaxed) & VAR_WATCHED) {
+        qore_data_watch_note_write(this);
+    }
     if (is_thread_local) {
         lvrh.doRemove((QoreLValueGeneric&)val, typeInfo);
     } else {

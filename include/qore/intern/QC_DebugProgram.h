@@ -37,6 +37,14 @@ DLLEXPORT extern qore_classid_t CID_DEBUGPROGRAM;
 DLLLOCAL extern QoreClass* QC_DEBUGPROGRAM;
 DLLLOCAL QoreClass *initDebugProgramClass(QoreNamespace& ns);
 
+// the hashdecls of the data breakpoints (qore#5565)
+DLLLOCAL extern const TypedHashDecl* hashdeclDataBreakpointTarget;
+DLLLOCAL extern const TypedHashDecl* hashdeclDataBreakpointHit;
+DLLLOCAL extern const TypedHashDecl* hashdeclDataBreakpointInfo;
+DLLLOCAL TypedHashDecl* init_hashdecl_DataBreakpointTarget(QoreNamespace& ns);
+DLLLOCAL TypedHashDecl* init_hashdecl_DataBreakpointHit(QoreNamespace& ns);
+DLLLOCAL TypedHashDecl* init_hashdecl_DataBreakpointInfo(QoreNamespace& ns);
+
 #include <qore/QoreDebugProgram.h>
 #include <qore/ReferenceArgumentHelper.h>
 #include "qore/intern/qore_thread_intern.h"
@@ -268,6 +276,16 @@ public:
       } else {
          xsink2.clear();
       }
+   }
+
+   //! calls DebugProgram::onDataBreakpoint() (qore#5565)
+   DLLLOCAL virtual void onDataBreakpoint(QoreProgram* pgm, const AbstractStatement* statement,
+         const QoreListNode* hits, DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink) override {
+      ExceptionSink xsink2;
+      QoreValue params[2];
+      params[0] = pgm->getStatementId(statement);
+      params[1] = hits->listRefSelf();
+      callMethod("onDataBreakpoint", pgm, 2, params, rs, rts, xsink, xsink2);
    }
 
    DLLLOCAL virtual void onExit(QoreProgram *pgm, const StatementBlock *blockStatement, QoreValue& returnValue, DebugRunStateEnum &rs, const AbstractStatement* &rts, ExceptionSink* xsink) override {

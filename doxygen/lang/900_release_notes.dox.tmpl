@@ -1567,6 +1567,12 @@
     <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par Data Breakpoints
+    @ref Qore::DebugProgram::addDataBreakpoint() "DebugProgram::addDataBreakpoint()" watches a global or local
+    variable, or an element of its value, and stops the thread that changes it with
+    @ref Qore::DebugProgram::onDataBreakpoint() "DebugProgram::onDataBreakpoint()" (see @ref debugging_data_breakpoints;
+    <a href="https://github.com/qoretechnologies/qore/issues/5565">issue 5565</a>).
+
     @par Debuggers Get the Runtime's Warnings
     @ref Qore::DebugProgram::onWarning() "DebugProgram::onWarning()" gives a debugger the warnings about the programs
     that it debugs, such as the warning for code compiled without \c qcc \c -g, which DebugProgramControl sends to its

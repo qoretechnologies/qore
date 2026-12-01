@@ -173,6 +173,58 @@
     At the stop at the start of a program, before its first statement, the thread has not entered the code of the
     program: expressions are evaluated with its code and global variables, and there are no local variables.
 
+    @subsection debugging_data_breakpoints Data Breakpoints
+
+    A data breakpoint stops the thread that changes a watched value: a global variable, or a local variable of a
+    frame, or an element of its value given by a path of hash keys and list indices.  A debugger adds one with
+    @ref Qore::DebugProgram::addDataBreakpoint() "DebugProgram::addDataBreakpoint()" and gets the stops with
+    @ref Qore::DebugProgram::onDataBreakpoint() "DebugProgram::onDataBreakpoint()", with the old and the new value of
+    each data breakpoint whose value changed (@ref Qore::DataBreakpointHit "DataBreakpointHit"):
+
+    @code{.py}
+class MyDebugger inherits DebugProgram {
+    # ... the other callbacks
+
+    onDataBreakpoint(ProgramControl pgm, int statement_id, list<hash<DataBreakpointHit>> hits, reference rs,
+            reference rts) {
+        foreach hash<DataBreakpointHit> hit in (hits) {
+            printf("%s%y: %y -> %y\n", hit.target.var, hit.target.path ?? (), hit.old_value, hit.new_value);
+        }
+        rs = DebugStep;
+    }
+}
+
+MyDebugger dbg();
+dbg.addProgram(pgm);
+# stops the thread that changes the "port" key of the global variable "config"
+int id = dbg.addDataBreakpoint(pgm, <DataBreakpointTarget>{"var": "config", "path": ("port",)});
+    @endcode
+
+    - The thread stops at its next debugger event after the statement that made the change: before the next statement,
+      at the exit of the function when the change was made by its last statement, or before the exception event of an
+      exception.  A step or breakpoint stop at the same statement follows, according to the run state that the method
+      returns.
+    - Only a change of the value stops: writing the value that the variable has does not, and the value is compared
+      as with the @ref logical_absolute_equality_operator "=== operator": same type and value, hashes and lists element
+      by element, objects by identity.  The members of an object are not watched: a data breakpoint on a variable
+      that holds an object stops when another object is assigned.
+    - A data breakpoint follows the variable: after <tt>h2 = h; h.a = 1</tt>, a data breakpoint on \c h.a stops, and
+      nothing is reported for \c h2.
+    - A data breakpoint of a global variable stops the thread that wrote the variable.  A thread that runs no code of
+      the program (the code of another program that imports the variable, the API) is not stopped, and its change is
+      reported when a thread of the program writes the variable again.
+    - A local variable is given with its frame in the current thread, counted as for
+      @ref Qore::get_local_vars() "get_local_vars()", so a debugger adds the data breakpoint in a callback of the
+      thread, where frame \c 1 is the debugged code.  The data breakpoint ends with the frame
+      (@ref Qore::DataBreakpointInfo::active "DataBreakpointInfo::active" is @ref False); the last change of the
+      variable before its frame ends is not reported.
+    - Only write access is supported: \c read and \c readWrite data breakpoints raise \c DATA-BREAKPOINT-ERROR.
+    - \c thread_local variables, closure-bound variables and the members of objects cannot be watched.
+    - The data breakpoints of a program end when it is removed from the debugger.  Their IDs are distinct from the IDs
+      of breakpoints.
+    - A program without a data breakpoint, and a write of a variable that no data breakpoint watches, run as without
+      them.
+
     @subsection debugging_warnings Warnings
 
     The runtime gives a debugger the warnings that concern the programs that it debugs with
@@ -423,9 +475,11 @@ qdbg-remote localhost:8001 < commands.txt
 
     - A breakpoint is on a statement, so an expression with more than one call, such as <tt>f(g(x))</tt>, has one
       breakpoint location.
-    - Data breakpoints, which stop when a value changes
-      (<a href="https://github.com/qoretechnologies/qore/issues/5565">issue 5565</a>), jumping to a line and restarting
-      a frame (<a href="https://github.com/qoretechnologies/qore/issues/5566">issue 5566</a>) are not supported.
+    - Data breakpoints (see @ref debugging_data_breakpoints) are only available to debuggers written with
+      @ref Qore::DebugProgram "DebugProgram" so far: the debug protocol, \c qdbg and the Visual Studio Code adapter do
+      not support them yet (<a href="https://github.com/qoretechnologies/qore/issues/5565">issue 5565</a>).
+    - Jumping to a line and restarting a frame
+      (<a href="https://github.com/qoretechnologies/qore/issues/5566">issue 5566</a>) are not supported.
     - AOT-compiled code gets complete debug support only when it is compiled with <tt>qcc -g</tt>: code compiled
       without it can miss the entry and exit of calls, some of its functions cannot be stepped, and a warning is
       printed once when a debugger attaches (see @ref aot_debugging).  The user modules of the %Qore build are

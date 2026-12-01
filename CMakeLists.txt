@@ -1848,6 +1848,7 @@ set(LIBQORE_CPP_SRC
     lib/WeakListReferenceNode.cpp
     lib/WeakHashReferenceNode.cpp
     lib/QoreProgram.cpp
+    lib/QoreDataBreakpoint.cpp
     lib/QoreProgramHelper.cpp
     lib/ProgramThreadHub.cpp
     lib/QoreNamespace.cpp
@@ -2220,6 +2221,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_SOURCE_DIR}/lib/ThreadClosureVariableStack.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/ThreadLocalVariableData.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreProgram.cpp\"
+#include \"${CMAKE_SOURCE_DIR}/lib/QoreDataBreakpoint.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreProgramHelper.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/ProgramThreadHub.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreNamespace.cpp\"
