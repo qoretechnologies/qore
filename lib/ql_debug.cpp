@@ -33,6 +33,7 @@
 #include <qore/QoreSocketObject.h>
 #include <qore/QoreFuture.h>
 #include <qore/AsyncCompletionAction.h>
+#include "qore/intern/QoreClosureNode.h"
 #include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/QC_CallContext.h"
 #include "qore/intern/QoreHashNodeIntern.h"
@@ -34362,6 +34363,9 @@ struct ProgramEntryHold {
     bool held = false;
     //! the thread may continue
     bool released = false;
+    //! the signature of code of the armed Program was read by a fast path of native code before a thread was held
+    //! (see qore_dbg_program_code_read_hook)
+    bool read_early = false;
 };
 
 ProgramEntryHold& program_entry_hold() {
@@ -34384,6 +34388,29 @@ void dbg_hold_program_entry_hook(QoreProgram* pgm) {
     h.held = false;
     h.cond.notify_all();
 }
+
+void dbg_program_code_read_hook(const QoreProgram* pgm) {
+    ProgramEntryHold& h = program_entry_hold();
+    std::lock_guard<std::mutex> l(h.m);
+    if (h.pgm && pgm == h.pgm && !h.held) {
+        h.read_early = true;
+    }
+}
+
+//! arms the hold of the entry into the given Program; see f_dbg_hold_program_entry()
+void dbg_arm_program_entry_hold(QoreProgram* pgm, ExceptionSink* xsink) {
+    ProgramEntryHold& h = program_entry_hold();
+    std::lock_guard<std::mutex> l(h.m);
+    if (h.pgm || h.held) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "a Program entry hold is already armed or holds a thread");
+        return;
+    }
+    h.pgm = pgm;
+    h.released = false;
+    h.read_early = false;
+    qore_dbg_program_entry_hook.store(dbg_hold_program_entry_hook);
+    qore_dbg_program_code_read_hook.store(dbg_program_code_read_hook);
+}
 }
 
 //! arms a hold of the next thread that holds the given Program for a call of its code from another Program; see
@@ -34397,16 +34424,118 @@ static QoreValue f_dbg_hold_program_entry(const QoreListNode* params, RuntimeCon
     if (!pgm) {
         return QoreValue();
     }
-    ProgramEntryHold& h = program_entry_hold();
-    std::lock_guard<std::mutex> l(h.m);
-    if (h.pgm || h.held) {
-        xsink->raiseException("DBG-ARGUMENT-ERROR", "a Program entry hold is already armed or holds a thread");
+    dbg_arm_program_entry_hold(*pgm, xsink);
+    return QoreValue();
+}
+
+//! arms a hold of the next thread that holds the Program of the given closure for a call of its code from another
+//! Program (the closure of a module, whose Program has no Program object); see ProgramEntryHold
+/** @throw DBG-ARGUMENT-ERROR the value is not a closure, or a hold is already armed or holds a thread
+*/
+static QoreValue f_dbg_hold_program_entry_closure(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreValue v = get_param_value(params, 0);
+    const AbstractQoreNode* n = v.hasNode() ? v.getInternalNode() : nullptr;
+    if (!n || n->getType() != NT_RUNTIME_CLOSURE) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "the value is not a closure");
         return QoreValue();
     }
-    h.pgm = *pgm;
-    h.released = false;
-    qore_dbg_program_entry_hook.store(dbg_hold_program_entry_hook);
+    QoreProgram* pgm = static_cast<const QoreClosureBase*>(n)->getProgram();
+    if (!pgm) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "the closure has no Program");
+        return QoreValue();
+    }
+    dbg_arm_program_entry_hold(pgm, xsink);
     return QoreValue();
+}
+
+//! returns True if the signature of code of the Program of the last hold was read by a fast path of native code
+//! before a thread was held (see qore_dbg_program_code_read_hook)
+static QoreValue f_dbg_program_entry_read_early(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    ProgramEntryHold& h = program_entry_hold();
+    std::lock_guard<std::mutex> l(h.m);
+    return h.read_early;
+}
+
+namespace {
+//! runs qore_stop_module_uncounted_entries() in a thread of its own, as the module cleanup at the end of the process
+//! runs it while other threads can still run Qore code
+struct ModuleUncountedStop {
+    std::mutex m;
+    std::condition_variable cond;
+    //! the thread running the stop
+    std::thread thr;
+    //! the stop waits for a thread's entries
+    bool waiting = false;
+    //! the stop has returned
+    bool stopped = false;
+};
+
+ModuleUncountedStop& module_uncounted_stop() {
+    // not destroyed: the stop's thread is joined by dbg_wait_module_uncounted_stopped()
+    static ModuleUncountedStop* s = new ModuleUncountedStop;
+    return *s;
+}
+
+void dbg_module_uncounted_stop_wait_hook() {
+    ModuleUncountedStop& s = module_uncounted_stop();
+    std::lock_guard<std::mutex> l(s.m);
+    s.waiting = true;
+    s.cond.notify_all();
+}
+}
+
+//! starts qore_stop_module_uncounted_entries() in a thread of its own; for a child process that ends afterwards
+/** @throw DBG-ARGUMENT-ERROR a stop was started already
+*/
+static QoreValue f_dbg_stop_module_uncounted_entries_async(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    ModuleUncountedStop& s = module_uncounted_stop();
+    std::lock_guard<std::mutex> l(s.m);
+    if (s.thr.joinable() || s.stopped) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "the entries without the thread count were stopped already");
+        return QoreValue();
+    }
+    qore_dbg_module_uncounted_stop_wait_hook.store(dbg_module_uncounted_stop_wait_hook);
+    try {
+        s.thr = std::thread([&s]() {
+            qore_stop_module_uncounted_entries();
+            std::lock_guard<std::mutex> tl(s.m);
+            s.stopped = true;
+            s.cond.notify_all();
+        });
+    } catch (std::exception& e) {
+        xsink->raiseException("DBG-ERROR", "cannot start the thread: %s", e.what());
+    }
+    return QoreValue();
+}
+
+//! waits for the stop to wait for a thread's entries; returns False if it did not within the timeout
+static QoreValue f_dbg_wait_module_uncounted_stop_waiting(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 timeout_ms = get_param_value(params, 0).getAsBigInt();
+    ModuleUncountedStop& s = module_uncounted_stop();
+    std::unique_lock<std::mutex> l(s.m);
+    return s.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [&s]() { return s.waiting; });
+}
+
+//! waits for the stop to return and joins its thread; returns False if it did not return within the timeout
+static QoreValue f_dbg_wait_module_uncounted_stopped(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 timeout_ms = get_param_value(params, 0).getAsBigInt();
+    ModuleUncountedStop& s = module_uncounted_stop();
+    std::thread t;
+    {
+        std::unique_lock<std::mutex> l(s.m);
+        if (!s.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [&s]() { return s.stopped; })) {
+            return false;
+        }
+        t = std::move(s.thr);
+    }
+    if (t.joinable()) {
+        t.join();
+    }
+    return true;
 }
 
 //! waits for a thread to be held; returns False if none was within the timeout
@@ -42666,6 +42795,16 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_hold_program_entry", f_dbg_hold_program_entry, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 1, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm");
+    qns.addBuiltinVariant("dbg_hold_program_entry", f_dbg_hold_program_entry_closure, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "closure");
+    qns.addBuiltinVariant("dbg_program_entry_read_early", f_dbg_program_entry_read_early, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo);
+    qns.addBuiltinVariant("dbg_stop_module_uncounted_entries_async", f_dbg_stop_module_uncounted_entries_async,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_wait_module_uncounted_stop_waiting", f_dbg_wait_module_uncounted_stop_waiting,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_wait_module_uncounted_stopped", f_dbg_wait_module_uncounted_stopped, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_wait_program_entry_held", f_dbg_wait_program_entry_held, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_continue_program_entry", f_dbg_continue_program_entry, QCF_NO_FLAGS,

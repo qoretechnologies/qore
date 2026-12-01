@@ -6003,10 +6003,12 @@ DLLLOCAL bool qore_reference_program_needs_entry(const QoreProgram* p, int& tid)
     deletion has started refuses the call, which then takes the generic call path, which refuses it with
     \c PROGRAM-ERROR.
 
-    The call needs no hold when the Program is the thread's current Program, which the thread is counted in, a
-    Program that the thread deletes (see qore_reference_program_needs_entry()), or a module's Program (module
-    lifetime), which is deleted only by the module cleanup at the end of the process, as the call-reference entries of
-    native code assume (see qore_rt_call_ref_closure_t() in JITRuntime.cpp).
+    The call needs no hold when the Program is the one that the thread has entered (its current Program, where it
+    runs the Program's code), or a Program that the thread deletes (see qore_reference_program_needs_entry()).  A
+    module's Program (module lifetime) is held as ProgramThreadCountContextHelper::setOtherProgram() enters it: with
+    an entry without the thread count (qore_module_uncounted_entry()), which the module cleanup waits for before it
+    deletes the Programs of the modules, or with the thread count once those entries have stopped; once the cleanup
+    has closed the Programs of the modules to other threads, the hold is refused.
 */
 class QoreNativeCallProgramPin {
 public:
@@ -6035,12 +6037,16 @@ public:
 private:
     //! the Program held, or nullptr
     QoreProgram* pgm = nullptr;
-    // tid and xsink are written when the Program is held, and read only then: a call within the thread's current
-    // Program, the usual case, initializes nothing else
-    //! the TID that the thread was counted with
+    // tid and xsink are written when the Program is held with the thread count, and read only then: a call within
+    // the thread's current Program, the usual case, initializes nothing else
+    //! the TID that the thread was counted with, or -1 if the Program, a module's, is held with an entry without the
+    //! thread count (qore_module_uncounted_entry())
     int tid;
     //! the exception sink of the call
     ExceptionSink* xsink;
+
+    //! calls the debug hook of a test once the Program is held (debug builds only)
+    DLLLOCAL static void dbgEntered(QoreProgram* p);
 
     //! holds a Program that is not the thread's current Program (see pin())
     DLLLOCAL QORE_INTERN_NOINLINE bool pinOther(QoreProgram* p, ThreadData* td, ExceptionSink* xsink);

@@ -69,6 +69,7 @@ private:
 };
 
 class AbstractSmartLock;
+class QoreProgram;
 
 #ifdef DEBUG
 //! a QCF_NO_DOMAIN_THROW violation aborts the process (the default)
@@ -177,6 +178,17 @@ DLLLOCAL extern std::atomic<qore_dbg_reference_lvalue_hook_t> qore_dbg_reference
 //! QoreNativeCallProgramPin::pin(); called with no lock held; set by dbg_hold_program_entry()
 typedef void (*qore_dbg_program_entry_hook_t)(QoreProgram* pgm);
 DLLLOCAL extern std::atomic<qore_dbg_program_entry_hook_t> qore_dbg_program_entry_hook;
+
+//! called by the fast paths of native code that call a closure when they read the signature of the closure's code
+//! (closureDirectArgsNeedNoBinding() in JITRuntime.cpp), with the Program of the code; set by dbg_hold_program_entry()
+typedef void (*qore_dbg_program_code_read_hook_t)(const QoreProgram* pgm);
+DLLLOCAL extern std::atomic<qore_dbg_program_code_read_hook_t> qore_dbg_program_code_read_hook;
+
+//! called by qore_stop_module_uncounted_entries() when it waits for a thread to leave the Programs of the modules
+//! that it entered without their thread counts; called with no lock held; set by
+//! dbg_stop_module_uncounted_entries_async()
+typedef void (*qore_dbg_module_uncounted_stop_wait_hook_t)();
+DLLLOCAL extern std::atomic<qore_dbg_module_uncounted_stop_wait_hook_t> qore_dbg_module_uncounted_stop_wait_hook;
 
 //! called by qore_removed_object_needs_scan() after it has compared the sets of a removed object and of the object
 //! that it was removed from, before it reads the set; set by dbg_hold_removed_object_scan() (#6792)
