@@ -5,7 +5,9 @@
 %allow-debugger
 %no-child-restrictions
 
-%requires ../../../../../qlib/QUnit.qm
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
 
 %exec-class DynamicMethodSingleEntryTest
 
@@ -13,16 +15,43 @@ public class DynamicMethodSingleEntryTest inherits QUnit::Test {
     constructor() : Test("DynamicMethodSingleEntryTest", "1.0") {
         addTestCase("dynamic cross-Program method call enters target Program once", \singleEntryTest());
         addTestCase("dynamic cross-Program call with args, static, inherited, missing, private", \dispatchVariantsTest());
-        addTestCase("dynamic cross-Program call respects parse-locked and deleted Program", \parseLockedAndDeletedTest());
+        addTestCase("dynamic cross-Program call into module-lifetime class", \moduleLifetimeTest());
+        addTestCase("dynamic cross-Program call respects parse-locked, deleted, and throwing args", \parseLockedDeletedAndExceptionsTest());
         addTestCase("dynamic cross-Program call preserves sandbox and lent-object capabilities", \sandboxCapabilityTest());
+        addTestCase("inaccessible method error uses caller Program context", \inaccessibleMethodContextTest());
         set_return_value(main());
     }
 
-    private int getEntryCount(Program p) {
+    private hash<auto> getEntryStats(Program p) {
 %ifdef QoreDebug
-        return dbg_get_program_entry_count(ProgramControl::resolveProgramId(p.getProgramId()));
+        return dbg_get_program_entry_stats(ProgramControl::resolveProgramId(p.getProgramId()));
 %else
-        return -1;
+        return {"entries": -1, "exits": -1, "context_switches": -1};
+%endif
+    }
+
+    private hash<auto> getEntryStatsByControl(ProgramControl pc) {
+%ifdef QoreDebug
+        return dbg_get_program_entry_stats(pc);
+%else
+        return {"entries": -1, "exits": -1, "context_switches": -1};
+%endif
+    }
+
+    private assertStatsDelta(Program p, hash<auto> before, int exp_entries, int exp_exits, int exp_switches,
+            string msg) {
+%ifdef QoreDebug
+        hash<auto> after = getEntryStats(p);
+        assertEq(exp_entries, after.entries - before.entries, msg + " (entries)");
+        assertEq(exp_exits, after.exits - before.exits, msg + " (exits)");
+        assertEq(exp_switches, after.context_switches - before.context_switches, msg + " (context_switches)");
+%endif
+    }
+
+    private assertBalancedEntries(Program p, string msg) {
+%ifdef QoreDebug
+        hash<auto> s = getEntryStats(p);
+        assertEq(s.entries, s.exits, msg + " (entries == exits)");
 %endif
     }
 
@@ -36,6 +65,10 @@ public class DynamicMethodSingleEntryTest inherits QUnit::Test {
 
     private auto callAddVar(auto o, int d) {
         return o.add(d);
+    }
+
+    private auto callAddWithFn(auto o, code fn) {
+        return o.add(fn());
     }
 
     private auto callSmLiteral(auto o) {
@@ -88,41 +121,42 @@ public class DynamicMethodSingleEntryTest inherits QUnit::Test {
         ", "target");
 
         auto obj = p.callFunction("make_target", 40);
+        auto named_cr = \obj.add();
+
         # Warm up (so JIT/IR caches and first-entry thread init are settled)
         assertEq(40, callGet(obj));
         assertEq(45, callAddLiteral(obj));
         assertEq(42, callAddVar(obj, 2));
+        assertEq(48, named_cr(d: 8));
         assertEq(18, callSmLiteral(obj));
 
 %ifdef QoreDebug
-        bool is_ast = (new Program(PO_MODERN).getExecMode() == EM_AST);
-        int expected_with_arg = is_ast ? 2 : 1;
-
         # 1. Dynamic 0-arg method call on untyped object
-        int before = getEntryCount(p);
+        hash<auto> before = getEntryStats(p);
         assertEq(40, callGet(obj));
-        int delta = getEntryCount(p) - before;
-        assertEq(1, delta, "untyped 0-arg dynamic cross-Program method call enters target Program once");
+        assertStatsDelta(p, before, 1, 1, 1, "untyped 0-arg dynamic cross-Program method call");
 
-        # 2. Dynamic method call with literal argument
-        before = getEntryCount(p);
+        # 2. Dynamic method call with literal argument (all 4 modes incl. AST)
+        before = getEntryStats(p);
         assertEq(45, callAddLiteral(obj));
-        delta = getEntryCount(p) - before;
-        assertEq(expected_with_arg, delta, "untyped dynamic cross-Program method call with literal arg");
+        assertStatsDelta(p, before, 1, 1, 1, "untyped dynamic cross-Program method call with literal arg");
 
-        # 3. Dynamic method call with variable argument
-        before = getEntryCount(p);
+        # 3. Dynamic method call with variable argument (all 4 modes incl. AST)
+        before = getEntryStats(p);
         assertEq(47, callAddVar(obj, 7));
-        delta = getEntryCount(p) - before;
-        assertEq(expected_with_arg, delta, "untyped dynamic cross-Program method call with var arg");
+        assertStatsDelta(p, before, 1, 1, 1, "untyped dynamic cross-Program method call with var arg");
 
-        # 4. Dynamic static method call on untyped object
-        before = getEntryCount(p);
+        # 4. Dynamic method call reference with named argument (RunTimeObjectMethodReferenceNode::dispatchNamed)
+        before = getEntryStats(p);
+        assertEq(51, named_cr(d: 11));
+        assertStatsDelta(p, before, 1, 1, 1, "object method call reference with named arg");
+
+        # 5. Dynamic static method call on untyped object (all 4 modes incl. AST)
+        before = getEntryStats(p);
         assertEq(18, callSmLiteral(obj));
-        delta = getEntryCount(p) - before;
-        assertEq(expected_with_arg, delta, "untyped dynamic cross-Program static method call");
+        assertStatsDelta(p, before, 1, 1, 1, "untyped dynamic cross-Program static method call");
 
-        # 5. Polymorphic loop (defeats monomorphic inline cache so lookup runs every iteration)
+        # 6. Polymorphic loop (defeats monomorphic inline cache so lookup runs every iteration)
         Program p2(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
         p2.parse("
             public class Target2 {
@@ -135,17 +169,29 @@ public class DynamicMethodSingleEntryTest inherits QUnit::Test {
         # Warm up the polymorphic call site
         assertEq(140, runPolymorphicLoop(objs, 2));
 
-        int b1 = getEntryCount(p);
-        int b2 = getEntryCount(p2);
+        hash<auto> b1 = getEntryStats(p);
+        hash<auto> b2 = getEntryStats(p2);
         assertEq(1400, runPolymorphicLoop(objs, 20));
-        assertEq(10, getEntryCount(p) - b1, "polymorphic dynamic calls enter Program 1 once per call");
-        assertEq(10, getEntryCount(p2) - b2, "polymorphic dynamic calls enter Program 2 once per call");
+        assertStatsDelta(p, b1, 10, 10, 10, "polymorphic dynamic calls into Program 1");
+        assertStatsDelta(p2, b2, 10, 10, 10, "polymorphic dynamic calls into Program 2");
 
-        # 6. Call via call_object_method()
-        before = getEntryCount(p);
+        # 8. Call via call_object_method()
+        before = getEntryStats(p);
         assertEq(43, call_object_method(obj, "add", 3));
-        delta = getEntryCount(p) - before;
-        assertEq(1, delta, "call_object_method() enters target Program once");
+        assertStatsDelta(p, before, 1, 1, 1, "call_object_method()");
+
+        # 9. Nested call into the same Program inside an argument expression:
+        # inner call switches context once, outer call switches context once (2 switches total, no stolen pending entry);
+        # in compiled modes, an uncached CheckCallTarget pre-check before a side-effecting arg adds 1 non-switching
+        # lookup entry on non-module Programs (moduleLifetimeTest checks entries==2 in all 4 modes).
+        auto arg_fn = int sub() { return obj.add(2); };
+        assertEq(82, callAddWithFn(obj, arg_fn));
+        before = getEntryStats(p);
+        assertEq(82, callAddWithFn(obj, arg_fn));
+        bool is_ast = (new Program(PO_MODERN).getExecMode() == EM_AST);
+        int exp_nested_entries = is_ast ? 2 : 3;
+        assertStatsDelta(p, before, exp_nested_entries, exp_nested_entries, 2,
+            "nested cross-Program call in argument expression");
 %endif
     }
 
@@ -160,6 +206,12 @@ public class DynamicMethodSingleEntryTest inherits QUnit::Test {
                 public int overridden() {
                     return 1;
                 }
+                public int namedOp(int d = 1) {
+                    return d + 100;
+                }
+            }
+            public int sub call_named_via_base(Base b, int x) {
+                return b.namedOp(d: x);
             }
             public hash<auto> sub make_sub_pgm() {
                 Program p_sub(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_INHERIT_USER_CLASSES);
@@ -173,6 +225,9 @@ public class DynamicMethodSingleEntryTest inherits QUnit::Test {
                         }
                         public int overridden() {
                             return 2;
+                        }
+                        public int namedOp(int d = 1) {
+                            return d + 200;
                         }
                         public int ownMethod(int x) {
                             return x + 1;
@@ -208,40 +263,133 @@ public class DynamicMethodSingleEntryTest inherits QUnit::Test {
         assertEq("Sub", sub_obj.className());
         # methodGate fallback on cross-Program object
         assertEq(5, sub_obj.hello());
-        # Private method raises METHOD-IS-PRIVATE
+        # Private method raises METHOD-IS-PRIVATE without context switch into p_sub
+        hash<auto> before_priv = getEntryStats(p_sub);
         assertThrows("METHOD-IS-PRIVATE", sub() { sub_obj.secret(); });
-        # Explicit constructor/destructor call raises ILLEGAL-EXPLICIT-METHOD-CALL
+        assertStatsDelta(p_sub, before_priv, 1, 1, 0, "private method lookup does not switch context");
+        # Explicit constructor/destructor call raises ILLEGAL-EXPLICIT-METHOD-CALL without context switch
+        hash<auto> before_ctor = getEntryStats(p_sub);
         assertThrows("ILLEGAL-EXPLICIT-METHOD-CALL", sub() { sub_obj.constructor(); });
+        assertStatsDelta(p_sub, before_ctor, 1, 1, 0, "constructor lookup does not switch context");
 
         # AST expression argument that makes a nested call into the same Program
         auto arg_fn = int sub() { return sub_obj.ownMethod(4); };
         assertEq(6, sub_obj.ownMethod(arg_fn()));
 
 %ifdef QoreDebug
-        bool is_ast = (new Program(PO_MODERN).getExecMode() == EM_AST);
         # Warm up call sites so one-time call-target check / inline-cache eligibility checks are settled
         assertEq(12, callOwnLiteral(sub_obj));
         assertEq(16, callBaseLiteral(sub_obj));
 
-        int b_sub = getEntryCount(p_sub);
+        hash<auto> b_sub = getEntryStats(p_sub);
         assertEq(12, callOwnLiteral(sub_obj));
-        assertEq(is_ast ? 2 : 1, getEntryCount(p_sub) - b_sub, "own method enters p_sub once");
+        assertStatsDelta(p_sub, b_sub, 1, 1, 1, "own method enters p_sub once");
 
-        int b_base = getEntryCount(p_base);
-        b_sub = getEntryCount(p_sub);
+        # Named method call through typed Base reference resolved dynamically to Sub::namedOp in p_sub
+        assertEq(209, p_base.callFunction("call_named_via_base", sub_obj, 9));
+        b_sub = getEntryStats(p_sub);
+        assertEq(209, p_base.callFunction("call_named_via_base", sub_obj, 9));
+        assertStatsDelta(p_sub, b_sub, 1, 1, 1, "typed-Base dynamic named override enters p_sub once");
+
+        hash<auto> b_base = getEntryStats(p_base);
+        b_sub = getEntryStats(p_sub);
         assertEq(16, callBaseLiteral(sub_obj));
-        # Lookup enters p_sub once; call enters p_base once (different Program)
-        assertEq(1, getEntryCount(p_sub) - b_sub, "inherited method lookup enters p_sub once");
-        assertEq(1, getEntryCount(p_base) - b_base, "inherited method call enters p_base once");
+        # Lookup enters p_sub once (no context switch); call enters p_base once (different Program)
+        assertStatsDelta(p_sub, b_sub, 1, 1, 0, "inherited method lookup enters p_sub once without switching context");
+        assertStatsDelta(p_base, b_base, 1, 1, 1, "inherited method call enters p_base once");
 %endif
     }
 
-    parseLockedAndDeletedTest() {
+    moduleLifetimeTest() {
+        # Exercise the lock-free module_uncounted entry + adoption path with a real user module
+        TmpDir tmp("qore-8207-mod-");
+        string mod_name = "SingleEntryMod8207";
+        string mod_file = tmp.path + "/" + mod_name + ".qm";
+        {
+            File f();
+            f.open2(mod_file, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(
+                "module " + mod_name + " {\n"
+                "    version = \"1.0\";\n"
+                "    desc = \"test module for qore#8207\";\n"
+                "    author = \"test\";\n"
+                "    url = \"https://qore.org\";\n"
+                "    license = \"MIT\";\n"
+                "}\n"
+                "public namespace " + mod_name + " {\n"
+                "    public class ModTarget {\n"
+                "        private { int v; }\n"
+                "        constructor(int x) { v = x; }\n"
+                "        public int get() { return v; }\n"
+                "        public int add(int d) { return v + d; }\n"
+                "    }\n"
+                "    public ModTarget sub make_mod_target(int x) { return new ModTarget(x); }\n"
+                "}\n"
+            );
+        }
+
+        hash<string, bool> before_ids;
+        foreach ProgramControl pc in (ProgramControl::getAllPrograms()) {
+            before_ids{pc.getProgramId()} = True;
+        }
+
+        Program loader(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        loader.parse(sprintf(
+            "%%append-module-path %y\n"
+            "%%requires %s\n"
+            "public auto sub get_mod_obj() { return %s::make_mod_target(30); }\n",
+            tmp.path, mod_name, mod_name), "mod_loader");
+        auto mod_obj = loader.callFunction("get_mod_obj");
+
+        # Warm up
+        assertEq(30, callGet(mod_obj));
+        assertEq(35, callAddLiteral(mod_obj));
+        assertEq(37, callAddVar(mod_obj, 7));
+
+%ifdef QoreDebug
+        *ProgramControl mod_pc;
+        int loader_id = loader.getProgramId();
+        foreach ProgramControl pc in (ProgramControl::getAllPrograms()) {
+            int pid = pc.getProgramId();
+            if (!before_ids{pid} && pid != loader_id) {
+                mod_pc = pc;
+                break;
+            }
+        }
+        assertTrue(exists mod_pc, "found module ProgramControl for " + mod_name);
+
+        hash<auto> before = getEntryStatsByControl(mod_pc);
+        assertEq(30, callGet(mod_obj));
+        hash<auto> after = getEntryStatsByControl(mod_pc);
+        assertEq(1, after.entries - before.entries, "module-lifetime 0-arg call enters once");
+        assertEq(1, after.exits - before.exits, "module-lifetime 0-arg call exits once");
+        assertEq(1, after.context_switches - before.context_switches, "module-lifetime 0-arg call switches once");
+
+        before = getEntryStatsByControl(mod_pc);
+        assertEq(37, callAddVar(mod_obj, 7));
+        after = getEntryStatsByControl(mod_pc);
+        assertEq(1, after.entries - before.entries, "module-lifetime var-arg call enters once");
+        assertEq(1, after.exits - before.exits, "module-lifetime var-arg call exits once");
+        assertEq(1, after.context_switches - before.context_switches, "module-lifetime var-arg call switches once");
+
+        auto mod_arg_fn = int sub() { return mod_obj.add(2); };
+        assertEq(62, callAddWithFn(mod_obj, mod_arg_fn));
+        before = getEntryStatsByControl(mod_pc);
+        assertEq(62, callAddWithFn(mod_obj, mod_arg_fn));
+        after = getEntryStatsByControl(mod_pc);
+        assertEq(2, after.entries - before.entries, "module-lifetime nested call enters twice");
+        assertEq(2, after.exits - before.exits, "module-lifetime nested call exits twice");
+        assertEq(2, after.context_switches - before.context_switches, "module-lifetime nested call switches twice");
+%endif
+    }
+
+    parseLockedDeletedAndExceptionsTest() {
         # 1. Deleted Program must still fail deterministically with PROGRAM-ERROR
         Program p_del(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
         p_del.parse("
             public class Ephemeral {
                 int ping() { return 1; }
+                int add(int d) { return 1 + d; }
             }
             public Ephemeral sub make_ephemeral() { return new Ephemeral(); }
         ", "ephemeral");
@@ -255,24 +403,86 @@ public class DynamicMethodSingleEntryTest inherits QUnit::Test {
         p_parse.parse("
             public class Live {
                 int val() { return 7; }
+                int add(int d) { return 7 + d; }
             }
             public Live sub make_live() { return new Live(); }
         ", "live");
         auto lv = p_parse.callFunction("make_live");
         assertEq(7, lv.val());
         p_parse.parsePending("int sub extra() { return 1; }", "pending");
-        on_exit p_parse.parseRollback();
-        assertThrows("PROGRAM-ERROR", sub() { lv.val(); });
+        {
+            on_exit p_parse.parseRollback();
+            assertThrows("PROGRAM-ERROR", sub() { lv.val(); });
+        }
+        assertBalancedEntries(p_parse, "after parsePending rejection");
+
+        # 3. Argument expression that starts parsePending on target Program between lookup and call (AST mode:
+        # lookup holds thread_count so parsePending itself refuses with PARSE-ERROR) or before lookup
+        # (IR/JIT/tiered: parsePending succeeds and the call then refuses with PROGRAM-ERROR); both leave entries balanced
+        auto start_parse_arg = int sub() {
+            p_parse.parsePending("int sub extra2() { return 2; }", "pending2");
+            return 3;
+        };
+        bool is_ast = (new Program(PO_MODERN).getExecMode() == EM_AST);
+        try {
+            assertThrows(is_ast ? "PARSE-ERROR" : "PROGRAM-ERROR", sub() { callAddWithFn(lv, start_parse_arg); });
+        } catch (hash<ExceptionInfo> ex) {
+            p_parse.parseRollback();
+            rethrow;
+        }
+        p_parse.parseRollback();
+        assertBalancedEntries(p_parse, "after arg-triggered parsePending rejection");
+
+        # 3b. Argument expression that deletes the target Program between lookup and call (AST mode)
+        # or before lookup (IR/JIT/tiered): must refuse entry with PROGRAM-ERROR and tear down cleanly
+        Program p_arg_del(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        p_arg_del.parse("
+            public class ArgDelTarget {
+                int add(int d) { return 10 + d; }
+            }
+            public ArgDelTarget sub make_arg_del() { return new ArgDelTarget(); }
+        ", "arg_del");
+        auto ad = p_arg_del.callFunction("make_arg_del");
+        assertEq(11, ad.add(1));
+        auto del_arg = int sub() {
+            delete p_arg_del;
+            return 5;
+        };
+        assertThrows("PROGRAM-ERROR", sub() { ad.add(del_arg()); });
+        assertThrows("PROGRAM-ERROR", sub() { ad.add(1); });
+
+        # 4. Exceptions between lookup and call (RUNTIME-OVERLOAD-ERROR and throwing arg expression)
+        # must release any pending Program entry so entries == exits and delete p completes cleanly
+        Program p_exc(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        p_exc.parse("
+            public class StrictTarget {
+                int add(int d) { return d + 1; }
+            }
+            public StrictTarget sub make_strict() { return new StrictTarget(); }
+        ", "strict_target");
+        auto st = p_exc.callFunction("make_strict");
+        assertEq(2, st.add(1));
+
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub() { st.add("not-an-int"); });
+        assertBalancedEntries(p_exc, "after RUNTIME-OVERLOAD-ERROR");
+
+        auto throw_arg = int sub() { throw "ARG-ERROR", "boom"; };
+        assertThrows("ARG-ERROR", sub() { st.add(throw_arg()); });
+        assertBalancedEntries(p_exc, "after throwing argument expression");
+
+        # Deleting p_exc must not deadlock (proves no leaked thread count)
+        delete p_exc;
+        assertThrows("PROGRAM-ERROR", sub() { st.add(1); });
     }
 
     sandboxCapabilityTest() {
-        # Trusted host creates an object with a method that uses a restricted domain (PROCESS/FILESYSTEM)
-        # and lends it to a sandboxed Program; dynamic method call on untyped lent object must preserve capability.
+        # Trusted host creates an object with a method that uses a genuinely restricted domain (QDOM_FILESYSTEM:
+        # is_dir()) and lends it to a PO_NO_FILESYSTEM sandboxed Program.
         Program host(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
         host.parse("
             public class Capability {
-                public int getPid() {
-                    return getpid();
+                public bool checkRoot() {
+                    return is_dir('/');
                 }
             }
             public Capability sub make_cap() {
@@ -281,12 +491,55 @@ public class DynamicMethodSingleEntryTest inherits QUnit::Test {
         ", "host");
         auto cap = host.callFunction("make_cap");
 
-        Program sandbox(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_PROCESS_CONTROL);
+        # Verify PO_NO_FILESYSTEM genuinely blocks direct is_dir() in the sandbox
+        Program blocked(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_FILESYSTEM);
+        assertThrows("PARSE-EXCEPTION", sub() {
+            blocked.parse("public bool sub direct_check() { return is_dir('/'); }", "blocked");
+        });
+
+        # Dynamic method call on untyped lent host object succeeds and enters host once
+        Program sandbox(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_FILESYSTEM);
         sandbox.parse("
-            public int sub run_cap(auto c) {
-                return c.getPid();
+            public bool sub run_cap(auto c) {
+                return c.checkRoot();
             }
         ", "sandbox");
-        assertEq(getpid(), sandbox.callFunction("run_cap", cap));
+        assertTrue(sandbox.callFunction("run_cap", cap));
+
+%ifdef QoreDebug
+        hash<auto> before = getEntryStats(host);
+        assertTrue(sandbox.callFunction("run_cap", cap));
+        assertStatsDelta(host, before, 1, 1, 1, "lent capability call enters host Program once");
+%endif
+    }
+
+    inaccessibleMethodContextTest() {
+        # qore#7626: when a cross-Program private method is inaccessible, the error must be raised in the
+        # caller's Program context (not the target's) so memberDiagnosticName() reflects caller's classes,
+        # and no context switch into the target Program occurs.
+        Program p_target(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        p_target.parse("
+            public namespace TargetNs {
+                public class Dup {
+                    private int hidden() { return 1; }
+                }
+            }
+            public TargetNs::Dup sub make_dup() { return new TargetNs::Dup(); }
+        ", "target_ctx");
+        auto dup_obj = p_target.callFunction("make_dup");
+
+        Program p_caller(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        p_caller.parse("
+            public class Dup {}
+            public int sub call_hidden(auto o) {
+                return o.hidden();
+            }
+        ", "caller_ctx");
+
+        hash<auto> before = getEntryStats(p_target);
+        assertThrows("METHOD-IS-PRIVATE", "TargetNs::Dup::hidden", sub() {
+            p_caller.callFunction("call_hidden", dup_obj);
+        });
+        assertStatsDelta(p_target, before, 1, 1, 0, "inaccessible cross-Program method does not switch context");
     }
 }

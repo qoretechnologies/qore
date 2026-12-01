@@ -10009,8 +10009,11 @@ const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProg
 
     // If the caller supplied a dispatch_entry, use its holder and Program entry so the immediately following method
     // call can adopt the entry instead of entering the target Program a second time (qore#8207).
-    QoreMethodDispatchEntry local_entry(xsink);
-    QoreMethodDispatchEntry& entry = dispatch_entry ? *dispatch_entry : local_entry;
+    std::optional<QoreMethodDispatchEntry> local_entry;
+    if (!dispatch_entry) {
+        local_entry.emplace(xsink);
+    }
+    QoreMethodDispatchEntry& entry = dispatch_entry ? *dispatch_entry : *local_entry;
 
     {
         // The namespace that declared this class is destroyed with the owning Program's namespace
@@ -10892,10 +10895,8 @@ QORE_INTERN_ALWAYS_INLINE QoreValue qore_class_private::evalMethodImpl(LexicalSe
         else return execCopy(self, xsink);
     }
 
-    const bool share_entry = !args || !args->needs_eval();
     QoreMethodDispatchEntry dispatch_entry(xsink);
-    const QoreMethod* w = getMethodForEval(nme, self_priv->pgm, class_ctx, xsink,
-        share_entry ? &dispatch_entry : nullptr, pgm_ctx);
+    const QoreMethod* w = getMethodForEval(nme, self_priv->pgm, class_ctx, xsink, &dispatch_entry, pgm_ctx);
     if (*xsink) {
         return QoreValue();
     }
@@ -10940,10 +10941,8 @@ QoreValue qore_class_private::evalMethodFromCallerImpl(LexicalSemanticPolicy pol
     // a privately inherited (private, not private:internal) parent class declares raises BASE-CLASS-IS-PRIVATE here,
     // as that edge is also visible to the code of the base classes of the object's class, whose dispatchers can take
     // a method name from their input
-    const bool share_entry = !args || !args->needs_eval();
     QoreMethodDispatchEntry dispatch_entry(xsink);
-    const QoreMethod* w = getMethodForEval(nme, self_priv->pgm, nullptr, xsink,
-        share_entry ? &dispatch_entry : nullptr);
+    const QoreMethod* w = getMethodForEval(nme, self_priv->pgm, nullptr, xsink, &dispatch_entry);
     if (*xsink) {
         return QoreValue();
     }
@@ -10951,7 +10950,7 @@ QoreValue qore_class_private::evalMethodFromCallerImpl(LexicalSemanticPolicy pol
         // a public method that the class context reaches through a private:internal parent class of its own, which
         // a lookup without a class context does not follow and which only the code of the class context can follow
         // (qore#6859); a method that is not public is not called
-        w = getMethodForEval(nme, self_priv->pgm, caller_ctx, xsink, share_entry ? &dispatch_entry : nullptr);
+        w = getMethodForEval(nme, self_priv->pgm, caller_ctx, xsink, &dispatch_entry);
         if (*xsink) {
             return QoreValue();
         }

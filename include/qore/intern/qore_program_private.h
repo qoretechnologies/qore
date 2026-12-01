@@ -1338,15 +1338,33 @@ public:
         }
     }
 
-    //! counts runtime entries into this Program (thread-count and module-uncounted) for regression tests (qore#8207)
+    //! counts runtime entries, exits, and context switches into this Program for regression tests (qore#8207)
     std::atomic<int64_t> dbg_entry_count{0};
+    std::atomic<int64_t> dbg_exit_count{0};
+    std::atomic<int64_t> dbg_context_switch_count{0};
 
     DLLLOCAL void dbgNoteEntry() {
         dbg_entry_count.fetch_add(1, std::memory_order_relaxed);
     }
 
+    DLLLOCAL void dbgNoteExit() {
+        dbg_exit_count.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    DLLLOCAL void dbgNoteContextSwitch() {
+        dbg_context_switch_count.fetch_add(1, std::memory_order_relaxed);
+    }
+
     DLLLOCAL int64_t dbgGetEntryCount() const {
         return dbg_entry_count.load(std::memory_order_relaxed);
+    }
+
+    DLLLOCAL int64_t dbgGetExitCount() const {
+        return dbg_exit_count.load(std::memory_order_relaxed);
+    }
+
+    DLLLOCAL int64_t dbgGetContextSwitchCount() const {
+        return dbg_context_switch_count.load(std::memory_order_relaxed);
     }
 #endif
 
@@ -3323,6 +3341,9 @@ public:
         if (!thread_count++) {
             activityTransitionIntern(activity, false);
         }
+#ifdef DEBUG
+        dbgNoteEntry();
+#endif
         return 0;
     }
 
@@ -3339,6 +3360,9 @@ public:
             cancel_new_threads = false;
             activityTransitionIntern(activity, true);
         }
+#ifdef DEBUG
+        dbgNoteExit();
+#endif
         if (thread_waiting) {
             pcond.broadcast();
         }
@@ -3532,6 +3556,9 @@ public:
         if (!thread_count++) {
             activityTransitionIntern(activity, false);
         }
+#ifdef DEBUG
+        dbgNoteEntry();
+#endif
         return true;
     }
 
@@ -3565,6 +3592,9 @@ public:
         if (!thread_count++) {
             activityTransitionIntern(activity, false);
         }
+#ifdef DEBUG
+        dbgNoteEntry();
+#endif
         return true;
     }
 
@@ -3716,6 +3746,9 @@ public:
         if (!thread_count++) {
             activityTransitionIntern(activity, false);
         }
+#ifdef DEBUG
+        dbgNoteEntry();
+#endif
         return 0;
     }
 
@@ -3807,6 +3840,35 @@ public:
         return 0;
     }
 
+    //! Re-checks runtime entry conditions for an already-held thread count adopted after AST argument evaluation
+    //! (qore#8207): refuses entry if the argument expression deleted the Program (on this or another thread) or
+    //! started a parse/commit in it.
+    DLLLOCAL int checkAdoptedEntry(int tid, ExceptionSink* xsink) {
+        AutoLocker al(plock);
+        ptid_map_t::iterator ti = tidmap.find(tid);
+        const bool sole_entry = (ti != tidmap.end() && ti->second == 1);
+        const bool sole_entry_refused = sole_entry && (
+            deferred_derefs.find(tid) != deferred_derefs.end()
+            || (ptid && ptid != tid)
+            || (foreign_teardown_tid && tid != foreign_teardown_tid && ptid != tid
+                && tid == q_gettid() && q_thread_is_foreign()));
+        if (!canEnterIntern(tid) || sole_entry_refused) {
+            if (xsink) {
+                xsink->raiseException("PROGRAM-ERROR", "the Program accessed has already been deleted and "
+                    "therefore cannot be accessed at runtime");
+            }
+            return -1;
+        }
+        if (refusesRuntimeEntry() || refusedByCommit(tid)) {
+            if (xsink) {
+                xsink->raiseException("PROGRAM-ERROR", "the Program accessed is currently undergoing parsing and "
+                    "cannot be accessed at runtime");
+            }
+            return -1;
+        }
+        return 0;
+    }
+
     // throws a QoreStandardException if there is an error
     DLLLOCAL void incThreadCount() {
         int tid = q_gettid();
@@ -3830,6 +3892,9 @@ public:
         if (!thread_count++) {
             activityTransitionIntern(activity, false);
         }
+#ifdef DEBUG
+        dbgNoteEntry();
+#endif
     }
 
     //! Decrements the thread count of the given thread
@@ -3869,6 +3934,9 @@ public:
             cancel_new_threads = false;
             activityTransitionIntern(activity, true);
         }
+#ifdef DEBUG
+        dbgNoteExit();
+#endif
         // Wake individual-thread waiters as well as whole-Program waiters.
         if (thread_waiting) {
             pcond.broadcast();

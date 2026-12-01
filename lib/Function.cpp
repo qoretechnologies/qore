@@ -1418,6 +1418,19 @@ static void add_args(QoreString &desc, const QoreListNode* args) {
     }
 }
 
+template <typename ListPtr>
+static QORE_INTERN_ALWAYS_INLINE void qore_eval_call_args(QoreListNodeEvalOptionalRefHolder& tmp, ListPtr args) {
+    if (args && args->needs_eval()) {
+        // Suspend any pending lookup Program entry while evaluating AST argument expressions so nested calls inside
+        // arguments cannot steal the outer call's entry, and record that argument evaluation ran so adoption
+        // re-checks Program entry eligibility afterwards (qore#8207).
+        QoreSuspendPendingProgramEntry suspend_entry;
+        tmp.assignEval(args);
+        return;
+    }
+    tmp.assignEval(args);
+}
+
 // SCU callers can build the call state directly: an out-of-line constructor needs all of its arguments
 // staged on the caller's stack. Keep the much larger init() out of line, with its shorter argument list.
 // In separate-compilation builds the constructor body is not visible to QoreClass.cpp and must be emitted.
@@ -1448,7 +1461,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(Exception
     setCallName(func);
     // taken before the arguments are evaluated, so that a call in an argument expression does not take it
     call_ref_po = rc_take_call_reference_call(n_rc, args);
-    tmp.assignEval(args);
+    qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
     }
@@ -1479,7 +1492,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(Exception
     setCallName(func);
     // taken before the arguments are evaluated, so that a call in an argument expression does not take it
     call_ref_po = rc_take_call_reference_call(n_rc, args);
-    tmp.assignEval(args);
+    qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
     }
@@ -1509,7 +1522,7 @@ CodeEvaluationHelper::CodeEvaluationHelper(LexicalSemanticPolicy invocation_poli
     setCallName(func);
     // Consume the reference marker before evaluating arguments, as in the canonical entry.
     call_ref_po = rc_take_call_reference_call(n_rc, args);
-    tmp.assignEval(args);
+    qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
     }
@@ -1539,7 +1552,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(Exception
     setCallName(func);
     // taken before the arguments are evaluated, so that a call in an argument expression does not take it
     call_ref_po = rc_take_call_reference_call(n_rc, args);
-    tmp.assignEval(args);
+    qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
     }
@@ -1562,7 +1575,7 @@ CodeEvaluationHelper::CodeEvaluationHelper(DeletedByArgs, ExceptionSink* n_xsink
     assert(self && !self->isValid());
     setCallName(func);
     call_ref_po = rc_take_call_reference_call(n_rc, args);
-    tmp.assignEval(args);
+    qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
     }
@@ -1599,7 +1612,7 @@ CodeEvaluationHelper::CodeEvaluationHelper(ExceptionSink* n_xsink, RuntimeConfig
     setCallName(func);
     // taken before the arguments are evaluated, so that a call in an argument expression does not take it
     call_ref_po = rc_take_call_reference_call(n_rc, args);
-    tmp.assignEval(args);
+    qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
     }
@@ -1633,7 +1646,7 @@ CodeEvaluationHelper::CodeEvaluationHelper(ExceptionSink* n_xsink, RuntimeConfig
     setCallName(func);
     // taken before the arguments are evaluated, so that a call in an argument expression does not take it
     call_ref_po = rc_take_call_reference_call(n_rc, args);
-    tmp.assignEval(args);
+    qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
     }
@@ -1668,7 +1681,7 @@ CodeEvaluationHelper::CodeEvaluationHelper(LexicalSemanticPolicy invocation_poli
     setCallName(func);
     // Consume the reference marker before evaluating arguments, as in the canonical entry.
     call_ref_po = rc_take_call_reference_call(n_rc, args);
-    tmp.assignEval(args);
+    qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
     }

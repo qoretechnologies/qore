@@ -5770,7 +5770,11 @@ public:
 
     //! Adopts the held entry into ProgramThreadCountContextHelper if it matches \a pgm.
     DLLLOCAL bool adopt(QoreProgram* pgm, QoreProgram*& out_count_pgm, int& out_count_tid,
-        bool& out_thread_count_incremented, bool& out_module_uncounted);
+        bool& out_thread_count_incremented, bool& out_module_uncounted, bool& out_args_evaluated);
+
+    DLLLOCAL void markArgsEvaluated() {
+        args_evaluated = true;
+    }
 
     DLLLOCAL QoreProgram* getProgram() const {
         return entered_pgm;
@@ -5798,6 +5802,22 @@ private:
     bool module_uncounted = false;
     bool with_context = false;
     bool active = false;
+    bool args_evaluated = false;
+};
+
+//! Suspends ThreadData::pending_program_entry while AST argument expressions are evaluated in the caller's Program
+//! so a nested call inside an argument expression cannot steal the outer call's pending lookup entry (qore#8207)
+class QoreSuspendPendingProgramEntry {
+public:
+    DLLLOCAL QoreSuspendPendingProgramEntry();
+    DLLLOCAL ~QoreSuspendPendingProgramEntry();
+
+    QoreSuspendPendingProgramEntry(const QoreSuspendPendingProgramEntry&) = delete;
+    QoreSuspendPendingProgramEntry& operator=(const QoreSuspendPendingProgramEntry&) = delete;
+
+private:
+    ThreadData* td = nullptr;
+    QoreProgramLookupEntry* saved = nullptr;
 };
 
 //! Returns \a spgm if the current thread's active QoreProgramLookupEntry already holds a source-Program reference

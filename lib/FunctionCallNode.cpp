@@ -606,12 +606,12 @@ __attribute__((noinline, cold)) QoreValue AbstractMethodCallNode::execNamed(Lexi
             o->getClassName(), c_str);
         return QoreValue();
     }
-    QoreMethodDispatchEntry dispatch_entry(xsink);
+    std::optional<QoreMethodDispatchEntry> dispatch_entry;
     if (!m) {
         // the method of the class of the object, which inherits or overrides the method that the call was parsed with
         const qore_class_private* cls = qore_class_private::get(*o->getClass());
-        const bool share_entry = tmp_args || !args || !args->needs_eval();
-        m = cls->getMethodForEval(c_str, o->getProgram(), ctx, xsink, share_entry ? &dispatch_entry : nullptr);
+        dispatch_entry.emplace(xsink);
+        m = cls->getMethodForEval(c_str, o->getProgram(), ctx, xsink, &*dispatch_entry);
         if (*xsink) {
             return QoreValue();
         }
@@ -1352,10 +1352,8 @@ QoreValue SelfFunctionCallNode::evalUnresolvedQualified(LexicalSemanticPolicy po
         return QoreValue();
     }
     const qore_class_private* qcp = qore_class_private::get(*qc);
-    const bool share_entry = tmp_args || !args || !args->needs_eval();
     QoreMethodDispatchEntry dispatch_entry(xsink);
-    const QoreMethod* m = qcp->getMethodForEval(name, self->getProgram(), ctx, xsink,
-        share_entry ? &dispatch_entry : nullptr);
+    const QoreMethod* m = qcp->getMethodForEval(name, self->getProgram(), ctx, xsink, &dispatch_entry);
     if (*xsink) {
         return QoreValue();
     }
