@@ -1228,6 +1228,10 @@ int qore_rt_try_enter_native_method_v1(void* storage, QoreAOTContext* ctx, int32
 //! class \a qc; returns 0, leaving the caller intact, for a receiver that the runtime call must take (qore#8154)
 int qore_rt_try_enter_native_method_jit_v1(void* storage, uint64_t receiver, const QoreClass* qc,
     const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink);
+//! JIT: as qore_rt_try_enter_native_method_jit_v1() for a call of a method of the current object (m() in a method of the
+//! same object) whose target cannot be overridden: the receiver is the current object, of any class (qore#8168)
+int qore_rt_try_enter_native_method_self_jit_v1(void* storage, const QoreClass* qc,
+    const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink);
 void qore_rt_leave_native_method_v1(void* storage);
 //! Storage reserved by callers of the v1 method entry in their native frame.
 constexpr size_t QORE_RT_NATIVE_METHOD_STATE_SIZE = 320;
