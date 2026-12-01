@@ -1307,8 +1307,8 @@ static QoreValue f_dbg_aot_select_module_class(const QoreListNode* params, Runti
 #ifdef DEBUG
     HARD_QORE_VALUE_PARAM(module, const QoreStringNode, params, 0);
     HARD_QORE_VALUE_PARAM(path, const QoreStringNode, params, 1);
-    const QoreStringNode* other_path = get_param_value(params, 2).getType() == NT_STRING
-        ? get_param_value(params, 2).get<const QoreStringNode>() : nullptr;
+    // the string value can be an inline short string (issue #7038)
+    QoreStringDataHelper other_path(get_param_value(params, 2));
     QoreAbstractModule* m = QMM.findModule(module->c_str());
     if (!m || !m->getModuleProgram()) {
         xsink->raiseException("DEBUG-ERROR", "module '%s' is not loaded as a user module", module->c_str());
@@ -1325,10 +1325,10 @@ static QoreValue f_dbg_aot_select_module_class(const QoreListNode* params, Runti
     }
     const char* result;
     if (other_path) {
-        const QoreClass* other = mpgm->findClass(other_path->c_str(), xsink);
+        const QoreClass* other = mpgm->findClass(other_path.c_str(), xsink);
         if (*xsink || !other) {
             if (!*xsink) {
-                xsink->raiseException("DEBUG-ERROR", "class '%s' not found in module '%s'", other_path->c_str(),
+                xsink->raiseException("DEBUG-ERROR", "class '%s' not found in module '%s'", other_path.c_str(),
                     module->c_str());
             }
             return QoreValue();
