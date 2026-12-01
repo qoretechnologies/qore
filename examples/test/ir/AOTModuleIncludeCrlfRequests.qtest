@@ -40,6 +40,7 @@ class AOTModuleIncludeCrlfRequestsTest inherits QUnit::Test {
             "IncReq.ql": "%requires Dep8195\n",
             "IncTry.ql": "%try-module Dep8195\n%define NO_DEP_8195\n%endtry\n",
             "IncRex.ql": "%requires(reexport) Dep8195\n",
+            "IncTryRex.ql": "%try-reexport-module Dep8195\n%define NO_DEP_8195\n%endtry\n",
             "IncOrder.ql": "%requires Dep8195b\n",
             "IncReqCrlf.ql": "%requires Dep8195\r\n",
         };
@@ -54,19 +55,22 @@ class AOTModuleIncludeCrlfRequestsTest inherits QUnit::Test {
             "IncReqAfter": {"before": "", "after": "%include IncReq.ql\n", "expected": Plain},
             "IncTry": {"before": "%include IncTry.ql\n", "after": "", "body": TryBody, "expected": Plain},
             "IncRex": {"before": "%include IncRex.ql\n", "after": "", "expected": Reexport},
+            "IncTryRex": {"before": "", "after": "%include IncTryRex.ql\n", "body": TryBody, "expected": Reexport},
             "IncOrder": {"before": "%include IncOrder.ql\n%requires Dep8195\n", "after": "",
                 "body": "        return Dep8195b::run() * 100 + Dep8195::run();\n", "expected": Order},
             "CrlfReq": {"before": "%requires Dep8195\n", "after": "", "crlf": True, "expected": Plain},
             "CrlfTry": {"before": "%try-module Dep8195\n%define NO_DEP_8195\n%endtry\n", "after": "",
                 "body": TryBody, "crlf": True, "expected": Plain},
             "CrlfRex": {"before": "", "after": "%requires(reexport) Dep8195\n", "crlf": True, "expected": Reexport},
+            "CrlfTryRex": {"before": "%try-reexport-module Dep8195\n%define NO_DEP_8195\n%endtry\n", "after": "",
+                "body": TryBody, "crlf": True, "expected": Reexport},
             "CrlfOrder": {"before": "%requires Dep8195b\n%requires Dep8195 >= 1.0\n", "after": "",
                 "body": "        return Dep8195b::run() * 100 + Dep8195::run();\n", "crlf": True, "expected": Order},
             "CrlfInc": {"before": "%include IncReqCrlf.ql\n", "after": "", "crlf": True, "expected": Plain},
         };
 
         #! the modules with a %try-module request that are also loaded with the dependency missing
-        const TryModules = ("IncTry", "CrlfTry");
+        const TryModules = ("IncTry", "CrlfTry", "IncTryRex", "CrlfTryRex");
 
         #! the result of a module that requires the dependency
         const Plain = "value 42; visible no; required Dep8195; reexported -";
@@ -94,6 +98,8 @@ class AOTModuleIncludeCrlfRequestsTest inherits QUnit::Test {
     constructor() : QUnit::Test("AOTModuleIncludeCrlfRequestsTest", "1.0", \ARGV) {
         addTestCase("AOT modules import the modules required in included files and CRLF sources",
             \includeCrlfTest());
+        addTestCase("an executable embeds a module required by a relative path in an included file",
+            \includedLocalModuleTest());
         set_return_value(main());
     }
 
@@ -268,12 +274,38 @@ class AOTModuleIncludeCrlfRequestsTest inherits QUnit::Test {
         # every result that differs from the expected one, reported together
         list<string> mismatches = ();
         foreach string label in (keys loads) {
-            hash<auto> r = results{label};
-            if (r.rc || r.out != loads{label}.expected) {
+            *hash<auto> r = results{label};
+            if (!r) {
+                push mismatches, sprintf("%s: no result", label);
+            } else if (r.rc || r.out != loads{label}.expected) {
                 push mismatches, sprintf("%s: rc %d: %y, expected %y", label, r.rc, r.out, loads{label}.expected);
             }
         }
         assertEq((), mismatches);
         assertEq(elements loads, elements results);
+    }
+
+    #! an executable embeds a module that an included file of its CRLF source requires by a relative path
+    includedLocalModuleTest() {
+        *string qcc = TestInterpreter::qcc_compiler();
+        if (!qcc) {
+            testSkip("qcc is not available");
+        }
+        qcc_bin = qcc;
+        qore_bin = TestInterpreter::qore_interpreter();
+        libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+        string dir = tmp.path + "/exe";
+        string empty_dir = tmp.path + "/exe-empty";
+        map mkdir($1), (dir, dir + "/inc", empty_dir);
+        # the included file is in another directory: the request is resolved against the script dir of the parse
+        writeFile(dir + "/LocalDep8195.qm", depSource("LocalDep8195", 17));
+        writeFile(dir + "/inc/IncLocal.ql", "%requires ./LocalDep8195.qm\r\n");
+        writeFile(dir + "/main.q", "%modern\r\n%include inc/IncLocal.ql\r\nprintf(\"%d\\n\", LocalDep8195::run());\r\n");
+        run(sprintf("cd %s && %s -o main main.q", quote(dir), quote(qcc_bin)));
+        # the module's source is removed: the executable has the module embedded
+        unlink(dir + "/LocalDep8195.qm");
+        hash<auto> r = exec(sprintf("cd %s && QORE_MODULE_DIR=%s ./main", quote(dir), quote(empty_dir)));
+        assertEq({"rc": 0, "out": "17"}, r);
     }
 }
