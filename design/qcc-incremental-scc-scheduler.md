@@ -1826,7 +1826,12 @@ epoch rather than removed when a run that published nothing found none (qore#772
   project tells such a build tool from one that compares sub-second times (GNU Make 4, Ninja), with which the files
   are not moved, so that Ninja's restat log and qcc's recorded fingerprint times are compared as in any build.  The
   qcc context transition inside one second (`-context`) needs a build tool that compares sub-second times and is
-  skipped with the reason otherwise
+  skipped with the reason otherwise.  Moving the files back makes the case fall behind the files outside it that
+  its builds read, so a build that moved them fails the case when one of those is not older than the case was,
+  moved back as far: the qore binary, qcc, `QoreConfig.cmake` and every file outside the case that its build trees
+  name as an input of the configuration or of a rule (`outsideBuildInputs()`), such as the CMake helpers of the
+  Qore under test; one changed by a checkout just before the test would otherwise make CMake configure the build
+  tree again in the environment of the build and rebuild what that changes (`-outside-inputs`)
 - `examples/test/ir/AOTAggregateContractDefaults.qtest` — which of a source object's contracts a
   member initializer, a static or hashdecl default, a default argument, a base class constructor
   argument, a member type, a new member and a method body move

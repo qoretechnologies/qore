@@ -297,9 +297,13 @@ public class CMakeBuildTest inherits QUnit::Test {
         whole-second times, which are the only ones they are moved for, sees no difference.
 
         The files are moved back only below \a root: a case falls behind the files outside it that its builds read
-        (qcc, the Qore library, the CMake helpers of the Qore under test) by @ref BuildTimeShift for each build, so
-        those must be older than the oldest file of the case by more than that, as they are when the Qore under test
-        is not rebuilt while the test runs; checkOutsideInputs() fails the case otherwise.
+        (qcc, the Qore library, the CMake helpers of the Qore under test and the other inputs of the configuration and
+        of the rules of its build trees, see outsideBuildInputs()) by @ref BuildTimeShift for each build, so those must
+        be older than the oldest file of the case by more than that, as they are when the Qore under test is neither
+        rebuilt nor changed (by a checkout, for example) while the test runs; checkOutsideInputs() fails the case
+        otherwise.  A newer one would make the next build run what depends on it: CMake would configure the build tree
+        again for a newer input of its configuration, with the environment of the build, and rebuild the outputs of
+        the rules whose commands that changes (qore#8152).
 
         Symbolic links are not followed, and two kinds of files are left as they are (keepsTime()): the files of
         @ref TimeIdentityFiles, and the files dated in the first @ref BuildTimeShift after the epoch, which qcc gives
@@ -314,8 +318,8 @@ public class CMakeBuildTest inherits QUnit::Test {
         @return what the command printed (stdout and stderr)
 
         @throw TEST-FILE-TIME-ERROR the times of a file cannot be set
-        @throw SHIFT-FILE-TIMES-ERROR a file of the Qore under test is too new (checkOutsideInputs()), or \a root has no
-        build tree as a subdirectory
+        @throw SHIFT-FILE-TIMES-ERROR a file outside the case that its builds read is too new (checkOutsideInputs()),
+        or \a root has no build tree as a subdirectory
         @throw SUB-SECOND-PROBE-ERROR the probe project cannot be configured or built (subSecondChangeProblem())
     */
     private string runBuild(string root, string command) {
@@ -450,13 +454,14 @@ add_custom_target(sub-second-probe ALL DEPENDS \"${CMAKE_BINARY_DIR}/output.txt\
         return problem;
     }
 
-    #! Fails the case if a file of the Qore under test is not older than the oldest file of the case, as it was
-    #! before its first shift, moved back by its shifts so far
+    #! Fails the case if a file outside it that its builds read is not older than the oldest file of the case, as it
+    #! was before its first shift, moved back by its shifts so far
     /** The files of the case that its builds wrote (with the configuration, which a build tool compares with
-        \c QoreConfig.cmake) would then look older than that file to a build tool (see runBuild())
+        \c QoreConfig.cmake) would then look older than that file to a build tool (see runBuild()); the files are the
+        qore binary, the qcc beside it, the package configuration of the Qore under test and the files outside the case
+        that its build trees name as inputs (outsideBuildInputs())
 
-        @throw SHIFT-FILE-TIMES-ERROR the qore binary, the qcc beside it or the package configuration of the Qore under
-        test is not older
+        @throw SHIFT-FILE-TIMES-ERROR one of the files is not older
     */
     private:internal checkOutsideInputs(string root) {
         date limit = case_oldest{root} - time_shifts{root} * BuildTimeShift;
@@ -467,16 +472,173 @@ add_custom_target(sub-second-probe ALL DEPENDS \"${CMAKE_BINARY_DIR}/output.txt\
         if (qore_dir && is_file(qore_dir + "/QoreConfig.cmake")) {
             inputs += qore_dir + "/QoreConfig.cmake";
         }
+        inputs += outsideBuildInputs(root);
         foreach string path in (inputs) {
-            if (!is_file(path)) {
+            *hash<StatInfo> info = hstat(path);
+            # a file removed meanwhile
+            if (!info) {
                 continue;
             }
-            date when = fileTime(path);
-            if (when >= limit) {
-                throw "SHIFT-FILE-TIMES-ERROR", sprintf("%y was modified at %y, not before the oldest file of the "
-                    "case (%y) moved back by its %d shift(s) so far: the files of the case would look older than it "
-                    "to the build tool; run the test when the Qore under test is not being rebuilt", path, when,
-                    case_oldest{root}, time_shifts{root});
+            if (info.mtime >= limit) {
+                throw "SHIFT-FILE-TIMES-ERROR", sprintf("%y, which the builds of the case read, was modified at %y, not "
+                    "before the oldest file of the case (%y) moved back by its %d shift(s) so far: the files of the case "
+                    "would look older than it to the build tool; run the test when the Qore under test is neither being "
+                    "rebuilt nor changed (by a checkout, for example)", path, info.mtime, case_oldest{root},
+                    time_shifts{root});
+            }
+        }
+    }
+
+    #! Returns the files outside the case in \a root that its build trees name as inputs, sorted
+    /** The build trees are the subdirectories of \a root with a \c CMakeCache.txt; their inputs are what the build
+        tool compares with their outputs: the inputs of the configuration (\c CMAKE_MAKEFILE_DEPENDS in
+        \c CMakeFiles/Makefile.cmake with the Makefile generators, the inputs of the edge that runs CMake again in
+        \c build.ninja with Ninja) and the prerequisites of the rules (the makefiles of the targets, with what the
+        depfiles added, and the edges of \c build.ninja).  Only the regular files named by an absolute path outside
+        \a root (as named, and as its real path) are returned, as the build trees name them.
+
+        @param root the directory of the case
+    */
+    private static list<string> outsideBuildInputs(string root) {
+        list<string> inside = (root + "/",);
+        *string real_root = realpath(root);
+        if (real_root && real_root != root) {
+            inside += real_root + "/";
+        }
+        hash<string, bool> paths = {};
+        foreach string cache in (glob(root + "/*/CMakeCache.txt")) {
+            string tree = dirname(cache);
+            foreach string path in (findBuildFiles(tree)) {
+                string name = basename(path);
+                string text = ReadOnlyFile::readTextFile(path);
+                if (name == "Makefile.cmake") {
+                    *string block = (text =~ x/set\(CMAKE_MAKEFILE_DEPENDS\s(.*?)\)/s)[0];
+                    if (block) {
+                        # one quoted path on each line
+                        foreach string line in (block.split("\n")) {
+                            *string quoted = (trim(line) =~ x/^"(.*)"$/)[0];
+                            if (quoted) {
+                                paths{quoted} = True;
+                            }
+                        }
+                    }
+                } else if (name == "build.ninja") {
+                    addNinjaInputs(text, \paths);
+                } else {
+                    addMakeInputs(text, \paths);
+                }
+            }
+        }
+        list<string> rv = ();
+        foreach string path in (sort(keys paths)) {
+            if (!path.startsWith("/") || !is_file(path)) {
+                continue;
+            }
+            bool in_case;
+            foreach string prefix in (inside) {
+                if (path.startsWith(prefix)) {
+                    in_case = True;
+                    break;
+                }
+            }
+            if (!in_case) {
+                rv += path;
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the files of the build tree \a tree that name its inputs: \c build.ninja, and the makefiles of the
+    #! Makefile generators below \c CMakeFiles directories
+    private:internal static list<string> findBuildFiles(string tree) {
+        list<string> rv = ();
+        if (is_file(tree + "/build.ninja")) {
+            rv += tree + "/build.ninja";
+        }
+        Dir d();
+        if (!d.chdir(tree)) {
+            return rv;
+        }
+        foreach string name in (d.list()) {
+            string path = tree + "/" + name;
+            *hash<StatInfo> info = hlstat(path);
+            if (!info || info.type != "DIRECTORY") {
+                continue;
+            }
+            if (name == "CMakeFiles") {
+                rv += findMakefiles(path);
+            } else {
+                # the directory of a subdirectory of the project, which has CMakeFiles of its own
+                rv += findBuildFiles(path);
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the makefiles below \a dir (a \c CMakeFiles directory) that name inputs
+    private:internal static list<string> findMakefiles(string dir) {
+        list<string> rv = ();
+        Dir d();
+        if (!d.chdir(dir)) {
+            return rv;
+        }
+        foreach string name in (d.list()) {
+            string path = dir + "/" + name;
+            *hash<StatInfo> info = hlstat(path);
+            if (!info) {
+                continue;
+            }
+            if (info.type == "DIRECTORY") {
+                rv += findMakefiles(path);
+            } else if (info.type == "REGULAR" && (name == "Makefile.cmake" || name == "build.make"
+                    || name == "depend.make" || name == "compiler_depend.make")) {
+                rv += path;
+            }
+        }
+        return rv;
+    }
+
+    #! Adds the prerequisites of the rules of a makefile to \a paths: the words after the colon of each line that is
+    #! not a recipe, a comment or a variable assignment, with backslash-newline joined and \c "\ " and \c $$ unescaped
+    private:internal static addMakeInputs(string text, reference<hash<string, bool>> paths) {
+        text = replace(text, "\\\n", " ");
+        foreach string line in (text.split("\n")) {
+            if (!line || line =~ /^[\t#]/ || line =~ /^[^:]*=/) {
+                continue;
+            }
+            *string prerequisites = (line =~ x/^[^:]+:(?!=)(.*)$/)[0];
+            if (!prerequisites) {
+                continue;
+            }
+            # an escaped space is part of a word
+            prerequisites = replace(prerequisites, "\\ ", "\x01");
+            foreach string word in (prerequisites.split(" ")) {
+                word = trim(word);
+                if (word) {
+                    paths{replace(replace(word, "\x01", " "), "$$", "$")} = True;
+                }
+            }
+        }
+    }
+
+    #! Adds the inputs of the edges of a \c build.ninja to \a paths: the words after the rule name of each \c build
+    #! line, with \c $-newline joined and \c "$ ", \c "$:" and \c $$ unescaped
+    private:internal static addNinjaInputs(string text, reference<hash<string, bool>> paths) {
+        text = regex_subst(text, "\\$\n\\s*", "", RE_Global);
+        foreach string line in (text.split("\n")) {
+            if (!line.equalPartial("build ")) {
+                continue;
+            }
+            line = replace(replace(replace(line, "$$", "\x02"), "$ ", "\x01"), "$:", "\x03");
+            *string inputs = (line =~ x/^build [^:]*:\s*\S+(.*)$/)[0];
+            if (!inputs) {
+                continue;
+            }
+            foreach string word in (inputs.split(" ")) {
+                word = trim(word);
+                if (word && word != "|" && word != "||" && word != "|@") {
+                    paths{replace(replace(replace(word, "\x01", " "), "\x03", ":"), "\x02", "$")} = True;
+                }
             }
         }
     }
