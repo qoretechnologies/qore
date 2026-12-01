@@ -25280,6 +25280,13 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
     cleanup_values.push_back(qore_ir_observable_release(map_result, map_type));
     loop_cleanup.finish(iter_val, input_list, cleanup_element, result_list, ms->loc, cleanup_values, {},
         predicate_phis);
+    // with no exception cleanup of its own (no handler of the function encloses it), the frame's exit releases the
+    // predicate's value, which is live while the map expression runs, before the iterator, as the AST interpreter's
+    // operator does (qore#8085); on the normal path its slot is empty once the element has been decided on
+    if (!loop_cleanup.get() && predicate_value.isValid() && predicate_value.id != element_val.id
+            && qore_ir_type_may_hold_object(getExprTypeInfo(ms->get(2)))) {
+        iter_inst->exit_release_values = {predicate_value};
+    }
     qore_ir_move_loop_exit_blocks(builder.getFunction(), body_block_count,
         {loop_exit_block, unwrap_check_block, unwrap_get_block, unwrap_nothing_block, final_block});
 
@@ -27874,6 +27881,19 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
         }
         iter_inst->exit_release_values = std::move(values);
         iter_inst->exit_release_temps = std::move(temps);
+    } else if (!pipeline_cleanup.get() && !fold_accum_phi) {
+        // with no exception cleanup of its own (no handler of the function encloses the pipeline), the frame's exit
+        // releases the values that the stages hold from the element before the iterator, as the AST interpreter's
+        // functional iterators of the stages hold them (qore#8085): the values of the predicates of map-select
+        // stages first, as the exception cleanup lists them (qore#8049), then the values of the map stages; on the
+        // normal path their slots are empty once the element has been processed
+        std::vector<QoreIRValue> values = predicate_values;
+        for (const QoreIRValue& v : stage_values) {
+            if (v.isValid() && v.id != iter_element.id) {
+                values.push_back(v);
+            }
+        }
+        iter_inst->exit_release_values = std::move(values);
     }
     // the exception block of the predicates that check the fold's element: it releases the element, which the
     // predicate's functional iterator holds, and the exception leaves the function, whose exit releases the fold's
