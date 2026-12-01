@@ -470,11 +470,15 @@ foo();
     \c reflection module.
 
     \c deprecated followed by a string literal in parentheses is read as the modifier only when a modifier, \c sub,
-    a type or a method name follows it, as only those can follow a modifier: <tt>deprecated("text");</tt> is still a
-    call to a function named \c deprecated, as are <tt>deprecated(x)</tt> and <tt>deprecated("text")</tt> followed by
-    an operator other than \c *, by \c instanceof, by \c in or by the \c where of the
-    @ref find "find" operator.  A call to such a function followed by \c *
-    (multiplication) must be written with parentheses around the call: <tt>(deprecated("text")) * 2</tt>.
+    a type (including a type in the root namespace such as <tt>::Ns::T</tt> and an or-nothing type such as
+    <tt>*int</tt>) or a method name follows it, as only those can follow a modifier, and otherwise as a call to a
+    function named \c deprecated: <tt>deprecated("text");</tt>, <tt>deprecated(x)</tt>, <tt>deprecated("text") * 2</tt>
+    and <tt>deprecated("text")</tt> followed by any other operator, by \c instanceof, by \c in or by the \c where of
+    the @ref find "find" operator are calls.  A call to such a function followed by \c * and a name
+    (multiplication by a variable) must be written with parentheses around the call:
+    <tt>(deprecated("text")) * n</tt>; a syntax error after a modifier read this way explains it.  The modifier must
+    be followed directly by the rest of the declaration: with a parse directive line (such as @ref ifdef "%ifdef")
+    between them, it is read as a call.
 
     @subsection function_domains Functional Domains of Functions and Methods
     A function or method declares the @ref sandbox_parse_options "functional domains" that it provides with an
