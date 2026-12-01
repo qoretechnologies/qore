@@ -6450,9 +6450,11 @@ static int8_t ensureInterpreterInlineIRFunctionState(QoreIRCallDirectInstruction
     }
 
     const QoreIRFunction* callee_ir = uvb->getCachedIR();
-    // a function of another Program is not lowered with the caller's Program; the call path lowers it once it is
-    // called often enough, so the call site is checked again by a later call
-    if (!callee_ir && uvb->pgm != caller_pgm && !uvb->irLoweringFailed()) {
+    // a callee that is not lowered yet, but whose lowering has not failed, is lowered by the call path once it is
+    // called often enough, so the call site is checked again by a later call: a function of another Program, which is
+    // not lowered with the caller's Program, and a function of the caller's Program that its commit did not lower (a
+    // function of a Program committed in a mode that does not lower its code, for example; qore#5719)
+    if (!callee_ir && !uvb->irLoweringFailed()) {
         return QORE_IR_INLINE_UNCHECKED;
     }
     const UserSignature* sig = uvb->getUserSignature();

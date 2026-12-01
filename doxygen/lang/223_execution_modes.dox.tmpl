@@ -51,6 +51,18 @@ qore --exec-mode=ir script.qr
     AST interpreter is the semantic baseline of every execution mode, including
     @ref temporary_lifetime "the lifetime of temporary values".
 
+    @subsection exec_mode_module_code User Module Code
+
+    In the IR, JIT and tiered modes (tiered being the default mode of @ref modern "%modern" code, which a
+    <tt>.qm</tt> file is by default), the code of a user module loaded from its source (a <tt>.qm</tt> file) is
+    lowered to IR by the module's own Program when the module is committed, as a script's own code is when its
+    Program is committed, so that the module's functions and methods run on the IR tier from their first call; a
+    Program that imports the module never lowers the module's code again.  The code of an
+    @ref exec_mode_aot "AOT-compiled" module (a <tt>.qmod</tt> file) runs its native code.  A function or method of
+    a module that cannot be lowered (one with a part parsed without @ref modern "%modern", for example) runs on the
+    AST tier: unlike a script's, it is not reported as an error, so that a module that loads in the AST interpreter
+    loads in every mode; set \c QORE_IR_TRACE_FALLBACK to \c 1 to report every fall back to the AST tier on stderr.
+
     @section exec_mode_jit JIT Execution Mode
 
     JIT mode lowers code to Qore IR and then to LLVM IR for native execution.
@@ -68,10 +80,10 @@ qore --exec-mode=jit script.qr
     compiled on a dedicated background thread: at parse commit the program's own
     functions are lowered to @ref exec_mode_ir "IR" only, and each one is queued
     for native compilation when it is first called, so it executes as IR until
-    its compiled form is ready and runs native from the next call on. Functions
-    imported from modules are not lowered at parse commit at all; they are
-    promoted adaptively on first use, so startup is not dominated by compiling
-    the entire imported module stack.
+    its compiled form is ready and runs native from the next call on. The functions of a user module loaded from
+    its source are lowered when the module's Program is committed and are compiled the same way (see
+    @ref exec_mode_module_code); the Program that imports a module does not lower the module's code, so its startup
+    is not dominated by lowering the entire imported module stack.
 
     When a program is destroyed, its queued native compilations are cancelled and
     only a compilation already in progress is awaited; compilations belonging to
@@ -238,7 +250,8 @@ QORE_JIT_MAX_IR_INSTRUCTIONS=50000 qore --exec-mode=jit script.qr
     selected explicitly with <tt>--exec-mode=tiered</tt>. Modern code is
     validated for IR lowerability when parsing is committed; lowering gaps are
     reported as parse-time errors because \c %%modern is the contract for
-    optimized execution. Function bodies start with cached IR and can promote to
+    optimized execution (except in the code of a user module, which then runs on the AST tier; see
+    @ref exec_mode_module_code). Function bodies start with cached IR and can promote to
     JIT:
 
     - IR -> JIT after <tt>--jit-jit-threshold=N</tt> calls, default \c 1000

@@ -14,7 +14,8 @@ Runtime modes:
 - `--exec-mode=ir`: eager IR lowering and IR interpreter execution.
 - `--exec-mode=jit`: eager IR lowering; the program's own functions are compiled
   to native code on a background thread behind a parse-commit barrier, while
-  functions imported from modules promote to native adaptively on first use.
+  functions imported from modules promote to native adaptively on first use (a
+  source module's code is lowered by the module's own Program; see "Tiered Execution").
 - `--exec-mode=tiered`: explicit adaptive execution, promoting hot functions
   AST -> IR -> JIT.
 - `qcc`: ahead-of-time compiler and artifact inspection tool for executables,
@@ -263,6 +264,21 @@ example) starts on AST. Functions are promoted by call count:
   runs on the IR tier itself (`UserVariantBase::evalTiered()`), so with a threshold
   of 1 every call runs on the IR tier.
 - IR -> JIT after `--jit-jit-threshold` calls.
+
+The code lowered at commit (`eagerlyCompileAllFunctions()` in `lib/QoreProgram.cpp`, in the ir, jit and tiered
+modes) is the code that the committing Program defined: the variants whose `UserVariantBase::pgm` it is and the
+classes it declared (`qore_class_private::declaredBy()`), without the variants that have code compiled ahead of time
+when it is committed (a legacy v1 AOT module's Program, `qore_aot_module_init()`, binds its AOT code only after its
+commit, so its code is lowered too, and then runs its AOT code).  So a user module loaded from its source lowers its
+own code when the module's Program is committed, also in the default (tiered) mode of `%modern` code, and a Program
+that imports the module never lowers it again (qore#5719; before, the walk skipped all code with a module name, also
+the module's own, which then ran on the AST tier until the IR threshold).  A script's code that cannot be lowered is a
+parse error; a module's, and the code parsed in a module's context by a Program that the module creates, runs on the
+AST tier and is reported only as an IR fallback (`QORE_IR_TRACE_FALLBACK`), so that a module that loads in the AST
+interpreter loads in every mode.  The compiler (`qcc`) does not lower a module's code at commit (the module Programs of
+`qcc -m` and those of the modules a compilation loads), as before, so that the code it generates does not change.  An IR call site whose callee is not lowered yet, and whose
+lowering has not failed, stays unchecked (`ensureInterpreterInlineIRFunctionState()`), so that a later call inlines
+the callee once the call path lowers it.
 
 With `QORE_IR_TRACE_AST_TIER` set, every call that tiered execution runs on the
 AST tier is reported on stderr, and `QORE_IR_TRACE_FALLBACK` reports every fall
