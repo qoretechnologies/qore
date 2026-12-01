@@ -411,6 +411,11 @@ DLLLOCAL void qore_capture_call_reference_provenance(const ResolvedCallReference
 DLLLOCAL void qore_release_call_reference_provenance(const ResolvedCallReferenceNode* ref);
 //! Returns a referenced context, or nullptr.
 DLLLOCAL QoreSandboxContext* qore_get_call_reference_provenance(const ResolvedCallReferenceNode* ref);
+
+//! Returns true if \a ref was created in a detached call (qore_sandbox_call_detached()) that left out the trusting
+//! sandboxes of its creator, so that it records no provenance (qore#7882): a walk of the host follows the object that
+//! it is bound to (see QoreRegisteredGraphMarker::skipsBoundObject())
+DLLLOCAL bool qore_call_reference_created_detached(const ResolvedCallReferenceNode* ref);
 DLLLOCAL ResolvedCallReferenceNode* qore_bind_sandbox_call(const ResolvedCallReferenceNode* callback, bool trusted,
     ExceptionSink* xsink);
 //! Creates a capability that runs a fixed callback as a trusted build (see SandboxManager::createTrustedBuildCall())

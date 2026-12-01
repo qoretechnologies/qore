@@ -260,6 +260,9 @@ DLLLOCAL void qore_dbg_run_registered_write_wait_hook(ExceptionSink* xsink);
 //! Makes the host marking walks of the thread ignore qore_object_private::created_detached, so that a test shows that
 //! the condition decides on its own (DEBUG builds; qore#7882)
 DLLLOCAL void qore_dbg_set_ignore_created_detached(bool ignore);
+//! Makes governed and checked marking walks of the thread skip the bound object of a callback as a host walk does, so
+//! that a test shows that the restriction to host walks decides on its own (DEBUG builds; qore#7882)
+DLLLOCAL void qore_dbg_set_skip_in_any_walk(bool skip);
 #endif
 
 //! the private:internal members of an object, per class, keyed by the class ID of the class that declares them
@@ -556,8 +559,9 @@ public:
     //! restricted from such a domain (see QoreSerializationCaller::restricts()); never read by calls
     bool lent_state = false;
     //! true if the object was created in a detached call (qore_sandbox_call_detached()) that left out the trusting
-    //! sandboxes of its creator, or is a copy of such an object (qore#7882): it records no provenance, and is still not
-    //! the host's own; a walk of the host follows the edge from a registered callback to its bound object for it (see
+    //! sandboxes of its creator, is a copy that code that a sandbox governs made (which takes the provenance of its
+    //! source instead of its own), or is a copy of such an object (qore#7882): it records no provenance of its own
+    //! creation, and is still not the host's own; a walk of the host follows the edge from a registered callback to its bound object for it (see
     //! QoreRegisteredGraphMarker::skipsBoundObject()); immutable after the construction
     bool created_detached = false;
     cdmap_t* cdmap = nullptr;

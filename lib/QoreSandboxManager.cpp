@@ -3714,10 +3714,15 @@ static FILE* qore_registered_mark_trace_open() {
     if (!strcmp(v, "1") || !strcmp(v, "stderr")) {
         return stderr;
     }
-    FILE* f = fopen(v, "ae");
+    // created readable by the owner only, whatever the umask: it names the classes and members of the host
+    int fd = open(v, O_CREAT | O_WRONLY | O_APPEND | O_CLOEXEC, 0600);
+    FILE* f = fd < 0 ? nullptr : fdopen(fd, "a");
     if (!f) {
         fprintf(stderr, "QORE_REGISTERED_MARK_TRACE: cannot open '%s' (%s): the mark trace is off\n", v,
             strerror(errno));
+        if (fd >= 0) {
+            close(fd);
+        }
     }
     return f;
 }
@@ -3730,10 +3735,16 @@ static FILE* const qore_registered_mark_trace = qore_registered_mark_trace_open(
 #ifdef DEBUG
 //! true if the host marking walks of the thread ignore qore_object_private::created_detached (tests, qore#7882)
 thread_local bool qore_dbg_ignore_created_detached = false;
+//! true if the governed and checked marking walks of the thread skip bound objects as host walks do (tests, qore#7882)
+thread_local bool qore_dbg_skip_in_any_walk = false;
 }
 
 void qore_dbg_set_ignore_created_detached(bool ignore) {
     qore_dbg_ignore_created_detached = ignore;
+}
+
+void qore_dbg_set_skip_in_any_walk(bool skip) {
+    qore_dbg_skip_in_any_walk = skip;
 }
 
 namespace {
@@ -4378,7 +4389,8 @@ private:
         governs (a registration of the host, or a store of the host in a registered object), never by a walk of
         governed code or a checked walk (a governed registration accepts only references with no provenance, created
         in a detached call, and marks their objects), and only if:
-        - the reference records no provenance and no origin restrictions, and its code is not a sandboxed Program's
+        - the reference records no provenance and no origin restrictions, was not created in a detached call
+          (qore_call_reference_created_detached()), and its code is not a sandboxed Program's
         - the object passes the tests of a registration of the object itself (no provenance, no restrictions of its
           creator, no class of a sandboxed Program)
         - no sandbox owns the object
@@ -4388,11 +4400,19 @@ private:
         other values that a closure captured, and the callback of a bound callback, are still followed.
     */
     bool skipsBoundObject(const QoreValue v, const ResolvedCallReferenceNode* ref, const QoreObject* obj) {
-        if (governed || checked) {
+        if ((governed || checked)
+#ifdef DEBUG
+                && !qore_dbg_skip_in_any_walk
+#endif
+                ) {
             return false;
         }
         if (QoreSandboxContext* creation = qore_get_call_reference_provenance(ref)) {
             creation->deref();
+            return false;
+        }
+        // a reference created in a detached call is not the host's own either
+        if (qore_call_reference_created_detached(ref)) {
             return false;
         }
         if (!qore_callable_origin_restrictions_po(v).empty()) {
@@ -4409,6 +4429,10 @@ private:
             created_detached = false;
         }
 #endif
+        // (an object that a sandbox owns records the provenance of its creation too, or was created in a detached
+        // call: the owner is set only for a creation that recorded either, and an object is transferred to a
+        // sandboxed caller only if it was created while that caller was served; the test is kept as it is cheap and
+        // fails safe)
         if (opriv->getSandboxOwner() || created_detached) {
             return false;
         }

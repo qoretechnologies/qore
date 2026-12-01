@@ -22700,9 +22700,11 @@ load_local_done:
                                 if (o->isSystemObject()) {
                                     xsink->raiseException("SYSTEM-OBJECT-ERROR",
                                         "cannot delete a system constant object (class '%s')", o->getClassName());
-                                } else {
+                                } else if (!*xsink) {
                                     // refused for a shared object (qore#6843), then for one that the code's sandbox
-                                    // does not own (qore#6842), in qore_operator_delete_object()
+                                    // does not own (qore#6842), in qore_operator_delete_object(); not after the
+                                    // lvalue raised an exception, such as a removal that the commit of a registered
+                                    // write refused (qore#7882), as the AST interpreter deletes nothing then
                                     qore_operator_delete_object(o, xsink);
                                 }
                             }

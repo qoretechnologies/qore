@@ -3887,8 +3887,10 @@ int qore_object_private::checkSandboxedMemberReadIntern(const char* mem, const q
 }
 
 void qore_object_private::setCopyProvenance(const qore_object_private& source) {
-    // a copy of an object created in a detached call is not the host's own either (qore#7882)
-    if (source.created_detached) {
+    // a copy of an object created in a detached call is not the host's own either, nor is a copy that code that a
+    // sandbox governs makes: its own creation recorded the provenance or the owner of that code (or was detached),
+    // which the source's replace below; it is marked as an object created in a detached call (qore#7882)
+    if (source.created_detached || sandbox_provenance || getSandboxOwner()) {
         created_detached = true;
     }
     QoreSandboxContext* src = source.sandbox_provenance;
