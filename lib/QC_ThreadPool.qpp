@@ -45,6 +45,15 @@ thread_local ThreadPoolThread* ThreadPoolThread::current = nullptr;
 ThreadPoolThread::ThreadPoolThread(ThreadPool& n_tp, ExceptionSink* xsink) : tp(n_tp) {
     // a worker runs the tasks of every submitter, each under the sandbox the task captured when it was submitted
     // (see ThreadTask), so it does not inherit the sandbox of the code that happens to start it
+#ifdef DEBUG
+    // a worker is started with the pool's lock held (ThreadPool::addIdleWorker(), ThreadPool::getThreadUnlocked())
+    if (tp.dbgTakeWorkerStartFailure()) {
+        xsink->raiseException("THREAD-CREATION-FAILURE", "the start of a worker of the pool fails "
+            "(qore_test_thread_pool_fail_worker_starts())");
+        id = -1;
+        return;
+    }
+#endif
     id = q_start_thread(xsink, (q_thread_t)tpt_start_thread, this, QTF_EXTERNAL_LIFECYCLE | QTF_NO_SANDBOX_INHERIT);
     if (id > 0) {
         tp.ref();
@@ -180,6 +189,29 @@ ThreadPool::ThreadPool(ExceptionSink* xsink, int n_max, int n_minidle, int n_max
     }
 }
 
+void ThreadPool::reportWorkerStartFailure(ExceptionSink* xsink, size_t queued) {
+    assert(*xsink);
+    if (start_failure_reported) {
+        xsink->clear();
+        return;
+    }
+    start_failure_reported = true;
+    QoreString mark, err, desc;
+    qore_log_exception_text(*xsink, mark, err, desc);
+    xsink->clear();
+    // the message is written with the lock held, so that the reports of the pool are not interleaved
+    if (queued) {
+        fprintf(stderr, "WARNING: ThreadPool %p: a worker thread could not be started for %zu queued task%s, "
+            "which wait%s; the start is retried within %d ms: %s%s: %s\n", this, queued, queued == 1 ? "" : "s",
+            queued == 1 ? "s" : "", release_ms ? release_ms : QTP_DEFAULT_RELEASE_MS, mark.c_str(), err.c_str(),
+            desc.c_str());
+    } else {
+        fprintf(stderr, "WARNING: ThreadPool %p: an idle worker thread could not be started; the start is retried "
+            "when the pool is next woken: %s%s: %s\n", this, mark.c_str(), err.c_str(), desc.c_str());
+    }
+    fflush(stderr);
+}
+
 bool ThreadPool::detachCurrentThread() {
     ThreadPoolThread* tpt = ThreadPoolThread::current;
     if (!tpt || &tpt->getPool() != this) {
@@ -213,7 +245,10 @@ void ThreadPool::worker(ExceptionSink* xsink) {
 
     for (int i = 0; i < minidle; ++i) {
         if (addIdleWorker(xsink)) {
-            xsink->handleExceptions();
+            // a failed start is started again when the pool is next woken; the sandbox thread limit raises nothing
+            if (*xsink) {
+                reportWorkerStartFailure(xsink, 0);
+            }
             break;
         }
     }
@@ -265,7 +300,10 @@ void ThreadPool::worker(ExceptionSink* xsink) {
                 if (stopflag) {
                     break;
                 }
-                xsink->handleExceptions();
+                // the failure is handled here: the tasks stay queued, and the start is retried below
+                if (*xsink) {
+                    reportWorkerStartFailure(xsink, q.size());
+                }
                 // release the lock and wait before retrying to avoid a livelock;
                 // this allows worker threads to call done() and submit() to proceed
                 printd(1, "ThreadPool::worker() this: %p failed to get thread; waiting %d ms before retry "
@@ -280,7 +318,11 @@ void ThreadPool::worker(ExceptionSink* xsink) {
 
         while (!stopflag && (int)fh.size() < minidle && (!max || ((int)fh.size() + (int)ah.size() < max))) {
             if (addIdleWorker(xsink)) {
-                xsink->handleExceptions();
+                // a failed start is started again when the pool is next woken; the sandbox thread limit raises
+                // nothing
+                if (*xsink) {
+                    reportWorkerStartFailure(xsink, 0);
+                }
                 break;
             }
         }
@@ -499,6 +541,25 @@ ThreadPool tp(max_threads: 10, min_idle_threads: 2, max_idle_threads: 4);
     pool does not start more workers than the sandbox has free thread slots, and its queued tasks then wait until one
     of its busy workers becomes free, another thread of the sandbox ends or the limit is raised; see
     @ref sandbox_resources.  Each task runs under the sandbox of the code that submitted it.
+
+    @anchor threadpool_worker_start_failure
+    @par Worker Threads That Cannot Be Started
+    If the pool's own thread cannot start a worker thread (\c THREAD-CREATION-FAILURE: a thread or stack limit of the
+    process or of the system is reached), the pool handles the failure, and no exception is raised in any caller:
+    - a worker for a queued task: the task stays queued, and the start is retried the next time the pool is woken (when
+      a task is submitted or a worker becomes free), at the latest after \a idle_release_timeout (5 seconds if it is
+      0), until a worker starts or the pool stops; the task runs on the next worker that starts or becomes free
+    - an idle worker (\a min_idle_threads): the start is retried the next time the pool is woken (when a task is
+      submitted or a worker becomes free)
+
+    The first failure after a worker was started is reported once as a warning on the standard error output that names
+    the pool (as @ref Qore::Thread::ThreadPool::toString() "ThreadPool::toString()" does), the work that waits and the
+    error, for example:
+    @verbatim
+WARNING: ThreadPool 0x55d0c8e4a2c0: a worker thread could not be started for 1 queued task, which waits; the start is retried within 5000 ms: THREAD-CREATION-FAILURE: could not create thread: Resource temporarily unavailable
+    @endverbatim
+    The failures of the retries are not reported again until a worker has been started.  Tasks that still wait when
+    the pool stops are canceled as other queued tasks are.
 
     @since %Qore 0.8.8
  */

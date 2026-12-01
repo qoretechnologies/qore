@@ -913,6 +913,110 @@ QoreProgram* qore_get_method_pgm_context(const QoreClass& cls, QoreSourceProgram
     return (nspgm && nspgm != ::getProgram()) ? qore_check_pgm_context(nspgm) : nullptr;
 }
 
+bool qore_method_call_has_pgm_context(const QoreClass& cls) {
+    const qore_class_private* c = qore_class_private::get(cls);
+    if (!c) {
+        return false;
+    }
+    // as qore_get_method_pgm_context(): the source Program (also one being deleted, which the call refuses), or else
+    // the Program of the namespace; a class that its source Program has released runs in the Program of the calling
+    // code, and a class whose owning Program has been deleted is refused (qore_check_method_deleted_owner())
+    // the namespace is read once: it is cleared when the owning Program's namespace tree is destroyed
+    const qore_ns_private* ns = c->ns;
+    return c->spgm.load() || c->released_spgm_id.load() || (ns && ns->getProgram())
+        || (!ns && c->namespaceIsDeleted());
+}
+
+int qore_check_method_deleted_owner(const QoreMethod& m, ExceptionSink* xsink) {
+    const qore_class_private* c = qore_class_private::get(*m.getClass());
+    assert(c);
+    // only a class whose owning Program has been deleted (see qore_class_check_deleted_owner()) needs the domains
+    if (c->spgm.load() || c->released_spgm_id.load() || c->ns || !c->namespaceIsDeleted()) {
+        return 0;
+    }
+    // the variant is selected for the arguments: refused if any variant has a functional domain
+    int64 dom = 0;
+    QoreExternalFunctionIterator i(*m.getFunction());
+    while (i.next()) {
+        dom |= i.getVariant()->getDomain();
+    }
+    return qore_class_check_deleted_owner(*m.getClass(), dom, xsink);
+}
+
+namespace {
+//! suspends the replacement of the options that module code takes from its own Program while it exists
+class QoreModuleOwnAccessSuspendHelper {
+public:
+    QoreModuleOwnAccessSuspendHelper() : resume(runtime_suspend_module_own_access_override()) {
+    }
+
+    ~QoreModuleOwnAccessSuspendHelper() {
+        if (resume) {
+            runtime_resume_module_own_access_override();
+        }
+    }
+
+    QoreModuleOwnAccessSuspendHelper(const QoreModuleOwnAccessSuspendHelper&) = delete;
+    QoreModuleOwnAccessSuspendHelper& operator=(const QoreModuleOwnAccessSuspendHelper&) = delete;
+
+private:
+    bool resume;
+};
+}
+
+QoreParseOptions qore_get_entered_call_parse_options(const QoreProgram* pgm, const QoreProgram* caller_pgm) {
+    assert(pgm);
+    if (pgm == caller_pgm || qore_program_is_module_inline(pgm)) {
+        return runtime_get_effective_parse_options_for(pgm);
+    }
+    QoreModuleOwnAccessSuspendHelper suspend;
+    return runtime_get_effective_parse_options_for(pgm);
+}
+
+int qore_check_external_fixed_method_variant(const QoreFunction* func, const QoreClass& cls,
+        const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink) {
+    if (!variant->getFunctionality()) {
+        return 0;
+    }
+    QoreProgram* cur_pgm = ::getProgram();
+    // the options of the calling code, as the method call takes them before it enters another Program
+    QoreParseOptions caller_po = runtime_get_effective_parse_options_for(cur_pgm);
+    // the Program that the method call enters, as in qore_get_method_pgm_context(): the source Program, held for the
+    // check, or else the Program of the namespace, unless the source Program has released the class
+    const qore_class_private* qc = qore_class_private::get(cls);
+    assert(qc);
+    QoreSourceProgramHolder holder(qc, xsink);
+    const QoreProgram* pgm = holder.get();
+    if (pgm) {
+        // the method call enters the source Program and sets its options, also from code of that Program
+        return qore_check_fixed_call_variant_domains(func, variant, qore_get_entered_call_parse_options(pgm, cur_pgm),
+            caller_po, cur_pgm, pgm, xsink);
+    }
+    // the source Program is being deleted: the code of the class cannot run
+    if (holder.sourceDeleted()) {
+        xsink->raiseException("PROGRAM-ERROR", "the Program accessed has already been deleted and therefore cannot "
+            "be accessed at runtime");
+        return -1;
+    }
+    // the Program that owned the class through its namespace has been deleted (qore#8073 review)
+    if (qore_class_check_deleted_owner(cls, variant->getFunctionality(), xsink)) {
+        return -1;
+    }
+    // the namespace is read once: it is cleared when the owning Program's namespace tree is destroyed
+    if (!qc->released_spgm_id.load()) {
+        if (const qore_ns_private* ns = qc->ns) {
+            pgm = ns->getProgram();
+        }
+    }
+    // a call that enters no other Program runs with the options of the calling code
+    if (!pgm || pgm == cur_pgm) {
+        return qore_check_fixed_call_variant_domains(func, variant, runtime_get_parse_options(), caller_po, cur_pgm,
+            cur_pgm, xsink);
+    }
+    return qore_check_fixed_call_variant_domains(func, variant, qore_get_entered_call_parse_options(pgm, cur_pgm),
+        caller_po, cur_pgm, pgm, xsink);
+}
+
 void QoreSourceProgramHolder::setVariantSlow(const UserVariantBase* uvb) {
     QoreProgram* p = uvb->pgm;
     assert(p);
@@ -9244,6 +9348,10 @@ void qore_method_ops::assign_classImpl(QoreMethod* b, const QoreClass* p_class) 
 }
 
 QoreValue QoreMethod::execManaged(QoreObject* self, const QoreListNode* args, ExceptionSink* xsink) const {
+    // a method of a class whose owning Program has been deleted is refused, as a direct call is (qore#8086)
+    if (qore_check_method_deleted_owner(*this, xsink)) {
+        return QoreValue();
+    }
     // to ensure the object does not get referenced for the call
     ObjectSubstitutionHelper osh(self, qore_class_private::get(*priv->parent_class));
     RuntimeConfig& rc = rc_get_current_ref();
@@ -10054,6 +10162,35 @@ const QoreMethod* qore_class_private::runtimeFindCommittedMethodForEval(const ch
     return scl->runtimeFindCommittedMethod(nme, access, class_ctx, isClassContext(class_ctx));
 }
 
+void qore_class_private::raiseDeletedOwnerMethodCall(const char* nme, ExceptionSink* xsink) const {
+    xsink->raiseException("PROGRAM-ERROR", "cannot call method '%s::%s()'; the Program object that owns class '%s' "
+        "has already been deleted and therefore cannot be accessed at runtime", name.c_str(), nme, name.c_str());
+}
+
+int qore_class_private::runtimeCheckObjectCallOwner(const QoreMethod& m, ExceptionSink* xsink) const {
+    return runtimeCheckObjectCallOwner(m.getName(), xsink);
+}
+
+int qore_class_private::runtimeCheckObjectCallOwner(const char* nme, ExceptionSink* xsink) const {
+    // as getMethodForEval(): a class held by its source Program can be called
+    if (spgm.load()) {
+        return 0;
+    }
+    // a class that its source Program has released can only be called by that Program; otherwise the namespace that
+    // declared the class has been destroyed with the namespace tree of the Program that owned it
+    const qore_program_id_t released = released_spgm_id.load();
+    if (released) {
+        const QoreProgram* current_pgm = ::getProgram();
+        if (current_pgm && released == current_pgm->getProgramId()) {
+            return 0;
+        }
+    } else if (ns || !ns_deleted) {
+        return 0;
+    }
+    raiseDeletedOwnerMethodCall(nme, xsink);
+    return -1;
+}
+
 const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProgram* pgm,
         const qore_class_private* class_ctx, ExceptionSink* xsink) const {
     if (!initialized) {
@@ -10087,9 +10224,7 @@ const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProg
         if (source_pgm_holder.sourceDeleted()
                 || (released ? (!current_pgm || released != current_pgm->getProgramId())
                     : (!source_pgm && !ns && ns_deleted))) {
-            xsink->raiseException("PROGRAM-ERROR", "cannot call method '%s::%s()'; the Program object "
-                "that owns class '%s' has already been deleted and therefore cannot be accessed at "
-                "runtime", name.c_str(), nme, name.c_str());
+            raiseDeletedOwnerMethodCall(nme, xsink);
             return nullptr;
         }
         QoreProgram* lookup_pgm = source_pgm ? source_pgm : (released ? pgm : (ns ? ns->getProgram() : pgm));
@@ -10640,25 +10775,45 @@ bool QoreClass::hasPublicMembersInHierarchy() const {
     return priv->has_public_memdecl;
 }
 
+//! refuses a constructor call of a class whose owning Program has been deleted, as a direct call (qore#8086)
+static int qore_check_constructor_deleted_owner(const QoreClass& cls, ExceptionSink* xsink) {
+    const QoreMethod* ctor = cls.getConstructor();
+    return ctor ? qore_check_method_deleted_owner(*ctor, xsink) : 0;
+}
+
 QoreObject* QoreClass::execConstructor(const QoreListNode* args, ExceptionSink* xsink) const {
+    if (qore_check_constructor_deleted_owner(*this, xsink)) {
+        return nullptr;
+    }
     RuntimeConfig& rc = rc_get_current_ref();
     return priv->execConstructor(xsink, rc, nullptr, args);
 }
 
 QoreObject* QoreClass::execConstructor(const QoreListNode* args, const QoreTypeInfo* object_type_info,
         ExceptionSink* xsink) const {
+    if (qore_check_constructor_deleted_owner(*this, xsink)) {
+        return nullptr;
+    }
     RuntimeConfig& rc = rc_get_current_ref();
     return priv->execConstructor(xsink, rc, nullptr, args, nullptr, false, object_type_info);
 }
 
 QoreObject* QoreClass::execConstructor(const QoreClass& obj_cls, const QoreListNode* args, bool allow_abstract,
         ExceptionSink* xsink) const {
+    if (qore_check_constructor_deleted_owner(*this, xsink)) {
+        return nullptr;
+    }
     RuntimeConfig& rc = rc_get_current_ref();
     return priv->execConstructor(xsink, rc, nullptr, args, &obj_cls, allow_abstract);
 }
 
 QoreObject* QoreClass::execConstructorVariant(const QoreExternalMethodVariant* mv, const QoreListNode *args,
         ExceptionSink* xsink) const {
+    // a variant fixed by the caller is decided as one selected for the arguments (qore#8086)
+    if (qore_check_external_fixed_method_variant(reinterpret_cast<const QoreFunction*>(mv->getMethod()->getFunction()),
+            *mv->getClass(), reinterpret_cast<const AbstractQoreFunctionVariant*>(mv), xsink)) {
+        return nullptr;
+    }
     RuntimeConfig& rc = rc_get_current_ref();
     QORE_DBG_RUNTIME_CHOSEN_VARIANT();
     return priv->execConstructor(xsink, rc, reinterpret_cast<const ConstructorMethodVariant*>(mv), args);
@@ -11516,6 +11671,15 @@ QoreObject* qore_class_private::execCopyImpl(LexicalSemanticPolicy policy, QoreO
             "already been deleted", old->getClassName());
         return nullptr;
     }
+    qore_object_private* old_priv = qore_object_private::get(*old);
+    // every copy is made here: it is decided as a direct call of a method through the object (getMethodForEval()),
+    // which is refused once the Program that owns the object's class has been deleted, whether the class has a
+    // functional domain or not, also when the class copied is a base class of the object's class (the reflection API)
+    // (qore#8108); the common case is one pointer test, or three
+    const qore_class_private* old_cls = qore_class_private::get(*old_priv->theclass);
+    if (!old_cls->runtimeObjectCallOwnerLive() && old_cls->runtimeCheckObjectCallOwner("copy", xsink)) {
+        return nullptr;
+    }
     RuntimeConfig& rc = rc_get_current_ref();
     // check for illegal private calls
     if (copyMethod && copyMethod->isPrivate() && cls != getStackClass()) {
@@ -11524,7 +11688,6 @@ QoreObject* qore_class_private::execCopyImpl(LexicalSemanticPolicy policy, QoreO
         return nullptr;
     }
 
-    qore_object_private* old_priv = qore_object_private::get(*old);
     // a shared object is copied for sandboxed code only by a class that declares copy() (qore#7667); checked before
     // anything is made, so that a refused copy runs no code
     if (old_priv->isShared()) [[unlikely]] {
@@ -17204,16 +17367,20 @@ int QoreVarInfo::evalInit(const char* name, ExceptionSink* xsink, bool defer_pen
     // cancellation of the thread, as for any lock
     uint64_t runs_seen = init_runs.load(std::memory_order_acquire);
 #ifdef DEBUG
-    {
-        int holder = init_gate.get_tid();
-        if (holder > 0 && holder != q_gettid()) {
-            static_var_init_hook(this, 2);
+    // the access reports that it waits exactly when the gate is held by another thread: it tries the gate without
+    // blocking first, as a check of the holder before a blocking entry races with the initializer's own entry
+    // (qore#8138)
+    if (init_gate.tryEnter() < 0) {
+        static_var_init_hook(this, 2);
+        if (init_gate.enter(xsink) < 0) {
+            return -1;
         }
     }
-#endif
+#else
     if (init_gate.enter(xsink) < 0) {
         return -1;
     }
+#endif
     ON_BLOCK_EXIT([this] () { init_gate.exit(); });
     if (eval_init.load(std::memory_order_acquire)) {
         return 0;

@@ -139,6 +139,51 @@ private:
 // the class created by cpp_api_class_key_value_release() while it is released
 static QoreClass* kv_probe_class = nullptr;
 
+// the number of objects of the classes created by cpp_api_add_source_program_class() whose C++ destructor has run
+static std::atomic<int64> source_program_class_destroyed{0};
+
+static void source_program_class_constructor(const QoreMethod& method, const void*, QoreObject* self,
+        const QoreListNode*, RuntimeConfig&, ExceptionSink*) {
+    self->setPrivate(method.getClass()->getID(), new AbstractPrivateData);
+}
+
+static void source_program_class_destructor(QoreObject*, AbstractPrivateData* data, RuntimeConfig&,
+        ExceptionSink* xsink) {
+    ++source_program_class_destroyed;
+    data->deref(xsink);
+}
+
+static QoreValue source_program_class_value(const QoreMethod&, const void*, QoreObject*, AbstractPrivateData*,
+        const QoreListNode*, RuntimeConfig&, ExceptionSink*) {
+    return QoreValue(1ll);
+}
+
+// returns a new builtin class for cpp_api_add_source_program_class() and the related functions (qore#8074), with the
+// source Program given (spgm), or none if nullptr
+static QoreClass* new_source_program_class(QoreProgram* spgm, const char* name) {
+    std::string path = std::string("::") + name;
+    QoreClassHolder cls(spgm ? new QoreBuiltinClass(spgm, name, path.c_str())
+        : new QoreBuiltinClass(name, path.c_str()));
+    QoreClass* qc = cls;
+    qc->addConstructor(nullptr, source_program_class_constructor);
+    qc->setDestructor(source_program_class_destructor);
+    qc->addMethod(nullptr, "value", source_program_class_value, Public, QCF_CONSTANT, QDOM_DEFAULT, bigIntTypeInfo);
+    return cls.release();
+}
+
+// adds a new class from new_source_program_class() to the root namespace of pgm, whose parse lock the caller holds;
+// raises CPP-API-ERROR and adds nothing if the root namespace already has a class with the name
+static int add_source_program_class(QoreProgram* pgm, QoreProgram* spgm, const char* name, ExceptionSink* xsink) {
+    QoreNamespace* root = pgm->getRootNS();
+    if (root->findLocalClass(name)) {
+        xsink->raiseException("CPP-API-ERROR", "the root namespace already has a class named '%s'", name);
+        return -1;
+    }
+    QoreClassHolder cls(new_source_program_class(spgm, name));
+    root->addSystemClass(cls.release());
+    return 0;
+}
+
 static std::mutex sb_mem_lock;
 static std::map<int64, void*> sb_mem_buffers;
 static int64 sb_mem_next = 0;
@@ -673,6 +718,16 @@ bool cpp_api_program_has_sandbox() [flags=RET_VALUE_ONLY] {
     return static_cast<bool>(sm);
 }
 
+//! adds a directory to the process-wide module path as an embedding host does after the library is initialized
+/** With ModuleManager::addModuleDir(), which ignores a caller that is sandboxed or restricted: the directory is not a
+    directory of library code, which are those of the module path when the library is initialized
+
+    @param dir the directory to add
+*/
+nothing cpp_api_add_module_dir(string dir) [dom=MODULES] {
+    ModuleManager::addModuleDir(dir->c_str());
+}
+
 //! adds a namespace to the root namespace of a loaded user module's Program, as a binary module does at runtime
 /** Takes the module Program's parse ownership, as module-jni does when it attaches its \c Jni namespace to a Program
     the first time the Program's Java classes are used, and adds a new namespace through the public
@@ -734,6 +789,89 @@ bool cpp_api_add_runtime_subclass(string name, string parent) {
     static_cast<QoreClass*>(cls)->addMember("local", Public, stringTypeInfo, new QoreStringNode("runtime"));
     pgm->getRootNS()->addSystemClass(cls.release());
     return true;
+}
+
+//! Creates a builtin class with a source Program and adds it to the root namespace of the current Program (qore#8074)
+/** The class is created with QoreBuiltinClass(QoreProgram*, const char*, const char*, int64), as the language bridge
+    modules create the classes of a Program, and is added with QoreNamespace::addSystemClass(), holding the current
+    Program's parse lock.  It has a constructor, a method \c value() that returns @c 1, and a C++ destructor counted
+    by cpp_api_source_program_class_destroyed().
+
+    @param name the name of the new class in the root namespace
+    @param source the Program to give as the source Program of the class; the current Program if not given
+
+    @return @ref True "True" if the class was added, @ref False "False" if the current Program could not be owned for
+    parsing because it is being deleted
+
+    @throw OBJECT-INCOMPATIBLE the object given is not a Program
+    @throw OBJECT-ALREADY-DELETED the Program given was deleted after the call's arguments were evaluated (a Program
+    deleted before is no value for the parameter and is passed as NOTHING, so the current Program is the source)
+    @throw CPP-API-ERROR the root namespace already has a class with this name
+*/
+bool cpp_api_add_source_program_class(string name, *object source) {
+    ReferenceHolder<QoreProgram> spgm(xsink);
+    if (source) {
+        // raises an exception if it returns nullptr
+        spgm = static_cast<QoreProgram*>(source->getReferencedPrivateData(CID_PROGRAM, xsink));
+        if (!spgm) {
+            assert(*xsink);
+            return QoreValue();
+        }
+    }
+    QoreProgram* pgm = getProgram();
+    CurrentProgramRuntimeExternalParseContextHelper pch;
+    if (!pch) {
+        return false;
+    }
+    if (add_source_program_class(pgm, spgm ? *spgm : pgm, name->c_str(), xsink)) {
+        return QoreValue();
+    }
+    return true;
+}
+
+//! Creates a builtin class without a source Program and adds it to the root namespace of the current Program
+/** The control case of cpp_api_add_source_program_class() (qore#8074): the class is created with
+    QoreBuiltinClass(const char*, const char*, int64) and has the same methods.
+
+    @param name the name of the new class in the root namespace
+
+    @return @ref True "True" if the class was added, @ref False "False" if the current Program could not be owned for
+    parsing because it is being deleted
+
+    @throw CPP-API-ERROR the root namespace already has a class with this name
+*/
+bool cpp_api_add_builtin_class(string name) {
+    QoreProgram* pgm = getProgram();
+    CurrentProgramRuntimeExternalParseContextHelper pch;
+    if (!pch) {
+        return false;
+    }
+    if (add_source_program_class(pgm, nullptr, name->c_str(), xsink)) {
+        return QoreValue();
+    }
+    return true;
+}
+
+//! Returns an object of a builtin class created for the current Program and added to no namespace (qore#7797)
+/** The class is created as by cpp_api_add_source_program_class() with the current Program as its source Program, and
+    is held only by the object returned, which can outlive the Program.
+
+    @param name the name of the new class
+*/
+object cpp_api_new_source_program_object(string name) {
+    QoreClassHolder cls(new_source_program_class(getProgram(), name->c_str()));
+    QoreClass* qc = cls;
+    qc->initializeBuiltin();
+    ReferenceHolder<QoreObject> obj(new QoreObject(qc, getProgram()), xsink);
+    obj->setPrivate(qc->getID(), new AbstractPrivateData);
+    return obj.release();
+}
+
+//! returns the number of objects of the classes created by cpp_api_add_source_program_class() whose C++ destructor has run
+/** @return the number of objects destroyed so far in the process (qore#8074)
+*/
+int cpp_api_source_program_class_destroyed() [flags=RET_VALUE_ONLY] {
+    return source_program_class_destroyed.load();
 }
 
 //! records each child process that this process creates with fork() in a file

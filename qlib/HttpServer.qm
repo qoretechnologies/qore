@@ -25,7 +25,7 @@
 %requires qore >= 1.0
 # need mime definitions
 %requires Mime >= 1.0
-%requires Util >= 1.0
+%requires Util >= 3.0
 %requires(reexport) HttpServerUtil >= 1.0
 %requires FileLocationHandler
 %requires Logger
@@ -468,6 +468,9 @@ log("started listener on %s", lh.desc);
 
 
     @section http1_7 HttpServer 1.7
+    - the methods that add a listener raise \c PERMISSION-DENIED for code restricted from the network, also for
+      the code that a server is lent to (see @ref sandbox_caller_domains;
+      <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     - a listener on a UNIX socket path, whose file the listener removes and creates, and the \c cert_loc and
       \c key_loc locations of a listener are refused to code restricted from the file system, also for a lent server
       (@ref HttpServer::HttpServer::addListener() "addListener()";
@@ -2113,9 +2116,15 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @ref waitForAsyncIo() manually.
 
         @since HttpServer 0.3.13.1
+
+        @throw PERMISSION-DENIED the calling code (also the code that the server is lent to) is restricted from the
+            network (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
     list<hash<auto>> addListeners(string bind, hash<HttpListenerOptionInfo> info,
             *reference<hash<string, string>> errmap) {
+        # the server listens with the module's access: not for code restricted from the network (qore#6943)
+        check_caller_domain_access(DOM_NETWORK, "adding a listener");
         list<hash<auto>> rv = addListenersAsync(bind, info, \errmap).get();
         if (info.sync) {
             waitForAsyncIo();
@@ -2158,9 +2167,15 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @endcode
 
         @since HttpServer 1.6
+
+        @throw PERMISSION-DENIED the calling code (also the code that the server is lent to) is restricted from the
+            network (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
     Future addListenersAsync(string bind, hash<HttpListenerOptionInfo> info,
             *reference<hash<string, string>> errmap) {
+        # the server listens with the module's access: not for code restricted from the network (qore#6943)
+        check_caller_domain_access(DOM_NETWORK, "adding a listener");
         return addListenersInternAsync(bind, info, \errmap);
     }
 
@@ -2189,8 +2204,14 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @ref waitForAsyncIo() manually.
 
         @since HttpServer 0.3.13.1
+
+        @throw PERMISSION-DENIED the calling code (also the code that the server is lent to) is restricted from the
+            network (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
     list<hash<auto>> addListeners(hash<HttpListenerOptionInfo> info, *reference<hash<string, string>> errmap) {
+        # the server listens with the module's access: not for code restricted from the network (qore#6943)
+        check_caller_domain_access(DOM_NETWORK, "adding a listener");
         list<hash<auto>> rv = addListenersAsync(info, \errmap).get();
         if (info.sync) {
             waitForAsyncIo();
@@ -2231,8 +2252,14 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @endcode
 
         @since HttpServer 1.6
+
+        @throw PERMISSION-DENIED the calling code (also the code that the server is lent to) is restricted from the
+            network (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
     Future addListenersAsync(hash<HttpListenerOptionInfo> info, *reference<hash<string, string>> errmap) {
+        # the server listens with the module's access: not for code restricted from the network (qore#6943)
+        check_caller_domain_access(DOM_NETWORK, "adding a listener");
         return addListenersInternAsync(info, \errmap);
     }
 
@@ -2263,8 +2290,14 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         (port \c 0) is one that no IPv4 socket uses.  A program that later binds a specific address of the port, such
         as \c 127.0.0.1, is refused it, also with \c SO_REUSEADDR, on macOS as on Linux.  See
         @ref Qore::Socket::bindINET() "Socket::bindINET()"
+
+        @throw PERMISSION-DENIED the calling code (also the code that the server is lent to) is restricted from the
+            network (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
      */
     hash<auto> addListener(int port) {
+        # the server listens with the module's access: not for code restricted from the network (qore#6943)
+        check_caller_domain_access(DOM_NETWORK, "adding a listener");
         hash<auto> rv = addListenerAsync(port).get();
         # sync defaults to True, so wait for async I/O to be ready
         waitForAsyncIo();
@@ -2299,8 +2332,14 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @endcode
 
         @since HttpServer 1.6
+
+        @throw PERMISSION-DENIED the calling code (also the code that the server is lent to) is restricted from the
+            network (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
      */
     Future addListenerAsync(int port) {
+        # the server listens with the module's access: not for code restricted from the network (qore#6943)
+        check_caller_domain_access(DOM_NETWORK, "adding a listener");
         return addListenerInternAsync(<HttpListenerOptionInfo>{
             "service": port,
         });
@@ -2338,8 +2377,14 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         (port \c 0) is one that no IPv4 socket uses.  A program that later binds a specific address of the port, such
         as \c 127.0.0.1, is refused it, also with \c SO_REUSEADDR, on macOS as on Linux.  See
         @ref Qore::Socket::bindINET() "Socket::bindINET()"
+
+        @throw PERMISSION-DENIED the calling code (also the code that the server is lent to) is restricted from the
+            network (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
      */
     hash<auto> addListener(hash<HttpListenerOptionInfo> opts) {
+        # the server listens with the module's access: not for code restricted from the network (qore#6943)
+        check_caller_domain_access(DOM_NETWORK, "adding a listener");
         hash<auto> rv = addListenerAsync(opts).get();
         if (opts.sync) {
             waitForAsyncIo();
@@ -2378,8 +2423,14 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @endcode
 
         @since HttpServer 1.6
+
+        @throw PERMISSION-DENIED the calling code (also the code that the server is lent to) is restricted from the
+            network (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
      */
     Future addListenerAsync(hash<HttpListenerOptionInfo> opts) {
+        # the server listens with the module's access: not for code restricted from the network (qore#6943)
+        check_caller_domain_access(DOM_NETWORK, "adding a listener");
         return addListenerInternAsync(opts);
     }
 
@@ -2395,10 +2446,20 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @return a hash with \c port and \c name keys
 
         @throw HTTP3-ERROR if certificate/key missing
+        @throw PERMISSION-DENIED the calling code (also the code that the server is lent to) is restricted from the
+            network (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
 
         @since Qore 3.0
     */
     hash<auto> addQuicListener(hash<HttpListenerOptionInfo> opts, int port = 0) {
+        # the server listens with the module's access: not for code restricted from the network (qore#6943)
+        check_caller_domain_access(DOM_NETWORK, "adding a listener");
+        return addQuicListenerIntern(opts, port);
+    }
+
+    #! Adds a QUIC listener; the caller's network domain was checked
+    private:internal hash<auto> addQuicListenerIntern(hash<HttpListenerOptionInfo> opts, int port = 0) {
         if (!opts.cert || !opts.key) {
             throw "HTTP3-ERROR", "QUIC requires SSL certificate and private key for TLS 1.3";
         }
@@ -2923,7 +2984,16 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             }
         }
 
-        delete smap.(l.getAddress());
+        # the bind addresses of the listener: a listener added on a random port (service "0") is renamed to the port
+        # that it was given, which its own address (getAddress()) does not follow, so the entries are found by the ID
+        # that they map to; one that stayed in smap after the stop made the next listener on the port refuse to bind
+        # (qore#8055)
+        int stopped_id = l.getID();
+        foreach string bind_key in (keys smap) {
+            if (smap{bind_key} == stopped_id) {
+                remove smap{bind_key};
+            }
+        }
         remove listeners.(l.getID());
         remove nmap.(l.getName());
         #printf("stopped %s c=%y\n", l.getAddress(), c.getCount());
@@ -3164,12 +3234,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             lm.enter();
             on_exit lm.exit();
 
-            id = smap{bind};
-            if (!id) {
-                id = nmap{bind};
-            }
+            # the ID of the first listener is 0: it is tested for existence, not for truth (qore#8055)
+            id = smap{bind} ?? nmap{bind};
 
-            if (!id) {
+            if (!exists id) {
                 throw "INVALID-LISTENER-ERROR", sprintf("there is no listener with name or bind address %y", bind);
             }
             l = reserveListenerStopUnlocked(id, \in_progress);
@@ -4913,8 +4981,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     /** @throw INVALID-LISTENER-ERROR invalid listener bind address
     */
     private int getListenerIdFromBindUnlocked(string bind) {
-        *int id;
-        if (!(id = (smap{bind} ?? nmap{bind}))){
+        # the ID of the first listener is 0: it is tested for existence, not for truth (qore#8055)
+        *int id = smap{bind} ?? nmap{bind};
+        if (!exists id) {
             throw "INVALID-LISTENER-ERROR", sprintf("there is no listener with name or bind address %y", bind);
         }
         return id;
@@ -4977,7 +5046,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         lm.enter();
         on_exit lm.exit();
 
-        if (smap{sock}) {
+        if (exists smap{sock}) {
             throw "HTTPSERVER-ADDLISTENER-ERROR", sprintf("cannot add listener on %y; there is already an existing listener with this bind address", sock);
         }
 
@@ -5005,7 +5074,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         int id = seqListeners.next();
         info.name = base_name + sprintf("-%d", id);
 
-        if (nmap{info.name}) {
+        if (exists nmap{info.name}) {
             throw "HTTPSERVER-ADDLISTENER-ERROR",
                 sprintf("there is already an active listener with name %y", info.name);
         }
@@ -5111,6 +5180,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     if (info.additional_info) {
                         quic_opts.additional_info = info.additional_info;
                     }
+                    # the public method, which a subclass can override; the caller's network domain was checked
                     hash<auto> quic_info = addQuicListener(quic_opts, linfo.port);
                     quic_port_map{id} = quic_info.port;
                     quic_alt_svc_max_age{id} = quic_info.alt_svc_max_age;

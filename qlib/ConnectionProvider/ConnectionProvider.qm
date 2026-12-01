@@ -139,6 +139,12 @@ public *hash sub get_mod_connections() {}
     @ref ConnectionProvider::get_connections() "get_connections()" or
     @ref ConnectionProvider::get_connection_hash() "get_connection_hash()".
 
+    A host that wants to hide its connections and their secrets from code therefore gives that code a sandbox or
+    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO".  The other restrictions of functional domains
+    (@ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM", @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK" and the like) restrict
+    only their own domains and do not hide them: code restricted only by them gets the host's connections from these
+    functions as other code does, with their credentials.
+
     A connection provider module that resolves names for the calling code itself, and returns to every caller only
     the connections that the caller may use and read (its own, for example), declares it with a public function
     named as given by @ref ConnectionProvider::CallerScopedProviderFunction "CallerScopedProviderFunction" that

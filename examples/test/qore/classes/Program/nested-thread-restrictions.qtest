@@ -1,0 +1,643 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+# the host is not restricted and may lift the restrictions of its children
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/independent-restrictions"
+%prepend-module-path "${SCRIPT_DIR}/nested-thread-restrictions"
+%requires QUnit
+# loaded here first, so that its Program has no restrictions of the Programs that require it
+%requires IrsMaker
+%requires NtrMaker
+
+%exec-class NestedThreadRestrictionsTest
+
+#! Tests the restrictions for the creation of Programs that a thread of restricted code carries (qore#8023)
+/** Restricted code R starts a thread that runs the code of a Program U without restrictions: the Programs that U
+    creates there take R's restrictions, and so do those created in the threads, pool tasks, timers and asynchronous
+    I/O steps that U starts or submits there, and by the objects and references that U creates there, at every depth;
+    U cannot remove them.  The restrictions of code that may lift the restrictions of its children (with
+    %no-child-restrictions, not restricted sandboxed code) do not count, as for that code itself.
+*/
+class NestedThreadRestrictionsTest inherits QUnit::Test {
+    public {
+        #! the code of every Program of the test
+        const Common = "%modern
+# True if an independent Program created now takes PO_NO_EXTERNAL_PROCESS, otherwise False, or the code of the
+# exception raised
+auto sub taken() {
+    try {
+        Program p(PO_NEW_STYLE, True);
+        return p.getFullParseOptions().hasAll(PO_NO_EXTERNAL_PROCESS);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# calls the code in a background thread and returns its value; calls the optional code just before the thread is
+# started
+auto sub on_thread(code c, *code before) {
+    Counter cnt(1);
+    auto rv;
+    *hash<ExceptionInfo> err;
+    if (before) {
+        before();
+    }
+    background sub () {
+        on_exit cnt.dec();
+        try {
+            rv = c();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+    }();
+    cnt.waitForZero();
+    if (err) {
+        throw err.err, err.desc;
+    }
+    return rv;
+}
+";
+
+        #! the code of R, the restricted code: runs the code given in a thread that it starts
+        const Restricted = "auto sub run_in_thread(code c) {
+    return on_thread(c);
+}
+
+auto sub run(code c) {
+    return c();
+}
+";
+
+        #! the code of U, a Program without restrictions, which R runs in its thread
+        const Unrestricted = "%requires IrsMaker
+%requires NtrMaker
+
+# an asynchronous I/O operation whose step creates an independent Program
+class TakenOperation inherits AbstractPollOperation<auto> {
+    private {
+        auto result;
+        bool done;
+    }
+
+    string getGoal() {
+        return \"taken\";
+    }
+
+    string getState() {
+        return done ? \"done\" : \"pending\";
+    }
+
+    bool goalReached() {
+        return done;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        result = taken();
+        done = True;
+        return NOTHING;
+    }
+
+    auto getResult() {
+        return result;
+    }
+}
+
+# U's code: creates the Program in the thread that runs it
+auto sub here() {
+    return taken();
+}
+
+# U starts a thread
+auto sub nested() {
+    return on_thread(\\taken());
+}
+
+# U starts a thread, which starts a thread
+auto sub nested3() {
+    return on_thread(auto sub () { return on_thread(\\taken()); });
+}
+
+# U starts a thread, which starts a thread, which starts a thread
+auto sub nested4() {
+    return on_thread(auto sub () { return on_thread(auto sub () { return on_thread(\\taken()); }); });
+}
+
+# U submits a task to a pool that it creates
+auto sub pool() {
+    ThreadPool tp();
+    on_exit tp.stopWait();
+    Queue q();
+    tp.submit(sub () { q.push(taken()); });
+    return q.get();
+}
+
+# U submits a task to the pool of the asynchronous I/O controller
+auto sub aio_task() {
+    Queue q();
+    AsyncIoController::submitTask(sub () { q.push(taken()); });
+    return q.get();
+}
+
+# U adds a timer
+auto sub aio_timer() {
+    Queue q();
+    AsyncIoController::addTimer(now_us(), sub () { q.push(taken()); });
+    return q.get();
+}
+
+# U submits an asynchronous I/O operation
+auto sub aio_operation() {
+    EventNotifier n();
+    Queue rq = AsyncIoController::submit(<SocketPollOperationInfo>{
+        \"sock\": n,
+        \"spop\": new TakenOperation(),
+        \"owner\": \"nested-thread-restrictions\",
+        \"to\": -1s,
+    });
+    hash<auto> r = rq.get();
+    return r.spop.getResult();
+}
+
+# U starts a thread, in which it submits a task to a pool
+auto sub nested_pool() {
+    return on_thread(\\pool());
+}
+
+# U starts a thread, in which it adds a timer
+auto sub nested_timer() {
+    return on_thread(\\aio_timer());
+}
+
+# U calls a closure of a module, and a reference to builtin code that calls module code, in a thread that it starts
+auto sub nested_module_code() {
+    return on_thread(auto sub () {
+        code c = irs_closure();
+        code f = \\call_function();
+        return {\"closure\": c(), \"builtin reference\": f(\"irs_taken\")};
+    });
+}
+
+# the calls of U that R runs in its thread
+hash<string, code> sub calls() {
+    return {
+        \"here\": \\here(),
+        \"nested\": \\nested(),
+        \"nested3\": \\nested3(),
+        \"nested4\": \\nested4(),
+        \"pool\": \\pool(),
+        \"nested pool\": \\nested_pool(),
+        \"aio task\": \\aio_task(),
+        \"aio timer\": \\aio_timer(),
+        \"nested timer\": \\nested_timer(),
+        \"aio operation\": \\aio_operation(),
+    };
+}
+
+# what U creates for later use: a closure of a module, a reference to builtin code and an object of a module's class
+hash<string, auto> sub make() {
+    return {
+        \"module closure\": irs_closure(),
+        \"builtin reference\": \\call_function(),
+        \"module object\": new IrsMakerObject(),
+    };
+}
+
+# the same, made in a thread that U starts
+hash<string, auto> sub nested_make() {
+    return on_thread(\\make());
+}
+
+# what U creates for later use whose code starts threads and submits work: a reference to builtin code, an object of a
+# module's class and a pool
+hash<string, auto> sub make_starters() {
+    return {
+        \"builtin reference\": \\call_function(),
+        \"module object\": new NtrObject(),
+        \"pool\": new ThreadPool(1),
+    };
+}
+
+# the same, made in a thread that U starts
+hash<string, auto> sub nested_make_starters() {
+    return on_thread(\\make_starters());
+}
+
+# a closure of a module
+code sub make_closure() {
+    return irs_closure();
+}
+
+# a reference to one of U's functions above
+code sub call_ref(string name) {
+    hash<string, code> refs = {
+        \"nested_module_code\": \\nested_module_code(),
+        \"make\": \\make(),
+        \"nested_make\": \\nested_make(),
+        \"make_starters\": \\make_starters(),
+        \"nested_make_starters\": \\nested_make_starters(),
+        \"make_closure\": \\make_closure(),
+    };
+    return refs{name};
+}
+
+# a thread of U that tells that it runs, waits until it is told to go on and then creates the Program
+code sub make_waiting(Queue ready, Queue go) {
+    return auto sub () {
+        return on_thread(auto sub () {
+            ready.push(True);
+            go.get();
+            return taken();
+        });
+    };
+}
+
+# a thread of U whose record of the restrictions for the creation of Programs could not be made
+code sub make_record_fails(code fail) {
+    return auto sub () {
+        return on_thread(\\taken(), fail);
+    };
+}
+
+# U's code in its thread tries to create a Program without the restrictions
+code sub make_remove() {
+    return hash<string, auto> sub () {
+        return on_thread(hash<string, auto> sub () {
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+            hash<string, auto!> rv = {
+                \"taken\": p.getFullParseOptions().hasAll(PO_NO_EXTERNAL_PROCESS),
+                \"lifts\": p.getFullParseOptions().hasAll(PO_NO_CHILD_PO_RESTRICTIONS),
+            };
+            try {
+                p.disableParseOptions(PO_NO_EXTERNAL_PROCESS);
+                rv.disable = \"allowed\";
+            } catch (hash<ExceptionInfo> ex) {
+                rv.disable = ex.err;
+            }
+            try {
+                p.replaceParseOptions(PO_NEW_STYLE);
+                rv.replace = \"allowed\";
+            } catch (hash<ExceptionInfo> ex) {
+                rv.replace = ex.err;
+            }
+            try {
+                p.parse(\"string sub f() { return backquote('echo escaped'); }\", \"use\");
+                rv.use = trim(p.callFunction(\"f\"));
+            } catch (hash<ExceptionInfo> ex) {
+                rv.use = ex.err;
+            }
+            # a Program created by another Program that U created with %no-child-restrictions
+            Program q(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+            q.parse(\"bool sub child() { Program c(PO_NEW_STYLE, True);
+    return c.getFullParseOptions().hasAll(PO_NO_EXTERNAL_PROCESS); }\", \"child\");
+            rv.child = q.callFunction(\"child\");
+            return rv;
+        });
+    };
+}
+";
+    }
+
+    constructor() : QUnit::Test("NestedThreadRestrictionsTest", "1.0", \ARGV) {
+        addTestCase("the threads and work that unrestricted code starts in a thread of restricted code",
+            \nestedThreads());
+        addTestCase("the threads and work of unrestricted code that may lift restrictions in a thread of restricted "
+            "code", \nestedThreadsLiftingCode());
+        addTestCase("what unrestricted code creates in a thread of restricted code for later use", \laterUse());
+        addTestCase("the threads of unrestricted code in a thread of code that may lift restrictions",
+            \liftingCreator());
+        addTestCase("the threads of unrestricted code in a thread of code that later cannot lift restrictions",
+            \liftingCreatorChanged());
+        addTestCase("the record of a thread of unrestricted code in a thread of restricted code could not be made",
+            \recordFails());
+        addTestCase("unrestricted code in a thread of restricted code cannot remove the restrictions",
+            \cannotRemove());
+        addTestCase("the threads and work started in what unrestricted code made in a thread of restricted code",
+            \laterUseStarts());
+        addTestCase("the threads and work that unrestricted code starts when restricted code calls it",
+            \directCalls());
+        addTestCase("what unrestricted code makes when restricted code calls it, used later", \directCallsLaterUse());
+        addTestCase("the threads and work of unrestricted code called by code that may lift restrictions",
+            \directCallsLiftingCreator());
+        addTestCase("a reference whose records could not be merged", \mergeFails());
+        set_return_value(main());
+    }
+
+    #! starts threads and submits work in what makeStarters() made, from the host's own code: the results of the
+    #! Programs created there
+    static hash<string, auto> useStarters(hash<string, auto> made) {
+        code ref = made."builtin reference";
+        object o = made."module object";
+        ThreadPool tp = made.pool;
+        Queue q();
+        tp.submit(sub () { q.push(NestedThreadRestrictionsTest::hostTaken()); });
+        return {
+            "reference: thread": ref("ntr_in_thread"),
+            "reference: timer": ref("ntr_in_timer"),
+            "reference: pool": ref("ntr_in_pool"),
+            "reference: aio task": ref("ntr_in_aio_task"),
+            "object: thread": o.inThread(),
+            "object: timer": o.inTimer(),
+            "object: pool": o.inPool(),
+            "pool: task": q.get(),
+        };
+    }
+
+    #! the expected results of useStarters()
+    static hash<string, bool> expectedStarters(bool taken) {
+        hash<string, bool> rv;
+        foreach string k in ("reference: thread", "reference: timer", "reference: pool", "reference: aio task",
+                "object: thread", "object: timer", "object: pool", "pool: task") {
+            rv{k} = taken;
+        }
+        return rv;
+    }
+
+    #! creates an independent Program in the host's own code
+    static auto hostTaken() {
+        try {
+            Program p(PO_NEW_STYLE, True);
+            return p.getFullParseOptions().hasAll(PO_NO_EXTERNAL_PROCESS);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! the threads, timers and pool tasks started, by the host's own code, in a reference to builtin code, an object of
+    #! a module's class and a pool that U made in a thread of R, or in a thread that it started there: their Programs
+    #! take R's restrictions, as those of the same objects made by R itself
+    laterUseStarts() {
+        Program u = unrestricted();
+        assertEq(expectedStarters(False), useStarters(u.callFunction("make_starters")), "made by U called by the host");
+        foreach hash<auto> i in (restrictedPrograms().pairIterator()) {
+            Program r = i.value;
+            foreach string f in ("make_starters", "nested_make_starters") {
+                hash<string, auto> made = r.callFunction("run_in_thread", u.callFunction("call_ref", f));
+                hash<string, auto> rv = useStarters(made);
+                made.pool.stopWait();
+                assertEq(expectedStarters(True), rv, i.key + ": " + f + " in a thread of R");
+            }
+        }
+    }
+
+    #! the threads, pool tasks, timers and asynchronous I/O steps that U starts or submits when R calls it directly on
+    #! R's own thread: their Programs take R's restrictions, as a Program that U creates there directly does
+    directCalls() {
+        Program u = unrestricted();
+        foreach hash<auto> i in (restrictedPrograms().pairIterator()) {
+            Program r = i.value;
+            hash<string, auto> rv = map {$1.key: r.callFunction("run", $1.value)},
+                u.callFunction("calls").pairIterator();
+            assertEq(expectedCalls(True), rv, i.key + ": U called by R");
+            assertEq({"closure": True, "builtin reference": True},
+                r.callFunction("run", u.callFunction("call_ref", "nested_module_code")),
+                i.key + ": module code in a thread of U called by R");
+        }
+    }
+
+    #! the closures, references and objects that U makes when R calls it directly, used later by the host: the
+    #! Programs that they create, and those created in the threads and work started in them, take R's restrictions
+    directCallsLaterUse() {
+        Program u = unrestricted();
+        foreach hash<auto> i in (restrictedPrograms().pairIterator()) {
+            Program r = i.value;
+            assertEq({"module closure": True, "builtin reference": True, "module object": True},
+                use(r.callFunction("run", u.callFunction("call_ref", "make"))), i.key + ": made by U called by R");
+            hash<string, auto> made = r.callFunction("run", u.callFunction("call_ref", "make_starters"));
+            hash<string, auto> rv = useStarters(made);
+            made.pool.stopWait();
+            assertEq(expectedStarters(True), rv, i.key + ": starters made by U called by R");
+        }
+    }
+
+    #! R with %no-child-restrictions that is not sandboxed calls U directly: its restrictions do not count
+    directCallsLiftingCreator() {
+        Program u = unrestricted();
+        Program r = restricted(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+        hash<string, auto> rv = map {$1.key: r.callFunction("run", $1.value)}, u.callFunction("calls").pairIterator();
+        assertEq(expectedCalls(False), rv, "U called by R");
+        assertEq({"module closure": False, "builtin reference": False, "module object": False},
+            use(r.callFunction("run", u.callFunction("call_ref", "make"))), "made by U called by R");
+        hash<string, auto> made = r.callFunction("run", u.callFunction("call_ref", "make_starters"));
+        hash<string, auto> starters = useStarters(made);
+        made.pool.stopWait();
+        assertEq(expectedStarters(False), starters, "starters made by U called by R");
+    }
+
+    #! the records of a reference that U makes in a thread of sandboxed R could not be merged: R's restrictions count
+    #! (fails closed)
+    mergeFails() {
+%ifdef QoreDebug
+        Program u = unrestricted();
+        Program r = restricted(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS, True);
+        on_exit call_function("dbg_fail_next_program_creation_merges", 0);
+        # the first merge is that of the closure of the module that U makes
+        call_function("dbg_fail_next_program_creation_merges", 1);
+        code c = r.callFunction("run_in_thread", u.callFunction("call_ref", "make_closure"));
+        assertEq(True, c(), "not merged");
+        # the failure injected was taken by that merge
+        assertEq(0, call_function("dbg_fail_next_program_creation_merges", 0), "the injected failure was used");
+        c = r.callFunction("run_in_thread", u.callFunction("call_ref", "make_closure"));
+        assertEq(True, c(), "merged");
+%else
+        testSkip("needs a debug build of the library");
+%endif
+    }
+
+    #! returns R with the options given; with a sandbox that does not trust it if \a sandboxed
+    static Program restricted(int opts, bool sandboxed = False) {
+        Program r(opts);
+        if (sandboxed) {
+            SandboxManager sm();
+            sm.setFilesystemDefaultPolicy(True);
+            sm.setNetworkDefaultPolicy(True);
+            r.setSandboxManager(sm);
+        }
+        r.parse(Common + Restricted, "restricted");
+        return r;
+    }
+
+    #! returns U with the options given
+    static Program unrestricted(int opts = PO_NEW_STYLE) {
+        Program u(opts);
+        u.parse(Common + Unrestricted, "unrestricted");
+        return u;
+    }
+
+    #! the restricted Programs R: by parse options, and sandboxed, which cannot lift restrictions even with
+    #! %no-child-restrictions
+    static hash<string, Program> restrictedPrograms() {
+        return {
+            "parse options": restricted(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS),
+            "sandboxed": restricted(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS, True),
+        };
+    }
+
+    #! returns the results of U's calls run by R in a thread that R starts
+    static hash<string, auto> runCalls(Program r, Program u) {
+        hash<string, auto> rv;
+        foreach hash<auto> i in (u.callFunction("calls").pairIterator()) {
+            rv{i.key} = r.callFunction("run_in_thread", i.value);
+        }
+        return rv;
+    }
+
+    #! returns the expected results of runCalls() if every Program takes the restriction (or none does)
+    static hash<string, bool> expectedCalls(bool taken) {
+        hash<string, bool> rv;
+        foreach string k in ("here", "nested", "nested3", "nested4", "pool", "nested pool", "aio task", "aio timer",
+                "nested timer", "aio operation") {
+            rv{k} = taken;
+        }
+        return rv;
+    }
+
+    #! the threads, pool tasks, timers and asynchronous I/O steps that U starts or submits in a thread of R: their
+    #! Programs take R's restrictions, at every depth
+    nestedThreads() {
+        Program u = unrestricted();
+        # U's own code called by the host: nothing to take
+        assertEq(expectedCalls(False), map {$1.key: $1.value()}, u.callFunction("calls").pairIterator(),
+            "U called by the host");
+        foreach hash<auto> i in (restrictedPrograms().pairIterator()) {
+            Program r = i.value;
+            assertEq(expectedCalls(True), runCalls(r, u), i.key + ": U in a thread of R");
+            # module code that U calls in a thread that it starts
+            assertEq({"closure": True, "builtin reference": True},
+                r.callFunction("run_in_thread", u.callFunction("call_ref", "nested_module_code")),
+                i.key + ": module code in a thread of U");
+            # R calling U's code directly
+            assertEq(True, r.callFunction("run", u.callFunction("calls").here), i.key + ": U called by R");
+        }
+    }
+
+    #! the same for U with %no-child-restrictions: R's restrictions are not U's, so U cannot leave them out
+    nestedThreadsLiftingCode() {
+        Program u = unrestricted(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        assertEq(expectedCalls(False), map {$1.key: $1.value()}, u.callFunction("calls").pairIterator(),
+            "U called by the host");
+        foreach hash<auto> i in (restrictedPrograms().pairIterator()) {
+            assertEq(expectedCalls(True), runCalls(i.value, u), i.key + ": U in a thread of R");
+        }
+    }
+
+    #! the closures, references and objects that U creates in a thread of R, or in a thread that it starts there,
+    #! used later by the host: the Programs that they create take R's restrictions
+    laterUse() {
+        Program u = unrestricted();
+        hash<string, auto> made = u.callFunction("make");
+        assertEq({"module closure": False, "builtin reference": False, "module object": False}, use(made),
+            "made by U called by the host");
+        foreach hash<auto> i in (restrictedPrograms().pairIterator()) {
+            Program r = i.value;
+            foreach string f in ("make", "nested_make") {
+                made = r.callFunction("run_in_thread", u.callFunction("call_ref", f));
+                assertEq({"module closure": True, "builtin reference": True, "module object": True}, use(made),
+                    i.key + ": " + f + " in a thread of R");
+            }
+        }
+    }
+
+    #! uses what make() made: the results of the Programs that they create
+    static hash<string, auto> use(hash<string, auto> made) {
+        return {
+            "module closure": made."module closure"(),
+            "builtin reference": made."builtin reference"("irs_taken"),
+            "module object": made."module object".taken(),
+        };
+    }
+
+    #! R with %no-child-restrictions that is not sandboxed: its restrictions do not count for the Programs created in
+    #! its thread, nor in the threads that U starts there
+    liftingCreator() {
+        Program u = unrestricted();
+        Program r = restricted(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+        assertEq(expectedCalls(False), runCalls(r, u), "U in a thread of R");
+        hash<string, auto> made = r.callFunction("run_in_thread", u.callFunction("call_ref", "nested_make"));
+        assertEq({"module closure": False, "builtin reference": False, "module object": False}, use(made),
+            "made by U in a thread of R");
+    }
+
+    #! the same R loses %no-child-restrictions, or is sandboxed, while a thread that U started in its thread waits:
+    #! the Program created then takes R's restrictions
+    liftingCreatorChanged() {
+        foreach string how in ("disable", "sandbox") {
+            Program u = unrestricted();
+            Program r = restricted(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+            Queue ready();
+            Queue go();
+            Queue res();
+            code c = u.callFunction("make_waiting", ready, go);
+            background sub () {
+                try {
+                    res.push(r.callFunction("run_in_thread", c));
+                } catch (hash<ExceptionInfo> ex) {
+                    res.push(ex.err);
+                }
+            }();
+            ready.get();
+            if (how == "disable") {
+                r.disableParseOptions(PO_NO_CHILD_PO_RESTRICTIONS);
+            } else {
+                r.setSandboxManager(SandboxManager::createLockdown());
+            }
+            go.push(True);
+            assertEq(True, res.get(), how);
+        }
+    }
+
+    #! the restrictions for the Programs of a thread that U starts in a thread of R could not be recorded: R's
+    #! restrictions count (fails closed)
+    recordFails() {
+%ifdef QoreDebug
+        Program u = unrestricted();
+        code fail = sub () {
+            call_function("dbg_fail_next_program_creation_records", 1);
+        };
+        on_exit call_function("dbg_fail_next_program_creation_records", 0);
+        # (R restricted by parse options only: the failure is injected by a debug function that a sandbox of R would
+        # refuse to the code that runs in its thread)
+        {
+            Program r = restricted(PO_NEW_STYLE | PO_NO_EXTERNAL_PROCESS);
+            assertEq(True, r.callFunction("run_in_thread", u.callFunction("make_record_fails", fail)),
+                "R: not recorded");
+            assertEq(0, call_function("dbg_fail_next_program_creation_records", 0),
+                "R: the injected failure was used");
+            assertEq(True, r.callFunction("run_in_thread", u.callFunction("calls").nested), "R: recorded");
+        }
+        # R with %no-child-restrictions: all of R's restrictions count when the record could not be made
+        Program r = restricted(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_PROCESS);
+        assertEq(True, r.callFunction("run_in_thread", u.callFunction("make_record_fails", fail)),
+            "lifting R: not recorded");
+        assertEq(0, call_function("dbg_fail_next_program_creation_records", 0),
+            "lifting R: the injected failure was used");
+        assertEq(False, r.callFunction("run_in_thread", u.callFunction("calls").nested), "lifting R: recorded");
+%else
+        testSkip("needs a debug build of the library");
+%endif
+    }
+
+    #! U's code in a thread that it starts in a thread of R cannot create a Program without R's restrictions or remove
+    #! them from one, also with %no-child-restrictions
+    cannotRemove() {
+        foreach int opts in (PO_NEW_STYLE, PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS) {
+            Program u = unrestricted(opts);
+            foreach hash<auto> i in (restrictedPrograms().pairIterator()) {
+                hash<string, auto> rv = i.value.callFunction("run_in_thread", u.callFunction("make_remove"));
+                string label = sprintf("%s, U %s", i.key, (opts & PO_NO_CHILD_PO_RESTRICTIONS) ? "lifting" : "plain");
+                assertTrue(rv.taken, label + ": taken");
+                assertFalse(rv.lifts, label + ": cannot lift the restrictions of its children");
+                assertEq("OPTIONS-LOCKED", rv.disable, label + ": disable");
+                # (only code with %no-child-restrictions can call Program::replaceParseOptions())
+                assertEq((opts & PO_NO_CHILD_PO_RESTRICTIONS) ? "OPTIONS-LOCKED" : "OPTION-ERROR", rv.replace,
+                    label + ": replace");
+                assertEq("PARSE-EXCEPTION", rv.use, label + ": use");
+                assertTrue(rv.child, label + ": a child takes them too");
+            }
+        }
+    }
+}

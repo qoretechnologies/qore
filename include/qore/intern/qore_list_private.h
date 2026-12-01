@@ -47,6 +47,9 @@ typedef ReferenceHolder<QoreListNode> safe_qorelist_t;
 #ifdef DEBUG
 //! the number of lists that exist in the process (debug builds only: dbg_live_list_count(); qore#7466)
 DLLLOCAL extern std::atomic<int64> qore_dbg_live_lists;
+//! the number of empty lists that threads keep for reuse as implicit or call argument lists (debug builds only;
+//! dbg_live_list_count() does not count them: their number changes with the calls that a thread makes, qore#8056)
+DLLLOCAL extern std::atomic<int64> qore_dbg_spare_lists;
 #endif
 
 #define LIST_PAD   15

@@ -1939,7 +1939,8 @@ DLLLOCAL extern std::atomic<void (*)(const void*)> qore_static_var_copy_hook;
 //! the test hook that the first-run initialization of a static variable calls (qore#7876)
 /** Called with the variable and the phase: 0 after the initializer is evaluated, before its value is stored, with no
     lock of the variable held; 1 while the value is stored, with the write lock of the variable held; 2 when a first
-    access is about to wait for the initializer that another thread runs (qore#7880); 3 when the initializer starts,
+    access is about to wait for the initializer that another thread runs, once it failed to enter the initialization
+    gate without blocking (qore#7880, qore#8138); 3 when the initializer starts,
     with the variable's initialization gate held (qore#7880).  See qore_dbg_set_static_var_init_hook()
 */
 DLLLOCAL extern std::atomic<void (*)(const void*, int)> qore_static_var_init_hook;
@@ -6552,6 +6553,35 @@ public:
     DLLLOCAL const QoreMethod* getMethodForEval(const char* nme, QoreProgram* pgm,
         const qore_class_private* class_ctx, ExceptionSink* xsink) const;
 
+    //! Returns true if a call of a method through an object of this class can be made without further checks
+    /** True for a class held by its source Program (one pointer test) and for a class with a namespace that no source
+        Program has released (two more); otherwise runtimeCheckObjectCallOwner() decides the call.  A source Program
+        that is being deleted in another thread is not checked here (a direct call checks it while it holds the Program
+        for the lookup).
+    */
+    DLLLOCAL bool runtimeObjectCallOwnerLive() const {
+        // as getMethodForEval(): a source Program first, then a released class before the namespace
+        return spgm.load(std::memory_order_acquire) || (ns && !released_spgm_id.load(std::memory_order_acquire));
+    }
+
+    //! Decides a call of method \a m through an object of this class, as getMethodForEval() decides a direct call
+    /** A direct call through the object is refused once the Program that owns the class has been deleted (qore#8098);
+        called when runtimeObjectCallOwnerLive() is false
+
+        @return 0 if the call can be made, -1 if not, with PROGRAM-ERROR raised
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE int runtimeCheckObjectCallOwner(const QoreMethod& m, ExceptionSink* xsink) const;
+
+    //! Decides a call of the method named \a nme through an object of this class, as getMethodForEval() decides a
+    //! direct call; called when runtimeObjectCallOwnerLive() is false
+    /** @return 0 if the call can be made, -1 if not, with PROGRAM-ERROR raised
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE int runtimeCheckObjectCallOwner(const char* nme, ExceptionSink* xsink) const;
+
+    //! raises the PROGRAM-ERROR of a call of method \a nme once the Program that owns the class has been deleted
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD void raiseDeletedOwnerMethodCall(const char* nme,
+            ExceptionSink* xsink) const;
+
     // allow_abstract = true if only for other languages that have inherited this class and have implemented
     // the abstract methods
     // tmp_args = true if args is a temporary list with one reference, whose values the constructor takes over
@@ -8077,6 +8107,42 @@ DLLLOCAL bool qore_direct_object_calls_disabled();
 
 DLLLOCAL QoreProgram* qore_get_method_pgm_context(const QoreClass& cls, QoreSourceProgramHolder& holder,
         QoreProgram* explicit_pgm = nullptr);
+
+//! Returns true if a method call of the class decides the Program that it runs in itself
+/** Its source Program or the Program of its namespace, which a call from code of another Program enters (see
+    qore_get_method_pgm_context()); for a class that its source Program has released, the Program of the calling code;
+    for a class whose owning Program has been deleted, none (the call is refused)
+*/
+DLLLOCAL bool qore_method_call_has_pgm_context(const QoreClass& cls);
+
+//! Refuses a call of a method, whose variant is selected for the arguments, of a class whose owning Program has been
+//! deleted if any of its variants has a functional domain (see qore_class_check_deleted_owner())
+/** @return 0 if the call is not refused, -1 if it is (\c PROGRAM-ERROR raised)
+*/
+DLLLOCAL int qore_check_method_deleted_owner(const QoreMethod& m, ExceptionSink* xsink);
+
+//! Returns the runtime parse options that a call from the code of \a caller_pgm runs with once it entered \a pgm
+/** As CodeEvaluationHelper::initImpl() sets them: the options of \a pgm with the runtime override of the thread
+    applied; when \a pgm is not a module's and the calling code runs in another Program, module code does not take the
+    options of its own Program for the call (see runtime_suspend_module_own_access_override())
+*/
+DLLLOCAL QoreParseOptions qore_get_entered_call_parse_options(const QoreProgram* pgm, const QoreProgram* caller_pgm);
+
+//! Checks a method variant that a call through the C++ API fixes before the call (qore#8086)
+/** The variant is decided as the run-time variant search of a direct call of the method from the calling code
+    decides it (see QoreFunction::runtimeFindVariant()): against the options of the Program that the method call
+    enters (qore_get_method_pgm_context()) and, for a builtin method, against those of the calling code if that is
+    another Program; for a class whose method call enters no other Program, against the options of the calling code.
+
+    @param func the method
+    @param cls the class of the method
+    @param variant the variant, which belongs to \a func
+    @param xsink for the exception
+
+    @return 0 if the call is allowed, -1 if not (\c INVALID-FUNCTION-ACCESS or \c PROGRAM-ERROR raised)
+*/
+DLLLOCAL int qore_check_external_fixed_method_variant(const QoreFunction* func, const QoreClass& cls,
+        const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink);
 
 //! Returns the Program that a call of a function runs in; \a holder keeps that Program for the call
 /** A user function runs in the Program that defined it, as a method runs in the source Program of its class (see

@@ -580,8 +580,13 @@ public class AsyncApi3Loader {
 
         @note a tenant that calls it owns the new schema (see
         @ref RestSchemaValidator::AbstractObjectBase::transferToCaller() "AbstractObjectBase::transferToCaller()")
+
+        @throw PERMISSION-DENIED the calling code is restricted from the file system and gives a local file (or names
+            one in an external reference), also when the object was lent to it (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     static AsyncApi3Schema fromFile(string filepath, *hash<auto> opts) {
+        check_caller_file_access(sprintf("the AsyncAPI file %y", filepath));
         string file_data = ReadOnlyFile::readTextFile(filepath);
         AsyncApi3Schema rv(file_data, AsyncApi3Loader::parseSchemaContent(filepath, file_data), opts);
         if (!SandboxManager::createsSharedObjects()) {

@@ -299,6 +299,16 @@ QoreValue f_make(const void* ptr, const QoreListNode* args, RuntimeConfig& rc, E
     return obj.release();
 }
 
+//! Returns True if the headers that the module was built with define _QORE_HAS_LENT_STATE_SERIALIZATION (qore#7983)
+QoreValue f_lent_state_serialization(const void* ptr, const QoreListNode* args, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef _QORE_HAS_LENT_STATE_SERIALIZATION
+    return true;
+#else
+    return false;
+#endif
+}
+
 void callsiteprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
     ProbeNs.addBuiltinVariant(nullptr, "make", f_make, QCF_NO_FLAGS, QDOM_DEFAULT, objectTypeInfo);
     ProbeNs.addBuiltinVariant(nullptr, "report", f_report, QCF_NO_FLAGS, QDOM_DEFAULT, hashTypeInfo);
@@ -309,6 +319,8 @@ void callsiteprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink)
     ProbeNs.addBuiltinVariant(nullptr, "watchTeardown", f_watch_teardown, QCF_NO_FLAGS, QDOM_DEFAULT, nothingTypeInfo,
         1, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm");
     ProbeNs.addBuiltinVariant(nullptr, "teardownSeen", f_teardown_seen, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
+    ProbeNs.addBuiltinVariant(nullptr, "lentStateSerialization", f_lent_state_serialization, QCF_CONSTANT,
+        QDOM_DEFAULT, boolTypeInfo);
     // QoreClass has a protected destructor; the namespace takes ownership
     QC_CTORPROBE = new QoreClass("CtorProbe", "CallSiteProbe::CtorProbe");
     QC_CTORPROBE->addConstructor(nullptr, ctorprobe_constructor);

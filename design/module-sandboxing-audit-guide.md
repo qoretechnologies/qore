@@ -132,7 +132,29 @@ orders (`QoreModuleManager::checkShadowingLoad()`):
   the Programs and module Programs that take the lists copy, and the directories that the host's code added are not:
   the search marks a module found there (`QoreModuleFoundIn::tenant_path`), which `isTrustedModulePath()` never
   treats as library code, wherever the directory points (a subdirectory or another spelling of a library directory;
-  a library directory that the code adds itself makes the library modules found there by name refused to it);
+  a library directory that the code adds itself makes the library modules found there by name refused to it).  The
+  one exception is a directory of the process-wide module path that it adds by the same spelling, for a name whose
+  module is found first there among the directories of library code (`findTrustedModule()`, compared by canonical
+  path): the module found is then the library module of the name, the one that every other user gets, so the search
+  does not mark it, and a dependency that the code's own module finds through its own module path directive in the
+  process-wide module path is library code; the same directory for a name that another library directory has first
+  stays the code's choice (`tenant-dir-library-dependency.qtest`).  `findTrustedModule(name, &dir, true)` finds the
+  first directory as the search finds the module (`qore_find_build_qmod()` for an AOT module, which in a build tree
+  skips a link into another build that this build does not have and finds a link whose target is gone when it has),
+  so that the two agree; the check of a library module's name (`checkShadowingLoad()`) also counts the AOT modules
+  that the search skips (fails closed).  The lists of a Program (`prepended_module_paths`, `appended_module_paths`,
+  `tenant_module_paths`) are read and changed only under its `module_path_lock`, as a parse in it can add to them
+  while another thread searches.  The module path directives in the metadata of an AOT module that is not library
+  code, which the loader applies for the module's dependencies before the module is mapped (`QoreModulePathScope`),
+  are the choice of code that is not trusted that loads it or that it is loaded for (a restricted target Program),
+  as they are once its Program exists: such a scope reports them as directories that the code added
+  (`qore_program_private::getEffectiveTenantModulePaths()`), for a `.qmod` and for a statically linked module.
+  Cases that stay refused although the module loaded could be the library module, as the check does not repeat the
+  search's other decisions (fails closed): a source module that the search falls back to from an AOT module that is
+  out of date or that cannot be loaded, when the source is in another tenant-added directory than the first
+  directory of the name, and a load into a Program container (`mpgm`), for which the search passes over the binary
+  forms in a directory; neither is needed for a library module, which the process-wide module path gives the code
+  without its own directive;
 - a path that a parse directive of such a target's source gives (`%requires <path>`, `%try-module <path>`;
   `QoreModuleManager::parseLoadModule()` records the directive's Program for the load) is the target's choice in the
   same way (`qore_module_path_is_target_directive_choice()`); a path that trusted code gives `Program::loadModule()`

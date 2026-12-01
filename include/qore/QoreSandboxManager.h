@@ -1287,7 +1287,10 @@ DLLEXPORT bool qore_caller_may_read_external_info();
     qore_caller_may_read_external_info(); sandboxed callers are refused regardless.
     For sandboxed code that is not restricted from external information, the refusal protects only what such code
     cannot reach otherwise: it reads the host's environment itself, reaches a metadata endpoint if its network policy
-    allows it, and reads a file-backed Kerberos store if its file system policy allows it
+    allows it, and reads a file-backed Kerberos store if its file system policy allows it.
+    A sandbox or a restriction from @ref QDOM_EXTERNAL_INFO is the boundary for the host's secrets: code restricted
+    only from other functional domains (ex: PO_NO_FILESYSTEM, PO_NO_NETWORK) may receive them, and this returns true
+    for it
 
     @since %Qore 3.0
 */
@@ -1584,6 +1587,25 @@ DLLEXPORT QoreSandboxManager* qore_program_get_creator_sandbox(const QoreProgram
 
 //! defined if qore_program_get_creator_sandbox() is available (qore#7028)
 #define _QORE_HAS_PROGRAM_CREATOR_SANDBOX 1
+
+//! defined if the library withholds the non-public state of a lent object from code restricted from a lent domain
+/** The formatting, serialization and deserialization of an object with lent state withhold the non-public state of
+    the classes that trusted code declared from code that is restricted from the file system, the network or external
+    information by its parse options, as from sandboxed code (qore#7983); before, only sandboxed code was refused it.
+    An object has lent state if code that is not restricted from a lent domain created it for code that it lends to
+    (see @ref sandbox_lent_objects): an object that the host lends, the objects that the methods of such an object
+    create (also of another module's class), the objects created under a host grant, and copies of them.  The rule
+    applies under the trusted serialization APIs as well: it is decided for the code that calls the API, so a module
+    that calls them for a restricted caller still gets the state withheld.
+
+    A binary module that relies on the rule (for example one that formats or serializes such objects for a restricted
+    caller and leaves the decision to the library) checks this macro, which is defined in
+    <tt>qore/QoreSandboxManager.h</tt> (not included by <tt>qore/Qore.h</tt>), not the macros of other features of
+    the same release.
+
+    @since %Qore 3.0
+*/
+#define _QORE_HAS_LENT_STATE_SERIALIZATION 1
 
 //! defined if the uncontrolled-API policy of sandboxes is available
 /** QoreSandboxManager::setUncontrolledApiPolicy(), QoreSandboxManager::getUncontrolledApiPolicy() and

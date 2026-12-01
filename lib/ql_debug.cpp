@@ -8847,6 +8847,11 @@ private:
     //! the number of IPv4 ports that bindIpv4ThenIpv6OnlyHolder() tries before it gives up
     static constexpr int Ipv6OnlyPortAttempts = 16;
 
+    //! called by bindIpv4ThenIpv6OnlyHolder() between the bind of its IPv4 socket and that of the IPv6-only socket, with
+    //! the attempt (starting at 0) and the port: a test plays the other program that takes the port on IPv6 here
+    //! (qore#8057)
+    static inline void (*ipv6only_before_bind6)(int attempt, int port) = nullptr;
+
     //! binds the IPv4 socket to 127.0.0.1 on a port that the system assigns, then the IPv6-only socket to :: on it
     /** The IPv4 socket picks the port, so that the port is never free on IPv4 while the test runs: a port that the
         system assigns to an IPv6-only socket on :: is only free on IPv6, as another socket on an IPv4 address serves
@@ -8862,19 +8867,24 @@ private:
         @param v4 receives the bound IPv4 socket
         @param h the IPv6-only socket
         @param reuseport if true, the IPv4 socket also reuses the port
+        @param reuseaddr if false, the IPv4 socket does not reuse the address (SO_REUSEADDR): it is a plain holder of
+        the port on 127.0.0.1, as the test of runIpv6OnlyPortHeldOnIpv4() needs (qore#8057)
 
         @return the port, or -1
     */
-    static int bindIpv4ThenIpv6OnlyHolder(UnitTestCounters& c, Fd& v4, int h, bool reuseport) {
+    static int bindIpv4ThenIpv6OnlyHolder(UnitTestCounters& c, Fd& v4, int h, bool reuseport, bool reuseaddr = true) {
         std::vector<std::unique_ptr<Fd>> refused;
         for (int i = 0; i < Ipv6OnlyPortAttempts; ++i) {
-            Fd s{open(AF_INET, false, true, reuseport)};
+            Fd s{open(AF_INET, false, reuseaddr, reuseport)};
             int rc = s.fd >= 0 ? bindTo(s.fd, AF_INET, "127.0.0.1", 0) : -1;
             UT_ASSERT_EQ(c, 0, rc, "specific bind: the IPv4 socket is bound to a port on 127.0.0.1");
             if (rc) {
                 return -1;
             }
             int port = portOf(s.fd);
+            if (auto hook = ipv6only_before_bind6) {
+                hook(i, port);
+            }
             rc = bindTo(h, AF_INET6, "::", port);
             if (!rc) {
                 std::swap(v4.fd, s.fd);
@@ -8896,21 +8906,76 @@ private:
     /** This is how the bind of 127.0.0.1 to the port of an IPv6-only socket on :: that the system had assigned failed
         when another program held the port on 127.0.0.1, or was assigned it by a bind to port 0 before the bind of
         127.0.0.1; bindIpv4ThenIpv6OnlyHolder() therefore lets the IPv4 socket pick the port.
+
+        The socket on 127.0.0.1 that picks the port holds it without reusing the address, and the bind of the IPv6-only
+        socket on :: to that port is refused only if another socket holds the port on IPv6, as a listener of a test that
+        runs in parallel and was assigned the port by a bind to port 0 can (EADDRINUSE, seen in a CI job): the helper
+        then keeps the refused IPv4 socket open, so that the system assigns another port to the next one, and tries
+        again (qore#8057).  The checks are made on the port that the sockets end up with.
     */
     static void runIpv6OnlyPortHeldOnIpv4(UnitTestCounters& c) {
-        Fd other{open(AF_INET, false, false)};
-        UT_ASSERT_EQ(c, 0, other.fd >= 0 ? bindTo(other.fd, AF_INET, "127.0.0.1", 0) : -1,
-            "specific bind: another socket holds a port on 127.0.0.1");
-        int port = portOf(other.fd);
+        Fd h{open(AF_INET6, true, false)};
+        if (h.fd < 0) {
+            UT_ASSERT(c, false, "specific bind: the IPv6-only socket is created");
+            return;
+        }
+        Fd other;
+        int port = bindIpv4ThenIpv6OnlyHolder(c, other, h.fd, false, false);
+        // the helper asserts its own failures; the property is that the IPv6-only socket on :: was given a port that
+        // another socket holds on 127.0.0.1
+        UT_ASSERT(c, port > 0 && portOf(other.fd) == port && portOf(h.fd) == port,
+            "specific bind: an IPv6-only socket on :: is given a port held on 127.0.0.1");
         if (port <= 0) {
             return;
         }
-        Fd h{open(AF_INET6, true, false)};
-        UT_ASSERT_EQ(c, 0, h.fd >= 0 ? bindTo(h.fd, AF_INET6, "::", port) : -1,
-            "specific bind: an IPv6-only socket on :: is given a port held on 127.0.0.1");
         Fd v4{open(AF_INET, false, true)};
         UT_ASSERT_EQ(c, EADDRINUSE, bindTo(v4.fd, AF_INET, "127.0.0.1", port),
             "specific bind: 127.0.0.1 is refused the port of an IPv6-only socket that is held on 127.0.0.1");
+    }
+
+    //! the sockets of the other program that runIpv6OnlyPortHeldOnIpv4Raced() plays, and how many ports it takes
+    static inline std::vector<std::unique_ptr<Fd>>* ipv6only_race_holders = nullptr;
+    static inline int ipv6only_race_remaining = 0;
+    static inline int ipv6only_race_taken = 0;
+
+    //! takes the port on IPv6 with an IPv6-only socket of its own, for the first ipv6only_race_remaining attempts
+    static void takeIpv6OnlyRacePort(int attempt, int port) {
+        (void)attempt;
+        if (!ipv6only_race_holders || ipv6only_race_remaining <= 0) {
+            return;
+        }
+        auto other = std::make_unique<Fd>();
+        other->fd = open(AF_INET6, true, false);
+        if (other->fd >= 0 && !bindTo(other->fd, AF_INET6, "::", port)) {
+            --ipv6only_race_remaining;
+            ++ipv6only_race_taken;
+            ipv6only_race_holders->push_back(std::move(other));
+        }
+    }
+
+    //! another program that takes the port on IPv6 between the two binds of runIpv6OnlyPortHeldOnIpv4() is absorbed
+    /** The kernel never gives a bind to port 0 a port that another socket holds, so the test's IPv4 socket gets a free
+        port; but a socket of another program, as a listener of a test that runs in parallel and binds the port that it
+        was given on 127.0.0.1 to :: as well, can take the port on IPv6 before the test's IPv6-only socket does (EADDRINUSE,
+        seen in a CI job, qore#8057).  A hook between the binds plays that program for the first three ports: the test
+        must go on to another port each time, and make its checks on the port that it ends up with.
+    */
+    static void runIpv6OnlyPortHeldOnIpv4Raced(UnitTestCounters& c) {
+        std::vector<std::unique_ptr<Fd>> others;
+        struct Cleanup {
+            ~Cleanup() {
+                ipv6only_before_bind6 = nullptr;
+                ipv6only_race_holders = nullptr;
+            }
+        } cleanup;
+        ipv6only_race_holders = &others;
+        ipv6only_race_remaining = 3;
+        ipv6only_race_taken = 0;
+        ipv6only_before_bind6 = takeIpv6OnlyRacePort;
+        runIpv6OnlyPortHeldOnIpv4(c);
+        UT_ASSERT_EQ(c, 3, ipv6only_race_taken,
+            "specific bind: the port was taken on IPv6 by another socket three times, and the test bound again each time");
+        UT_ASSERT_EQ(c, 3, static_cast<int>(others.size()), "specific bind: the other program holds three ports");
     }
 
     //! an IPv6-only socket on :: serves no IPv4 address: 127.0.0.1 may share its port, ::1 may not
@@ -8936,6 +9001,7 @@ private:
                 "specific bind: ::1 with SO_REUSEADDR over a bound IPv6-only socket on :: that reuses the address");
         }
         runIpv6OnlyPortHeldOnIpv4(c);
+        runIpv6OnlyPortHeldOnIpv4Raced(c);
 #ifdef SO_REUSEPORT
         for (bool listening : {true, false}) {
             Fd h{open(AF_INET6, true, false)};
@@ -26502,6 +26568,26 @@ static QoreValue f_dbg_force_staged_write_failure(const QoreListNode* params, Ru
     return QoreValue();
 }
 
+//! Debug-only: the TLS writes of a socket wait for it to be readable without writing until a TLS read returns data
+/** As while the read of a partly received TLS record must be retried before any other TLS operation: a write then
+    writes nothing and waits for \c SOCK_POLLIN (qore#8065).  DEBUG builds only.
+*/
+static QoreValue f_dbg_tls_write_waits_read(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreSocketObject> sock(obj
+        ? reinterpret_cast<QoreSocketObject*>(const_cast<QoreObject*>(obj)->getReferencedPrivateData(CID_SOCKET,
+            xsink))
+        : nullptr, xsink);
+    if (*xsink || !sock) {
+        if (!*xsink) {
+            xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_tls_write_waits_read() requires a Socket argument");
+        }
+        return QoreValue();
+    }
+    qore_socket_object_private(sock).dbgTlsWriteWaitsRead();
+    return QoreValue();
+}
+
 //! Debug-only: returns the number of TLS close_notify alerts sent so far (SSL_shutdown() calls on close)
 static QoreValue f_dbg_ssl_close_notify_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     return qore_dbg_ssl_close_notify_count.load(std::memory_order_relaxed);
@@ -33240,6 +33326,103 @@ static void ut_thread_scratch(UnitTestCounters& c) {
 #endif
 }
 
+#ifdef DEBUG
+//! A thread-local object whose exit cleanup cannot be registered is not kept (QoreThreadLocalObject, qore#5728)
+/** A thread that kept the object without its cleanup would never release it (a leak at the thread's end), and would
+    never register the cleanup again: get() throws std::bad_alloc then and keeps nothing, and getNoThrow() gives the
+    caller an object of its own; a later use, once the cleanup can be registered, keeps the object, which is released
+    when the thread's data is deleted.
+*/
+static void ut_thread_local_object_exit_cleanup_fails(UnitTestCounters& c) {
+    typedef UtCountedScratch<5> GetFails;
+    typedef UtCountedScratch<6> NoThrowFails;
+    struct GetFailsTag {};
+    struct NoThrowFailsTag {};
+    typedef QoreThreadLocalObject<GetFails, GetFailsTag> TlGetFails;
+    typedef QoreThreadLocalObject<NoThrowFails, NoThrowFailsTag> TlNoThrowFails;
+    GetFails::created = 0;
+    NoThrowFails::created = 0;
+
+    // get()
+    bool threw = false;
+    int live_after_throw = -1;
+    bool kept_after_throw = true;
+    bool same_object = false;
+    int live_kept = -1;
+    std::thread get_thread([&] () {
+        QoreForeignThreadHelper foreign;
+        qore_thread_test_set_exit_cleanup_fails(true);
+        try {
+            TlGetFails::get();
+        } catch (const std::bad_alloc&) {
+            threw = true;
+        }
+        live_after_throw = GetFails::live.load();
+        // nothing is kept: getNoThrow() gives the caller an object of its own while the cleanup cannot be registered
+        bool owned = false;
+        GetFails* p = TlGetFails::getNoThrow(owned);
+        kept_after_throw = p && !owned;
+        if (owned) {
+            delete p;
+        }
+        qore_thread_test_set_exit_cleanup_fails(false);
+        try {
+            GetFails* first = &TlGetFails::get();
+            same_object = &TlGetFails::get() == first;
+        } catch (const std::bad_alloc&) {
+        }
+        live_kept = GetFails::live.load();
+    });
+    get_thread.join();
+    UT_ASSERT(c, threw, "thread-local object: get() throws bad_alloc if the exit cleanup cannot be registered");
+    UT_ASSERT_EQ(c, 0, live_after_throw,
+        "thread-local object: an object whose exit cleanup cannot be registered is freed by get()");
+    UT_ASSERT(c, !kept_after_throw,
+        "thread-local object: get() keeps no object if the exit cleanup cannot be registered");
+    UT_ASSERT(c, same_object, "thread-local object: get() keeps the object once the cleanup can be registered");
+    UT_ASSERT_EQ(c, 1, live_kept, "thread-local object: the kept object is live until the thread ends");
+    UT_ASSERT_EQ(c, 0, GetFails::live.load(),
+        "thread-local object: the object kept after a registration failure is released at the thread's end");
+    UT_ASSERT_EQ(c, 3, GetFails::created.load(),
+        "thread-local object: get() and getNoThrow() allocate one object each while the cleanup cannot be registered, "
+        "and get() one more that it keeps");
+
+    // getNoThrow()
+    bool nothrow_owned = false;
+    bool nothrow_got = false;
+    bool nothrow_kept_later = false;
+    std::thread nothrow_thread([&] () {
+        QoreForeignThreadHelper foreign;
+        qore_thread_test_set_exit_cleanup_fails(true);
+        bool owned = false;
+        NoThrowFails* p = TlNoThrowFails::getNoThrow(owned);
+        nothrow_got = p != nullptr;
+        nothrow_owned = owned;
+        if (owned) {
+            delete p;
+        }
+        qore_thread_test_set_exit_cleanup_fails(false);
+        p = TlNoThrowFails::getNoThrow(owned);
+        bool owned2 = true;
+        nothrow_kept_later = p && !owned && TlNoThrowFails::getNoThrow(owned2) == p && !owned2;
+        if (owned) {
+            delete p;
+        }
+    });
+    nothrow_thread.join();
+    UT_ASSERT(c, nothrow_got,
+        "thread-local object: getNoThrow() returns an object if the cleanup cannot be registered");
+    UT_ASSERT(c, nothrow_owned,
+        "thread-local object: getNoThrow() gives the caller the object if the cleanup cannot be registered");
+    UT_ASSERT(c, nothrow_kept_later,
+        "thread-local object: getNoThrow() keeps the object once the cleanup can be registered");
+    UT_ASSERT_EQ(c, 0, NoThrowFails::live.load(),
+        "thread-local object: no getNoThrow() object is left after the thread ends");
+    UT_ASSERT_EQ(c, 2, NoThrowFails::created.load(),
+        "thread-local object: getNoThrow() allocates an object for the caller, then one that the thread keeps");
+}
+#endif
+
 //! The process-end callbacks (qore_register_process_end_callback(), qore#7191), with a registry of their own
 class ProcessEndCallbacksTest {
 public:
@@ -33404,6 +33587,9 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ProcessEndCallbacksTest::run(c);
 
     ut_thread_scratch(c);
+#ifdef DEBUG
+    ut_thread_local_object_exit_cleanup_fails(c);
+#endif
 
     ut_qorevalue_operator_bool_null(c);
     ut_qorevalue_null_representations(c);
@@ -37958,6 +38144,26 @@ QoreDbgStreamCreditStats qore_dbg_stream_credit_stats;
 std::atomic<int64_t> qore_dbg_h2_connection_window_updates[2] = {{0}, {0}};
 std::atomic<bool> qore_dbg_h2_default_connection_window{false};
 std::atomic<bool> qore_dbg_quic_small_client_stream_window{false};
+std::atomic<int> qore_dbg_h2_client_tls_write_waits_read{0};
+
+//! has the next TLS writes of HTTP/2 client sessions wait for SOCK_POLLIN without writing (qore#8058)
+/** As when the connection's TLS read is incomplete (a partial TLS record): OpenSSL then requires the read to be
+    retried before another operation, and the write waits for the socket to be readable
+
+    @param count the number of TLS writes to refuse; 0 refuses none
+
+    @return the number of writes that the previous setting had still to refuse
+*/
+static QoreValue f_dbg_http2_client_tls_write_waits_read(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 count = HARD_QORE_VALUE_INT(params, 0);
+    if (count < 0 || count > INT_MAX) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http2_client_tls_write_waits_read(): invalid count %lld",
+            (long long)count);
+        return QoreValue();
+    }
+    return static_cast<int64>(qore_dbg_h2_client_tls_write_waits_read.exchange(static_cast<int>(count)));
+}
 
 static QoreValue f_dbg_quic_small_client_stream_window(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -40882,6 +41088,11 @@ static QoreValue f_dbg_release_thread_start(const QoreListNode* params, RuntimeC
 //! thread fail with std::bad_alloc; 0 disarms it (qore#7466)
 static QoreValue f_dbg_fail_allocation(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     int64 min_size = get_param_value(params, 1).getAsBigInt();
+    // -2 makes a value that an lvalue helper saves to release after its lock fail instead (qore#8034)
+    if (min_size == -2) {
+        qore_dbg_fail_lvalue_temp_save(get_param_value(params, 0).getAsBigInt());
+        return QoreValue();
+    }
     // a negative size makes the creation of a hash member fail instead (qore#7466)
     if (min_size < 0) {
         qore_dbg_fail_hash_member(get_param_value(params, 0).getAsBigInt());
@@ -40906,9 +41117,13 @@ static QoreValue f_dbg_live_hash_count(const QoreListNode* params, RuntimeConfig
     return (int64)qore_dbg_live_hashes.load(std::memory_order_relaxed);
 }
 
-//! Returns the number of lists that exist in the process (qore#7466)
+//! Returns the number of lists that exist in the process (qore#7466), without the empty lists that threads keep for
+//! reuse as implicit or call argument lists, whose number changes with the calls that a thread makes (qore#8056)
+/** The two counts are read one after the other: the result is exact while no other thread makes calls
+*/
 static QoreValue f_dbg_live_list_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
-    return (int64)qore_dbg_live_lists.load(std::memory_order_relaxed);
+    return (int64)(qore_dbg_live_lists.load(std::memory_order_relaxed)
+        - qore_dbg_spare_lists.load(std::memory_order_relaxed));
 }
 
 static QoreValue f_dbg_fail_next_program_entry(const QoreListNode* params, RuntimeConfig& rc,
@@ -41017,21 +41232,40 @@ static QoreValue f_dbg_fail_next_program_creation_restrictions(const QoreListNod
 //! Makes the next count resolutions of the restrictions that an object of a builtin class records for the Programs
 //! that its builtin methods create fail as if no memory could be allocated
 /** Tests that the object then counts the restrictions of its creator's code for them (fails closed; qore#7039)
+
+    @return the number of the failures injected before that were still pending, so that a test can tell that those
+    that it injected were taken (qore#8023)
 */
 static QoreValue f_dbg_fail_next_program_creation_records(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
-    qore_dbg_fail_next_program_creation_records(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
-    return QoreValue();
+    return static_cast<int64>(qore_dbg_fail_next_program_creation_records(
+        static_cast<int>(get_param_value(params, 0).getAsBigInt())));
+}
+
+//! Makes the next count merges of the records of the restrictions for the creation of Programs fail as if no memory
+//! could be allocated
+/** Tests that a call reference then counts all that both records found (fails closed; qore#8023)
+
+    @return the number of the failures injected before that were still pending, so that a test can tell that those
+    that it injected were taken
+*/
+static QoreValue f_dbg_fail_next_program_creation_merges(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return static_cast<int64>(qore_dbg_fail_next_program_creation_merges(
+        static_cast<int>(get_param_value(params, 0).getAsBigInt())));
 }
 
 //! Makes the next count checks of the records of the restrictions for the creation of Programs that leave out the
 //! restrictions of a Program fail as if the Program could not be looked up
 /** Tests that the restrictions recorded with such a record then count (fails closed; qore#7039)
+
+    @return the number of the failures injected before that were still pending, so that a test can tell that those
+    that it injected were taken (qore#8023)
 */
 static QoreValue f_dbg_fail_next_program_creation_checks(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
-    qore_dbg_fail_next_program_creation_checks(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
-    return QoreValue();
+    return static_cast<int64>(qore_dbg_fail_next_program_creation_checks(
+        static_cast<int>(get_param_value(params, 0).getAsBigInt())));
 }
 #endif
 
@@ -41761,10 +41995,13 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
     qns.addBuiltinVariant("dbg_fail_next_program_creation_records",
-        f_dbg_fail_next_program_creation_records, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        f_dbg_fail_next_program_creation_records, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 1,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
+    qns.addBuiltinVariant("dbg_fail_next_program_creation_merges",
+        f_dbg_fail_next_program_creation_merges, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
     qns.addBuiltinVariant("dbg_fail_next_program_creation_checks",
-        f_dbg_fail_next_program_creation_checks, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        f_dbg_fail_next_program_creation_checks, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
     qns.addBuiltinVariant("dbg_fail_next_system_thread_starts", f_dbg_fail_next_system_thread_starts,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
@@ -42051,6 +42288,8 @@ void init_debug_functions(QoreNamespace& qns) {
         nothingTypeInfo, 1, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
     qns.addBuiltinVariant("dbg_force_staged_write_failure", f_dbg_force_staged_write_failure, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
+    qns.addBuiltinVariant("dbg_tls_write_waits_read", f_dbg_tls_write_waits_read, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
     qns.addBuiltinVariant("dbg_ssl_close_notify_count", f_dbg_ssl_close_notify_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_fail_http1_header_read_op", f_dbg_fail_http1_header_read_op, QCF_NO_FLAGS,
@@ -42480,6 +42719,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
     qns.addBuiltinVariant("dbg_http2_default_connection_window", f_dbg_http2_default_connection_window, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
+    qns.addBuiltinVariant("dbg_http2_client_tls_write_waits_read", f_dbg_http2_client_tls_write_waits_read,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
     qns.addBuiltinVariant("dbg_http2_connection_window_updates", f_dbg_http2_connection_window_updates, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_quic_hold_stream_data", f_dbg_quic_hold_stream_data, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

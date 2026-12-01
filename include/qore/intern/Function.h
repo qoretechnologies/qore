@@ -1667,6 +1667,26 @@ DLLLOCAL inline int64 qore_get_variant_denied_domains(const AbstractQoreFunction
         : QDOM_DEFAULT;
 }
 
+//! Checks the functional domains of a variant that a call fixes before it is made, as for one selected at run time
+/** Raises \c INVALID-FUNCTION-ACCESS for the domains that a run-time variant search of a call from \a caller_pgm that
+    runs in \a pgm would not allow (see QoreFunction::runtimeFindVariant()): the domains not allowed by \a ppo, the
+    runtime parse options that the call runs with, and those of a builtin method that \a caller_po does not allow if
+    the call enters another Program.
+
+    @param func the function or method of the variant
+    @param variant the variant
+    @param ppo the runtime parse options of the call
+    @param caller_po the runtime parse options of the code making the call
+    @param caller_pgm the Program of the code making the call
+    @param pgm the Program that the call runs in (\a caller_pgm for a call that enters no other Program)
+    @param xsink for the exception
+
+    @return 0 if the call is allowed, -1 if not (exception raised)
+*/
+DLLLOCAL int qore_check_fixed_call_variant_domains(const QoreFunction* func, const AbstractQoreFunctionVariant* variant,
+        const QoreParseOptions& ppo, const QoreParseOptions& caller_po, const QoreProgram* caller_pgm,
+        const QoreProgram* pgm, ExceptionSink* xsink);
+
 class VRMutex;
 //! returns the runtime parse options that code from another Program is restricted with in the Program it runs in
 /** A user variant that runs in a Program other than the one that defined it (a module function called from a
@@ -2286,6 +2306,15 @@ public:
     //! Materializes the context of a lazily registered native AOT function; see ensureAOTContext()
     DLLLOCAL bool materializeAOTContext(const char* name, ExceptionSink* xsink) const;
 
+    //! Materializes the context of a lazily registered native AOT function for execCachedFunction() and returns it
+    /** @return the context, or nullptr if it cannot be materialized (with an exception in \a xsink)
+
+        Out of line and cold: execCachedFunction() is inlined into the method dispatchers, whose inline budget a call
+        with its arguments there exceeded, which made them call execCachedFunction() out of line (qore#7936)
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD QoreAOTContext* materializeAOTContextForCall(ExceptionSink* xsink)
+            const;
+
     //! Returns true if the variant has a cached JIT or AOT function ready for fast dispatch
     //! always inlined: it is called on the fast path of every compiled method call
     DLLLOCAL __attribute__((always_inline)) bool hasCachedFunction() const {
@@ -2301,10 +2330,14 @@ public:
     DLLLOCAL uint64_t execCachedFunction(ExceptionSink* xsink, bool& invalidated) const {
         invalidated = false;
         if (cached_aot_fn) {
-            if (!ensureAOTContext(nullptr, xsink)) {
-                return 0;
-            }
+            // the context, once materialized, stays until the function is registered again: only its load is inline
             QoreAOTContext* ctx = cached_aot_ctx.load(std::memory_order_acquire);
+            if (__builtin_expect(!ctx, 0)) {
+                ctx = materializeAOTContextForCall(xsink);
+                if (!ctx) {
+                    return 0;
+                }
+            }
             // C++ EH prototype: the AOT code body is now emitted with
             // invoke/landingpad EH under QORE_AOT_EH=1. Per-function landing
             // pads resume the in-flight exception so it propagates up through
@@ -2337,10 +2370,6 @@ public:
 
     //! Returns true if all body locals are IR-only (can skip instantiation in fast call path)
     DLLLOCAL bool areAllBodyLocalsIROnly() const;
-
-    //! Returns the AST-visible (filtered) body locals for JIT fast call path
-    //! (excludes IR-only locals that are never accessed by AST callbacks)
-    DLLLOCAL const std::vector<LocalVar*>& getASTVisibleBodyLocals() const;
 
     //! Returns true if this variant has a cached AOT function
     DLLLOCAL bool hasCachedAOT() const {

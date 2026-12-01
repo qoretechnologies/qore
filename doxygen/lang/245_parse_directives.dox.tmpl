@@ -1966,6 +1966,13 @@ ArrayList l();
     - the values of the process-information variables \c Qore::ARGV, \c Qore::QORE_ARGV and \c Qore::ENV, which are
       empty in the %Program and are read empty from other %Programs that are not restricted from external information
       (see @ref sandbox_program_process_information)
+    - the connections of the host and their credentials (since %Qore 3.0): the
+      @ref connectionprovider_caller_scoped "ConnectionProvider functions" that look connections up by name or list
+      them give code with this option only the connections of modules that resolve names for the calling code
+    .
+    This option, or a sandbox, is the boundary for the host's secrets: code restricted only from other functional
+    domains (ex: @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM" or @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK") gets
+    the host's connections with their credentials.
 
     @par Known Limitation:
     The following still give paths of the host to code with this option:

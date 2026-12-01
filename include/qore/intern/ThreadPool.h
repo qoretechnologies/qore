@@ -343,6 +343,13 @@ protected:
     bool manager_ref = false;
     //! see dbgHoldDispatch()
     bool dbg_hold_dispatch = false;
+    //! the number of worker starts that fail from now on (dbgFailWorkerStarts()); read and written with \a m held
+    int dbg_fail_worker_starts = 0;
+    //! the number of worker starts that failed since dbgFailWorkerStarts() was called; read and written with \a m held
+    int dbg_failed_worker_starts = 0;
+    //! true if a failed worker start was reported and no worker has been started since (reportWorkerStartFailure());
+    //! read and written with \a m held
+    bool start_failure_reported = false;
 
     //! The callback called for every task that the pool cancels (setTaskCancelCallback()), or nullptr
     /** Read and written with \a m held; the manager thread takes it over when it marks the pool stopped (worker()) and
@@ -503,6 +510,11 @@ protected:
     // stop condition variable
     QoreCondition stopCond;
 
+#ifdef DEBUG
+    //! signaled when a worker start fails (dbgTakeWorkerStartFailure()), with \a m
+    QoreCondition dbg_start_failure_cond;
+#endif
+
     tplist_t ah,  // allocated thread list
         fh,        // free thread list
         dh;        // detached thread list: workers whose task took them out of the pool (detachCurrentThread())
@@ -655,6 +667,8 @@ protected:
 
         ThreadPoolThread* tpt = tpth.release();
         fh.push_back(tpt);
+        // a later failure is reported again
+        start_failure_reported = false;
 #ifdef DEBUG
         // set to an invalid iterator
         tpt->setPos(fh.end());
@@ -721,6 +735,8 @@ protected:
                 return nullptr;
             }
             tpt = tpt_pt.release();
+            // a later failure is reported again
+            start_failure_reported = false;
         }
 
         ah.push_back(tpt);
@@ -854,6 +870,51 @@ public:
             cond.signal();
         }
     }
+
+    //! Reports a worker start that failed and clears \a xsink; \a m must be held
+    /** The failure is handled by the pool, which starts the worker again later (see the ThreadPool class
+        documentation), so it is not an unhandled exception: the first failure after a worker was started is reported
+        as a warning on the standard error output that names the pool and the work that waits, and the failures of the
+        retries are not reported again (qore#8063)
+
+        @param xsink the exception of the failed start, which is cleared
+        @param queued the number of queued tasks that wait for a worker, or 0 if the worker was an idle worker
+    */
+    DLLLOCAL void reportWorkerStartFailure(ExceptionSink* xsink, size_t queued);
+
+#ifdef DEBUG
+    //! test support (qore_test_thread_pool_fail_worker_starts()): makes the next \a count worker starts of the pool
+    //! fail (THREAD-CREATION-FAILURE), as a thread or stack limit does (qore#8063)
+    DLLLOCAL void dbgFailWorkerStarts(int count) {
+        AutoLocker al(m);
+        dbg_fail_worker_starts = count < 0 ? 0 : count;
+        dbg_failed_worker_starts = 0;
+    }
+
+    //! test support (qore_test_thread_pool_wait_worker_start_failures()): waits until \a count worker starts have
+    //! failed since dbgFailWorkerStarts() was called, or until \a timeout_ms has passed; when it returns true, the
+    //! failures have been reported, as the pool's thread reports a failure before it releases \a m
+    DLLLOCAL bool dbgWaitWorkerStartFailures(int count, int64 timeout_ms) {
+        AutoLocker al(m);
+        while (dbg_failed_worker_starts < count) {
+            if (dbg_start_failure_cond.wait2(m, timeout_ms)) {
+                return dbg_failed_worker_starts >= count;
+            }
+        }
+        return true;
+    }
+
+    //! returns true, and counts it, if the next worker start is to fail (dbgFailWorkerStarts()); \a m must be held
+    DLLLOCAL bool dbgTakeWorkerStartFailure() {
+        if (!dbg_fail_worker_starts) {
+            return false;
+        }
+        --dbg_fail_worker_starts;
+        ++dbg_failed_worker_starts;
+        dbg_start_failure_cond.broadcast();
+        return true;
+    }
+#endif
 
     //! test support (qore_test_thread_pool_hold_dispatch()): in a debug build, the pool does not give its queued tasks
     //! to workers while \a hold is set, so that they stay queued until it stops and their cancel callbacks run

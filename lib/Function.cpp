@@ -5043,6 +5043,25 @@ static void raise_invalid_function_access(ExceptionSink* xsink, const QoreFuncti
         variant->getSignature()->getSignatureText(), qore_describe_source_domains(denied).c_str());
 }
 
+int qore_check_fixed_call_variant_domains(const QoreFunction* func, const AbstractQoreFunctionVariant* variant,
+        const QoreParseOptions& ppo, const QoreParseOptions& caller_po, const QoreProgram* caller_pgm,
+        const QoreProgram* pgm, ExceptionSink* xsink) {
+    int64 vflags = variant->getFunctionality();
+    if (!vflags) {
+        return 0;
+    }
+    // as in a run-time variant search (see qore_get_runtime_variant_denied_domains()), whose call has a Program
+    int64 denied = qore_get_variant_denied_domains_intern(variant, vflags, ppo, &caller_po, caller_pgm);
+    if (pgm && caller_pgm != pgm) {
+        denied |= qore_get_entered_builtin_method_denied_domains(variant, vflags, caller_po, caller_pgm, pgm);
+    }
+    if (denied) {
+        raise_invalid_function_access(xsink, func, variant, denied);
+        return -1;
+    }
+    return 0;
+}
+
 const AbstractQoreFunctionVariant* QoreFunction::runtimeFindVariantNamed(ExceptionSink* xsink,
         const QoreListNode* args, unsigned variant_filter, const qore_class_private* class_ctx,
         const QoreTypeInfo* receiver_type_info, QoreTypeParamInstantiation* type_param_inst,
@@ -8397,6 +8416,10 @@ const QoreAOTCallRefEntry* UserVariantBase::lookupAOTCallRefEntry() const {
     return entry;
 }
 
+QoreAOTContext* UserVariantBase::materializeAOTContextForCall(ExceptionSink* xsink) const {
+    return materializeAOTContext(nullptr, xsink) ? cached_aot_ctx.load(std::memory_order_acquire) : nullptr;
+}
+
 bool UserVariantBase::materializeAOTContext(const char* name, ExceptionSink* xsink) const {
     std::lock_guard<std::mutex> lock(aot_lazy_function_ir_mutex);
     if (cached_aot_ctx.load(std::memory_order_relaxed)) {
@@ -8474,15 +8497,6 @@ void UserVariantBase::publishIRContextFlags(const IRContextFlags& flags) const {
     all_body_locals_ir_only.store(flags.all_body_locals_ir_only, std::memory_order_release);
     uses_argv.store(flags.uses_argv, std::memory_order_release);
     uses_self.store(flags.uses_self, std::memory_order_release);
-}
-
-const std::vector<LocalVar*>& UserVariantBase::getASTVisibleBodyLocals() const {
-    if (QoreAOTContext* ctx = cached_aot_ctx.load(std::memory_order_acquire)) {
-        return ctx->runtime_body_locals;
-    }
-    const QoreIRFunction* ir = getCachedIR();
-    assert(ir);
-    return ir->ast_visible_body_locals;
 }
 
 void UserVariantBase::setCachedIR(QoreIRFunction* ir, bool promote_to_ir) const {
