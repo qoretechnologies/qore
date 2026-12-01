@@ -1592,6 +1592,12 @@
     that it names raise \c PERMISSION-DENIED, also for a lent object (see @ref sandbox_caller_domains;
     <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>).
 
+    @par call_object_method() Selects What a Call in the Calling Code Selects
+    In the code of a class with \c private:internal variants of a method, @ref Qore::call_object_method()
+    "call_object_method()" and its \c _args form call the class's own method on an object of the class or a subclass,
+    selecting those variants as a call in that code does, instead of the public variant of the object's class's method
+    (<a href="https://github.com/qoretechnologies/qore/issues/7456">issue 7456</a>).
+
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Integer Bit Length and Bit Count
     @ref <int>::bitLength() "<int>::bitLength()" and @ref <int>::bitCount() "<int>::bitCount()" return the minimal

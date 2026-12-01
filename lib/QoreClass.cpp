@@ -11021,6 +11021,13 @@ QoreValue qore_class_private::evalMethodFromCallerImpl(LexicalSemanticPolicy pol
     if (self_priv->status == OS_DELETED || !strcmp(nme, "copy")) {
         return evalMethodImpl<Lexical>(policy, self, nme, args, nullptr, rc, xsink);
     }
+    // the code of the class context calls its own method first when it has private:internal variants and the object's
+    // class is the class context or inherits it, as a call in that code does (runtimeFindCommittedMethodForEval(),
+    // runtimeFindCommittedStaticMethod()), so that those variants are selected as by the call (qore#7456, the rule of
+    // qore#6859); only then is the call made in the class context: other methods are looked up as below
+    if (callerCallsOwnMethod(nme, *caller_ctx)) {
+        return evalMethodImpl<Lexical>(policy, self, nme, args, caller_ctx, rc, xsink);
+    }
     // the lookup of a call without a class context: a method found, or an error raised, is as before; a method that
     // a privately inherited (private, not private:internal) parent class declares raises BASE-CLASS-IS-PRIVATE here,
     // as that edge is also visible to the code of the base classes of the object's class, whose dispatchers can take
@@ -11051,6 +11058,21 @@ QoreValue qore_class_private::evalMethodFromCallerImpl(LexicalSemanticPolicy pol
             nullptr, nullptr);
     }
     return qore_eval_missing_method<Lexical>(*this, policy, self, nme, args, nullptr, rc, xsink);
+}
+
+bool qore_class_private::callerCallsOwnMethod(const char* nme, const qore_class_private& caller_ctx) const {
+    const QoreMethod* m = caller_ctx.findLocalCommittedMethod(nme);
+    if (!m) {
+        m = caller_ctx.findLocalCommittedStaticMethod(nme);
+        if (!m) {
+            return false;
+        }
+    }
+    // a public method only (with public variants beside the private:internal ones): these builtins call no private
+    // method, also not one that is private:internal as a whole
+    const qore_method_private* mp = qore_method_private::get(*m);
+    return m->getAccess() == Public && mp->getFunction()->hasPrivateInternalVariants() && !mp->isAbstract()
+        && (isClassContext(&caller_ctx) || runtimeCallsOwnMethod(*m, caller_ctx));
 }
 
 QoreValue qore_class_private::evalMethodFromCaller(QoreObject* self, const char* nme, const QoreListNode* args,
