@@ -1,17 +1,17 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
 # Rewrites the optional module stamp of an AOT module (.qmod) when a module of one of its failed %try-module
-# directives has been installed since the module was compiled (qore#6145).
+# directives has been installed since the qmod was compiled (qore#6145).
 #
 # qcc writes the paths where those modules could be installed, and are not, to <qmod>.d.optional; the .qmod depends
 # on the stamp, and this script runs before it in every build: the stamp is rewritten only when one of the paths
-# exists now, so that the module is rebuilt then, and is left unchanged otherwise, also by a file added beside the
+# exists now, so that the qmod is rebuilt then, and is left unchanged otherwise, also by a file added beside the
 # paths.  After the rebuild the paths of the module that became available are no longer listed, and the stamp is
 # left as it is.
 #
 # The stamp names the present paths with the generation of the candidate list: a number that this script counts up
 # each time it finds another content in the list than in the build before (<stamp>.list holds the SHA-256 digest of
-# the content it saw last and the generation).  A module that is installed again after the module was compiled
+# the content it saw last and the generation).  A module that is installed again after the qmod was compiled
 # without it is so seen too, as the compile without it has listed its paths again (qore#8161): the compile with the
 # module listed them no more, and this script saw that list in the build of the compile without it, before that
 # compile.  Neither the content of the module (a module installed again unchanged) nor the time of the list (which a
@@ -36,7 +36,7 @@ if (EXISTS "${CANDIDATES}")
         endif()
     endforeach()
 else()
-    # no list yet (the module was never compiled)
+    # no list yet (the qmod was never compiled)
     set(_listed "none")
 endif()
 

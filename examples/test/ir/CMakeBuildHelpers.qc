@@ -1262,6 +1262,31 @@ qore_external_user_module(\"qlib/OptParen.qm\" \"\")
         assertEq(9, compiles(), "the build after it recompiles nothing");
         assertEq(stamped, stamp_state(), "the build after it does not rewrite the stamp");
 
+        # a stamp of this version at the first generation, which names the module, and no generation of the list: the
+        # generation that replaces it follows the stamp's, so that the module installed again after the qmod was
+        # compiled without it recompiles the qmod
+        unlink(candidate);
+        touchFile(src_dir + "/qlib/OptFixture.qm");
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(10, compiles(), "a changed source recompiles the qmod a last time");
+        stamp_time = fileTime(optional_stamp);
+        write(optional_stamp, sprintf("1\n%s\n", candidate));
+        TestFileTime::set_file_times(stamp_time, optional_stamp, False);
+        unlink(optional_stamp + ".list");
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(10, compiles(), "the stamp of the first generation without the module recompiles nothing");
+        write(candidate, "the optional module again\n");
+        build = runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(11, compiles(), "the module installed again after the stamp of the first generation recompiles the "
+            "qmod: " + build);
+        *string generation = (read(optional_stamp) =~ x/^([0-9]+)\n/)[0];
+        assertTrue(exists generation && generation != "1", "the stamp names another generation than the first: "
+            + read(optional_stamp));
+        stamped = stamp_state();
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(11, compiles(), "the build after the last install recompiles nothing");
+        assertEq(stamped, stamp_state(), "the build after the last install does not rewrite the stamp");
+
         # the real qcc lists the paths where a module of a failed %try-module directive could be installed
         string real_qcc = qore_build_dir + "/qcc";
         if (!is_executable(real_qcc)) {
