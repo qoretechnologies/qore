@@ -27,6 +27,13 @@ class ProgramTeardownEntryTest inherits QUnit::Test {
     public {
         #! milliseconds to wait for each step of the child
         const StepTimeout = 60000;
+
+        #! the closures of callWhileClosureProgramDeleted(): the function of the Program that returns the closure, and
+        #! the sum of the closure's values for the arguments 0, 1 and 2
+        const ClosureKinds = {
+            "computing from its arguments only": ("get_scalar", 6),
+            "reading a global variable of its Program": ("get_global", 33),
+        };
     }
 
     private {
@@ -46,6 +53,10 @@ class ProgramTeardownEntryTest inherits QUnit::Test {
         foreach string mode in ("ast", "ir", "jit", "tiered") {
             addTestCase(sprintf("%s: a call of a function from another Program while the function's Program is "
                 "deleted", mode), \callWhileFunctionProgramDeleted(), ("--exec-mode=" + mode,));
+            foreach string kind in (keys ClosureKinds) {
+                addTestCase(sprintf("%s: a call of a closure of another Program (%s) while the closure's Program "
+                    "is deleted", mode, kind), \callWhileClosureProgramDeleted(), ("--exec-mode=" + mode, kind));
+            }
         }
         set_return_value(main());
     }
@@ -322,6 +333,98 @@ printf(\"before=%y held=%y referenced=%y continued=%y rv=%y err=%y\\n\", before,
         assertRegex("before=\"/defining/p.q\" held=True referenced=True continued=True rv=null err=\"PROGRAM-ERROR\"",
             r.output, sprintf("the function ran in its own Program, and the held call failed as a call into a "
             "deleted Program: %s", r.output));
+    }
+
+    #! a call of a closure from another Program holds the closure's Program while the Program is deleted
+    /** A closure created by the code of a Program runs that Program's code, whichever Program calls it: the call holds
+        the Program, so that it is counted in the Program before any of the closure's code runs, in every execution
+        mode, and a deletion of the Program waits for the call.  The debug build holds the call once it holds the
+        Program (dbg_hold_program_entry()) while another thread deletes the Program, until the deletion waits for the
+        threads in the Program (dbg_wait_program_teardown_waiting()); the call gives the same value as before, the
+        deletion completes once it has returned, and a call after the deletion fails as a call into a deleted Program
+        does.  Repeated calls before the hold compile the calling function in the JIT mode
+        (QORE_JIT_SYNC_COMPILE) and run it on every tier with tiered execution.
+    */
+    callWhileClosureProgramDeleted(string opts, string kind) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the Program entry hold requires a debug build");
+        }
+        string getter = ClosureKinds{kind}[0];
+        int expected = ClosureKinds{kind}[1];
+        hash<auto> r = runChild("%modern
+%no-child-restrictions
+
+Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+p.parse(\"%modern
+our int base = 10;
+code sub get_scalar() { return int sub (int a) { return a + 1; }; }
+code sub get_global() { return int sub (int a) { return a + base; }; }\", \"p\");
+# initializes the global variable
+p.run();
+code c = p.callFunction(\"" + getter + "\");
+int sub run(code c, int n) {
+    int t = 0;
+    for (int i = 0; i < n; ++i) {
+        t += c(i);
+    }
+    return t;
+}
+int before;
+for (int i = 0; i < 5; ++i) {
+    before = run(c, 3);
+}
+call_function(\"dbg_hold_program_entry\", p);
+*int rv;
+*string err;
+int tid;
+Counter done(1);
+background sub () {
+    tid = gettid();
+    try {
+        rv = run(c, 3);
+    } catch (hash<ExceptionInfo> ex) {
+        err = ex.err;
+    }
+    done.dec();
+}();
+bool held = call_function(\"dbg_wait_program_entry_held\", " + StepTimeout + ");
+bool counted = held && inlist(tid, p.getThreadList());
+Counter deleted(1);
+*bool waiting;
+if (held) {
+    # the deletion waits for the held call to leave the Program
+    call_function(\"dbg_hold_program_teardown\", p);
+    background sub () {
+        delete p;
+        deleted.dec();
+    }();
+    waiting = call_function(\"dbg_wait_program_teardown_waiting\", " + StepTimeout + ");
+}
+int pending = deleted.getCount();
+bool continued = call_function(\"dbg_continue_program_entry\", " + StepTimeout + ");
+done.waitForZero();
+if (held) {
+    # the call has left the Program: the deletion continues past its cleanup callback, where it is held
+    call_function(\"dbg_wait_program_teardown_held\", " + StepTimeout + ");
+    call_function(\"dbg_continue_program_teardown\", " + StepTimeout + ");
+} else {
+    delete p;
+    deleted.dec();
+}
+deleted.waitForZero();
+string after;
+try {
+    after = sprintf(\"%y\", run(c, 1));
+} catch (hash<ExceptionInfo> ex) {
+    after = ex.err;
+}
+printf(\"before=%y held=%y counted=%y waiting=%y pending=%d continued=%y rv=%y err=%y after=%s\\n\", before, held,
+    counted, waiting, pending, continued, rv, err, after);
+", opts, "QORE_JIT_SYNC_COMPILE=1");
+        assertEq("0", r.rc, sprintf("the child exits normally: %s", r.output));
+        assertRegex(sprintf("before=%d held=True counted=True waiting=True pending=1 continued=True rv=%d err=null "
+            "after=PROGRAM-ERROR", expected, expected), r.output, sprintf("the call held the closure's Program, the "
+            "deletion waited for it, and a call after the deletion failed: %s", r.output));
     }
 
     #! a Program is found by the background compiler only with its own ID
