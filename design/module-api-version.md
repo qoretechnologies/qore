@@ -71,6 +71,11 @@ Adding new exported functions, or new types that old modules do not use, needs n
 `QoreCallContext` and `QoreCallContextHelper` (new opaque classes in the new header `qore/QoreCallContext.h`, feature
 macro `_QORE_HAS_CALL_CONTEXT`) are added under API 2.4 (#8158).
 
+`qore_rt_dbg_step_aot()` adds an exported function under API 2.4 (#5567): the step event of a statement of native code
+compiled with qcc -g that runs while a debugger is attached.  The native code declares it weakly, as the native method
+entries above, so that an image reaches the AOT runtime identity check on a runtime without it; the declaration is a
+runtime-identity source, so such images require the matching runtime identity.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that

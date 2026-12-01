@@ -17375,11 +17375,13 @@ static bool setExpressionFallbackError(std::string& error,
 
 void QoreIRToLLVM::emitDebugStepHook(llvm::Module& module, llvm::Function* llvm_func,
         const QoreIRInstruction* inst, bool synthetic, const QoreIRInstruction* folded_host) {
-    // AOT native code is program-independent: it cannot bake the program-specific
-    // attached-debugger gate or the StatementBlock context, so the hook is JIT-only.
-    // (AOT debug-step support would require resolving both from the runtime execution
-    // context — a separate follow-up; AOT keeps its current no-op behavior here.)
+    // AOT native code is program-independent: it cannot bake the program-specific attached-debugger gate or the
+    // StatementBlock context; code compiled with debugging (qcc -g) resolves both at run time (qore#5567), code
+    // compiled without it has no hook
     if (aot_mode) {
+        if (aot_debugger_checks == AOTDebuggerChecks::All) {
+            emitAOTDebugStepHook(module, llvm_func, inst, synthetic, folded_host);
+        }
         return;
     }
     // Need the owning program's debugger gate slot, and for a block-entry event a resolvable source location.
@@ -17483,6 +17485,63 @@ void QoreIRToLLVM::emitDebugStepHook(llvm::Module& module, llvm::Function* llvm_
         // the event stores the statement's location (qore_rt_dbg_step()): the code's is restored
         emitRuntimeLocationStore(last_runtime_loc);
     }
+    builder->CreateBr(cont);
+    builder->SetInsertPoint(cont);
+}
+
+//! The step event of a statement of AOT native code compiled with debugging (qore#5567)
+/** A function that was already running when a debugger attached keeps running its native code (only a call made after
+    the attach runs the function's debug IR, UserVariantBase::materializeAOTDebugIR()), so the code compiled with
+    debugging has the step hook of each statement: while no debugger is attached anywhere in the process
+    (qore_rt_aot_direct_call_mode < 2, the gate of the debugger checks of its calls), it is one load and a branch that
+    is not taken; with one, a cold call of qore_rt_dbg_step_aot(), which resolves the statement from its file and line
+    in the Program that runs the code, as the IR interpreter resolves the statements of AOT debug IR.  The declaration
+    of the helper is a source of the AOT runtime identity, so an image with the hook runs only on a runtime with that
+    identity (and an image without it is refused by such a runtime): the helper is referenced weakly only so that, with
+    immediate binding, an image reaches the identity check on a runtime without it, as with the native method entries
+    (qore_rt_try_enter_native_method_v1()); it is not a fallback.  An executable linked statically with libqore
+    (qcc -S) references it strongly, as a weak reference does not take the object that defines it out of the archive.
+*/
+void QoreIRToLLVM::emitAOTDebugStepHook(llvm::Module& module, llvm::Function* llvm_func,
+        const QoreIRInstruction* inst, bool synthetic, const QoreIRInstruction* folded_host) {
+    // a block's event, and an operation's folded step, have no statement event of their own here: the statements of
+    // the block step, and so does the statement that holds the operation
+    if (synthetic || folded_host || !inst->loc || !inst->loc->getFile()) {
+        return;
+    }
+    // the line of the statement: the instructions of top-level code have their location without its cached line
+    const int32_t start_line = inst->cached_start_line >= 0 ? inst->cached_start_line : inst->loc->start_line;
+    if (start_line <= 0) {
+        return;
+    }
+    const bool static_link = qore_aot_compile_static_link();
+    auto* mode_gv = llvm::cast<llvm::GlobalVariable>(module.getOrInsertGlobal("qore_rt_aot_direct_call_mode",
+        i32_type));
+    if (!static_link) {
+        mode_gv->setLinkage(llvm::GlobalValue::ExternalWeakLinkage);
+    }
+    mode_gv->setAlignment(llvm::Align(4));
+    llvm::LoadInst* mode = builder->CreateAlignedLoad(i32_type, mode_gv, llvm::Align(4), "aot_dbg_mode");
+    mode->setAtomic(llvm::AtomicOrdering::Monotonic);
+    llvm::Value* attached = builder->CreateICmpUGE(mode, llvm::ConstantInt::get(i32_type, 2), "aot_dbg_attached");
+    auto step = module.getOrInsertFunction("qore_rt_dbg_step_aot",
+        llvm::FunctionType::get(void_type, {ptr_type, i64_type, ptr_type}, false));
+    if (!static_link) {
+        auto* step_fn = llvm::cast<llvm::Function>(step.getCallee());
+        step_fn->setLinkage(llvm::GlobalValue::ExternalWeakLinkage);
+        attached = builder->CreateAnd(attached, builder->CreateIsNotNull(step_fn));
+    }
+    llvm::BasicBlock* fire = llvm::BasicBlock::Create(ctx, "aot_dbg_fire", llvm_func);
+    llvm::BasicBlock* cont = llvm::BasicBlock::Create(ctx, "aot_dbg_cont", llvm_func);
+    // the hook is cold: code runs without a debugger nearly always
+    builder->CreateCondBr(attached, fire, cont, llvm::MDBuilder(ctx).createBranchWeights(1, 2000));
+    builder->SetInsertPoint(fire);
+    // the file name of the statement, as the Program that runs the code knows it (its statement index)
+    llvm::Value* file = builder->CreateGlobalString(inst->loc->getFile(), "aot_dbg_file");
+    const int64_t abs_line = static_cast<int64_t>(start_line) + inst->loc->offset;
+    builder->CreateCall(step, {file, llvm::ConstantInt::get(i64_type, static_cast<uint64_t>(abs_line)), xsink_arg});
+    // an exception that the debugger raises at the event is the only request that the native frame honors
+    emitExceptionCheck(module, llvm_func, inst);
     builder->CreateBr(cont);
     builder->SetInsertPoint(cont);
 }

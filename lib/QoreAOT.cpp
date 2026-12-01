@@ -1251,6 +1251,28 @@ static bool aotCompileWithDebugging() {
     return debugging_env.get();
 }
 
+//! true while the AOT compilation of this thread links an executable statically with libqore (qcc -S; qore#5567)
+static thread_local bool aot_compile_static_link = false;
+
+bool qore_aot_compile_static_link() {
+    return aot_compile_static_link;
+}
+
+namespace {
+//! sets aot_compile_static_link for the compilation of an executable, and restores it afterwards
+class AOTStaticLinkHelper {
+public:
+    explicit AOTStaticLinkHelper(bool static_link) : saved(aot_compile_static_link) {
+        aot_compile_static_link = static_link;
+    }
+    ~AOTStaticLinkHelper() {
+        aot_compile_static_link = saved;
+    }
+private:
+    bool saved;
+};
+}
+
 //! Returns the header flags of a binary written by this compilation: the given ones and QORE_AOT_FLAG_DEBUGGING for
 //! code compiled with debugging (qore#7676)
 /** A binary linked from objects (qcc -F, -a) is written with the flags of the link, whose debug IR and slot maps it
@@ -26481,6 +26503,8 @@ bool QoreAOT::compile(QoreProgram* pgm,
         error = "no Program to compile";
         return false;
     }
+    // the code of a statically linked executable references the runtime's helpers strongly (qore#5567)
+    AOTStaticLinkHelper static_link_helper(static_link);
     if (!qore_aot_check_parse_options(pgm->getParseOptions(), label ? label : "", error, pgm)) {
         return false;
     }
