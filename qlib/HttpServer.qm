@@ -1698,6 +1698,9 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         #! the test hook that a stop of a listener calls when it waits for the stop that another call runs (see
         #! dbgSetListenerStopWaitHook())
         static *code<*bool(HttpServer, int)> dbg_stop_wait_hook;
+        #! the test hook that a wait for the stop of the server in progress in another thread calls before it waits
+        #! (see dbgSetStopInProgressWaitHook())
+        static *code<nothing(HttpServer)> dbg_stop_in_progress_wait_hook;
         #! The capability of the server's dispatch to make the raw request of a request current (qore#6843)
         /** Claimed by the initialization of the module; without it, no raw request is current, and stream requests are
             refused (see AbstractHttpRequestHandler::claimServerDispatch())
@@ -3041,6 +3044,13 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             map $1.releaseCurrentRequestForStop(), listeners.iterator();
         }
         code<nothing()> wait = sub () {
+            # test hook (a debug build of the library only): the counts of the request have ended
+            if (Option::HAVE_LIBRARY_DEBUGGING && dbg_stop_in_progress_wait_hook) {
+                try {
+                    dbg_stop_in_progress_wait_hook(self);
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            }
             stop_m.lock();
             on_exit stop_m.unlock();
             while (stopping) {
@@ -3399,6 +3409,31 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 "restricted process control";
         }
         dbg_stop_wait_hook = hook;
+    }
+
+    #! Sets the test hook that a wait for the stop of a server in progress in another thread calls before it waits; a
+    #! debug build of the library only
+    /** For tests: the hook is called in the thread that waits (the destructor of the server), once the counts of the
+        request that the thread runs have ended (see waitForStopInProgress()).  It is process-wide (it is called for
+        every server in the process), so only trusted code with process control can set it, and the method exists only
+        in a debug build of the library
+
+        @param hook the hook, called with the server, or @ref nothing to remove it; an exception that it raises is
+        ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetStopInProgressWaitHook(*code<nothing(HttpServer)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the stop wait hook of HTTP servers", hook);
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the stop wait hook of HTTP servers from a context with restricted "
+                "process control";
+        }
+        dbg_stop_in_progress_wait_hook = hook;
     }
     #! @endcond
 %endif

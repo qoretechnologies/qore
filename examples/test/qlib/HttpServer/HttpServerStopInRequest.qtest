@@ -290,6 +290,8 @@ class HttpServerStopInRequestTest inherits QUnit::Test {
             \deleteDuringStopTest(), True);
         addTestCase("a request deletes its server while another thread stops it without a drain",
             \deleteDuringStopTest(), False);
+        addTestCase("a request deletes another server that another thread stops while its own server drains",
+            \deleteOtherDuringDrainTest());
         set_return_value(main());
     }
 
@@ -358,6 +360,103 @@ class HttpServerStopInRequestTest inherits QUnit::Test {
             "the deletion returns when the stop in progress has stopped the listener");
         assertEq("stopped", getOrExit(handler.stop_done, "the end of the stop in the other thread"));
         assertEq(0, client_done.waitForZero(HangTimeout), "the client's request ends");
+    }
+
+    #! A request of server A deletes server B while another thread stops B, and A drains in a third thread
+    /** The destructor of B ends the counts of the request that its thread runs, so that B's stop does not wait for
+        it: only B's own counts; the request is A's, and A's drain must go on counting it until it has ended.  A
+        request of B that the test holds keeps B's stop in progress while A's request waits for it
+    */
+    deleteOtherDuringDrainTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for HttpServer::dbgSetStopInProgressWaitHook()");
+        }
+        # server B: its stop in another thread drains, and waits for a request that the test holds
+        HoldingHandler b_handler();
+        StopProgressLog b_progress();
+        Logger b_logger("delete-other-b", LoggerLevel::getLevelInfo());
+        b_logger.addAppender(b_progress);
+        *HttpServer b = new HttpServer(<HttpServerOptionInfo>{
+            "logger": b_logger,
+            "drain_timeout": HangTimeout * 2,
+        });
+        b.setHandler("handler", "", NOTHING, b_handler);
+        b.setDefaultHandler("handler", b_handler);
+        int b_port = b.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        b.waitForAsyncIo();
+        on_exit if (b_handler.release.getCount()) {
+            b_handler.release.dec();
+        }
+        string b_hash = b.uniqueHash();
+
+        # server A: its request deletes B
+        DeletingHandler a_handler();
+        a_handler.setServer(b);
+        StopProgressLog a_progress();
+        Logger a_logger("delete-other-a", LoggerLevel::getLevelInfo());
+        a_logger.addAppender(a_progress);
+        HttpServer a(<HttpServerOptionInfo>{
+            "logger": a_logger,
+            "drain_timeout": HangTimeout * 2,
+        });
+        a.setHandler("handler", "", NOTHING, a_handler);
+        a.setDefaultHandler("handler", a_handler);
+        int a_port = a.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        a.waitForAsyncIo();
+        on_exit a_handler.release.push(True);
+
+        # receives B's server when the deletion waits for B's stop, once the counts of the request have ended
+        Queue waiting();
+        # called by name: the method exists only in a debug build of the library
+        call_static_method("HttpServer::HttpServer", "dbgSetStopInProgressWaitHook", sub (HttpServer s) {
+            if (s.uniqueHash() == b_hash) {
+                waiting.push(True);
+            }
+        });
+        on_exit call_static_method("HttpServer::HttpServer", "dbgSetStopInProgressWaitHook");
+
+        Counter b_client_done = request(b_port);
+        getOrExit(b_handler.entered, "the start of B's request");
+        Counter a_client_done = request(a_port);
+        getOrExit(a_handler.entered, "the start of A's request");
+
+        # B's stop in another thread waits for B's request in its drain
+        Queue b_stop_done();
+        background sub () {
+            try {
+                b.stop();
+                b_stop_done.push("stopped");
+            } catch (hash<ExceptionInfo> ex) {
+                b_stop_done.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        getOrExit(b_progress.drain, "the start of B's drain");
+        # A's stop in another thread waits for A's request in its drain
+        Queue a_stop_done();
+        background sub () {
+            try {
+                a.stop();
+                a_stop_done.push("stopped");
+            } catch (hash<ExceptionInfo> ex) {
+                a_stop_done.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        getOrExit(a_progress.drain, "the start of A's drain");
+
+        # A's request deletes B, whose stop is in progress
+        b = NOTHING;
+        a_handler.release.push(True);
+        assertTrue(getOrExit(waiting, "the wait of B's destructor for B's stop"));
+        # A's request waits for B's stop, which waits for B's request: A's drain still counts A's request
+        assertFalse(a.getHttpAsyncIo().waitDrain(1), "A's drain still counts A's request while it waits for B's stop");
+        assertEq(0, a_stop_done.size(), "A's stop waits for A's request");
+
+        b_handler.release.dec();
+        assertEq("stopped", getOrExit(b_stop_done, "the end of B's stop"));
+        getOrExit(a_handler.deleted, "the deletion of B in A's request");
+        assertEq("stopped", getOrExit(a_stop_done, "the end of A's stop"));
+        assertEq(0, a_client_done.waitForZero(HangTimeout), "A's client's request ends");
+        assertEq(0, b_client_done.waitForZero(HangTimeout), "B's client's request ends");
     }
 
     releaseInRequestTest() {
