@@ -69,6 +69,8 @@ class HttpServerDedicatedListenerTest inherits QUnit::Test {
         addTestCase("a listener without handlers does not serve the dynamic handlers of the server",
             \dynamicHandlerTest());
         addTestCase("a listener with handlers serves only its own", \ownHandlersTest());
+        addTestCase("a TLS listener accepts fresh connections after another listener stops",
+            \tlsAfterStopTest());
         addTestCase("the paired HTTP/3 listener gets the handlers and the setting", \pairedHttp3Test());
         addTestCase("a TLS listener without handlers answers 503 over HTTP/2 and HTTP/3", \noHandlersTlsTest());
         addTestCase("a listener does not serve the fast routes of the server", \fastRoutesTest());
@@ -210,6 +212,25 @@ class HttpServerDedicatedListenerTest inherits QUnit::Test {
         dhc = new HTTPClient({"url": "http://127.0.0.1:" + dedicated});
         assertEq((200, "LATE"), get(shc, "/late"), "a listener of the server's handlers: a route created later");
         assertEq((200, "OWN"), get(dhc, "/late"), "a dedicated listener: not a route created later");
+    }
+
+    tlsAfterStopTest() {
+        HttpServer server = getServer();
+        on_exit server.stop();
+        hash<auto> plain = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        hash<auto> tls = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1", "service": 0, "enable_h3": False,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "own_handlers_only": True,
+            "handler_info": {"tls": <HttpHandlerConfigInfo>{"path": "", "handler": new NamedHandler("TLS")}},
+        });
+        hash<auto> client = {"url": "https://127.0.0.1:" + tls.port, "ssl_verify_cert": False,
+            "http_version": "1.1"};
+        assertEq((200, "TLS"), get(new HTTPClient(client)));
+        server.stopListener(plain.name);
+        assertFalse(exists server.getListeners(){plain.id});
+        assertEq((200, "TLS"), get(new HTTPClient(client)), "a fresh TLS connection uses the surviving listener");
     }
 
     removeLastHandlerTest() {
