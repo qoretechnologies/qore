@@ -4381,14 +4381,16 @@ public:
         if (!state && n) {
             const qore_root_ns_private* r = n->getRoot();
             if (r && r->runtimeNamespaceReadLock()) {
-                state = reinterpret_cast<uintptr_t>(r->runtime_ns_lock) | LOCKED;
+                // the read lock alone, without the bits: the common case, released with one test
+                state = reinterpret_cast<uintptr_t>(r->runtime_ns_lock);
             }
         }
     }
 
 private:
-    //! the runtime namespace lock that the entry holds, with LOCKED if it holds its read lock and REFERENCED if it
-    //! holds a reference to it, in one word, so that an unused entry costs one store and one test; 0 for nothing
+    //! the runtime namespace lock that the entry holds, in one word, so that an unused entry costs one store and one
+    //! test; 0 for nothing: without REFERENCED, the entry holds its read lock (a reader in the Program); with
+    //! REFERENCED, it holds a reference to it, and its read lock if LOCKED is set (a reader outside the Program)
     uintptr_t state = 0;
 
     enum : uintptr_t {
@@ -4403,14 +4405,21 @@ private:
 
     //! releases what the entry holds: the read lock, then the reference, the last access to the lock
     DLLLOCAL QORE_INTERN_ALWAYS_INLINE void release() {
+        if (!(state & REFERENCED)) {
+            qore_root_ns_private::runtimeNamespaceReadUnlock(reinterpret_cast<QoreRuntimeNamespaceLock*>(state));
+        } else {
+            releaseReferenced();
+        }
+        state = 0;
+    }
+
+    //! releases the read lock, if LOCKED, and the reference of a reader outside the Program
+    DLLLOCAL void releaseReferenced() {
         QoreRuntimeNamespaceLock* l = lock();
         if (state & LOCKED) {
             qore_root_ns_private::runtimeNamespaceReadUnlock(l);
         }
-        if (state & REFERENCED) {
-            l->deref();
-        }
-        state = 0;
+        l->deref();
     }
 
     friend class qore_class_private;
