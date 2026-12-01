@@ -454,7 +454,7 @@ YYYY-MM-DD[THH:mm[:SS[.n*]]][Z|[+-]HH[:mm[:SS]]]@endverbatim
 
     After the time designator \c T, the seconds are optional (<tt>2015-11-01T10:30</tt> is 10:30:00).
 
-    Note that if no time zone information is given, the local time zone will be assumed. If a time zone UTC offset is given, it is given in units of time east of UTC (i.e. \c +05:00 means five hours east of UTC).
+    Note that if no time zone information is given, the local time zone will be assumed (see @ref date_local_time_conversion for local times in a gap or an overlap of a transition). If a time zone UTC offset is given, it is given in units of time east of UTC (i.e. \c +05:00 means five hours east of UTC).
 
     @anchor date_string_conversion
     When a string is converted to a date (@ref Qore::date(string) "date(string)",

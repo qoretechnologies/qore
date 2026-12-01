@@ -1853,6 +1853,23 @@ int qore_absolute_time::round(qore_date_unit_e unit) {
     return qore_date_set_result(t, qore_date_round_us(zone, t, unit), epoch, us);
 }
 
+int64 qore_absolute_time::checkLocal(const AbstractQoreZoneInfo* zone, int64 local, int off, int64 e) {
+    int eoff = AbstractQoreZoneInfo::getUTCOffset(zone, e);
+    if (eoff == off) {
+        return e;
+    }
+    for (int i = 0; i < 2; ++i) {
+        int64 c = sat_sub(local, eoff);
+        int coff = AbstractQoreZoneInfo::getUTCOffset(zone, c);
+        if (coff == eoff) {
+            return c;
+        }
+        eoff = coff;
+    }
+    // a local time in a gap has no instant: the instant given is kept
+    return e;
+}
+
 void qore_absolute_time::setMidnight() {
     if (truncate(QDU_DAY) != QDO_NONE) {
         // the local day starts before the range of an absolute date (ex: the first day of the range in a zone with a

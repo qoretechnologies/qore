@@ -88,6 +88,40 @@ printf("%y\n", v + 2208h);  # 2026-10-25 08:07:39 +01:00  <- exactly 2208 hours 
 
     A date literal written with a fixed UTC offset (<tt>2026-07-25T09:07:39+02:00</tt>) carries no time zone rules and therefore shows no DST effect at all; a test built from such literals will not reproduce what the same code does with a value obtained from @ref Qore::now() "now()" in a DST-observing zone.  Build the date from a @ref Qore::TimeZone "TimeZone" object (<tt>tz.date("20260725090739")</tt>) so that it carries its zone and behaves the same way in any CI time zone.
 
+    @anchor date_local_time_conversion
+    @subsection date_time_arithmetic_local_time Converting Local Times to Dates
+
+    A date given as a local time without a UTC offset (an @ref absolute_dates "absolute date literal", a string parsed by
+    @ref Qore::date(string) "date()" or @ref Qore::TimeZone::date(string) "TimeZone::date()", or a local epoch offset
+    as with @ref Qore::date_us() "date_us()") is converted to the instant with that local time in its time zone.
+
+    A local time that a transition skips (in a gap, when the clock is set forward) has no such instant, and a local
+    time that a transition repeats (in an overlap, when the clock is set back) has two; both are resolved with the UTC
+    offset on one side of the transition, chosen by the standard UTC offset of the zone (the standard time offset of its
+    current time zone rule, or of its last standard time type), which is read first:
+    - in a zone whose standard UTC offset is its winter offset (most zones, ex: \c Europe/Prague or
+      \c America/New_York), a local time in a gap is moved back by the length of the gap, and a local time in an
+      overlap gives the later occurrence
+    - in a zone whose standard UTC offset is its summer offset (ex: \c Europe/Dublin, where winter time is a negative
+      daylight saving time, or \c America/Asuncion, whose standard offset is its former summer offset), a local time
+      in a gap is moved forward by the length of the gap, and a local time in an overlap gives the earlier occurrence
+
+    @code{.py}
+const Fmt = "YYYY-MM-DD HH:mm:SS Z (z)";
+TimeZone prague("Europe/Prague");
+# the clock is set forward from 02:00 CET to 03:00 CEST on 2026-03-29
+printf("%s\n", prague.date("2026-03-29T02:30:00").format(Fmt));    # 2026-03-29 01:30:00 +01:00 (CET)
+# the clock is set back from 03:00 CEST to 02:00 CET on 2026-10-25
+printf("%s\n", prague.date("2026-10-25T02:30:00").format(Fmt));    # 2026-10-25 02:30:00 +01:00 (CET)
+TimeZone dublin("Europe/Dublin");
+# the clock is set forward from 01:00 GMT to 02:00 IST on 2026-03-29
+printf("%s\n", dublin.date("2026-03-29T01:30:00").format(Fmt));    # 2026-03-29 02:30:00 +01:00 (IST)
+    @endcode
+
+    To get a given occurrence of a local time, or the first instant after a gap, use @ref <date>::truncate() "truncate()"
+    (see @ref date_truncation_and_rounding) or arithmetic with absolute components from a date whose UTC offset is
+    known.
+
     @anchor date_truncation_and_rounding
     @section date_time_arithmetic_truncation Truncating and Rounding Date/Time Values
 
