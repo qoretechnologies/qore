@@ -99,10 +99,10 @@
     <a href="https://github.com/qoretechnologies/qore/issues/786">issue 786</a>).
 
     @par Library Modules Set Their Own Parse Options
-    A library module on the process-wide module path sets the allowed options it needs in its own source,
-    so its parse options are independent of which %Program loads it first. Calls from a restricted %Program
-    remain subject to its functional-domain restrictions (see @ref module_parse_option_masks,
-    <a href="https://github.com/qoretechnologies/qore/issues/6874">issue 6874</a> and <a href="https://github.com/qoretechnologies/qore/issues/8205">issue 8205</a>).
+    A library module on the process-wide module path sets its own parse options regardless of which %Program loads it first.
+    Calls retain the caller's functional-domain restrictions. If a restricted %Program loads \c HttpServerUtil first,
+    @ref HttpServer::HttpServer "HttpServer" now dispatches stream requests with the process-wide module and still refuses them
+    with a module from a directory the %Program added (see @ref module_parse_option_masks, <a href="https://github.com/qoretechnologies/qore/issues/6874">issue 6874</a> and <a href="https://github.com/qoretechnologies/qore/issues/8205">issue 8205</a>).
 
     @par A Deleted Object or a Freed Weak Container Is No Value for a Type
     A deleted object or a freed weak list or hash is @ref nothing for a type that accepts it (ex: \c *int) and a type
