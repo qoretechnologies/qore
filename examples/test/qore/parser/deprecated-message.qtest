@@ -220,7 +220,8 @@ string sub test() {
     string x = \"v\";
     C c();
     hash<auto> h = {\"deprecated\": 1};
-    return deprecated(x) + \",\" + deprecated(\"a\" + x) + \",\" + c.deprecated(\"b\") + \",\" + c . deprecated(x) + \",\"
+    return deprecated(x) + \",\" + deprecated(\"a\" + x) + \",\" + c.deprecated(\"b\") + \",\"
+        + c . deprecated(x) + \",\"
         + Ns::deprecated(\"c\") + \",\" + h.deprecated + \",\" + h{\"deprecated\"} + \",\" + deprecated(x + \"1\");
 }
 ";
@@ -250,7 +251,6 @@ l += deprecated(\"n\") ?? \"\";
 l += deprecated(\"o\") == \"f:o\" ? \"eq\" : \"ne\";
 list<string> sub test() { return l; }
 string sub ret() { return deprecated(\"p\"); }
-*hash<auto> sub fnd() { return find %s in deprecated(\"q\") where (True); }
 ";
         Program p(PO_NEW_STYLE);
         p.parse(code, "test");
@@ -258,12 +258,17 @@ string sub ret() { return deprecated(\"p\"); }
         assertEq(("f:a", "f:bc", "f:d", "f:e", "f:f!", "F:G", "f", "f:i", "1", "f:k", "f:l", "f:m", "f:n", "eq"),
             p.callFunction("test"));
         assertEq("f:p", p.callFunction("ret"));
-        # fnd(), with the "where" of the find operator after the call, parsed as a call above
-        assertTrue(p.existsFunction("fnd"));
 
-        # an expression after the call that starts with '*' or a name other than "instanceof" and "in" makes it the
-        # modifier, as only that can follow a modifier
-        hash<ExceptionInfo> ex = parseError("string sub deprecated(string s) { return s; } any x = deprecated(\"a\") * 2;");
+        # the "where" of the find operator after the call
+        Program pf(PO_NEW_STYLE);
+        pf.parse("hash<auto> sub deprecated(string s) { return {\"s\": (s, s + \"2\")}; }
+auto sub fnd() { return find %s in deprecated(\"q\") where (%s == \"q2\"); }", "find");
+        assertEq("q2", pf.callFunction("fnd"));
+
+        # an expression after the call that starts with '*' or a name other than "instanceof", "in" and "where" makes
+        # it the modifier, as only that can follow a modifier
+        hash<ExceptionInfo> ex = parseError("string sub deprecated(string s) { return s; } "
+            "any x = deprecated(\"a\") * 2;");
         assertEq("PARSE-EXCEPTION", ex.err);
     }
 

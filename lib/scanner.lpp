@@ -1725,8 +1725,9 @@ static bool scanner_match_ends_with(const char* text, size_t len, const char* kw
 /** The match is "deprecated", '(', string literals, ')' and the start of the token after it: an identifier, keyword or
     '*'.  A deprecated modifier with a message must be followed by another modifier, "sub", a type or the name of a
     method, so the match is the modifier (TOK_DEPRECATED_MSG) unless the word after ')' is "instanceof", "in" or
-    "where" (of the find operator), which can only follow an expression: then it is a call to a function named "deprecated" (KW_IDENTIFIER_OPENPAREN), as is
-    a match that ends in a token that cannot follow a modifier, which this rule does not match.
+    "where" (of the find operator), which can only follow an expression: then it is a call to a function named
+    "deprecated" (KW_IDENTIFIER_OPENPAREN), as is a match that ends in a token that cannot follow a modifier, which
+    this rule does not match.
     @param text the matched text
     @param len the length of the matched text
     @param modifier set to true if the match is the modifier, false if it is a call

@@ -406,7 +406,8 @@ int main(void) {
     check(parser, "x = (deprecated(\"x\" \"y\"));", "call_expression", "deprecated");
     check(parser, "deprecated(x);", "call_expression", "deprecated");
     check(parser, "x = find %s in deprecated(\"q\") where (1);", "call_expression", "deprecated");
-    checks += 6;
+    check_deprecated_message(parser, "deprecated(\"cr\") # c\rsub foo() {}", 1);
+    checks += 7;
     // the characters after the keyword end before the message or its tokens do
     check_invalid(parser, "deprecated(\"x");
     check_invalid(parser, "deprecated(\"x\\");

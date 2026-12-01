@@ -1816,7 +1816,8 @@ module.exports = grammar({
     // (19 bytes). Without explicit precedence, rule order breaks the tie.
     // regex_literal has prec(-1) so comment wins the tiebreak.
 
-    line_comment: $ => token(seq('#', /.*/)),
+    // a line comment ends at a line feed or a carriage return, as in lib/scanner.lpp
+    line_comment: $ => token(seq('#', /[^\n\r]*/)),
 
     newline: $ => /\r?\n/,
   },
