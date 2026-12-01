@@ -7324,6 +7324,17 @@ static thread_local int64 method_runtime_calls = 0;
 int64 qore_rt_dbg_method_runtime_call_count() {
     return method_runtime_calls;
 }
+
+//! Debug-only: the number of implicit-self method calls (m() in a method of the same object) that this thread made
+//! through the runtime call helper (qore_rt_call_method_fast()), which builds the call context on every call
+//! (qore#8168)
+static thread_local int64 self_method_runtime_calls = 0;
+
+//! Debug-only: returns the number of implicit-self method calls that this thread made through the runtime call
+//! helper instead of the fast entry of the method; for the tests that check that native code called the fast entry
+int64 qore_rt_dbg_self_method_runtime_call_count() {
+    return self_method_runtime_calls;
+}
 #endif
 
 // applies the declared return type to a missing return value like the caller of a standard entry does, which locates
@@ -18463,6 +18474,9 @@ DLLLOCAL uint64_t qore_rt_call_method_fast_consume_impl(const QoreMethod* method
 static uint64_t qore_rt_call_method_fast_impl(const QoreMethod* method,
         const AbstractQoreFunctionVariant* variant, uint64_t* args, uint64_t** arg_cleanups,
         int nargs, ExceptionSink* xsink) {
+#ifdef DEBUG
+    ++self_method_runtime_calls;
+#endif
     // a call that gives the references of its temporary arguments releases them in the callee's frame (issue
     // #5882)
     if (arg_cleanups) {
