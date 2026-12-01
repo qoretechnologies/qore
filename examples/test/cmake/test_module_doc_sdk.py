@@ -305,6 +305,16 @@ qore_binary_module_intern2(fixture 1.0 "" "2")
             self.assertNotIn("absent.tag", config)
             self.assertIn("IMAGE_PATH = \n", config)
 
+    @unittest.skipUnless(os.name == "posix" and shutil.which("dot"), "Graphviz and sh are required")
+    def test_dot_wrapper_preserves_graph_and_output_paths(self):
+        with tempfile.TemporaryDirectory(prefix="qore doc graphs ") as directory:
+            root = Path(directory)
+            graph = root / "input graph.dot"
+            svg = root / "output graph.svg"
+            graph.write_text('digraph G { n [label="Qore::zzz8stringzzz9"]; }\n')
+            self.run_command([str(ROOT / "doxygen/dot"), str(graph), "-Tsvg", "-o", str(svg)], root)
+            self.assertIn("<string>", list(ET.parse(svg).getroot().itertext()))
+
     def test_native_docs_target_reads_default_directory_and_explicit_files(self):
         for explicit in (False, True):
             with self.subTest(explicit=explicit), tempfile.TemporaryDirectory(prefix="qore native docs ") as directory:
