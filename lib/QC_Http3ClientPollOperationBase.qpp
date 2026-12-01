@@ -891,21 +891,26 @@ void Http3ClientPollOperationPriv::notifyPendingStreams(const char* err, const c
         }
     }
 
+    wakeFailedStreamListeners(failed_streams);
+}
+
+void Http3ClientPollOperationPriv::wakeFailedStreamListeners(const std::vector<int64_t>& failed_streams) {
     // A stream that a listener reads (WebSocket over HTTP/3) gets the end of the stream as a sentinel in its queue: the
     // listener is woken, as it is by the end of a stream that the peer ended; otherwise it learns that the connection
     // is gone only when something else makes it look (its next heartbeat; issue #6965).  Only the streams registered
     // for notifications (notify_streams, see registerStreamNotify()) are notified, as in handleReading(): a stream
     // without a listener has none to wake, and the operation of a connection whose streams have no listeners has no
     // onStreamData() method to notify (an HTTPClient connection; issue #7695)
-    if (!failed_streams.empty()) {
-        AutoLocker al(stream_lock);
-        for (int64_t sid64 : failed_streams) {
-            if (!notify_streams.erase(sid64)) {
-                continue;
-            }
-            if (std::find(data_ready_streams.begin(), data_ready_streams.end(), sid64) == data_ready_streams.end()) {
-                data_ready_streams.push_back(sid64);
-            }
+    if (failed_streams.empty()) {
+        return;
+    }
+    AutoLocker al(stream_lock);
+    for (int64_t sid64 : failed_streams) {
+        if (!notify_streams.erase(sid64)) {
+            continue;
+        }
+        if (std::find(data_ready_streams.begin(), data_ready_streams.end(), sid64) == data_ready_streams.end()) {
+            data_ready_streams.push_back(sid64);
         }
     }
 }
@@ -918,7 +923,10 @@ void Http3ClientPollOperationPriv::cleanupPendingState() {
     // connection before the request is registered, as one that stops accepting does once the request is answered,
     // and a close seen by a later read pass than the one that buffered the response discarded it here, so that the
     // request failed although its whole response had arrived (qore#8200); the other buffered responses are released,
-    // and the kept ones are released by the registration, by a cancel of the stream, or with the operation
+    // and the kept ones are released by the registration, by a cancel of the stream, or with the operation; the last
+    // also releases those that no registration claims, as the response of a stream whose submission then failed
+    // (endSubmitFail()), or one kept only because another submission was in progress: memory kept until then, not a
+    // leak
     for (auto i = pending_responses.begin(); i != pending_responses.end();) {
         if ((pending_stream_ids.count(i->first) || submits_in_progress > 0) && hasBufferedResponseEndLocked(i->first)) {
             ++i;
@@ -1374,9 +1382,7 @@ bool Http3ClientPollOperationPriv::completeStream(int64_t stream_id, ExceptionSi
     AutoLocker al(stream_lock);
     pending_stream_ids.erase(sid);
     pending_header_events.erase(sid);
-    if (!buffered_dispatch.empty()) {
-        buffered_dispatch.erase(sid);
-    }
+    buffered_dispatch.erase(sid);
 
     auto it = stream_actions.find(sid);
     if (it == stream_actions.end()) {
@@ -1436,6 +1442,8 @@ void Http3ClientPollOperationPriv::endPartialDispatch(int64_t stream_id, Abstrac
     }
     failed->executeError(err.c_str(), desc.c_str(), xsink);
     failed->deref(xsink);
+    // the stream's listener is woken, as notifyPendingStreams() wakes those of the requests that it fails
+    wakeFailedStreamListeners({stream_id});
 }
 
 void Http3ClientPollOperationPriv::dispatchBufferedResponses(int64_t stream_id,

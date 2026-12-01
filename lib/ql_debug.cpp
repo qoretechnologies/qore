@@ -18300,8 +18300,7 @@ public:
         registering thread dispatches the response; 1: the close's error is recorded, the registration takes the
         response, the close releases the state of the requests that are not registered, and the response is
         dispatched
-    */
-    /** @param end the buffered output ends the stream; otherwise it is a part of the response, and only \a order 0
+        @param end the buffered output ends the stream; otherwise it is a part of the response, and only \a order 0
         applies (a registration after the close's error was recorded cancels the request)
         @param use_abort the connection is aborted locally (abort()) instead of closed by the peer
     */
@@ -18503,6 +18502,57 @@ public:
                 "is delivered");
             UT_ASSERT_EQ(c, 1, errors.load(), "H3: the close's error follows the part of a response taken by a "
                 "registration before the close, once");
+        }
+        // a stream with a listener (WebSocket over HTTP/3: the answer of the CONNECT request does not end the stream)
+        // whose part of a response is dispatched across the close: the dispatch fails the request, and wakes the
+        // listener, as the close does for the requests that it fails (issue #6965)
+        {
+            ExceptionSink rxsink;
+            op->h3_state.store(Http3ClientPollOperationPriv::H3State::READING, std::memory_order_release);
+            op->beginSubmit();
+            op->endSubmitOk(17);
+            {
+                ReferenceHolder<QoreHashNode> output(new QoreHashNode(autoTypeInfo), &rxsink);
+                output->setKeyValue("stream_id", (int64)17, &rxsink);
+                output->setKeyValue("end_stream", false, &rxsink);
+                output->setKeyValue("status_code", 200, &rxsink);
+                bool buffered = false;
+                AbstractAsyncAction* action = op->takeResponseAction("17", *output, buffered, &rxsink);
+                assert(!action);
+                assert(buffered);
+            }
+            std::atomic<int> delivered{0};
+            std::atomic<int> errors{0};
+            Http3ClientResponseRegistrationTest::CountingAction* action
+                = new Http3ClientResponseRegistrationTest::CountingAction(delivered, errors);
+            bool need_cancel = false;
+            QoreListNode* buffered = op->registerStream(17, action, need_cancel, &rxsink);
+            op->registerStreamNotify(17);
+            op->setError("HTTP3-PEER-CLOSE", "QUIC connection closed by peer during read", &rxsink);
+            op->cleanupPendingState();
+            {
+                AutoLocker al(op->stream_lock);
+                UT_ASSERT_EQ(c, 1, (int)op->notify_streams.count(17), "H3: the close leaves the listener of a stream "
+                    "whose dispatch is pending to the dispatch");
+            }
+            if (buffered) {
+                op->dispatchBufferedResponses(17, action, buffered, &rxsink);
+                buffered->deref(&rxsink);
+            }
+            UT_ASSERT(c, !need_cancel, "H3: a stream with a listener and a part of its response is registered");
+            UT_ASSERT_EQ(c, 1, delivered.load(), "H3: the part of the response of a stream with a listener is "
+                "delivered");
+            UT_ASSERT_EQ(c, 1, errors.load(), "H3: the close's error follows the part of the response of a stream "
+                "with a listener, once");
+            {
+                AutoLocker al(op->stream_lock);
+                UT_ASSERT_EQ(c, 0, (int)op->notify_streams.count(17), "H3: the listener of a stream whose dispatch "
+                    "followed the close is no longer registered");
+                UT_ASSERT_EQ(c, 1, (int)std::count(op->data_ready_streams.begin(), op->data_ready_streams.end(),
+                    (int64_t)17), "H3: the listener of a stream whose dispatch followed the close is woken");
+                op->data_ready_streams.clear();
+            }
+            rxsink.clear();
         }
         // the same races with a local abort of the connection
         for (int end = 0; end < 2; ++end) {

@@ -167,6 +167,12 @@ public:
     */
     DLLLOCAL void endPartialDispatch(int64_t stream_id, AbstractAsyncAction* action, ExceptionSink* xsink);
 
+    //! Wakes the listeners of the given streams, whose requests the failure of the connection ended (issue #6965)
+    /** The streams registered for notifications (@ref notify_streams) are removed from it and queued in
+        @ref data_ready_streams; takes stream_lock
+    */
+    DLLLOCAL void wakeFailedStreamListeners(const std::vector<int64_t>& failed_streams);
+
     //! Complete a stream normally: removes and derefs the action without signaling an error
     DLLLOCAL bool completeStream(int64_t stream_id, ExceptionSink* xsink);
 
