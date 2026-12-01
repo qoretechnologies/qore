@@ -5347,6 +5347,10 @@
       @ref weak_assignment_operator "weak reference", is converted to \c softlist or \c softlist<T>; the converted
       value is unchanged
       (<a href="https://github.com/qoretechnologies/qore/issues/7759">issue 7759</a>)
+    - @ref Qore::MDC2() "MDC2()", @ref Qore::MDC2_bin() "MDC2_bin()", @ref Qore::MDC2_hmac() "MDC2_hmac()" and
+      @ref Qore::MD2_bin() "MD2_bin()" always threw \c MISSING-FEATURE-ERROR, and
+      @ref Qore::Option::HAVE_MDC2 "HAVE_MDC2" was always @ref False, also when OpenSSL supports the algorithm
+      (<a href="https://github.com/qoretechnologies/qore/issues/8217">issue 8217</a>)
 
     @section qore_2_2_1 Qore 2.2.1
 

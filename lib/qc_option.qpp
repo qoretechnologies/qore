@@ -151,7 +151,7 @@
 
 #define QORE_CONST_HAVE_SHA512 1
 
-#ifdef OPENSSL_HAVE_MDC2
+#ifndef OPENSSL_NO_MDC2
 #define QORE_CONST_HAVE_MDC2 1
 #else
 #define QORE_CONST_HAVE_MDC2 0
@@ -360,7 +360,10 @@ const HAVE_SHA384 = bool(QORE_CONST_HAVE_SHA512);
 //! Indicates if the openssl library used to build the qore library supported the SHA512 algorithm and therefore if the SHA512() and SHA512_bin() functions are available
 const HAVE_SHA512 = bool(QORE_CONST_HAVE_SHA512);
 
-//! Indicates if the openssl library used to build the qore library supported the MDC2 algorithm and therefore if the MDC2() and MDC2_bin() functions are available
+//! Indicates if the openssl library used to build the qore library supported the MDC2 algorithm and therefore if the MDC2(), MDC2_bin() and MDC2_hmac() functions are available
+/** MDC2 is provided by OpenSSL's \c legacy provider; if it cannot be loaded at runtime, these functions throw a
+    \c MDC2-DIGEST-ERROR or \c MDC2-HMAC-ERROR exception, as the functions of the other legacy digests (ex: MD4()) do
+*/
 const HAVE_MDC2 = bool(QORE_CONST_HAVE_MDC2);
 
 //! Indicates if the openssl library used to build the qore library supported the MD2 algorithm and therefore if the MD2() and MD2_bin() functions are available
