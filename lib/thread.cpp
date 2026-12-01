@@ -160,6 +160,8 @@
 
 #ifdef DEBUG
 std::atomic<qore_dbg_program_entry_hook_t> qore_dbg_program_entry_hook{nullptr};
+std::atomic<qore_dbg_program_code_read_hook_t> qore_dbg_program_code_read_hook{nullptr};
+std::atomic<qore_dbg_module_uncounted_stop_wait_hook_t> qore_dbg_module_uncounted_stop_wait_hook{nullptr};
 
 //! The state of the debug hold of a finishing background thread (issue #6405); never freed, so that it outlives the
 //! static objects that exit() destroys
@@ -7556,6 +7558,12 @@ void qore_stop_module_uncounted_entries() {
             }
             return;
         }
+#ifdef DEBUG
+        // a test learns that the cleanup waits for a thread's entries (called with no lock held)
+        if (qore_dbg_module_uncounted_stop_wait_hook_t hook = qore_dbg_module_uncounted_stop_wait_hook.load()) {
+            hook();
+        }
+#endif
         // a thread that has left its last entry since the generation was read has notified already
         std::unique_lock<std::mutex> l(e.m);
         e.cond.wait(l, [&e, gen]() -> bool { return e.gen != gen; });
@@ -7955,6 +7963,12 @@ void ProgramThreadCountContextHelper::setOtherProgram(ThreadData* td, ExceptionS
             module_uncounted = true;
             count_pgm = pgm;
             count_tid = td->tid;
+#ifdef DEBUG
+            // a test can hold the thread here, once it is in the Program, before any of its code runs
+            if (qore_dbg_program_entry_hook_t hook = qore_dbg_program_entry_hook.load()) {
+                hook(pgm);
+            }
+#endif
         } else {
             // once the module cleanup has started to clear the data of the modules, only the thread that runs it can
             // enter their Programs (see qore_close_module_programs()); the cleanup waits for the threads that
@@ -14204,9 +14218,12 @@ bool QoreNativeCallProgramPin::pin(QoreProgram* p, ExceptionSink* n_xsink) {
     }
     ThreadData* td = thread_data.get();
     assert(td);
-    // the thread's current Program counts the thread already: the usual case, a call within the Program, which takes
-    // no more than this test
-    if (p == td->current_pgm) {
+    // a call within the Program that the thread has entered, the usual case, needs no hold and takes no more than
+    // this test: the thread is in the Program (counted, or entered without its count as a module's Program); a Program
+    // that is the thread's current Program only to be parsed or for a lookup of its metadata (QoreProgramContextHelper)
+    // has not been entered, as for thread_program_entry_is_noop() (the thread's local data of an entered Program is set
+    // before the entry is recorded, see ProgramThreadCountContextHelper::enterSwitched())
+    if (p == td->entry_pgm && p == td->current_pgm) {
         return true;
     }
     return pinOther(p, td, n_xsink);
@@ -14219,16 +14236,20 @@ bool QoreNativeCallProgramPin::pinOther(QoreProgram* p, ThreadData* td, Exceptio
         return true;
     }
     qore_program_private* pp = qore_program_private::get(*p);
+    // a module's Program is held as ProgramThreadCountContextHelper::setOtherProgram() enters it: the module cleanup,
+    // which deletes the Programs of the modules, first stops the entries without the thread count and waits for them
+    // (see qore_stop_module_uncounted_entries()), then refuses the other threads (qore_module_programs_closed())
     if (pp->module_lifetime.load(std::memory_order_acquire)) {
-        // a module's Program is deleted only by the module cleanup at the end of the process
-        if (qore_module_lifetime_active()) {
-            return true;
-        }
-        // once the cleanup has closed the Programs of the modules to other threads, the generic call path refuses
-        // the call (see ProgramThreadCountContextHelper::setOtherProgram())
         if (qore_module_programs_closed(td)) {
             return false;
         }
+        if (qore_module_uncounted_entry(td)) {
+            pgm = p;
+            tid = -1;
+            dbgEntered(p);
+            return true;
+        }
+        // the entries without the thread count have stopped: the thread is counted in the Program
     }
     try {
         if (!pp->enterWithoutContext(td->tid)) {
@@ -14242,18 +14263,26 @@ bool QoreNativeCallProgramPin::pinOther(QoreProgram* p, ThreadData* td, Exceptio
     pgm = p;
     tid = td->tid;
     xsink = n_xsink;
+    dbgEntered(p);
+    return true;
+}
+
+void QoreNativeCallProgramPin::dbgEntered(QoreProgram* p) {
 #ifdef DEBUG
     // a test can hold the thread here, once it holds the Program, before any of the code runs
     if (qore_dbg_program_entry_hook_t hook = qore_dbg_program_entry_hook.load()) {
         hook(p);
     }
 #endif
-    return true;
 }
 
 void QoreNativeCallProgramPin::release() {
     QoreProgram* p = pgm;
     pgm = nullptr;
+    if (tid < 0) {
+        qore_module_uncounted_exit(thread_data.get());
+        return;
+    }
     // a deletion of the Program that the call made is completed here (see deferDerefIfRunning())
     qore_program_private::decThreadCount(*p, tid, xsink);
 }

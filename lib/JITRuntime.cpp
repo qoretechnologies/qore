@@ -52,6 +52,7 @@
 #include "qore/intern/QoreAsciiCompatStringHelper.h"
 #include "qore/intern/qore_number_private.h"
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/ql_debug.h"
 
 // Macro for JIT runtime functions: check xsink and throw C++ exception
 // if a Qore exception was raised. Used at return points of qore_rt_*
@@ -11237,6 +11238,14 @@ static uint64_t execClosureDirect(const QoreClosureBase* cb, const UserVariantBa
 // (qore_rt_try_call_function_reference_t())
 static bool closureDirectArgsNeedNoBinding(const UserVariantBase* uvb,
         const uint64_t* args, int nargs, ExceptionSink* xsink) {
+#ifdef DEBUG
+    // a test learns whether the signature is read before the call holds the code's Program
+    if (uvb) {
+        if (qore_dbg_program_code_read_hook_t hook = qore_dbg_program_code_read_hook.load()) {
+            hook(uvb->pgm);
+        }
+    }
+#endif
     const UserSignature* sig = uvb ? uvb->getUserSignature() : nullptr;
     if (!sig || nargs != static_cast<int>(sig->numParams())) {
         return false;
@@ -11360,19 +11369,23 @@ extern "C" DLLEXPORT uint64_t qore_rt_call_closure_0(uint64_t ref_bits, Exceptio
     // Fast path for closures: type check + static_cast instead of dynamic_cast
     if (ntype == NT_RUNTIME_CLOSURE) {
         const QoreClosureBase* cb = static_cast<const QoreClosureBase*>(node);
-        // Check if the closure variant supports direct dispatch (has cached IR or JIT)
-        UserClosureFunction* uf = static_cast<UserClosureFunction*>(cb->getFunction());
-        assert(uf);
-        const AbstractQoreFunctionVariant* variant = uf->first();
-        const UserVariantBase* uvb = variant->getUserVariantBase();
+        // RULE: the closure's Program must be held before any read of its variant, function or Program data; keep
+        // pin.pin() first.  The hold takes the closure's Program from the closure itself (the Program that created
+        // it, which is the Program of its code unless the variant runs in another Program, which fastCallBlocked()
+        // sends to the call path, qore#7202), so that its deletion waits for the call (see QoreNativeCallProgramPin);
+        // a Program whose deletion has started refuses the hold, and the call takes the call path, which refuses it
+        QoreNativeCallProgramPin pin;
+        const UserVariantBase* uvb = nullptr;
+        if (pin.pin(cb->getProgram(), xsink)) {
+            UserClosureFunction* uf = static_cast<UserClosureFunction*>(cb->getFunction());
+            assert(uf);
+            uvb = uf->first()->getUserVariantBase();
+            assert(!uvb || uvb->fastCallBlocked() || !uvb->pgm || !cb->getProgram() || uvb->pgm == cb->getProgram());
+        }
         // a closure of a Program being deleted takes the call path, which refuses the call, before its signature,
         // whose types can be those of the Program's classes, is read (qore#5822), and so does a closure that runs in
-        // another Program than the one that compiled it, which holds that Program first (qore#7202); a closure of
-        // another Program is held for the whole call before anything of its variant is read, so that the deletion of
-        // its Program waits for the call (see QoreNativeCallProgramPin); a Program whose deletion has started refuses
-        // the hold, and the call takes the call path, which refuses it
-        QoreNativeCallProgramPin pin;
-        if (uvb && !uvb->fastCallBlocked() && pin.pin(uvb->pgm, xsink) && !uvb->hasLazyAOTClosureIR()
+        // another Program than the one that compiled it, which holds that Program first (qore#7202)
+        if (uvb && !uvb->fastCallBlocked() && !uvb->hasLazyAOTClosureIR()
                 && (uvb->hasCachedFunction() || uvb->getCachedIR())
                 && !qore_rt_debugger_attached(uvb)
                 && closureDirectArgsNeedNoBinding(uvb, nullptr, 0, xsink)) {
@@ -11427,18 +11440,23 @@ extern "C" DLLEXPORT uint64_t qore_rt_call_closure_1(uint64_t ref_bits, uint64_t
     // Fast path for closures: bypass QoreListNode + dynamic_cast
     if (ntype == NT_RUNTIME_CLOSURE) {
         const QoreClosureBase* cb = static_cast<const QoreClosureBase*>(node);
-        UserClosureFunction* uf = static_cast<UserClosureFunction*>(cb->getFunction());
-        assert(uf);
-        const AbstractQoreFunctionVariant* variant = uf->first();
-        const UserVariantBase* uvb = variant->getUserVariantBase();
+        // RULE: the closure's Program must be held before any read of its variant, function or Program data; keep
+        // pin.pin() first.  The hold takes the closure's Program from the closure itself (the Program that created
+        // it, which is the Program of its code unless the variant runs in another Program, which fastCallBlocked()
+        // sends to the call path, qore#7202), so that its deletion waits for the call (see QoreNativeCallProgramPin);
+        // a Program whose deletion has started refuses the hold, and the call takes the call path, which refuses it
+        QoreNativeCallProgramPin pin;
+        const UserVariantBase* uvb = nullptr;
+        if (pin.pin(cb->getProgram(), xsink)) {
+            UserClosureFunction* uf = static_cast<UserClosureFunction*>(cb->getFunction());
+            assert(uf);
+            uvb = uf->first()->getUserVariantBase();
+            assert(!uvb || uvb->fastCallBlocked() || !uvb->pgm || !cb->getProgram() || uvb->pgm == cb->getProgram());
+        }
         // a closure of a Program being deleted takes the call path, which refuses the call, before its signature,
         // whose types can be those of the Program's classes, is read (qore#5822), and so does a closure that runs in
-        // another Program than the one that compiled it, which holds that Program first (qore#7202); a closure of
-        // another Program is held for the whole call before anything of its variant is read, so that the deletion of
-        // its Program waits for the call (see QoreNativeCallProgramPin); a Program whose deletion has started refuses
-        // the hold, and the call takes the call path, which refuses it
-        QoreNativeCallProgramPin pin;
-        if (uvb && !uvb->fastCallBlocked() && pin.pin(uvb->pgm, xsink) && !uvb->hasLazyAOTClosureIR()
+        // another Program than the one that compiled it, which holds that Program first (qore#7202)
+        if (uvb && !uvb->fastCallBlocked() && !uvb->hasLazyAOTClosureIR()
                 && (uvb->hasCachedFunction() || uvb->getCachedIR())
                 && !qore_rt_debugger_attached(uvb)
                 && closureDirectArgsNeedNoBinding(uvb, &arg0_bits, 1, xsink)) {
@@ -11502,18 +11520,23 @@ static uint64_t qore_rt_call_closure_fast_impl(uint64_t ref_bits, uint64_t* args
     // Fast path for closures: bypass QoreListNode + dynamic_cast
     if (ntype == NT_RUNTIME_CLOSURE) {
         const QoreClosureBase* cb = static_cast<const QoreClosureBase*>(node);
-        UserClosureFunction* uf = static_cast<UserClosureFunction*>(cb->getFunction());
-        assert(uf);
-        const AbstractQoreFunctionVariant* variant = uf->first();
-        const UserVariantBase* uvb = variant->getUserVariantBase();
+        // RULE: the closure's Program must be held before any read of its variant, function or Program data; keep
+        // pin.pin() first.  The hold takes the closure's Program from the closure itself (the Program that created
+        // it, which is the Program of its code unless the variant runs in another Program, which fastCallBlocked()
+        // sends to the call path, qore#7202), so that its deletion waits for the call (see QoreNativeCallProgramPin);
+        // a Program whose deletion has started refuses the hold, and the call takes the call path, which refuses it
+        QoreNativeCallProgramPin pin;
+        const UserVariantBase* uvb = nullptr;
+        if (pin.pin(cb->getProgram(), xsink)) {
+            UserClosureFunction* uf = static_cast<UserClosureFunction*>(cb->getFunction());
+            assert(uf);
+            uvb = uf->first()->getUserVariantBase();
+            assert(!uvb || uvb->fastCallBlocked() || !uvb->pgm || !cb->getProgram() || uvb->pgm == cb->getProgram());
+        }
         // a closure of a Program being deleted takes the call path, which refuses the call, before its signature,
         // whose types can be those of the Program's classes, is read (qore#5822), and so does a closure that runs in
-        // another Program than the one that compiled it, which holds that Program first (qore#7202); a closure of
-        // another Program is held for the whole call before anything of its variant is read, so that the deletion of
-        // its Program waits for the call (see QoreNativeCallProgramPin); a Program whose deletion has started refuses
-        // the hold, and the call takes the call path, which refuses it
-        QoreNativeCallProgramPin pin;
-        if (uvb && !uvb->fastCallBlocked() && pin.pin(uvb->pgm, xsink) && !uvb->hasLazyAOTClosureIR()
+        // another Program than the one that compiled it, which holds that Program first (qore#7202)
+        if (uvb && !uvb->fastCallBlocked() && !uvb->hasLazyAOTClosureIR()
                 && (uvb->hasCachedFunction() || uvb->getCachedIR())
                 && !qore_rt_debugger_attached(uvb)
                 && closureDirectArgsNeedNoBinding(uvb, args, nargs, xsink)) {
