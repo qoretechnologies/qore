@@ -3232,6 +3232,9 @@
       consecutive errors, so a persistent error such as \c EMFILE no longer causes a busy loop (see
       @ref HttpServerAsyncIo::HttpAcceptErrorBackoff "HttpAcceptErrorBackoff" and
       <a href="https://github.com/qoretechnologies/qore/issues/8029">issue 8029</a>)
+    - the AST interpreter raises one \c STACK-LIMIT-EXCEEDED exception where the stack limit is reached at the start
+      of a statement; it raised it again for every statement left in the blocks that the exception left, chained to
+      the first (<a href="https://github.com/qoretechnologies/qore/issues/8171">issue 8171</a>)
     - a stack overflow in the primary thread of a process with a large environment raises \c STACK-LIMIT-EXCEEDED on
       Linux and macOS; it crashed the process, as the stack limit did not account for the arguments and environment at
       the top of the stack (see get_stack_size();
