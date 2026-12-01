@@ -9604,6 +9604,44 @@ bool qore_class_private::enterMethodEvalContext(const char* nme, QoreProgram* pg
     return entered;
 }
 
+QoreValue qore_class_private::evalFoundMethod(const QoreMethod& w, QoreObject* self, const char* nme,
+        const QoreListNode* args, const qore_class_private* class_ctx, RuntimeConfig& rc,
+        ExceptionSink* xsink) const {
+    assert(self);
+    qore_object_private* self_priv = qore_object_private::get(*self);
+    // a deleted object, and a class that getMethodForEval() does not look up, are called as evalMethod() calls them
+    // (see evalMethodImpl())
+    if (self_priv->status == OS_DELETED || !initialized) {
+        return evalMethod(self, nme, args, class_ctx, rc, xsink);
+    }
+    // the checks of the context of evalMethod()'s lookup
+    if (!enterMethodEvalContext(nme, self_priv->pgm, xsink)) {
+        return QoreValue();
+    }
+    // as evalMethodImpl() calls the method that it finds
+    if (qore_method_private::get(w)->static_flag) {
+        return qore_method_private::evalStaticOnObject<false>({}, w, xsink, rc, self, args, class_ctx, nullptr,
+            nullptr);
+    }
+    return qore_method_private::evalWithPolicy<false>({}, w, xsink, rc, self, args, class_ctx, nullptr, nullptr,
+        nullptr);
+}
+
+QoreValue qore_class_private::evalFoundMethodGivenArgs(const QoreMethod& w, QoreObject* self, const char* nme,
+        QoreListNode* args, const qore_class_private* class_ctx, RuntimeConfig& rc, ExceptionSink* xsink) const {
+    assert(self);
+    qore_object_private* self_priv = qore_object_private::get(*self);
+    // see evalFoundMethod() and evalMethodGivenArgs()
+    if (self_priv->status == OS_DELETED || !initialized) {
+        return evalMethodGivenArgs(self, nme, args, class_ctx, rc, xsink, nullptr);
+    }
+    if (!enterMethodEvalContext(nme, self_priv->pgm, xsink)) {
+        return QoreValue();
+    }
+    // as evalMethodGivenArgs() calls the method that it finds
+    return qore_method_private::evalGivenArgs(w, xsink, rc, self, args, class_ctx, nullptr);
+}
+
 const QoreMethod* qore_class_private::raiseInaccessibleMethodError(const char* nme, const QoreMethod* w,
         ExceptionSink* xsink) const {
     // check for illegal explicit call first, as for a method that can be called

@@ -26410,6 +26410,8 @@ struct QoreAOTMethodDispatchHit {
     bool pseudo = false;
     //! the call is dispatched by name (see QoreAOTMethodDispatchCacheEntry::by_name, qore#8160)
     bool by_name = false;
+    //! the method found by name for the key (see QoreAOTMethodDispatchCacheEntry::found, qore#8162)
+    bool found = false;
 };
 
 //! looks up a cache entry in a read section with @p reader, the calling thread's record
@@ -26462,6 +26464,7 @@ qore_rt_find_aot_method_dispatch_cache_entry(QoreAOTMethodDispatchReclaimer::Rec
                 hit.variant = entry->variant;
                 hit.pseudo = entry->pseudo;
                 hit.by_name = entry->by_name;
+                hit.found = entry->found;
                 return hit;
             }
         }
@@ -26480,8 +26483,8 @@ static void qore_rt_add_aot_method_dispatch_cache_entry(QoreAOTMethodDispatchRec
         const std::array<uint8_t,
             QoreAOTMethodDispatchCacheEntry::MAX_ARGS>& arg_states,
         int nargs, const QoreMethod* method,
-        const AbstractQoreFunctionVariant* variant, bool pseudo = false, bool by_name = false) {
-    if (!cache || !receiver_class || !method || (!variant && !pseudo && !by_name)
+        const AbstractQoreFunctionVariant* variant, bool pseudo = false, bool by_name = false, bool found = false) {
+    if (!cache || !receiver_class || !method || (!variant && !pseudo && !by_name && !found)
             || dispatch_epoch != qore_get_method_dispatch_epoch()) {
         return;
     }
@@ -26506,6 +26509,7 @@ static void qore_rt_add_aot_method_dispatch_cache_entry(QoreAOTMethodDispatchRec
     entry->nargs = static_cast<uint8_t>(nargs);
     entry->pseudo = pseudo;
     entry->by_name = by_name;
+    entry->found = found;
     // the entry replaced is retired after the lock is released: the retirement takes the reclamation domain's lock,
     // which a fork() holds, and a thread holding the cache's lock (which has no fork handler) while waiting for it
     // would leave the cache's lock held in the child
@@ -26943,10 +26947,10 @@ DLLLOCAL uint64_t qore_rt_dot_eval_object_pseudo_site(std::atomic<QoreAOTMethodD
                 return toBits(QoreValue());
             }
             pseudo = method ? nullptr : priv->getStableMissingMethodPseudoMethod(method_name, class_ctx);
-            // a call dispatched by name is recorded with the method found, or with the pseudo-method of the call's
-            // name when the class has none (a member, methodGate() or the exception), so that the next calls do not
-            // look it up here again
-            const QoreMethod* recorded = pseudo ? pseudo : method;
+            // the method found is recorded, so that the next calls call it without the lookup (qore#8162); else the
+            // pseudo-method that the call reaches, or, for a call dispatched by name (a member, methodGate() or the
+            // exception), the pseudo-method of the call's name, so that the next calls do not look it up here again
+            const QoreMethod* recorded = method ? method : pseudo;
             if (!recorded) {
                 QoreClass* pqc = nullptr;
                 recorded = pseudo_classes_find_method(NT_OBJECT, method_name, pqc);
@@ -26954,8 +26958,16 @@ DLLLOCAL uint64_t qore_rt_dot_eval_object_pseudo_site(std::atomic<QoreAOTMethodD
             if (recorded) {
                 qore_rt_add_aot_method_dispatch_cache_entry(thread_ctx.reader, cache, o->getClass(), nullptr,
                     class_ctx, caller_program_id, object_program_id, thread_ctx.parse_options, dispatch_epoch,
-                    no_arg_types, no_arg_states, 0, recorded, nullptr, pseudo != nullptr, pseudo == nullptr);
+                    no_arg_types, no_arg_states, 0, recorded, nullptr, pseudo != nullptr, !method && !pseudo,
+                    method != nullptr);
             }
+        } else if (hit.found) {
+            // the method that the lookup found for the key, called as evalMethod() calls it (qore#8162)
+            if (arg_cleanups) {
+                return toBits(priv->evalFoundMethodGivenArgs(*hit.method, o, method_name, *arg_list, class_ctx, rc,
+                    xsink));
+            }
+            return toBits(priv->evalFoundMethod(*hit.method, o, method_name, *arg_list, class_ctx, rc, xsink));
         }
         if (pseudo) {
             // the class has no method of the name: the pseudo-method that evalMethod() reaches without the lookups

@@ -263,6 +263,10 @@ struct QoreAOTMethodDispatchCacheEntry {
     //! instruction, qore_rt_dot_eval_object_pseudo_site(), qore#8160); \a method is then the method found, or else the
     //! pseudo-method of the name, and \a variant is nullptr
     bool by_name = false;
+    //! true if \a method is the method that getMethodForEval() found for the key, which the call calls as
+    //! evalMethod() calls it, without the lookup (qore_class_private::evalFoundMethod(), an entry of the call site
+    //! of an IR instruction, qore#8162); \a variant is then nullptr
+    bool found = false;
 };
 
 //! Bounded polymorphic cache owned by one AOT call target.
