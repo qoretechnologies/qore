@@ -158,6 +158,8 @@ public:
     DLLLOCAL virtual AbstractQoreNode* makeNewCall(QoreValue args);
 
     DLLLOCAL bool isGlobalDecl() const { return new_decl; }
+    //! returns true if the reference declares its variable (a local or a global)
+    DLLLOCAL bool declaresVariable() const { return new_decl; }
 
     DLLLOCAL bool isGlobalVar() const { return type == VT_GLOBAL; }
 
