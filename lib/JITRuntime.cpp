@@ -26883,14 +26883,18 @@ void qore_ir_delete_method_dispatch_cache(QoreAOTMethodDispatchCache* cache) {
     delete cache;
 }
 
-// documented in QoreJITIncludes.h
-DLLLOCAL uint64_t qore_rt_dot_eval_object_pseudo_site(std::atomic<QoreAOTMethodDispatchCache*>& site,
-        QoreValue base, const char* method_name, uint64_t* args, uint64_t** arg_cleanups, int nargs,
-        ExceptionSink* xsink, const QoreTypeParamInstantiation* explicit_type_param_instantiation) {
+//! the code of qore_rt_dot_eval_object_pseudo_site(); \a OBJECT: \a base is known to be an object (the copy that
+//! qore_rt_ir_dot_eval_by_name() calls)
+template <bool OBJECT>
+static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_dot_eval_object_pseudo_site_impl(
+        std::atomic<QoreAOTMethodDispatchCache*>& site, QoreValue base, const char* method_name, uint64_t* args,
+        uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink,
+        const QoreTypeParamInstantiation* explicit_type_param_instantiation) {
+    assert(!OBJECT || base.getType() == NT_OBJECT);
     QoreAOTMethodDispatchCache* cache = nullptr;
     // copy() creates an object (see dot_eval_fallback_with_args()); a call with explicit type arguments is resolved
     // for them
-    if (base.getType() != NT_OBJECT || explicit_type_param_instantiation || !strcmp(method_name, "copy")
+    if ((!OBJECT && base.getType() != NT_OBJECT) || explicit_type_param_instantiation || !strcmp(method_name, "copy")
             || !(cache = qore_rt_get_method_dispatch_cache(site))) {
         // a call that gives its arguments is made by the code compiled for it (JITRuntimeTakeOver.cpp)
         return arg_cleanups
@@ -26960,6 +26964,39 @@ DLLLOCAL uint64_t qore_rt_dot_eval_object_pseudo_site(std::atomic<QoreAOTMethodD
         return toBits(priv->evalMethodGivenArgs(o, method_name, *arg_list, class_ctx, rc, xsink, nullptr));
     }
     return toBits(priv->evalMethod(o, method_name, *arg_list, class_ctx, rc, xsink, nullptr));
+}
+
+// documented in QoreJITIncludes.h
+DLLLOCAL uint64_t qore_rt_dot_eval_object_pseudo_site(std::atomic<QoreAOTMethodDispatchCache*>& site,
+        QoreValue base, const char* method_name, uint64_t* args, uint64_t** arg_cleanups, int nargs,
+        ExceptionSink* xsink, const QoreTypeParamInstantiation* explicit_type_param_instantiation) {
+    return qore_rt_dot_eval_object_pseudo_site_impl<false>(site, base, method_name, args, arg_cleanups, nargs, xsink,
+        explicit_type_param_instantiation);
+}
+
+//! qore_rt_dot_eval_object_pseudo_site() for an object (see qore_rt_ir_dot_eval_by_name())
+static QORE_INTERN_NOINLINE uint64_t qore_rt_ir_dot_eval_object_pseudo_site(
+        std::atomic<QoreAOTMethodDispatchCache*>& site, QoreValue base, const char* method_name, uint64_t* args,
+        uint64_t** arg_cleanups, int nargs, ExceptionSink* xsink,
+        const QoreTypeParamInstantiation* explicit_type_param_instantiation) {
+    return qore_rt_dot_eval_object_pseudo_site_impl<true>(site, base, method_name, args, arg_cleanups, nargs, xsink,
+        explicit_type_param_instantiation);
+}
+
+// documented in QoreJITIncludes.h
+DLLLOCAL uint64_t qore_rt_ir_dot_eval_by_name(QoreValue base, const char* method_name, uint64_t* args, int nargs,
+        ExceptionSink* xsink, const QoreTypeParamInstantiation* explicit_type_param_instantiation,
+        std::atomic<QoreAOTMethodDispatchCache*>& site, std::atomic<int8_t>* name_state) {
+    // the test of QoreValue::getType() == NT_OBJECT, inline: an object is a node, held by a pointer or by an opaque
+    // reference (an enum value is never one); so no address of base escapes, and both calls are tail calls, whose
+    // arguments take no more stack than this function's
+    const AbstractQoreNode* n = base.isPointer() ? base.getPtr() : nullptr;
+    if (n && n->getType() == NT_OBJECT && (!name_state || qore_rt_object_pseudo_name_site(*name_state, method_name))) {
+        return qore_rt_ir_dot_eval_object_pseudo_site(site, base, method_name, args, nullptr, nargs, xsink,
+            explicit_type_param_instantiation);
+    }
+    return dot_eval_fallback_with_args(base, method_name, args, nullptr, nargs, xsink,
+        explicit_type_param_instantiation);
 }
 
 static bool qore_rt_aot_object_method_needs_runtime_dispatch(
