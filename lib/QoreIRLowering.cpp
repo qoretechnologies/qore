@@ -21415,7 +21415,22 @@ static QoreIRValue qore_ir_borrow_path_flag(QoreIRBuilder& builder, const QoreIR
         }
         return nullptr;
     };
-    QoreIRBasicBlock* saved = builder.getBlock();
+    // the constants and Phis are made in other blocks: the builder's current block is restored on every way out,
+    // also when an exception leaves the function
+    class BuilderBlockRestore {
+    public:
+        explicit BuilderBlockRestore(QoreIRBuilder& b) : builder(b), saved(b.getBlock()) {
+        }
+        ~BuilderBlockRestore() {
+            builder.setBlock(saved);
+        }
+        BuilderBlockRestore(const BuilderBlockRestore&) = delete;
+        BuilderBlockRestore& operator=(const BuilderBlockRestore&) = delete;
+
+    private:
+        QoreIRBuilder& builder;
+        QoreIRBasicBlock* saved;
+    } restore_block(builder);
     // a constant at the end of a block, before its terminator
     auto constant_in = [&](QoreIRBasicBlock* b, bool v) -> QoreIRValue {
         if (b->instructions.empty() || !isTerminator(b->instructions.back()->opcode)) {
@@ -21485,9 +21500,7 @@ static QoreIRValue qore_ir_borrow_path_flag(QoreIRBuilder& builder, const QoreIR
         flags[v.id] = rv;
         return rv;
     };
-    QoreIRValue rv = flag_of(value);
-    builder.setBlock(saved);
-    return rv;
+    return flag_of(value);
 }
 
 //! Converts \a predicate_result, the value of the predicate \a expr of a map-select, a hash map-select or a select,
