@@ -812,7 +812,9 @@ constexpr uint16_t QORE_AOT_BATCH_AOT4_VERSION = 55;
 //!      - the implicit-argument context of a loop that is set once per loop (qore#7917): opcodes 448
 //!        (PushImplicitLoopContext, no operands, its result the handle), 449 (SetImplicitLoopElement: handle, element,
 //!        index), 450 (ClearImplicitLoopElement: handle) and 451 (PopImplicitLoopContext: handle), written in the Base
-//!        group; 448 and 449 may have an entry in the exit restoration table (restored before the handlers)
+//!        group; 448 and 449 may have an entry in the exit restoration table (restored before the handlers); the
+//!        native code of an image keeps the context in a frame slot of QORE_IR_IMPLICIT_LOOP_CONTEXT_SIZE (24) bytes,
+//!        which the runtime's QoreImplicitLoopContext must fit
 //! The shared format version for the changes of the AOT5 batch (see v56 above).
 constexpr uint16_t QORE_AOT_BATCH_AOT5_VERSION = 56;
 //! First format version with the civil fields of an ambient date literal (VT_AMBIENT_DATE, see v56 above, qore#8045)
@@ -830,6 +832,9 @@ constexpr uint16_t QORE_AOT_EXCEPTION_CLEANUP_RELEASE_VERSION = QORE_AOT_BATCH_A
 //! First format version in which the reverse iterator of a foldr is written in the IteratorCreate group with its exit
 //! releases (see v56 above, qore#8076)
 constexpr uint16_t QORE_AOT_FOLDR_EXIT_RELEASE_VERSION = QORE_AOT_BATCH_AOT5_VERSION;
+//! First format version whose serialized IR functions can have the opcodes of a loop's implicit-argument context
+//! (448-451, see v56 above, qore#7917)
+constexpr uint16_t QORE_AOT_IMPLICIT_LOOP_CONTEXT_VERSION = QORE_AOT_BATCH_AOT5_VERSION;
 //! The shared format version for the changes in batch AL (see v48 above).
 constexpr uint16_t QORE_AOT_BATCH_AL_VERSION = 48;
 //! The shared format version for the changes in batch AM (see v49 above).
@@ -1047,6 +1052,7 @@ static_assert(QORE_AOT_DEPRECATED_VARIANT_VERSION == QORE_AOT_BATCH_AOT4_VERSION
     "the format changes of the AOT4 batch share one format version (v55)");
 static_assert(QORE_AOT_AMBIENT_DATE_VERSION == QORE_AOT_BATCH_AOT5_VERSION
     && QORE_AOT_FOLDR_EXIT_RELEASE_VERSION == QORE_AOT_BATCH_AOT5_VERSION
+    && QORE_AOT_IMPLICIT_LOOP_CONTEXT_VERSION == QORE_AOT_BATCH_AOT5_VERSION
     && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_BATCH_AOT5_VERSION
     && QORE_AOT_BINARY_VERSION == QORE_AOT_BATCH_AOT5_VERSION,
     "the format changes of the AOT5 batch share one format version (v56), which the reader requires");

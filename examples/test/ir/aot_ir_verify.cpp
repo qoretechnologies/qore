@@ -706,6 +706,23 @@ static void implicitArgs(QoreIRFunction& fn, QoreIRBuilder& b, bool swapped) {
     b.createReturnNothing();
 }
 
+//! the implicit-argument context of a loop with one element set and cleared, then ended (qore#7917)
+static void implicitLoop(QoreIRFunction& fn, QoreIRBuilder& b) {
+    QoreIRValue v = b.createConstInt(1)->result;
+    QoreIRValue index = b.createConstInt(0)->result;
+    QoreIRValue ctx = b.createPushImplicitLoopContext()->result;
+    b.createSetImplicitLoopElement(ctx, v, index);
+    b.createClearImplicitLoopElement(ctx);
+    b.createPopImplicitLoopContext(ctx);
+    QoreIRBasicBlock* a = fn.createBlock("a");
+    QoreIRBasicBlock* c = fn.createBlock("c");
+    b.createBranch(a);
+    b.setBlock(a);
+    b.createBranch(c);
+    b.setBlock(c);
+    b.createReturnNothing();
+}
+
 //! two nested contexts, destroyed innermost first (\a swapped: outermost first)
 static void contexts(QoreIRFunction& fn, QoreIRBuilder& b, bool swapped) {
     QoreIRValue outer = b.createContext("a", QoreValue(), QoreValue(), QoreValue(), 0)->result;
@@ -1238,6 +1255,34 @@ int main(int argc, char** argv) {
         auto& insts = fn.blocks[1]->instructions;
         insts.insert(insts.begin(), std::move(again));
     // the first restore closed the entry of its push on the stack of the implicit arguments
+    }, NotInnermost);
+    // the implicit-argument context of a loop and its element (qore#7917): the element's entry is not the context's
+    run("implicit loop context", implicitLoop);
+    run("implicit loop element cleared twice without its end", implicitLoop, [](QoreIRFunction& fn) {
+        // a second clear in place of the end: it does not match the context's entry, which would otherwise close (the
+        // runtime clear would release the arguments of the code around the loop)
+        auto* clear = find(fn, QoreIROpcode::ClearImplicitLoopElement);
+        auto* pop = find(fn, QoreIROpcode::PopImplicitLoopContext);
+        auto& insts = fn.blocks[0]->instructions;
+        for (size_t i = 0; i < insts.size(); ++i) {
+            if (insts[i].get() == pop) {
+                auto again = std::make_unique<QoreIRInstruction>(QoreIROpcode::ClearImplicitLoopElement);
+                again->operands = clear->operands;
+                insts[i] = std::move(again);
+                break;
+            }
+        }
+    }, NotInnermost);
+    run("implicit loop context ended with its element set", implicitLoop, [](QoreIRFunction& fn) {
+        // the clear is removed: the end finds the element's entry innermost
+        auto* clear = find(fn, QoreIROpcode::ClearImplicitLoopElement);
+        auto& insts = fn.blocks[0]->instructions;
+        for (size_t i = 0; i < insts.size(); ++i) {
+            if (insts[i].get() == clear) {
+                insts.erase(insts.begin() + i);
+                break;
+            }
+        }
     }, NotInnermost);
     run("handler with a landing pad of more scopes than are open", [](QoreIRFunction& fn, QoreIRBuilder& b) {
         scopeHandler(fn, b, true);

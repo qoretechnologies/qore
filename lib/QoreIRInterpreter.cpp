@@ -1488,10 +1488,10 @@ private:
 // the iterators whose addresses an IR value slot holds (see QoreIRPointerSlot.h)
 QORE_IR_POINTER_SLOT_TYPE_CHECK(FunctionalOperatorInterface);
 
-//! Raises the exception for an object whose address an IR value slot cannot hold (see ir_pointer_fits())
 // the slot of the handle of a loop's implicit-argument context holds its address (qore#7917)
 QORE_IR_POINTER_SLOT_TYPE_CHECK(QoreImplicitLoopContext);
 
+//! Raises the exception for an object whose address an IR value slot cannot hold (see ir_pointer_fits())
 static void ir_pointer_raise(const void* p, ExceptionSink* xsink) {
     xsink->raiseException("IR-POINTER-ERROR", "the address %p of an object of the IR interpreter is not 8-byte "
         "aligned or is above 2^50, which the interpreter cannot keep in a value slot", p);

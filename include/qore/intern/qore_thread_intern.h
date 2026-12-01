@@ -4910,6 +4910,9 @@ DLLLOCAL const QoreListNode* thread_push_two_implicit_args(QoreValue val0, QoreV
 */
 DLLLOCAL void thread_pop_implicit_args(QoreListNode* old_argv, ExceptionSink* xsink);
 
+//! the size in bytes of the slot of native code's frame that holds a QoreImplicitLoopContext (qore#7917)
+#define QORE_IR_IMPLICIT_LOOP_CONTEXT_SIZE 24
+
 //! The implicit-argument context of a loop that sets it once and changes only its element for each element (qore#7917)
 /** A loop of map, select, map-select or a streaming operator whose body needs the implicit arguments begins the
     context once (thread_implicit_loop_begin()), sets each element (thread_implicit_loop_set()) and clears it
@@ -4918,9 +4921,6 @@ DLLLOCAL void thread_pop_implicit_args(QoreListNode* old_argv, ExceptionSink* xs
     the loop's list is either nullptr or empty and released (qore_list_private::releaseForReuse()), and the thread's
     implicit arguments and element are those of the code around the loop.
 */
-//! the size in bytes of the slot of native code's frame that holds a QoreImplicitLoopContext (qore#7917)
-#define QORE_IR_IMPLICIT_LOOP_CONTEXT_SIZE 24
-
 struct QoreImplicitLoopContext {
     //! the implicit arguments of the thread before the loop (borrowed: their owner outlives the loop)
     QoreListNode* old_argv = nullptr;

@@ -9,6 +9,35 @@
 
 %exec-class ImplicitLoopContextTest
 
+#! an iterator whose next() raises an exception at the given element
+class RaisingIterator inherits AbstractIterator {
+    private {
+        list<int> l;
+        int pos = -1;
+        int raise_at;
+    }
+
+    constructor(list<int> l, int raise_at) {
+        self.l = l;
+        self.raise_at = raise_at;
+    }
+
+    bool next() {
+        if (++pos == raise_at) {
+            throw "NEXT-ERR", "next() raises", pos;
+        }
+        return pos < l.size();
+    }
+
+    auto getValue() {
+        return l[pos];
+    }
+
+    bool valid() {
+        return pos >= 0 && pos < l.size();
+    }
+}
+
 #! an object whose destructor records its name
 class Recorder {
     private {
@@ -217,6 +246,26 @@ class ImplicitLoopContextTest inherits QUnit::Test {
             (map ImplicitLoopContextTest::catchInnerRt(ints) + sprintf(":%s:%d", $2 ?? $1, $#), ("x", "y")));
         assertEq(("caught 3:x:0", "caught 3:y:1"),
             (map ImplicitLoopContextTest::catchInnerSelectRt(ints) + sprintf(":%s:%d", $2 ?? $1, $#), ("x", "y")));
+        # an exception that leaves the function of the loop restores the caller's context (the frame's exit ends the
+        # loop's context)
+        assertEq(("caught 2:x:0", "caught 2:y:1"),
+            (map ImplicitLoopContextTest::catchOuterRt(ints) + sprintf(":%s:%d", $2 ?? $1, $#), ("x", "y")));
+        assertEq(("caught 2:x:0", "caught 2:y:1"),
+            (map ImplicitLoopContextTest::catchOuterSelectRt(ints) + sprintf(":%s:%d", $2 ?? $1, $#), ("x", "y")));
+        # an iterator whose next() raises between elements, with a handler around the loop and without one
+        assertEq(("caught 2:x:0", "caught 2:y:1"),
+            (map ImplicitLoopContextTest::catchNextRt(ints) + sprintf(":%s:%d", $2 ?? $1, $#), ("x", "y")));
+        assertEq(("caught 2:x:0", "caught 2:y:1"),
+            (map ImplicitLoopContextTest::catchOuterNextRt(ints) + sprintf(":%s:%d", $2 ?? $1, $#), ("x", "y")));
+        # a background expression of the body copies $$, which keeps its element
+        Queue bq();
+        list<int> tids = map (background ImplicitLoopContextTest::pushArgv(bq, $$)) + ($2 ?? 0), ints;
+        assertEq(3, tids.size());
+        list<auto> copies = ();
+        for (int i = 0; i < 3; ++i) {
+            push copies, bq.get();
+        }
+        assertEq(((10,), (20,), (30,)), sort(copies, int sub (list<auto> a, list<auto> b) { return a[0] <=> b[0]; }));
         # the temporaries of each element end with the element
         Queue q();
         list<string> names = map ImplicitLoopContextTest::record(q, $2 ?? $#,
@@ -227,6 +276,55 @@ class ImplicitLoopContextTest inherits QUnit::Test {
             push log, q.get();
         }
         assertEq(("body 0", "e0", "body 1", "e1"), log);
+    }
+
+    static string catchOuterRt(list<int> l) {
+        try {
+            return sprintf("no exception: %y", ImplicitLoopContextTest::throwingRt(l));
+        } catch (hash<ExceptionInfo> ex) {
+            return "caught " + ex.arg;
+        }
+    }
+
+    static list<auto> throwingRt(list<int> l) {
+        return map ($2 ?? $1) == 30 ? ImplicitLoopContextTest::raise(2) : $1, l;
+    }
+
+    static string catchOuterSelectRt(list<int> l) {
+        try {
+            return sprintf("no exception: %y", ImplicitLoopContextTest::throwingSelectRt(l));
+        } catch (hash<ExceptionInfo> ex) {
+            return "caught " + ex.arg;
+        }
+    }
+
+    static list<int> throwingSelectRt(list<int> l) {
+        return select l, ($2 ?? $1) == 30 ? ImplicitLoopContextTest::raise(2) : True;
+    }
+
+    static string catchNextRt(list<int> l) {
+        try {
+            list<auto> unused = map $2 ?? $1, new RaisingIterator(l, 2);
+            return sprintf("no exception: %y", unused);
+        } catch (hash<ExceptionInfo> ex) {
+            return "caught " + ex.arg;
+        }
+    }
+
+    static string catchOuterNextRt(list<int> l) {
+        try {
+            return sprintf("no exception: %y", ImplicitLoopContextTest::throwingNextRt(l));
+        } catch (hash<ExceptionInfo> ex) {
+            return "caught " + ex.arg;
+        }
+    }
+
+    static list<auto> throwingNextRt(list<int> l) {
+        return map $2 ?? $1, new RaisingIterator(l, 2);
+    }
+
+    static pushArgv(Queue q, *list<auto> argv) {
+        q.push(argv);
     }
 
     static string catchInnerSelectRt(list<int> l) {

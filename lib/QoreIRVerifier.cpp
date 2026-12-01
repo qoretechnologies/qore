@@ -404,6 +404,10 @@ const char* const qore_ir_verify_stack_names[QORE_IR_VERIFY_NUM_STACKS] = {
 };
 
 //! The effect of an instruction on a stack (see qore_ir_verify_stack_effect())
+//! the tag of the id of the entry of an element that a loop's implicit-argument context sets (qore#7917), which tells it
+//! from the entry of the context (the handle's id); value ids are smaller
+static constexpr uint32_t QORE_IR_VERIFY_LOOP_ELEMENT = 0x80000000u;
+
 struct QoreIRVerifyStackEffect {
     //! the stack, or QORE_IR_VERIFY_NUM_STACKS for none
     QoreIRVerifyStack stack = QORE_IR_VERIFY_NUM_STACKS;
@@ -466,8 +470,9 @@ QoreIRVerifyStackEffect qore_ir_verify_stack_effect(const QoreIRInstruction& ins
             e.id = inst.result.id;
             break;
         // the implicit-argument context of a loop (qore#7917) is an entry of the implicit arguments by its handle, and
-        // so is each element that it sets: a clear pops the element (the innermost entry with the handle), the end
-        // pops the context, and the code of the element (a nested loop, a push of a single value) is balanced inside
+        // each element that it sets an entry by its handle tagged as an element (QORE_IR_VERIFY_LOOP_ELEMENT): a clear
+        // pops the element, the end pops the context, and the code of the element (a nested loop, a push of a single
+        // value) is balanced inside; a clear without its set, or an end with its element still set, does not match
         case QoreIROpcode::PushImplicitLoopContext:
             e.stack = QORE_IR_VERIFY_ARGS;
             e.push = true;
@@ -476,9 +481,12 @@ QoreIRVerifyStackEffect qore_ir_verify_stack_effect(const QoreIRInstruction& ins
         case QoreIROpcode::SetImplicitLoopElement:
             e.stack = QORE_IR_VERIFY_ARGS;
             e.push = true;
-            e.id = inst.operands.empty() ? 0 : inst.operands[0].id;
+            e.id = (inst.operands.empty() ? 0 : inst.operands[0].id) | QORE_IR_VERIFY_LOOP_ELEMENT;
             break;
         case QoreIROpcode::ClearImplicitLoopElement:
+            e.stack = QORE_IR_VERIFY_ARGS;
+            e.id = (inst.operands.empty() ? 0 : inst.operands[0].id) | QORE_IR_VERIFY_LOOP_ELEMENT;
+            break;
         case QoreIROpcode::PopImplicitLoopContext:
             e.stack = QORE_IR_VERIFY_ARGS;
             e.id = inst.operands.empty() ? 0 : inst.operands[0].id;

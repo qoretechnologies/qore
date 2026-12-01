@@ -6658,7 +6658,6 @@ const QoreListNode* thread_push_single_implicit_arg(QoreValue val, bool canonica
     return old_argv;
 }
 
-// documented in qore_thread_intern.h
 //! the number of free implicit-argument contexts of loops that a thread keeps for reuse (see thread_implicit_loop_free())
 static constexpr size_t QORE_THREAD_IMPLICIT_LOOP_CTX_POOL = 8;
 
@@ -6732,8 +6731,9 @@ void thread_implicit_loop_clear(QoreImplicitLoopContext& ctx, ExceptionSink* xsi
     // the arguments of the code around the loop are restored before the value is released, as by
     // thread_pop_implicit_args(): destructors that the release runs see them and cannot take a reference to the list
     td->current_implicit_arg = ctx.old_argv;
-    if (argv) {
-        assert(argv == ctx.list);
+    // only the loop's own list is released: a clear without its set (IR that the verifier refuses) only restores
+    assert(!argv || argv == ctx.list);
+    if (argv && argv == ctx.list) {
         // the value is released while the implicit element is still the element's index (PopImplicitArg precedes
         // PopImplicitElement); a list that code kept stays that code's (copy on write): the next element takes
         // another list

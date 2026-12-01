@@ -928,7 +928,6 @@ void qore_ir_build_exception_release_groups(const QoreIRFunction& func, std::vec
     }
 }
 
-// documented in QoreIRAnalysis.h
 //! Returns true if the instruction opens an implicit-argument context or element that an exception that leaves the
 //! frame must restore (see qore_ir_find_open_implicit_contexts())
 static bool qore_ir_opens_implicit_context(const QoreIRInstruction& inst) {
@@ -944,6 +943,7 @@ static bool qore_ir_opens_implicit_context(const QoreIRInstruction& inst) {
     }
 }
 
+// documented in QoreIRAnalysis.h
 void qore_ir_find_open_implicit_contexts(const QoreIRFunction& func,
         std::unordered_map<const QoreIRInstruction*, std::vector<const QoreIRInstruction*>>& open) {
     open.clear();
