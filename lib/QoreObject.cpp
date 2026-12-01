@@ -1233,7 +1233,7 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
             }
             if (governed_check) [[unlikely]] {
                 std::string desc;
-                int rc = registeredMergeValuesCheck(h, desc, xsink);
+                int rc = registeredMergeValuesCheck(h, desc, xsink, class_ctx, sandbox_write);
                 if (rc) {
                     // -2: a limit of the caller's sandbox or a cancellation stopped the check (raised)
                     if (rc == -1) {
@@ -1327,12 +1327,12 @@ int qore_object_private::checkSharedMergeChange(const QoreHashNode* h, Exception
 }
 
 int qore_object_private::registeredMergeValuesCheck(const QoreHashNode* h, std::string& desc,
-        ExceptionSink* xsink) const {
-    // the members are checked together, in one check that visits each list and hash once (a value that several
-    // members share, or whose lists are shared, is visited once) and that the limits of the caller stop; each member's
-    // old value is compared with its own new value (see qore_registered_changes_check())
+        ExceptionSink* xsink, const qore_class_private* class_ctx, SandboxWrite sandbox_write) const {
+    // the members are checked together: the new values in one check that visits each list and hash once, and each
+    // member's old value against its own new value (see qore_registered_changes_check()); the limits of the caller
+    // stop it
     try {
-        return registeredMergeValuesCheckIntern(h, desc, xsink);
+        return registeredMergeValuesCheckIntern(h, desc, xsink, class_ctx, sandbox_write);
     } catch (const std::bad_alloc&) {
         // fails closed
         xsink->outOfMemory();
@@ -1341,26 +1341,32 @@ int qore_object_private::registeredMergeValuesCheck(const QoreHashNode* h, std::
 }
 
 int qore_object_private::registeredMergeValuesCheckIntern(const QoreHashNode* h, std::string& desc,
-        ExceptionSink* xsink) const {
+        ExceptionSink* xsink, const qore_class_private* class_ctx, SandboxWrite sandbox_write) const {
     std::vector<QoreValue> old_values;
     std::vector<QoreValue> new_values;
     old_values.reserve(h->size());
     new_values.reserve(h->size());
     ConstHashIterator hi(h);
     while (hi.next()) {
-        QoreValue old_value;
-        if (data) {
-            old_value = data->getKeyValue(hi.getKey());
+        // the storage that the merge writes the member to, as mergeInternImpl() decides it: the internal data of the
+        // class whose private:internal member it is, or the object's members (qore#7882)
+        const qore_class_private* member_class_ctx = nullptr;
+        const QoreTypeInfo* ti = nullptr;
+        ExceptionSink access_xsink;
+        if (checkMemberAccessGetTypeInfo(&access_xsink, hi.getKey(), class_ctx, member_class_ctx, ti,
+                sandbox_write)) {
+            // the merge stops at this member, before it writes it: no later member is written either
+            access_xsink.clear();
+            break;
         }
-        // a member of the same name in the storage of a class is taken as the one that the merge replaces (fails
-        // closed)
-        if (old_value.isNothing() && cdmap) {
-            for (const auto& i : *cdmap) {
-                old_value = i.second->getKeyValue(hi.getKey());
-                if (!old_value.isNothing()) {
-                    break;
-                }
+        QoreValue old_value;
+        if (member_class_ctx) {
+            const QoreHashNode* id = getInternalData(member_class_ctx);
+            if (id) {
+                old_value = id->getKeyValue(hi.getKey());
             }
+        } else if (data) {
+            old_value = data->getKeyValue(hi.getKey());
         }
         old_values.push_back(old_value);
         new_values.push_back(hi.get());

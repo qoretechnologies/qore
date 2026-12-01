@@ -773,9 +773,15 @@ public:
     //! Checks the values of \a h as a governed merge against the members that they replace, with the object's lock
     //! held (qore#7882): returns 0 if they pass, -1 if not (\a desc says why), -2 if a limit of the caller's sandbox
     //! or a cancellation stopped the check (its exception was raised in \a xsink)
-    DLLLOCAL int registeredMergeValuesCheck(const QoreHashNode* h, std::string& desc, ExceptionSink* xsink) const;
+    /** the old value of each member is taken from the storage that the merge writes it to, as mergeInternImpl()
+        decides it with \a class_ctx and \a sandbox_write (the internal data of a class for its private:internal
+        member)
+    */
+    DLLLOCAL int registeredMergeValuesCheck(const QoreHashNode* h, std::string& desc, ExceptionSink* xsink,
+            const qore_class_private* class_ctx, SandboxWrite sandbox_write) const;
     //! see registeredMergeValuesCheck(); may throw std::bad_alloc
-    DLLLOCAL int registeredMergeValuesCheckIntern(const QoreHashNode* h, std::string& desc, ExceptionSink* xsink) const;
+    DLLLOCAL int registeredMergeValuesCheckIntern(const QoreHashNode* h, std::string& desc, ExceptionSink* xsink,
+            const qore_class_private* class_ctx, SandboxWrite sandbox_write) const;
 
     DLLLOCAL QORE_INTERN_NOINLINE int checkSharedMergeChange(const QoreHashNode* h, ExceptionSink* xsink,
             bool may_walk = false) const;

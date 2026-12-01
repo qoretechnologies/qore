@@ -115,6 +115,36 @@ HostDyn sub host_dyn() {
     return new HostDyn();
 }
 
+#! a class of the host with a public member x
+class HostIntBase {
+    public {
+        auto x;
+    }
+}
+
+#! a class of the host with a private:internal member x of its own, which a merge in its methods writes
+class HostInt inherits HostIntBase {
+    private:internal {
+        auto x;
+    }
+
+    setInternal(auto v) {
+        x = v;
+    }
+
+    auto getInternal() {
+        return x;
+    }
+
+    mergeIn(hash<auto> h) {
+        self += h;
+    }
+}
+
+HostInt sub host_int() {
+    return new HostInt();
+}
+
 HostHolder sub host_holder() {
     return new HostHolder();
 }
@@ -286,14 +316,33 @@ string sub assign_kept(string key, string other) {
     return run(sub () { kept{key}.v = kept{other}; return 'changed'; });
 }
 
+#! runs \a c, and returns the error and its description if it raises one
+string sub run_desc(code c) {
+    try {
+        return sprintf('%y', c());
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err + ': ' + ex.desc;
+    }
+}
+
 #! the tenant merges the object that member v holds into member n, and 1 into v
 string sub merge_partial(string key) {
-    return run(sub () { auto x = kept{key}.v; kept{key} += {'v': 1, 'n': x}; return 'changed'; });
+    return run_desc(sub () { auto x = kept{key}.v; kept{key} += {'v': 1, 'n': x}; return 'changed'; });
 }
 
 #! the tenant moves the object that member v holds to member w
 string sub merge_move(string key) {
-    return run(sub () { auto x = kept{key}.v; kept{key} += {'v': 1, 'w': x}; return 'changed'; });
+    return run_desc(sub () { auto x = kept{key}.v; kept{key} += {'v': 1, 'w': x}; return 'changed'; });
+}
+
+#! the tenant merges the values that the members m0 .. m<n - 1> hold already
+string sub remerge(string key, int n) {
+    return run(sub () { hash<auto> h; map h{'m' + $1} = kept{key}{'m' + $1}, xrange(n); kept{key} += h; return 'changed'; });
+}
+
+#! the tenant calls the merge method of the object that it kept
+string sub merge_in(string key, hash<auto> h) {
+    return run_desc(sub () { kept{key}.mergeIn(h); return 'changed'; });
 }
 
 #! the tenant merges a hash into the object that it kept
@@ -609,6 +658,10 @@ public namespace %s {
         addTestCase("a governed merge is bounded in one check", \mergeBudgetTest());
         addTestCase("a governed merge is checked once and stops at a checkpoint", \mergeLimitTest());
         addTestCase("a governed merge that fails partway drops no object", \partialMergeTest());
+        addTestCase("a governed merge of members that share a list, and of a member near the bound",
+            \mergeSharedBoundTest());
+        addTestCase("the drop rule of a governed merge stops at a checkpoint", \mergeDropStopTest());
+        addTestCase("a governed merge of a private:internal member", \internalMergeTest());
         addTestCase("a governed merge that moves an object between members", \mergeMoveTest());
         addTestCase("a governed change that replaces a strong reference with a weak one", \weakSwapTest());
         addTestCase("host code that cannot mark what it adds", \hostMarkFailureTest());
@@ -656,7 +709,7 @@ public namespace %s {
         foreach string f in (("host_new", "host_holder", "host_scoped", "host_queue", "host_appender_queue",
                 "host_appender", "host_file_logger", "host_lazy", "host_registry_get", "host_set_v",
                 "host_set_mark_hook", "host_set_second_walk_hook", "host_set_check_hook", "host_dtor_obj",
-                "host_dtor_ran", "host_dyn")) {
+                "host_dtor_ran", "host_dyn", "host_int")) {
             p.importFunction(f);
         }
         p.importClass("HostHolder");
@@ -954,6 +1007,59 @@ public namespace %s {
         assertNothing(h.m0, "not merged");
     }
 
+    mergeSharedBoundTest() {
+        Program p = tenant();
+        string k = key("merge-shared-bound");
+        registerIn(p, k, "host_dyn");
+        object h = get_app_registry(k);
+        # 300 members that share one list of 4,000 objects: merging the values that they hold already drops nothing
+        # (a member whose new value is its old value is unchanged), however many members share the list
+        list<HostBox> l = map new HostBox(), xrange(4000);
+        map h{"m" + $1} = l, xrange(300);
+        assertEq("\"changed\"", p.callFunction("remerge", k, 300));
+        # a member whose value is just under the bound of a registration (900,000 values) can be changed: its old and
+        # its new value are bounded each as the value of a registration is
+        list<auto> big = map new HostBox(), xrange(1000);
+        big += map $1, xrange(899000);
+        h.big = big;
+        list<auto> nbig = big + (1,);
+        assertEq("\"changed\"", p.callFunction("merge_into", k, {"big": nbig}));
+        assertEq(900001, h.big.size());
+    }
+
+    mergeDropStopTest() {
+%ifndef QoreDebug
+        testSkip("the check hooks are only available in debug builds");
+%endif
+        Program p = tenant();
+        string k = key("merge-drop-stop");
+        registerIn(p, k, "host_holder");
+        HostHolder h = get_app_registry(k);
+        list<HostBox> l = map new HostBox(), xrange(5000);
+        h.v = l;
+        # the new value has few values, the old value 5,000: the drop rule's collection of the old value reaches a
+        # checkpoint, which the debug hook stops as a limit would: refused with the hook's error, and not changed
+        call_function("dbg_registered_change_check_stop");
+        assertEq("error: DEBUG-CHANGE-CHECK-STOP", p.callFunction("merge_into", k, {"v": 1}));
+        assertEq(5000, h.v.size());
+        # without the hook, the change is refused as one that drops the objects
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("merge_into", k, {"v": 1}));
+    }
+
+    internalMergeTest() {
+        Program p = tenant();
+        string k = key("internal-merge");
+        registerIn(p, k, "host_int");
+        HostInt h = get_app_registry(k);
+        HostBox b();
+        h.setInternal(b);
+        # a merge in a method of the class writes its private:internal member x, not the public x of its parent: the
+        # old value checked is the internal member's, so dropping its object is refused
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR: .*drops an object or code that the member held",
+            p.callFunction("merge_in", k, {"x": 1}));
+        assertTrue(h.getInternal() == b, "the internal member still holds the object");
+    }
+
     partialMergeTest() {
         Program p = tenant();
         string k = key("partial-merge");
@@ -963,7 +1069,8 @@ public namespace %s {
         h.v = b;
         # the merge writes v first and then fails for n's type: v's object would be dropped by the member written; the
         # drop rule compares each member with its own new value, and refuses it
-        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("merge_partial", k));
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR: .*drops an object or code that the member held",
+            p.callFunction("merge_partial", k));
         assertTrue(h.v == b, "v still holds the object");
         assertEq(0, h.n);
     }
@@ -976,7 +1083,8 @@ public namespace %s {
         HostBox b();
         h.v = b;
         # moving an object from one member to another drops it from the first member: refused
-        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("merge_move", k));
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR: .*drops an object or code that the member held",
+            p.callFunction("merge_move", k));
         assertTrue(h.v == b, "v still holds the object");
         assertNothing(h.w);
     }

@@ -4717,12 +4717,12 @@ private:
     }
 };
 
-//! Adds the objects and call references that \a v holds, also in its lists and hashes, to \a nodes; the constants
-//! of the whole process are left out (qore#7882)
-//! Collects the objects and code that a value holds, for the drop rule of a change of a registered object (qore#7882)
+//! Collects the objects (strongly held) and code that a value holds, also in its lists and hashes, for the drop rule
+//! of a change of a registered object; the constants of the whole process are left out (qore#7882)
 /** Each list and hash is visited once (a value whose lists are shared would otherwise cost one visit for each path
-    to them), and the values visited in all are bounded as for the check of the new value (MaxValues); the caller's
-    sandbox limits and the cancellation of the thread are checked every 4096 values.  A value that is too deep or too
+    to them), and the values visited are bounded as for the check of the new value (MaxValues), over all the
+    collections that share a count; with a sink, the caller's sandbox limits and the cancellation of the thread are
+    checked every 4096 values.  A value that is too deep or too
     large to be compared, or whose collection is stopped, is taken as one that drops what it held (nullptr in the
     set; fails closed).  The caller holds the value referenced while it runs, so no address that it visits is reused.
 */
@@ -4746,11 +4746,26 @@ public:
             stopped = true;
             return;
         }
-        if (!(count % 4096) && qore_check_cancel(xsink, "registered object change check")) {
-            nodes.insert(nullptr);
-            stopped = true;
-            stopped_by_limit = true;
-            return;
+        // with no sink, no limit is checked (the caller raised an exception already, or wants no limit checked)
+        if (xsink && !(count % 4096)) {
+#ifdef DEBUG
+            // a test stops the collection here, as a limit of the sandbox would
+            if (qore_dbg_registered_change_check_stop) {
+                qore_dbg_registered_change_check_stop = false;
+                xsink->raiseException("DEBUG-CHANGE-CHECK-STOP", "registered object change check: stopped at a "
+                    "checkpoint of the drop rule (debug test)");
+                nodes.insert(nullptr);
+                stopped = true;
+                stopped_by_limit = true;
+                return;
+            }
+#endif
+            if (qore_check_cancel(xsink, "registered object change check")) {
+                nodes.insert(nullptr);
+                stopped = true;
+                stopped_by_limit = true;
+                return;
+            }
         }
         switch (v.getType()) {
             case NT_LIST: {
@@ -4836,7 +4851,30 @@ int qore_registered_caller_decision() {
     return 1;
 }
 
+namespace {
+#ifdef DEBUG
+//! clears the debug stop flag when a check ends, also one that reached no checkpoint (tests, qore#7882)
+struct QoreDbgChangeCheckStopReset {
+    ~QoreDbgChangeCheckStopReset() {
+        qore_dbg_registered_change_check_stop = false;
+    }
+};
+#endif
+
+int qore_registered_values_check_intern(const QoreValue* values, size_t count, bool attach, std::string* desc,
+        ExceptionSink* xsink);
+}
+
 int qore_registered_values_check(const QoreValue* values, size_t count, bool attach, std::string* desc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    QoreDbgChangeCheckStopReset stop_reset;
+#endif
+    return qore_registered_values_check_intern(values, count, attach, desc, xsink);
+}
+
+namespace {
+int qore_registered_values_check_intern(const QoreValue* values, size_t count, bool attach, std::string* desc,
         ExceptionSink* xsink) {
     // one check for all the values, which visits each list and hash once and bounds them all together
     QoreRegisteredValueCheck check(desc, xsink);
@@ -4860,31 +4898,40 @@ int qore_registered_values_check(const QoreValue* values, size_t count, bool att
     }
     return 0;
 }
+}
 
 int qore_registered_changes_check(const QoreValue* old_values, const QoreValue* new_values, size_t count,
         std::string* desc, ExceptionSink* xsink) {
 #ifdef DEBUG
     ++qore_dbg_registered_change_check_count;
+    QoreDbgChangeCheckStopReset stop_reset;
 #endif
     // the new values: plain data, or registered (detached) objects, in one check for all of them
-    if (int rc = qore_registered_values_check(new_values, count, false, desc, xsink)) {
+    if (int rc = qore_registered_values_check_intern(new_values, count, false, desc, xsink)) {
         return rc;
     }
     // an object, or code, that the old value of a member held and that the new value of the same member drops is
     // detached from the registered object: an attach-class change, which passes only if the new value is itself a
     // registered object.  Each member is compared with its own new value, as the members of a change can be written
     // one at a time, and a change that fails after it wrote some of them keeps them (a merge refused for a later
-    // member's type); the collections of all the members share one count of values, which the bound and the caller's
-    // limits apply to
-    size_t shared = 0;
+    // member's type).  The collections of the old values share one count of values and those of the new values
+    // another, each bounded as the value of a registration is (a member whose value holds up to the registration's
+    // bound can be changed), with the caller's limits checked; a member whose new value is the same node as its old
+    // value is unchanged and drops nothing (a merge of the values that the members hold already)
+    size_t old_count = 0;
+    size_t new_count = 0;
     for (size_t i = 0; i < count; ++i) {
         const QoreValue& nv = new_values[i];
+        const QoreValue& ov = old_values[i];
         if (nv.getType() == NT_OBJECT && qore_object_private::get(*nv.get<const QoreObject>())->isRegistered()) {
+            continue;
+        }
+        if (nv.hasNode() && nv.getInternalNode() == ov.getInternalNode()) {
             continue;
         }
         std::unordered_set<const void*> old_nodes;
         {
-            QoreRegisteredHeldCollector c(old_nodes, xsink, &shared);
+            QoreRegisteredHeldCollector c(old_nodes, xsink, &old_count);
             c.collect(old_values[i], 0);
             if (c.stoppedByLimit()) {
                 return -2;
@@ -4895,7 +4942,7 @@ int qore_registered_changes_check(const QoreValue* old_values, const QoreValue* 
         }
         std::unordered_set<const void*> new_nodes;
         {
-            QoreRegisteredHeldCollector c(new_nodes, xsink, &shared);
+            QoreRegisteredHeldCollector c(new_nodes, xsink, &new_count);
             c.collect(nv, 0);
             if (c.stoppedByLimit()) {
                 return -2;
