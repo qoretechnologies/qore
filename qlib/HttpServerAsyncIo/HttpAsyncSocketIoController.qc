@@ -194,6 +194,11 @@ public class HttpAsyncSocketIoController {
             when the member that names it is gone.  This is the idiom of \c PollingConnectionMonitor (in the
             ConnectionProvider module); no blocking wait in the destructor replaces it, as the destructor can run in a
             thread of the controller's own callbacks.
+
+            The pin relies on a local variable keeping its value until the end of its scope, also when it is not read
+            again, in every execution mode; \c HttpServerControllerLockLifetime.qtest checks it.  A pin is taken where
+            the lock is taken: a method that locks only in a branch or in a closure pins there, so that the paths that
+            do not lock pay nothing.
         */
         RWLock m();
 
@@ -1107,9 +1112,9 @@ public class HttpAsyncSocketIoController {
         itself, so that it pays no call
     */
     private endDispatch(string uh, Counter dispatch_counter) {
-        # pinned for the method: see @ref httpasyncio_lock_pin
-        RWLock m_pin = m;
         if (draining) {
+            # pinned where it is taken: see @ref httpasyncio_lock_pin
+            RWLock m_pin = m;
             AutoWriteLock al(m);
             *hash<HttpActiveConnectionInfo> ci = connections{uh};
             if (ci && !ci.drain_token && drainsConnUnlocked(stateOfEntryUnlocked(uh, ci))) {
@@ -2122,14 +2127,15 @@ public class HttpAsyncSocketIoController {
     }
 
     private bool routeRequestToPersistentQueue(string uh, hash<HttpConnectionInfo> conn_info) {
-        # pinned for the method: see @ref httpasyncio_lock_pin
-        RWLock m_pin = m;
         if (!pushPersistentQueue(uh, conn_info.hdr, {
             "type": "request",
             "conn_info": conn_info,
         }, sub () {
             log(LoggerLevel::DEBUG, "HTTP/1.x request routed to persistent queue: %y %s %s",
                 uh, conn_info.hdr.method, getLogRequestPath(conn_info.hdr.path));
+            # pinned where it is taken, so that a request with no persistent queue pays nothing: see
+            # @ref httpasyncio_lock_pin
+            RWLock route_m_pin = m;
             AutoWriteLock al(m);
             remove connections{uh};
         })) {
