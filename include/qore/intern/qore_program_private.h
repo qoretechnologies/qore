@@ -833,6 +833,9 @@ public:
         std::string spec;
         //! the name of the module, or of the builtin feature
         std::string name;
+        //! the path that a request by a relative path (ex: \c "./Other.qm") names, as the module loader resolves it
+        //! (against the script dir of the parse); empty for other requests
+        std::string path;
         //! true if a directive reexports it (%requires(reexport), %try-reexport-module)
         bool reexport;
     };
@@ -2342,10 +2345,11 @@ public:
     //! Records a module or builtin feature that a module directive of the Program's parse loaded (qore#8195)
     /** @param spec the request, without its version requirement
         @param name the name of the module or feature
+        @param path the path that a request by a relative path names, as the module loader resolves it, else empty
         @param reexport true if the directive reexports it; a module requested more than once is reexported if any
         of its directives reexports it
     */
-    DLLLOCAL void addParseModuleImport(const char* spec, const char* name, bool reexport) {
+    DLLLOCAL void addParseModuleImport(const char* spec, const char* name, std::string path, bool reexport) {
         for (ParseModuleImport& i : parse_module_imports) {
             if (i.name == name) {
                 if (reexport) {
@@ -2354,7 +2358,7 @@ public:
                 return;
             }
         }
-        parse_module_imports.push_back(ParseModuleImport{spec, name, reexport});
+        parse_module_imports.push_back(ParseModuleImport{spec, name, std::move(path), reexport});
     }
 
     //! Records the module request of a %try-module directive that failed

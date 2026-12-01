@@ -27362,15 +27362,13 @@ static void collectLocalModuleRequests(std::unordered_set<std::string>& local_mo
         std::unordered_map<std::string, std::string>& local_module_paths, const qore_program_private* pp,
         const char* source_label) {
     for (const qore_program_private::ParseModuleImport& i : pp->parse_module_imports) {
-        const std::string& spec = i.spec;
-        if (spec.size() < 2 || spec[0] != '.' || (spec[1] != '/' && spec[1] != '.')) {
+        if (i.path.empty()) {
             continue;
         }
-        QoreAbstractModule* mod = QMM.findModule(i.name.c_str());
-        const char* file_name = mod ? mod->getFileName() : nullptr;
+        // the path that the request names, as the module loader resolved it: not the file of the module, which can
+        // be another one (ex: the AOT module that a module dir has for an in-tree qlib source)
         local_module_names.insert(i.name);
-        local_module_paths.insert_or_assign(i.name, file_name && *file_name
-            ? aotCanonicalPath(file_name) : aotCanonicalLocalRequirePath(spec, source_label));
+        local_module_paths.insert_or_assign(i.name, aotCanonicalLocalRequirePath(i.path, source_label));
     }
 }
 

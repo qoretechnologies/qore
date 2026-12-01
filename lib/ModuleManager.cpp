@@ -6271,12 +6271,21 @@ int QoreModuleManager::parseLoadModule(ExceptionSink& xsink, ExceptionSink& wsin
         // a module that a directive of the parse loaded, in parse order: an AOT module or program compiled from the
         // Program imports it (qore#8195)
         if (loc) {
-            pp->addParseModuleImport(str.c_str(), mod->getName(), reexport);
+            // a request by a relative path names the file that the module loader resolves against the script dir of
+            // the parse (see loadModuleIntern()), which an executable embeds unless a module dir has it
+            std::string rel_path;
+            const char* spec = str.c_str();
+            if (spec[0] == '.' && (spec[1] == '/' || spec[1] == '.')) {
+                QoreString path(str);
+                q_normalize_path(path, qore_program_ops(pgm).parseGetScriptDir());
+                rel_path = path.c_str();
+            }
+            pp->addParseModuleImport(spec, mod->getName(), std::move(rel_path), reexport);
         }
     } else if (loc && !xsink && strcmp(str.c_str(), "qore")
             && qoreFeatureList.find(str.c_str()) != qoreFeatureList.end()) {
         // a builtin feature that the Program has (ex: "debug"), which a compiled program requires as well (qore#8195)
-        qore_program_private::get(*pgm)->addParseModuleImport(str.c_str(), str.c_str(), reexport);
+        qore_program_private::get(*pgm)->addParseModuleImport(str.c_str(), str.c_str(), std::string(), reexport);
     }
 
     if (loc && xsink && qore_has_thread_stack_error(xsink)) {
