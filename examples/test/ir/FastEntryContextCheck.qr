@@ -1,0 +1,131 @@
+#!/usr/bin/env qore
+# Copyright (c) 2026 Qore Technologies, s.r.o. -- SPDX-License-Identifier: MIT
+# calls of the methods of a class of the Program that makes them, through the fast entries of the compiled code (the
+# call of a method of a typed object, of a method of self, and of a static method), under conditions that the Program
+# context of each call decides: the Program's sandbox, and calls from several threads; prints the results, which are the same in every execution mode and with and without the fast
+# entries (qore#8170)
+%modern
+
+const TenantSource = "%modern
+class Maker {
+    private {
+        int base = 1;
+    }
+
+    int make(int n) {
+        return n + base;
+    }
+
+    int twice(int n) {
+        # a call of a method of self
+        return make(n) + make(n);
+    }
+
+    static int next(int n) {
+        return n + 1;
+    }
+}
+class Derived inherits Maker {
+    int make(int n) {
+        return n * 2;
+    }
+}
+object sub mk_maker() {
+    return new Maker();
+}
+object sub mk_derived() {
+    return new Derived();
+}
+# the call sites: calls of a method of a typed object, of a method of self, and of a static method
+int sub call_make(Maker m, int n) {
+    return m.make(n);
+}
+int sub call_twice(Maker m, int n) {
+    return m.twice(n);
+}
+int sub call_next(int n) {
+    return Maker::next(n);
+}
+# warms the call sites: the compiled code is made for the sites that run often
+int sub warm(Maker m) {
+    int sum = 0;
+    for (int i = 0; i < 300; ++i) {
+        sum += call_make(m, i) + call_twice(m, i) + call_next(i);
+    }
+    return sum;
+}
+auto sub call(code c, *softlist<auto> args) {
+    return call_function_args(c, args);
+}
+";
+
+Program sub tenant(string domain, string name) {
+    SandboxManager m();
+    m.setUncontrolledApiPolicy(True);
+    m.setIsolationDomain(domain);
+    Program p(PO_MODERN);
+    p.setSandboxManager(m);
+    p.parse(TenantSource, name);
+    return p;
+}
+
+Program sub plain(string name) {
+    Program p(PO_MODERN);
+    p.parse(TenantSource, name);
+    return p;
+}
+
+string sub result(code c) {
+    try {
+        return sprintf("%y", c());
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf("%s: %s", ex.err, ex.desc);
+    }
+}
+
+# the calls that a Program makes of the methods of its own objects: the results of a sandboxed Program and of a plain one
+sub run_calls(string label, Program p) {
+    object maker = p.callFunction("mk_maker");
+    object derived = p.callFunction("mk_derived");
+    printf("%s, warm: %s\n", label, result(auto sub () { return p.callFunction("warm", maker); }));
+    printf("%s, warm derived: %s\n", label, result(auto sub () { return p.callFunction("warm", derived); }));
+    printf("%s, method: %s\n", label, result(auto sub () { return p.callFunction("call_make", maker, 5); }));
+    printf("%s, derived method: %s\n", label, result(auto sub () { return p.callFunction("call_make", derived, 5); }));
+    printf("%s, self method: %s\n", label, result(auto sub () { return p.callFunction("call_twice", maker, 5); }));
+    printf("%s, derived self method: %s\n", label, result(auto sub () { return p.callFunction("call_twice", derived, 5); }));
+    printf("%s, static method: %s\n", label, result(auto sub () { return p.callFunction("call_next", 5); }));
+}
+
+# 1: the calls of a plain Program and of two sandboxed ones
+run_calls("plain", plain("p"));
+run_calls("sandbox a", tenant("a", "a"));
+run_calls("sandbox b", tenant("b", "b"));
+
+# 2: threads call the warmed sites of a Program at once
+{
+    Program t = plain("t");
+    object maker = t.callFunction("mk_maker");
+    t.callFunction("warm", maker);
+    Counter done();
+    Mutex m();
+    hash<string, int> errors;
+    for (int i = 0; i < 8; ++i) {
+        int tid = i;
+        done.inc();
+        background sub () {
+            on_exit done.dec();
+            int bad = 0;
+            for (int k = 0; k < 500; ++k) {
+                if (t.callFunction("call_make", maker, k) != k + 1 || t.callFunction("call_twice", maker, k) != 2 * (k + 1)
+                    || t.callFunction("call_next", k) != k + 1) {
+                    ++bad;
+                }
+            }
+            m.lock();
+            on_exit m.unlock();
+            errors{tid} = bad;
+        }();
+    }
+    done.waitForZero();
+    printf("threads: %y\n", (map errors{$1}, sort(keys errors)));
+}
