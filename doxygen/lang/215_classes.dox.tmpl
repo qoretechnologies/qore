@@ -408,7 +408,8 @@ softstring MyNamespace::MyClass::myMethod(softint i) {
 
     No warning is raised for a reference in the class itself or in another deprecated class.
     A class compiled with qcc keeps its deprecated flag: a reference to a deprecated class of an AOT-compiled module
-    (see @ref qcc_modules) raises the warning as when the module is loaded from its source.
+    (see @ref qcc_modules), or to a deprecated class of a compiled program in code that the program parses at run
+    time, raises the warning as with the source.
 
     @par Example:
     @code{.py}

@@ -208,10 +208,13 @@ printf(\"runtime warnings: %y\\n\", l);
         string script = tmp.path + "/pgm.q";
         writeFile(script, programCode());
 
-        foreach string mode in (ExecModeHarness::ExecModes) {
-            string out = ExecModeHarness::run(sprintf("%s %s -b --exec-mode=%s %s", env, qore_bin, mode, script),
-                NativeCheck::Jit);
-            assertEq(ProgramResult, trim(out), mode);
+        # the program is interpreted once
+        if (opt == "-O0") {
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                string out = ExecModeHarness::run(sprintf("%s %s -b --exec-mode=%s %s", env, qore_bin, mode, script),
+                    NativeCheck::Jit);
+                assertEq(ProgramResult, trim(out), mode);
+            }
         }
 
         string exe = tmp.path + "/pgm";
