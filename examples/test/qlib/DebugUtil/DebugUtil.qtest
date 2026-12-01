@@ -649,6 +649,14 @@ public class DebugUtilTest inherits QUnit::Test {
         hash<auto> plain = {"h": {"a": 1, "l": (1, {"x": 2})}, "n": 2};
         assertEq(sprintf("%Y", plain).split("\n"), AbstractDebugControl::formatTree(plain));
         assertEq(("[]",), AbstractDebugControl::formatTree(()));
+
+        # keys and strings with control characters are written escaped, as with "%y" and "%Y" (qore#301)
+        hash<auto> esc = {"a\nb": "x\ty", "\"q": 1, "c\\d": {"e\u0085": "\r"}, "p\"": 2};
+        assertEq(sprintf("%y", esc), AbstractDebugControl::formatValue(esc));
+        assertEq(sprintf("%Y", esc).split("\n"), AbstractDebugControl::formatTree(esc));
+        assertEq(("\"a\\nb\": \"x\\ty\"", "\"\\\"q\": 1", "c\\d:", "  \"e\\u0085\": \"\\r\"", "p\": 2"),
+            AbstractDebugControl::formatTree(esc));
+        assertEq(("\"k\\n\": NOTHING",), AbstractDebugControl::formatTree({"k\n": NOTHING}));
     }
 
     describeTests() {

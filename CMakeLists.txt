@@ -112,6 +112,13 @@ set(QORE_AOT_MODULE_OPT_LEVEL "3" CACHE STRING "Optimization level (0-3) for AOT
 option(QORE_QMOD_DEBUGGING
        "Compile the AOT user modules with debugging (qcc -g): their calls report entry and exit to any debugger"
        OFF)
+# the optional-module variants of the AOT user modules (qore#7005): <module>.without-<name>.qmod, compiled without an
+# optional module that the module requests with %try-module, which the module loader uses when that module is missing
+option(QORE_QMOD_OPTIONAL_VARIANTS
+       "Compile the optional-module variants of the AOT user modules (without the modules of QORE_QMOD_OPTIONAL_VARIANT_MODULES)"
+       ON)
+set(QORE_QMOD_OPTIONAL_VARIANT_MODULES "xml;msgpack" CACHE STRING
+    "The optional modules that the AOT user modules that request them with %try-module get variants without")
 
 option(QORE_REQUIRE_SYSTEM_DEPENDENCIES
        "Require installed dependencies instead of downloading and bundling fallback sources"
@@ -371,6 +378,7 @@ set(LIBQORE_QPP_SRC
     lib/QC_FileOutputStream.qpp
     lib/QC_EncodingConversionOutputStream.qpp
     lib/QC_StreamPipe.qpp
+    lib/QC_CallContext.qpp
     lib/QC_Digest.qpp
     lib/QC_WebSocketCloseRecord.qpp
     lib/QC_PipeInputStream.qpp
@@ -507,6 +515,7 @@ set(QORE_DOX_TMPL_SRC
     doxygen/lang/160_overloading.dox.tmpl
     doxygen/lang/165_time_zones.dox.tmpl
     doxygen/lang/170_character_encoding.dox.tmpl
+    doxygen/lang/172_streams.dox.tmpl
     doxygen/lang/175_expressions.dox.tmpl
     doxygen/lang/180_operators.dox.tmpl
     doxygen/lang/185_qore_regex.dox.tmpl
@@ -2060,6 +2069,7 @@ set(LIBQORE_CPP_SRC
     lib/QoreBigFloatNode.cpp
     lib/StreamPipe.cpp
     lib/CompressionTransforms.cpp
+    lib/Base64Transforms.cpp
     lib/EncryptionTransforms.cpp
     lib/Transform.cpp
     lib/QorePseudoMethods.cpp
@@ -2410,6 +2420,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_SOURCE_DIR}/lib/FunctionalOperator.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/StreamPipe.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/CompressionTransforms.cpp\"
+#include \"${CMAKE_SOURCE_DIR}/lib/Base64Transforms.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/EncryptionTransforms.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/Transform.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreSerializable.cpp\"
@@ -2539,6 +2550,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_BINARY_DIR}/QC_StringOutputStream.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_FileOutputStream.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_StreamPipe.cpp\"
+#include \"${CMAKE_BINARY_DIR}/QC_CallContext.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_Digest.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_WebSocketCloseRecord.cpp\"
 #include \"${CMAKE_BINARY_DIR}/QC_PipeInputStream.cpp\"
@@ -3879,11 +3891,8 @@ if (DOXYGEN_FOUND)
     add_custom_target(QORE_DOX_FILES DEPENDS ${QORE_DOX_SRC})
     add_dependencies(QORE_DOX_FILES qpp)
 
-    # get space-separated string from list of generated files
-    string(REPLACE ";" " " QORE_DOX_SRC_STRING "${QORE_DOX_SRC}")
-
-    # get space-separated string from list of generated files
-    string(REPLACE ";" " " QPP_DOX_SRC_STRING "${QPP_DOX_SRC}")
+    _qore_doxygen_paths(QORE_DOX_SRC_STRING ${QORE_DOX_SRC})
+    _qore_doxygen_paths(QPP_DOX_SRC_STRING ${QPP_DOX_SRC})
 
     add_dependencies(libqore QORE_DOX_FILES)
 

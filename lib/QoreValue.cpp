@@ -1165,11 +1165,16 @@ int QoreValue::getAsString(QoreString& str, int format_offset, ExceptionSink* xs
     } else if (isBool()) {
         qore_string_private::get(str)->concatAsciiName(getBool() ? TrueString : FalseString);
     } else if (isChar()) {
-        str.concat("c'");
         SimpleRefHolder<QoreStringNode> ch(makeCharString(getChar(), QCS_UTF8, xsink));
         if (!ch) {
             return -1;
         }
+        // the YAML formats also escape control characters (qore#301)
+        if (q_yaml_format(format_offset)) {
+            str.concat('c');
+            return q_concat_yaml_quoted(str, **ch, '\'', xsink);
+        }
+        str.concat("c'");
         str.concatEscape(*ch, '\'', '\\', xsink);
         if (xsink && *xsink) {
             return -1;
@@ -1187,6 +1192,10 @@ int QoreValue::getAsString(QoreString& str, int format_offset, ExceptionSink* xs
         char buf[8];
         getShortString(buf);
         QoreString tmp(buf, shortStringLen(), QCS_UTF8);
+        // the YAML formats also escape control characters (qore#301)
+        if (q_yaml_format(format_offset)) {
+            return q_concat_yaml_quoted(str, tmp, '"', xsink);
+        }
         str.concat('"');
         str.concatEscape(&tmp, '\"', '\\', xsink);
         if (xsink && *xsink) {
@@ -1226,6 +1235,14 @@ QoreString* QoreValue::getAsString(bool& del, int format_offset, ExceptionSink* 
     }
     if (isChar()) {
         del = true;
+        // the YAML formats render a char as an escaped char literal, as they do when it is in a container (qore#301)
+        if (q_yaml_format(format_offset)) {
+            std::unique_ptr<QoreString> rv(new QoreString(QCS_UTF8));
+            if (getAsString(*rv, format_offset, xsink)) {
+                return nullptr;
+            }
+            return rv.release();
+        }
         QoreString* rv = new QoreString("", QCS_UTF8);
         if (rv->concatUnicode(getChar(), xsink)) {
             delete rv;

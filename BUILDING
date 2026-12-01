@@ -162,8 +162,15 @@ Required for the builtin protobuf module.  Install libprotobuf-dev (Debian/Ubunt
 *) ONNX Runtime (optional)
 	https://onnxruntime.ai/
 Enables the OnnxModel class of the ml module, which runs pre-trained ONNX models; without it, OnnxModel
-raises MISSING-FEATURE-ERROR and all native ML algorithms are still available.  Install onnxruntime-dev
-(Alpine) or onnxruntime (Homebrew), or a release from https://github.com/microsoft/onnxruntime/releases.
+raises MISSING-FEATURE-ERROR and all native ML algorithms are still available.
+On Alpine Linux, install the development package from the community repository.
+
+    apk add onnxruntime-dev
+
+On macOS, install the Homebrew formula.
+
+    brew install onnxruntime
+
 -DQORE_WITH_ONNXRUNTIME=OFF disables it, and -DQORE_REQUIRE_ONNXRUNTIME=ON fails the configuration when
 it cannot be enabled.
 

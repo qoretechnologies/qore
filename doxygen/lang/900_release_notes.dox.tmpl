@@ -108,6 +108,16 @@
     code loads it for that code; load library modules by their name (see @ref program_creator_restrictions;
     <a href="https://github.com/qoretechnologies/qore/issues/7908">issue 7908</a>).
 
+    @par A Backslash at the End of a Line Continues a String
+    A backslash directly before the end of a line in a double-quoted string now removes the line break, so that a long
+    string can be continued on the next line; it was kept as a newline before (see @ref string_escape_chars;
+    <a href="https://github.com/qoretechnologies/qore/issues/786">issue 786</a>).
+
+    @par JIT Debug Information Is Opt-In
+    The JIT no longer emits DWARF debug information or registers its code for debuggers by default; set
+    \c QORE_JIT_DEBUG_INFO (see @ref jit_debugging) for gdb or lldb to see the JIT functions and their source lines
+    (<a href="https://github.com/qoretechnologies/qore/issues/8142">issue 8142</a>).
+
     @par A Deleted Object or a Freed Weak Container Is No Value for a Type
     A deleted object or a freed weak list or hash is @ref nothing for a type that accepts it (ex: \c *int) and a type
     error otherwise (ex: a class type), also to select a variant, for a scalar <tt>cast&lt;&gt;</tt> and \c instanceof
@@ -1265,6 +1275,12 @@
     an object as a nested mapping (<tt>{&lt;C object&gt;: {a: 1}}</tt>); use \c "%n" where the earlier output is
     required; see @ref yaml_format_specifications.
 
+    @par "%y" Escapes Control Characters in Strings
+    The \c "%y" and \c "%Y" @ref string_formatting "format specifiers" write the control characters of strings and
+    chars as escapes (ex: <tt>\\t</tt>, <tt>\\n</tt>, <tt>\\x01</tt>) and quote hash keys with control characters,
+    so that a string or char is written as a %Qore literal; \c "%n" and \c "%N" are unchanged; see
+    @ref yaml_format_escapes.
+
     @par ProgramControl and Breakpoint Objects Are Created for Each Call
     The methods that return @ref Qore::ProgramControl "ProgramControl" and @ref Qore::Breakpoint "Breakpoint" objects
     return a new object for each call, so such objects must be compared by their IDs, not by identity; see
@@ -1598,11 +1614,74 @@
     @ref Qore::Reflection::AbstractVariant::getDeprecationMessage() "getDeprecationMessage()". Compiled modules
     in AOT format v56 omit the message (<a href="https://github.com/qoretechnologies/qore/issues/96">issue 96</a>).
 
+    @par Integer Bit Length and Bit Count
+    @ref <int>::bitLength() "<int>::bitLength()" and @ref <int>::bitCount() "<int>::bitCount()" return the minimal
+    two's-complement bit length excluding the sign bit and the count of bits differing from the sign bit
+    (<a href="https://github.com/qoretechnologies/qore/issues/874">issue 874</a>).
+
+    @par Optional-Module Variants of AOT Modules
+    An AOT module compiled with a module that it requests with \c %try-module is loaded without that module from its
+    variant compiled with <tt>qcc --without-module</tt>, instead of from its source (see
+    @ref qcc_optional_module_variants; <a href="https://github.com/qoretechnologies/qore/issues/7005">issue 7005</a>).
+
+    @par Faster JIT Compilation at Low Optimization Levels
+    The JIT generates the machine code at the level of @ref jit_optimization_level "its optimization level", so
+    \c QORE_JIT_OPT_LEVEL=0 compiles about four times faster than before
+    (<a href="https://github.com/qoretechnologies/qore/issues/8142">issue 8142</a>).
+
     @par Debuggers Get the Runtime's Warnings
     @ref Qore::DebugProgram::onWarning() "DebugProgram::onWarning()" gives a debugger the warnings about the programs
     that it debugs, such as the warning for code compiled without \c qcc \c -g, which DebugProgramControl sends to its
     clients, \c qdbg shows and the VS Code adapter shows in the debug console (see @ref debugging_warnings).
 
+
+    @par Option Descriptions and Usage Text in GetOpt
+    A @ref Qore::GetOpt "GetOpt" option can be given with its description (@ref Qore::GetOptOptionInfo
+    "GetOptOptionInfo"), and @ref Qore::GetOpt::getUsage() "GetOpt::getUsage()" makes the usage text of the options
+    (<a href="https://github.com/qoretechnologies/qore/issues/1664">issue 1664</a>).
+
+    @par Class Constants in qpp
+    The qpp code generator declares the constants of builtin classes (<tt>const Class::NAME = value;</tt> in the
+    class's qpp file), registering and documenting them with the class
+    (<a href="https://github.com/qoretechnologies/qore/issues/1789">issue 1789</a>).
+
+    @par Running Work in the Context of the Submitting Call
+    @ref Qore::get_call_context() "get_call_context()" captures the context of a call and
+    @ref Qore::with_call_context() "with_call_context()" runs work in it on a worker thread, so that the work runs for
+    the caller's application under its restrictions (see @ref sandbox_call_context;
+    <a href="https://github.com/qoretechnologies/qore/issues/6245">issue 6245</a>).
+
+    @par Thread Variables
+    @ref Qore::get_thread_vars() "get_thread_vars()" and @ref Qore::set_thread_var_value() "set_thread_var_value()"
+    read and set the current thread's values of the top-level local and \c thread_local variables of a %Program
+    (<a href="https://github.com/qoretechnologies/qore/issues/2685">issue 2685</a>).
+
+    @par Base64 Stream Transformations
+    @ref Qore::get_base64_encoder() "get_base64_encoder()", @ref Qore::get_base64_decoder() "get_base64_decoder()"
+    and their base64url variants return @ref Qore::Transform "Transform" objects that encode and decode base64 in
+    transformation streams as the base64 functions do
+    (<a href="https://github.com/qoretechnologies/qore/issues/1605">issue 1605</a>).
+
+    @par Truncating and Rounding Dates to a Unit
+    @ref <date>::truncate() "<date>::truncate()" and @ref <date>::round() "<date>::round()" truncate or round a date
+    to a @ref Qore::DateUnit "DateUnit" from microseconds to years in the local time of its time zone (see
+    @ref date_truncation_and_rounding; <a href="https://github.com/qoretechnologies/qore/issues/2947">issue 2947</a>).
+
+    @par Sandboxing Errors Name the Restriction
+    The errors of a class or a constant that the sandboxing restrictions refuse name the functional domain and the
+    parse option that refuses it, as those of functions do, for example <tt>functional domain: FILESYSTEM
+    (restricted by PO_NO_FILESYSTEM)</tt> (see @ref sandboxing;
+    <a href="https://github.com/qoretechnologies/qore/issues/152">issue 152</a>).
+
+    @par Deprecated Classes
+    A class can be declared \c deprecated, and each reference to it by name in parsed code then raises a
+    @ref deprecated-warning "deprecated warning" (see @ref deprecated_classes;
+    <a href="https://github.com/qoretechnologies/qore/issues/95">issue 95</a>).
+
+    @par C++ API for Running Work in the Context of the Submitting Call
+    Binary modules capture and apply the same context with the new \c QoreCallContext and \c QoreCallContextHelper
+    classes (\c qore/QoreCallContext.h; additive in module API 2.4; see @ref interruptible_io_call_context;
+    <a href="https://github.com/qoretechnologies/qore/issues/8158">issue 8158</a>).
 
     @par Machine-readable FTP listings
     @ref Qore::FtpClient::getFeatures() "FtpClient::getFeatures()", @ref Qore::FtpClient::mlsd() "mlsd()", and
@@ -2436,6 +2515,9 @@
         <a href="https://github.com/qoretechnologies/qore/issues/6467">issue 6467</a>)
       - can be loaded first by code without terminal I/O (@ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO")
         (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
+      - a module can tell whether a connection option that names classes is the one that a creator that may load
+        classes gave the connection (see @ref sandbox_lent_connections;
+        <a href="https://github.com/qoretechnologies/qore/issues/5742">issue 5742</a>)
       - see @ref connectionprovider_3_1 for all changes
 
     - @ref dataproviderintro "DataProvider" module
@@ -2563,6 +2645,8 @@
       - see @ref fixedlengthutil_v1_7 for all changes
 
     - @ref fsutilintro "FsUtil" module
+      - @ref FsUtil::walk() visits a directory tree in top-down or bottom-up order with optional symbolic link traversal
+        (see @ref fsutil_v1_5, issue #3000)
       - @ref FsUtil::remove_tree() and @ref FsUtil::TmpDir can remove entries whose names use a different
         encoding from the process
       - see @ref fsutil_v1_4 for all changes
@@ -3190,7 +3274,8 @@
     - @ref qorecryptointro "QoreCrypto": envelope encryption for sensitive long-lived records
     - @ref qoreguardrailsintro "QoreGuardrails": input/output guardrails for AI chat endpoints
     - @ref qorehistoryintro "QoreHistory": history management for %Qore tools
-    - @ref qorellmtypesintro "QoreLlmTypes": provider-neutral LLM types and abstract provider classes
+    - @ref qorellmtypesintro "QoreLlmTypes": provider-neutral LLM types, abstract provider classes and an
+      @ref QoreLlmUtils::LlmThreadPoolExecutor "executor" whose tasks run in the submitting call's context
     - @ref qorellmutilsintro "QoreLlmUtils": pluggable LLM backend abstraction for chat completions
     - @ref qoremediautilsintro "QoreMediaUtils": provider-neutral generative media (image and video)
     - @ref qoremlutilsintro "QoreMLUtils": hyperparameter optimization and model explainability
@@ -3289,6 +3374,27 @@
       that uses the variable, not in the namespace of the code that used it first; a use with the namespace path
       aborted a debug build (see @ref global_variable_type_resolution;
       <a href="https://github.com/qoretechnologies/qore/issues/8047">issue 8047</a>)
+    - @ref Qore::parse_base64_string() "parse_base64_string()" accepts a line break directly before the padding, as
+      @ref Qore::make_base64_string() "make_base64_string()" writes with a maximum line length, and
+      @ref Qore::parse_base64_url_string() "parse_base64_url_string()" a line break at the end of the data
+      (<a href="https://github.com/qoretechnologies/qore/issues/8164">issue 8164</a>)
+
+    - @ref <date>::midnight() "<date>::midnight()" and @ref Qore::get_midnight() "get_midnight()" give the first
+      instant of the local day in a time zone whose clock is changed at midnight, instead of a time on the previous
+      day or the second midnight (<a href="https://github.com/qoretechnologies/qore/issues/8165">issue 8165</a>)
+    - a @ref date_local_time_conversion "local time converted to a date" in a time zone whose UTC offset was far from
+      its current standard offset (ex: \c Pacific/Apia in 2011) gives the instant with that local time instead of one
+      an hour or more away (<a href="https://github.com/qoretechnologies/qore/issues/8178">issue 8178</a>)
+    - adding or subtracting @ref date_calendar_arithmetic_local_time "years, months or days" keeps the local time of
+      day on the target day near a UTC offset change, instead of giving an instant an hour or more away, and resolves a
+      local time in a gap or an overlap as date construction does
+      (<a href="https://github.com/qoretechnologies/qore/issues/8184">issue 8184</a>)
+
+
+    - a read of <tt>self.</tt><em>member</em> in a method of a deleted object raises \c OBJECT-ALREADY-DELETED, as a
+      read of the member by its name does, instead of giving no value after running the class's member gate on the
+      deleted object (@ref deleted_object_member_reads;
+      <a href="https://github.com/qoretechnologies/qore/issues/1223">issue 1223</a>)
     - a @ref Qore::Program "Program" created while restricted code is on the call stack takes and locks the
       functional-domain restrictions of that code whatever code creates it, and no code is parsed for that code in a
       Program with fewer restrictions (@ref program_creator_restrictions;
@@ -3305,6 +3411,9 @@
       listener by its name or bind address find the first listener of a server (ID 0), and the stop of a listener
       added on a random port releases its bind address, so that the port can be bound again
       (<a href="https://github.com/qoretechnologies/qore/issues/8055">issue 8055</a>)
+    - the @ref qore_cmake_module_docs "CMake module documentation SDK" builds documentation and renders Graphviz
+      diagrams when source or build directory names contain spaces
+      (<a href="https://github.com/qoretechnologies/qore/issues/4102">issue 4102</a>)
     - a locked Program accepts a parse directive or a @ref Qore::Program::setParseOptions() "setParseOptions()" call
       that sets only options in effect, and a @ref Qore::Program::disableParseOptions() "disableParseOptions()" call
       that disables only options that are not, as they change nothing; the lock applies to every change as before
@@ -3328,6 +3437,9 @@
       consecutive errors, so a persistent error such as \c EMFILE no longer causes a busy loop (see
       @ref HttpServerAsyncIo::HttpAcceptErrorBackoff "HttpAcceptErrorBackoff" and
       <a href="https://github.com/qoretechnologies/qore/issues/8029">issue 8029</a>)
+    - the AST interpreter raises one \c STACK-LIMIT-EXCEEDED exception where the stack limit is reached at the start
+      of a statement; it raised it again for every statement left in the blocks that the exception left, chained to
+      the first (<a href="https://github.com/qoretechnologies/qore/issues/8171">issue 8171</a>)
     - a stack overflow in the primary thread of a process with a large environment raises \c STACK-LIMIT-EXCEEDED on
       Linux and macOS; it crashed the process, as the stack limit did not account for the arguments and environment at
       the top of the stack (see get_stack_size();

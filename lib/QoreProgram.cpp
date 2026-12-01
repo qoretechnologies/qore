@@ -368,6 +368,12 @@ std::string qore_describe_source_domains(int64 dom) {
     return rv;
 }
 
+int64 qore_parse_options_denied_domains(const QoreParseOptions& po, int64 domain) {
+    QoreParseOptions dom(domain);
+    QoreParseOptions allow = dom & QoreParseOptions::POSITIVE_OPTIONS;
+    return ((dom & ~QoreParseOptions::POSITIVE_OPTIONS & po) | (allow & ~po)).getLo();
+}
+
 ParseOptionMaps::ParseOptionMaps() {
     doMap(PO_NO_GLOBAL_VARS, "PO_NO_GLOBAL_VARS");
     doMap(PO_NO_SUBROUTINE_DEFS, "PO_NO_SUBROUTINE_DEFS");
@@ -4701,6 +4707,120 @@ const QoreClass* qore_program_private::findClassCanonical(const char* path, Exce
     return runtimeFindClassImpl<false>(path, xsink);
 }
 
+QoreHashNode* qore_program_private::getThreadVars(ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> rv(getTopLevelLocalVars(xsink, true), xsink);
+    if (!rv) {
+        return nullptr;
+    }
+    std::vector<std::pair<std::string, Var*>> vars;
+    {
+        ProgramRuntimeParseAccessHelper pah(xsink, pgm);
+        if (*xsink) {
+            return nullptr;
+        }
+        qore_root_ns_private::get(*RootNS)->getThreadVars(vars);
+    }
+    for (auto& i : vars) {
+        ReferenceHolder<QoreHashNode> v(new QoreHashNode(autoTypeInfo), xsink);
+        v->setKeyValue("type", new QoreStringNode("thread_local"), xsink);
+        v->setKeyValue("value", i.second->eval(), xsink);
+        qore_set_local_var_debug_type(**v, i.second->getTypeInfo(), xsink);
+        if (*xsink) {
+            return nullptr;
+        }
+        // a variable of the root namespace with the name of a top-level local variable is given with "::"
+        std::string key = rv->existsKey(i.first.c_str()) ? "::" + i.first : i.first;
+        rv->setKeyValue(key.c_str(), v.release(), xsink);
+    }
+    return rv.release();
+}
+
+int qore_program_private::setThreadVarValue(const char* name, QoreValue val, ExceptionSink* xsink) {
+    ValueHolder holder(val, xsink);
+
+    // a top-level local variable instantiated in the thread
+    if (strncmp(name, "::", 2)) {
+        ThreadLocalProgramData* tlpd = nullptr;
+        {
+            AutoLocker al(tlock);
+            pgm_data_map_t::iterator i = pgm_data_map.find(get_thread_program_data());
+            if (i != pgm_data_map.end()) {
+                tlpd = i->second;
+            }
+        }
+        const LVList* lvl = sb.getLVList();
+        if (tlpd && lvl) {
+            unsigned n = std::min(static_cast<unsigned>(lvl->size()), tlpd->inst_count);
+            for (unsigned i = sb.getInheritedLocalVarCount(); i < n; ++i) {
+                const LocalVar* lv = lvl->lv[i];
+                if (strcmp(lv->getName(), name)) {
+                    continue;
+                }
+                if (lv->closureUse()) {
+                    ClosureVarValue* cvv = tlpd->cvstack.try_find(lv->getName());
+                    if (!cvv) {
+                        break;
+                    }
+                    return qore_store_with_bind_retry(xsink, false, holder.release(),
+                        [cvv](LValueHelper& lvh) -> int {
+                            return cvv->getLValue(lvh, false);
+                        },
+                        [](LValueHelper& lvh, QoreValue v) -> int {
+                            return lvh.assign(v, "<API assignment>");
+                        });
+                }
+                LocalVarValue* lvv = tlpd->lvstack.findMaybe(lv);
+                if (!lvv) {
+                    break;
+                }
+                // AOT-compiled code that keeps the variable in native code would not see the value: never set it
+                // silently
+                if (lv->getAOTNativeStorage() & LocalVar::AOT_NATIVE_STORAGE) {
+                    qore_raise_native_local_set_error(name, xsink);
+                    return -1;
+                }
+                // converted to the declared type of the variable, or refused, as an assignment in the code
+                return qore_store_with_bind_retry(xsink, false, holder.release(),
+                    [lv, lvv](LValueHelper& lvh) -> int {
+                        return lv->getLValueForValue(*lvv, lvh);
+                    },
+                    [](LValueHelper& lvh, QoreValue v) -> int {
+                        return lvh.assign(v, "<API assignment>");
+                    });
+            }
+        }
+    } else {
+        name += 2;
+    }
+
+    const qore_ns_private* vns = nullptr;
+    Var* v;
+    {
+        ProgramRuntimeParseAccessHelper pah(xsink, pgm);
+        if (*xsink) {
+            return -1;
+        }
+        v = qore_root_ns_private::runtimeFindGlobalVar(*RootNS, name, vns);
+    }
+
+    // a global variable that is not thread_local is never set: it is shared by every thread
+    if (!v || !v->isThreadLocal()) {
+        xsink->raiseException("UNKNOWN-VARIABLE", "there is no top-level local variable or thread_local variable "
+            "\"%s\"", name);
+        return -1;
+    }
+
+    // the current thread's value; a store whose check records reference elements is made again after they have been
+    // bound with no lvalue lock held (qore#7391)
+    return qore_store_with_bind_retry(xsink, false, holder.release(),
+        [v](LValueHelper& lvh) -> int {
+            return v->getLValue(lvh, false);
+        },
+        [](LValueHelper& lvh, QoreValue val) -> int {
+            return lvh.assign(val, "<API assignment>");
+        });
+}
+
 int qore_program_private::setGlobalVarValue(const char* name, QoreValue val, ExceptionSink* xsink) {
    ValueHolder holder(val, xsink);
 
@@ -4738,7 +4858,7 @@ int qore_program_private::setGlobalVarValue(const char* name, QoreValue val, Exc
       });
 }
 
-QoreHashNode* qore_program_private::getTopLevelLocalVars(ExceptionSink* xsink) {
+QoreHashNode* qore_program_private::getTopLevelLocalVars(ExceptionSink* xsink, bool mark_native) {
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
     ThreadLocalProgramData* tlpd = nullptr;
     {
@@ -4769,6 +4889,14 @@ QoreHashNode* qore_program_private::getTopLevelLocalVars(ExceptionSink* xsink) {
         } else {
             LocalVarValue* lvv = tlpd->lvstack.findMaybe(lv);
             if (!lvv) {
+                continue;
+            }
+            // AOT-compiled code that keeps the variable in native code has the value; the frame's copy is not it
+            if (mark_native && (lv->getAOTNativeStorage() & LocalVar::AOT_NATIVE_STORAGE)) {
+                qore_add_unavailable_local(**rv, *lv, xsink);
+                if (*xsink) {
+                    return nullptr;
+                }
                 continue;
             }
             v->setKeyValue("type", new QoreStringNode("local"), xsink);

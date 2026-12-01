@@ -54,6 +54,18 @@ class QoreSandboxMemoryAccount;
 
 DLLLOCAL extern const char* STATIC_UTC;
 
+//! the time around an instant in which the UTC offset of a zone at the instant is in effect (qore#8178)
+/** The UTC offset at the instant is the UTC offset at every time from \c since seconds before the instant up to, but
+    not including, \c until seconds after it; either value can be less than the actual time to a change of the UTC
+    offset (0 if it is not known), and \c UINT64_MAX means that the UTC offset does not change on that side
+*/
+struct QoreUTCOffsetSpan {
+    //! seconds before the instant in which the UTC offset is the same
+    uint64_t since = 0;
+    //! seconds after the instant in which the UTC offset is the same
+    uint64_t until = 0;
+};
+
 // transition info structure
 struct QoreTransitionInfo {
    int32_t     utcoff;  // UTC offset in seconds east (negative for west)
@@ -99,11 +111,13 @@ public:
         @param since if not null, the number of seconds from the last transition of the rule at or before the given
         time is returned here, or UINT64_MAX if the rule has no transition then (a rule without daylight saving time,
         or with daylight saving time all year)
+        @param span if not null, the time around the given time in which the UTC offset is the same is returned here
+        (qore#8178)
 
         @return the UTC offset in seconds east
     */
     DLLLOCAL int getUTCOffset(int64 epoch_offset, bool& is_dst, const char*& zone_name,
-            uint64_t* since = nullptr) const;
+            uint64_t* since = nullptr, QoreUTCOffsetSpan* span = nullptr) const;
 
     //! returns the UTC offset of standard time in seconds east
     DLLLOCAL int getStandardOffset() const {
@@ -171,7 +185,11 @@ protected:
     bool has_dst;
 
     // returns the UTC offset and local time zone name for the given time given as seconds from the epoch (1970-01-01Z)
-    DLLLOCAL virtual int getUTCOffsetImpl(int64 epoch_offset, bool& is_dst, const char*& zone_name) const = 0;
+    /** if \a span is not null, the time around the given time in which the UTC offset is the same is returned there
+        (qore#8178)
+    */
+    DLLLOCAL virtual int getUTCOffsetImpl(int64 epoch_offset, bool& is_dst, const char*& zone_name,
+            QoreUTCOffsetSpan* span) const = 0;
 
     //! for creating offset zones
     DLLLOCAL AbstractQoreZoneInfo(int n_utcoff, const std::string& n_name) : name(n_name), utcoff(n_utcoff), has_dst(false) {
@@ -200,18 +218,33 @@ public:
     DLLLOCAL int getUTCOffset(int64 epoch_offset) const {
         const char* temp;
         bool is_dst;
-        return getUTCOffsetImpl(epoch_offset, is_dst, temp);
+        return getUTCOffsetImpl(epoch_offset, is_dst, temp, nullptr);
+    }
+
+    // returns the UTC offset for the given time given as seconds from the epoch (1970-01-01Z) and the time around it
+    // in which the UTC offset is the same (qore#8178)
+    DLLLOCAL int getUTCOffset(int64 epoch_offset, QoreUTCOffsetSpan& span) const {
+        const char* temp;
+        bool is_dst;
+        return getUTCOffsetImpl(epoch_offset, is_dst, temp, &span);
     }
 
     // returns the UTC offset and local time zone name for the given time given as seconds from the epoch (1970-01-01Z)
     DLLLOCAL int getUTCOffset(int64 epoch_offset, bool& is_dst) const {
         const char* temp;
-        return getUTCOffsetImpl(epoch_offset, is_dst, temp);
+        return getUTCOffsetImpl(epoch_offset, is_dst, temp, nullptr);
     }
 
     // returns the UTC offset and local time zone name for the given time given as seconds from the epoch (1970-01-01Z)
     DLLLOCAL int getUTCOffset(int64 epoch_offset, bool& is_dst, const char*& zone_name) const {
-        return getUTCOffsetImpl(epoch_offset, is_dst, zone_name);
+        return getUTCOffsetImpl(epoch_offset, is_dst, zone_name, nullptr);
+    }
+
+    // returns the UTC offset and local time zone name for the given time given as seconds from the epoch (1970-01-01Z)
+    // and, if \a span is not null, the time around it in which the UTC offset is the same (qore#8178)
+    DLLLOCAL int getUTCOffset(int64 epoch_offset, bool& is_dst, const char*& zone_name, QoreUTCOffsetSpan* span)
+            const {
+        return getUTCOffsetImpl(epoch_offset, is_dst, zone_name, span);
     }
 
     // returns true if the zone has daylight savings time ever
@@ -233,6 +266,17 @@ public:
     // returns the UTC offset for the given time given as seconds from the epoch (1970-01-01Z)
     DLLLOCAL static int getUTCOffset(const AbstractQoreZoneInfo* zone, int64 epoch_offset) {
         return zone ? zone->getUTCOffset(epoch_offset) : 0;
+    }
+
+    // returns the UTC offset for the given time given as seconds from the epoch (1970-01-01Z) and the time around it
+    // in which the UTC offset is the same (qore#8178)
+    DLLLOCAL static int getUTCOffset(const AbstractQoreZoneInfo* zone, int64 epoch_offset, QoreUTCOffsetSpan& span) {
+        if (zone) {
+            return zone->getUTCOffset(epoch_offset, span);
+        }
+        span.since = UINT64_MAX;
+        span.until = UINT64_MAX;
+        return 0;
     }
 
     // returns the UTC offset and local time zone name for the given time given as seconds from the epoch (1970-01-01Z)
@@ -269,9 +313,14 @@ public:
 // implements a simple offset from UTC
 class QoreOffsetZoneInfo : public AbstractQoreZoneInfo {
 protected:
-   DLLLOCAL virtual int getUTCOffsetImpl(int64 epoch_offset, bool& is_dst, const char*& zone_name) const {
+   DLLLOCAL virtual int getUTCOffsetImpl(int64 epoch_offset, bool& is_dst, const char*& zone_name,
+         QoreUTCOffsetSpan* span) const {
       zone_name = name.c_str();
       is_dst = false;
+      if (span) {
+         span->since = UINT64_MAX;
+         span->until = UINT64_MAX;
+      }
       return utcoff;
    }
 public:
@@ -304,7 +353,8 @@ protected:
    std::unique_ptr<QorePosixTzRule> footer;
 
    // returns the UTC offset and local time zone name for the given time given as seconds from the epoch (1970-01-01Z)
-   DLLLOCAL virtual int getUTCOffsetImpl(int64 epoch_offset, bool& is_dst, const char*& zone_name) const;
+   DLLLOCAL virtual int getUTCOffsetImpl(int64 epoch_offset, bool& is_dst, const char*& zone_name,
+         QoreUTCOffsetSpan* span) const;
 
    // parses the TZif data in the given buffer; returns 0 for OK, -1 if an exception was raised
    DLLLOCAL int parse(const unsigned char* data, size_t len, const char* fn, ExceptionSink* xsink);
@@ -372,7 +422,8 @@ protected:
    //! the zone with the data
    const AbstractQoreZoneInfo* target;
 
-   DLLLOCAL virtual int getUTCOffsetImpl(int64 epoch_offset, bool& is_dst, const char*& zone_name) const;
+   DLLLOCAL virtual int getUTCOffsetImpl(int64 epoch_offset, bool& is_dst, const char*& zone_name,
+         QoreUTCOffsetSpan* span) const;
 };
 
 struct stat;
@@ -395,7 +446,8 @@ protected:
    SYSTEMTIME daylight_date, standard_date;
 
    // returns the UTC offset and local time zone name for the given time given as seconds from the epoch (1970-01-01Z)
-   DLLLOCAL virtual int getUTCOffsetImpl(int64 epoch_offset, bool& is_dst, const char*& zone_name) const;
+   DLLLOCAL virtual int getUTCOffsetImpl(int64 epoch_offset, bool& is_dst, const char*& zone_name,
+         QoreUTCOffsetSpan* span) const;
 
    // given a year, get the epoch offsets in seconds for DST and standard time
    DLLLOCAL void getTransitions(int year, int64 &dst, int64 &std) const;

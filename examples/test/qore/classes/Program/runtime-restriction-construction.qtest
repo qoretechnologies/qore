@@ -96,7 +96,8 @@ class RuntimeRestrictionConstructionTest inherits QUnit::Test {
             }
             foreach string cls in ("W", "WC", "M", "MC") {
                 rv += sprintf("%s: create_object %s: CREATE-OBJECT-ERROR: current Program sandboxing "
-                    "restrictions do not allow access to the '%s' class\n", label, cls, cls);
+                    "restrictions do not allow access to the '%s' class; functional domain: NETWORK (restricted by "
+                    "PO_NO_NETWORK)\n", label, cls, cls);
             }
         }
         foreach hash<auto> i in (ModuleCases.pairIterator()) {

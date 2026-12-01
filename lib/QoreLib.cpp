@@ -1431,7 +1431,8 @@ bool QoreFormatBoundsContext::elideElements(QoreString& str, size_t count, size_
     return overBudget(str);
 }
 
-int QoreFormatBoundsContext::renderString(QoreString& str, const QoreStringNode* val, ExceptionSink* xsink) {
+int QoreFormatBoundsContext::renderString(QoreString& str, const QoreStringNode* val, int foff,
+        ExceptionSink* xsink) {
     size_t rem = remaining(str);
     if (val->strlen() <= rem) {
         return 0;
@@ -1442,18 +1443,26 @@ int QoreFormatBoundsContext::renderString(QoreString& str, const QoreStringNode*
     }
 
     // the budget is in bytes and substr() takes characters, so the string rendered here can be longer than the
-    // budget in a multi-byte encoding; the budget check made before the next value is rendered ends the output
-    // in any case
+    // budget in a multi-byte encoding, as can the escapes of the YAML formats (up to 6 bytes for a character); the
+    // budget check made before the next value is rendered ends the output in any case
     SimpleRefHolder<QoreStringNode> sub(val->substr(0, static_cast<qore_offset_t>(rem), xsink));
     if (*xsink) {
         return -1;
     }
-    str.concat('"');
-    str.concatEscape(*sub, '"', '\\', xsink);
-    if (*xsink) {
-        return -1;
+    // the YAML formats also escape control characters (qore#301)
+    if (q_yaml_format(foff)) {
+        if (q_concat_yaml_quoted(str, **sub, '"', xsink)) {
+            return -1;
+        }
+    } else {
+        str.concat('"');
+        str.concatEscape(*sub, '"', '\\', xsink);
+        if (*xsink) {
+            return -1;
+        }
+        str.concat('"');
     }
-    str.concat("\"...<truncated>");
+    str.concat("...<truncated>");
     truncated = true;
     return 1;
 }
@@ -1841,6 +1850,22 @@ static void concatASCII(QoreString &str, unsigned char c) {
     }
 }
 
+void qore_base64_raise_premature_end(ExceptionSink* xsink, size_t offset) {
+    xsink->raiseException("BASE64-PARSE-ERROR", "premature end of base64 string at string byte offset %lu",
+        static_cast<unsigned long>(offset));
+}
+
+void qore_base64_raise_invalid_char(ExceptionSink* xsink, char c, bool url) {
+    QoreStringNode* desc = new QoreStringNode;
+    concatASCII(*desc, c);
+    if (url) {
+        desc->concat(" is an invalid base64-url character according to RFC-4648");
+    } else {
+        desc->concat(" is an invalid base64 character");
+    }
+    xsink->raiseException("BASE64-PARSE-ERROR", desc);
+}
+
 static char get_base64_value(ExceptionSink* xsink, const char* buf, size_t &offset, bool end_ok, bool url = false) {
     while (buf[offset] == '\n' || buf[offset] == '\r') {
         ++offset;
@@ -1875,18 +1900,10 @@ static char get_base64_value(ExceptionSink* xsink, const char* buf, size_t &offs
 
     if (!c) {
         if (!end_ok) {
-            xsink->raiseException("BASE64-PARSE-ERROR", "premature end of base64 string at string byte offset %lu",
-                offset);
+            qore_base64_raise_premature_end(xsink, offset);
         }
     } else {
-        QoreStringNode* desc = new QoreStringNode;
-        concatASCII(*desc, c);
-        if (url) {
-            desc->concat(" is an invalid base64-url character according to RFC-4648");
-        } else {
-            desc->concat(" is an invalid base64 character");
-        }
-        xsink->raiseException("BASE64-PARSE-ERROR", desc);
+        qore_base64_raise_invalid_char(xsink, c, url);
     }
     return -1;
 }
@@ -1923,6 +1940,10 @@ static BinaryNode* parse_base64_intern(ExceptionSink* xsink, const char* buf, in
 
         // check special cases
         ++pos;
+        // line breaks can come before the padding as before every character (RFC-2045; qore#8164)
+        while (buf[pos] == '\n' || buf[pos] == '\r') {
+            ++pos;
+        }
         if (buf[pos] == '=' || (url && !buf[pos])) {
             break;
         }
@@ -1941,6 +1962,10 @@ static BinaryNode* parse_base64_intern(ExceptionSink* xsink, const char* buf, in
 
         // check special cases
         ++pos;
+        // line breaks can come before the padding as before every character (RFC-2045; qore#8164)
+        while (buf[pos] == '\n' || buf[pos] == '\r') {
+            ++pos;
+        }
         if (buf[pos] == '=' || (url && !buf[pos])) {
             break;
         }
@@ -6092,5 +6117,16 @@ void qore_dbg_fail_lvalue_temp_save(int64 n) {
 
 bool qore_dbg_lvalue_temp_save_fails() {
     return qore_dbg_lvalue_temp_save_fail_countdown && !--qore_dbg_lvalue_temp_save_fail_countdown;
+}
+
+//! the allocations of the setup of calls left in this thread before one fails; 0: none fails
+static thread_local int64 qore_dbg_call_setup_fail_countdown = 0;
+
+void qore_dbg_fail_call_setup(int64 n) {
+    qore_dbg_call_setup_fail_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_call_setup_fails() {
+    return qore_dbg_call_setup_fail_countdown && !--qore_dbg_call_setup_fail_countdown;
 }
 #endif

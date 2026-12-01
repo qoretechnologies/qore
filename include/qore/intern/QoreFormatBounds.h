@@ -82,9 +82,15 @@ public:
     DLLLOCAL bool elideElements(QoreString& str, size_t count, size_t total);
 
     //! renders a string subject to the byte limit
-    /** @return 0 if the string must be rendered by the caller, 1 if it was rendered here
+    /** @param str the output string
+        @param val the string to render
+        @param foff the format offset; control characters are also escaped in the YAML formats (qore#301)
+        @param xsink Qore-language exceptions are raised here
+
+        @return 0 if the string must be rendered by the caller, 1 if it was rendered here, -1 if a Qore-language
+        exception was raised
     */
-    DLLLOCAL int renderString(QoreString& str, const QoreStringNode* val, ExceptionSink* xsink);
+    DLLLOCAL int renderString(QoreString& str, const QoreStringNode* val, int foff, ExceptionSink* xsink);
 
 private:
     typedef std::map<const AbstractQoreNode*, unsigned> nmap_t;

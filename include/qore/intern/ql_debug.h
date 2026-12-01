@@ -292,6 +292,11 @@ DLLLOCAL size_t qore_dbg_registered_qore_ops();
 //! Returns True if dbg_http3_client_hide_error() makes the HTTP/3 client poll operations report no error
 DLLLOCAL bool qore_dbg_h3_client_error_hidden();
 
+//! Returns True once after dbg_http3_client_inject_bodiless_items() armed it: the HTTP/3 client poll operation that
+//! calls it dispatches two items without data, status or end before the next body data of a streamed response
+//! (qore#8179)
+DLLLOCAL bool qore_dbg_h3_client_take_bodiless_items();
+
 //! Counts a call of Socket::isHttp2() made off the I/O thread that queried the TLS state with a poll operation, as no
 //! negotiation result was recorded (qore#7223); read with dbg_is_http2_poll_count()
 DLLLOCAL void qore_dbg_note_is_http2_poll();
@@ -393,6 +398,12 @@ DLLLOCAL bool qore_dbg_hash_foreign_member_hash();
 //! returns the sites of keyed containers recorded by QORE_KEYED_HASH_SITE(): site -> the hash of the probe of its
 //! hasher (qore#7750)
 DLLLOCAL std::map<std::string, uint64_t> qore_dbg_get_keyed_hash_sites();
+
+//! the debug table of the sites of the smart locks held exclusively (qore#8166) in a child created with fork(): kept
+//! when no other thread holds its lock, and, when another thread holds it, the lock is free and the table empty (the
+//! old one abandoned, still reachable) in the child, and the parent's table is unchanged; returns 0 if so, or a mask
+//! of the checks that failed
+DLLLOCAL int qore_dbg_ut_fork_smart_lock_sites();
 
 //! notes that thread \a tid starts waiting on a lock, for dbg_lock_wait_wait(); called by VLock::waitOn()
 DLLLOCAL void qore_dbg_note_lock_wait(const AbstractSmartLock* asl, int tid);
@@ -510,6 +521,10 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! HttpClientConnectionManagerBase::acquireConnectionImpl() was called to acquire a connection for a request, before
     //! it checks whether the manager is shut down or retired (qore#7741)
     AcquireStart,
+    //! an HTTP/1.1, HTTP/2 or HTTP/3 client poll operation queued the end of a streamed response for its reader and
+    //! is about to close the stream's channel (the I/O thread, or for an HTTP/3 response that arrived before its
+    //! request was registered, the thread that registered it; qore#8145)
+    StreamEndClose,
     //! the number of hold points
     Count,
 };

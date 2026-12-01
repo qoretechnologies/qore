@@ -163,6 +163,36 @@ static inline bool qore_sandboxed_code_active() {
     return __builtin_expect(qore_sandboxed_code_present.load(std::memory_order_relaxed), 0);
 }
 
+//! True once a sandbox manager has been created or the code of a Program has been marked sandboxed in the process;
+//! never cleared (qore#7374)
+/** Set with release ordering by qore_note_sandbox_seen(), which the constructor of QoreSandboxManager (the only one)
+    and qore_program_private::setSandboxedFlag() call before the manager or the Program's mark can be seen by other
+    code: while it is not set, no sandbox manager exists and no Program is sandboxed, so no code is sandboxed or
+    governed by a sandbox, and the checks that classify the calling code (qore_caller_sandbox_state_intern() and the
+    lookups of the governing sandbox managers) answer at once with what they answer for code that no sandbox governs.
+    Read with acquire ordering by qore_sandbox_seen().  See design/sandbox-trusted-fast-path.md.
+*/
+DLLLOCAL extern std::atomic<bool> qore_sandbox_seen_flag;
+
+//! Returns true once a sandbox manager has been created or a Program has been marked sandboxed (qore#7374)
+/** An acquire load: a thread that finds a sandbox manager or a sandboxed Program (through any synchronization) finds
+    the flag set in its later reads; a thread that finds the flag not set gets the answers of the checks as they were
+    when no sandbox existed (see qore_sandbox_seen_flag).  The layout favors the fast path, which is what the flag is
+    for: a process with a sandbox takes the branch
+*/
+static inline bool qore_sandbox_seen() {
+    return __builtin_expect(qore_sandbox_seen_flag.load(std::memory_order_acquire), 0);
+}
+
+//! Sets qore_sandbox_seen_flag (release); called by the constructor of QoreSandboxManager and by
+//! qore_program_private::setSandboxedFlag() (qore#7374)
+DLLLOCAL void qore_note_sandbox_seen();
+
+#ifdef DEBUG
+//! Counts a call of qore_program_private::setSandboxedFlag() (debug builds, tests; qore#7374)
+DLLLOCAL void qore_dbg_sandbox_mark_counted();
+#endif
+
 //! Process-wide epoch incremented whenever a callable method table changes or a class or hashdecl is destroyed
 /** A dispatch cache keyed by class, hashdecl or type pointers matches only entries made in the current epoch: the
     increment at destruction makes every entry naming the destroyed metadata stale before its memory can be reused
@@ -4244,7 +4274,10 @@ public:
             been built, on the pseudo-classes and on the tombstone classes when they are created, and kept by copies;
             every other builtin class, whenever it is created, is a binary module's (isTypeOwnerModule(), qore#7533)
         */
-        not_module_decl : 1 = false
+        not_module_decl : 1 = false,
+        //! the class was declared with the \c deprecated modifier: a reference to it raises a \c deprecated parse
+        //! warning (qore#95)
+        deprecated : 1 = false
         ;
 
     // the flags below were bits of the word above: they are written after the class can be in use by other threads, and
@@ -8182,6 +8215,25 @@ public:
     DLLLOCAL static void setPublic(QoreClass& qc) {
         qc.priv->setPublic();
     }
+
+    DLLLOCAL static bool isDeprecated(const QoreClass& qc) {
+        return qc.priv->deprecated;
+    }
+
+    DLLLOCAL static void setDeprecated(QoreClass& qc) {
+        qc.priv->deprecated = true;
+    }
+
+    //! raises a \c deprecated parse warning for a reference to the class at \a loc if it is deprecated (qore#95)
+    /** No warning is raised for a reference in the class itself, or in another deprecated class
+
+        @param loc the location of the reference
+        @param ctx the class whose code has the reference, if any
+    */
+    DLLLOCAL void parseCheckDeprecated(const QoreProgramLocation* loc, const qore_class_private* ctx) const;
+
+    //! raises a \c deprecated parse warning for a reference to the class at \a loc in the code being parsed
+    DLLLOCAL void parseCheckDeprecated(const QoreProgramLocation* loc) const;
 
     DLLLOCAL static void setFinal(QoreClass& qc) {
         assert(!qc.priv->final);

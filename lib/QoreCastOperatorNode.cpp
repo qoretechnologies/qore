@@ -30,6 +30,7 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/QoreStatementTemps.h"
+#include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/QoreNamespaceIntern.h"
 #include "qore/intern/QoreClassIntern.h"
@@ -816,8 +817,25 @@ QoreValue QoreScalarCastOperatorNode::castValueToType(const QoreTypeInfo* typeIn
     return castValueToTypeImpl<false>(typeInfo, or_nothing, inner, xsink, {});
 }
 
-QoreValue QoreScalarCastOperatorNode::castValue(QoreValue inner, ExceptionSink* xsink) const {
+//! Raises MEMORY-ALLOCATION-ERROR for memory that a cast of compiled code cannot allocate (qore#8176)
+/** castValue() is the cast of the IR interpreter and of native code: the copy of the list or hash that it converts, or
+    the value that it makes, can fail for lack of memory, which the code then takes as any exception of the cast; the
+    std::bad_alloc failed the call of the code in the IR interpreter, past the try blocks of its function, and ended the
+    process in native code.  Without a sink, the std::bad_alloc goes on to the caller
+*/
+static QoreValue qore_cast_raise_allocation_failure(ExceptionSink* xsink) {
+    if (!xsink) {
+        throw;
+    }
+    qore_raise_allocation_failure(xsink, "a cast");
+    return QoreValue();
+}
+
+QoreValue QoreScalarCastOperatorNode::castValue(QoreValue inner, ExceptionSink* xsink) const try {
     return castValueToType(typeInfo, or_nothing, inner, xsink);
+} catch (const std::bad_alloc&) {
+    // see qore_cast_raise_allocation_failure()
+    return qore_cast_raise_allocation_failure(xsink);
 }
 
 template <bool Lexical>
@@ -907,11 +925,14 @@ QoreValue QoreClassCastOperatorNode::evalImpl(bool& needs_deref, ExceptionSink* 
     return rv.takeValue(needs_deref);
 }
 
-QoreValue QoreClassCastOperatorNode::castValue(QoreValue inner, ExceptionSink* xsink) const {
+QoreValue QoreClassCastOperatorNode::castValue(QoreValue inner, ExceptionSink* xsink) const try {
     if (QoreClassCastOperatorNode::checkValue(xsink, inner, false)) {
         return QoreValue();
     }
     return inner.needsRef() ? inner.refSelf() : inner;
+} catch (const std::bad_alloc&) {
+    // see qore_cast_raise_allocation_failure()
+    return qore_cast_raise_allocation_failure(xsink);
 }
 
 //! Resolves the hashdecl of a cast whose hashdecl has type parameters or was deferred at parse time
@@ -988,8 +1009,11 @@ QoreValue QoreHashDeclCastOperatorNode::evalImpl(bool& needs_deref, ExceptionSin
     return evalImplInternal<false>(needs_deref, xsink);
 }
 
-QoreValue QoreHashDeclCastOperatorNode::castValue(QoreValue inner, ExceptionSink* xsink) const {
+QoreValue QoreHashDeclCastOperatorNode::castValue(QoreValue inner, ExceptionSink* xsink) const try {
     return castValueImpl<false>(inner, xsink);
+} catch (const std::bad_alloc&) {
+    // see qore_cast_raise_allocation_failure()
+    return qore_cast_raise_allocation_failure(xsink);
 }
 
 template <bool Lexical>
@@ -1111,8 +1135,11 @@ QoreValue QoreComplexHashCastOperatorNode::evalImpl(bool& needs_deref, Exception
     return evalImplInternal<false>(needs_deref, xsink);
 }
 
-QoreValue QoreComplexHashCastOperatorNode::castValue(QoreValue inner, ExceptionSink* xsink) const {
+QoreValue QoreComplexHashCastOperatorNode::castValue(QoreValue inner, ExceptionSink* xsink) const try {
     return castValueImpl<false>(inner, xsink);
+} catch (const std::bad_alloc&) {
+    // see qore_cast_raise_allocation_failure()
+    return qore_cast_raise_allocation_failure(xsink);
 }
 
 template <bool Lexical>
@@ -1217,8 +1244,11 @@ QoreValue QoreComplexListCastOperatorNode::evalImpl(bool& needs_deref, Exception
     return evalImplInternal<false>(needs_deref, xsink);
 }
 
-QoreValue QoreComplexListCastOperatorNode::castValue(QoreValue inner, ExceptionSink* xsink) const {
+QoreValue QoreComplexListCastOperatorNode::castValue(QoreValue inner, ExceptionSink* xsink) const try {
     return castValueImpl<false>(inner, xsink);
+} catch (const std::bad_alloc&) {
+    // see qore_cast_raise_allocation_failure()
+    return qore_cast_raise_allocation_failure(xsink);
 }
 
 template <bool Lexical>
@@ -1423,7 +1453,7 @@ QoreValue QoreEnumCastOperatorNode::evalImpl(bool& needs_deref, ExceptionSink* x
     return QoreValue::makeEnum(member);
 }
 
-QoreValue QoreEnumCastOperatorNode::castValue(QoreValue inner, ExceptionSink* xsink) const {
+QoreValue QoreEnumCastOperatorNode::castValue(QoreValue inner, ExceptionSink* xsink) const try {
     if (QoreEnumCastOperatorNode::checkValue(xsink, inner, false)) {
         return QoreValue();
     }
@@ -1440,4 +1470,7 @@ QoreValue QoreEnumCastOperatorNode::castValue(QoreValue inner, ExceptionSink* xs
     const QoreEnumMember* member = ed->findMemberByValue(base_val);
     assert(member);
     return QoreValue::makeEnum(member);
+} catch (const std::bad_alloc&) {
+    // see qore_cast_raise_allocation_failure()
+    return qore_cast_raise_allocation_failure(xsink);
 }

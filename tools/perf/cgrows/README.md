@@ -24,7 +24,7 @@ CGROW_VERBOSE=1 CGROW_DECIMALS=2 tools/perf/cgrows/cgmin.sh build tools/perf/cgr
 
 # the standard rows of a build in ast, ir and jit
 tools/perf/cgrows/rows.sh ~/tmp/qa/build
-# every row of the list below, of a build and a base build, with the deltas, 8 cells at a time in count slots
+# the standard and batch rows (ROWS=all), of a build and a base build, with the deltas, 8 cells at a time in count slots
 ROWS=all P=8 CGROW_WRAP="qbuild --count --" tools/perf/cgrows/rows.sh ~/tmp/qb/build ~/tmp/qa/build
 # chosen rows and modes
 ROWS="bench-member.q:mr bench-member.q:pi" MODES="ir jit" tools/perf/cgrows/rows.sh ~/tmp/qb/build ~/tmp/qa/build
@@ -142,7 +142,7 @@ When a delta of a row in one mode decides something, check its per-layout values
 
 |Variable|Default|Meaning|
 |---|---|---|
-|`ROWS`|`standard`|the rows as `<script>:<row>` words, or `standard` (the standard rows) or `all` (the standard rows and those of the batch rows: `mse mmse pv pl pt mr mw pr pi` and `bench-cf.q`'s `cf cfa`)|
+|`ROWS`|`standard`|the rows as `<script>:<row>` words, or `standard` (the standard rows) or `all` (the standard rows and those of the batch rows: `mse mmse pv pl pt mr mw pr pi`, `bench-cf.q`'s `cf cfa` and `bench-implicit.q`'s `mi ms si`)|
 |`MODES`|`ast ir jit`|the modes|
 |`P`|4|the number of cells run at a time|
 |`CGROW_WRAP`|unset|a command prefix for each `cgmin.sh` run, ex: `qbuild --count --`|
@@ -181,6 +181,7 @@ A row is named by its script and loop (`bench-func.q:fc`); names repeat between 
 | `bench-foldlist.q` | `fu` `fuc` `fuf` | a `foldl` over an untyped list of 2000 elements (the iterator path of the fold), with no handler in the function: `$1 + $2`, `$1 + ($3 ?? 0) + $2`, `f($1) + $2` (qore#7930); one iteration is millions of instructions, so measure it with `CGROW_N0=20 CGROW_N1=220` |
 | `bench-foldpipe.q` | `pm` `ps` `pmi` `pmo` `pso` | a `foldl` over a fused pipeline of 100 elements, with no handler in the function: `$1 + $2` over a `map`, a `select`, a `map` of an iterator; a fold that keeps the object with the larger `v` (`$1.v > $2.v ? $1 : $2`) over a `map` of objects that gives objects and over a `select` of objects whose elements become the fold's elements (qore#7974); measure `pmo` with `CGROW_N0=20 CGROW_N1=220` |
 | `bench-foldphi.q` | `fpi` `fph` `fpl` `frh` `fpp` | a fold over 8 objects whose expression reads the accumulator and the element through Phis (`($3 ?? $1).v`, `($3 ?? $2).v`): `foldl` over an iterator, the same in a try block, `foldl` over an untyped list, `foldr` over a list in a try block, `foldl` over a `select` of an iterator (qore#8050, qore#8075) |
+| `bench-implicit.q` | `mi` `ms` `si` | `map` of an int list and of a string list, `select` of an int list, over 4 elements, whose expressions read `$2` (`NOTHING` for `map` and `select`), so that each element pushes and pops a list of implicit arguments in the compiled modes, which do so only when an expression needs the list (the AST interpreter always does; qore#7917) |
 
 A new bench script follows the same form, which `examples/test/runner/test_cgrows_tool.py` checks: its first line is
 `%modern`; it defines `int sub f(int a)` (which the dead statements call); each loop function starts with

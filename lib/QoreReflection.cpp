@@ -809,6 +809,10 @@ int QoreExternalGlobalVar::setValue(const QoreValue val, ExceptionSink* xsink) c
     return *xsink ? -1 : 0;
 }
 
+std::string qore_describe_functional_domains(int64 domain) {
+    return qore_describe_source_domains(domain);
+}
+
 bool qore_parse_options_allow_domain(const QoreParseOptions& po, int64 domain) {
     // as at parse time (qore_program_private::parseAddDomain()): a restricting domain must not be set in the parse
     // options, and a domain the code has to allow explicitly (e.g. DEBUGGER) must be set

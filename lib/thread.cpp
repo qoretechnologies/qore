@@ -9013,6 +9013,22 @@ static bool visit_thread_provenance(ThreadData* td, bool policy, bool skip_inher
     return true;
 }
 
+//! Returns true while no sandbox manager has been created in the process, so that no lookup can find one (qore#7374)
+/** The lookups of the managers that govern the calling code return only managers, which exist only once one was
+    created: QoreSandboxManager's constructor sets qore_sandbox_seen_flag (release) before the manager can be
+    published, so a thread that could find one finds the flag set (acquire); see design/sandbox-trusted-fast-path.md
+*/
+static QORE_INTERN_ALWAYS_INLINE bool qore_no_sandbox_manager_seen() {
+    if (qore_sandbox_seen()) {
+        return false;
+    }
+#ifdef DEBUG
+    return qore_dbg_sandbox_fast_path_allowed();
+#else
+    return true;
+#endif
+}
+
 static QoreSandboxManager* find_thread_provenance_ref(bool policy,
         const QoreSandboxProvenanceHelper* skip_frame = nullptr) {
     ThreadData* td = thread_data.get();
@@ -9025,6 +9041,10 @@ static QoreSandboxManager* find_thread_provenance_ref(bool policy,
 }
 
 bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy) {
+    // no manager exists: none can refuse them (qore#7374)
+    if (qore_no_sandbox_manager_seen()) {
+        return true;
+    }
     ThreadData* td = thread_data.get();
     if (!td) {
         return true;
@@ -9085,6 +9105,13 @@ bool qore_caller_tenant_isolated() {
 
 static QoreSandboxManager* find_thread_sandbox_manager_ref_intern(qore_program_id_t* pgm_id = nullptr,
         bool policy = false, const QoreSandboxProvenanceHelper* skip_frame = nullptr) {
+    // no manager exists: none governs the code (qore#7374)
+    if (qore_no_sandbox_manager_seen()) {
+        if (pgm_id) {
+            *pgm_id = 0;
+        }
+        return nullptr;
+    }
     ReferenceHolder<QoreSandboxManager> base(find_thread_sandbox_stack_ref_intern(pgm_id, policy), nullptr);
     ReferenceHolder<QoreSandboxManager> provenance(find_thread_provenance_ref(policy, skip_frame), nullptr);
     if (!provenance) {
@@ -9907,6 +9934,25 @@ static int qore_caller_sandbox_state_intern(qore_program_id_t* pgm_id, bool rest
     if (pgm_id) {
         *pgm_id = 0;
     }
+    // no sandbox manager has been created and no Program has been marked sandboxed in the process (qore#7374): every
+    // result below that is not 0 needs one of them (a sandboxed Program, a governing manager, or a record or mark
+    // that code that was sandboxed then made), so the code is trusted, as the walk would find; the flag is read with
+    // acquire ordering, so a thread that runs sandboxed code, which found its Program or manager after the flag was
+    // set, finds it set (see design/sandbox-trusted-fast-path.md)
+    if (!qore_sandbox_seen()) {
+#ifdef DEBUG
+        // a forced resolution failure (qore_dbg_fail_next_sandbox_resolutions()) is made by the walk only
+        if (qore_dbg_sandbox_fast_path_allowed() && dbg_fail_sandbox_resolutions.load() <= 0) {
+            qore_dbg_sandbox_fast_path_taken();
+            return 0;
+        }
+#else
+        return 0;
+#endif
+    }
+#ifdef DEBUG
+    qore_dbg_sandbox_full_check_taken();
+#endif
     ThreadData* td = thread_data.get();
     // before the library is initialized, only the embedding application runs
     if (!td) {
@@ -12335,6 +12381,10 @@ const QoreProgram* qore_reflection_get_module_application_program(const QoreProg
 }
 
 QoreSandboxManager* qore_find_thread_sandbox_policy_manager_ref() {
+    // no manager exists, also no confinement: none governs the code (qore#7374)
+    if (qore_no_sandbox_manager_seen()) {
+        return nullptr;
+    }
     ReferenceHolder<QoreSandboxManager> base(find_thread_sandbox_manager_ref_intern(nullptr, true), nullptr);
     ThreadData* td = thread_data.get();
     if (!td || td->fs_confinements.empty()) {

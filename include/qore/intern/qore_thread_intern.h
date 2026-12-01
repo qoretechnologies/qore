@@ -3779,6 +3779,31 @@ DLLLOCAL QoreProgram* qore_caller_cache_program();
 //! if no memory could be allocated (debug builds, for tests)
 DLLLOCAL void qore_dbg_fail_next_sandbox_resolutions(int count);
 
+//! Returns false while the trusted-only fast path of the caller classification is disabled (qore#7374)
+DLLLOCAL bool qore_dbg_sandbox_fast_path_allowed();
+//! Counts an answer of the fast path, and pauses it if the thread was armed (qore_dbg_sandbox_fast_path_arm())
+DLLLOCAL void qore_dbg_sandbox_fast_path_taken();
+//! Counts a classification of the calling code that runs in full
+DLLLOCAL void qore_dbg_sandbox_full_check_taken();
+//! Makes every classification run in full (true) or lets the fast path answer again (false); returns the old value
+DLLLOCAL bool qore_dbg_sandbox_force_full_checks(bool force);
+//! Gives the number of answers of the fast path and of classifications that ran in full
+DLLLOCAL void qore_dbg_sandbox_check_counts(int64& fast, int64& full);
+//! Makes the next answer of the fast path in the given Qore thread pause after it found qore_sandbox_seen_flag not set
+DLLLOCAL void qore_dbg_sandbox_fast_path_arm(int tid);
+//! Waits until an answer of the fast path is paused; false if the timeout in ms passed first
+DLLLOCAL bool qore_dbg_sandbox_fast_path_wait_paused(int64 timeout_ms);
+//! Lets a paused answer of the fast path go on, and disarms the pause
+DLLLOCAL void qore_dbg_sandbox_fast_path_resume();
+//! Clears qore_sandbox_seen_flag, which nothing else ever clears, so that a test can check that a way of sandboxing a
+//! Program sets it again (tests only); also forces the full checks (qore_dbg_sandbox_force_full_checks()), so that
+//! the sandboxes that exist still govern their code (fails closed)
+DLLLOCAL void qore_dbg_sandbox_seen_clear();
+//! Counts a creation of a QoreSandboxManager
+DLLLOCAL void qore_dbg_sandbox_manager_counted();
+//! Gives the number of QoreSandboxManager objects created and of calls of qore_program_private::setSandboxedFlag()
+DLLLOCAL void qore_dbg_sandbox_setter_counts(int64& managers, int64& marks);
+
 //! Makes the next \a count resolutions of qore_caller_program_creation_restrictions() fail as if no memory could be
 //! allocated (debug builds, for tests)
 DLLLOCAL void qore_dbg_fail_next_program_creation_restrictions(int count);

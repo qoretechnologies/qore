@@ -96,8 +96,9 @@ class T {
     reference to the object alive for at least as long as the thread, or pass the object itself as an argument.
 
     The @ref delete "delete operator" destroys an object unconditionally and is not deferred by a running background
-    thread; a thread still executing a method of a deleted object throws \c OBJECT-ALREADY-DELETED on its next member
-    or method access.
+    thread; a thread still executing a method of a deleted object throws \c OBJECT-ALREADY-DELETED on its next access
+    of a member of \c self (a read, also as <tt>self.</tt><em>member</em>, or a write) or method call, while other code
+    reads no value from a member of the deleted object (see @ref deleted_object_member_reads).
 
     @section threading_and_variables Threading and Variables
 

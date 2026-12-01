@@ -1820,6 +1820,17 @@ bool QoreModuleManager::checkAOTModuleDependencyFiles(ExceptionSink& xsink, cons
             std::string error;
             is_aot = qoreAOTReadModuleInfo(file, info, error) == QoreAOTModuleInfoStatus::FOUND;
         }
+        // a module loaded from its optional-module variant (<module>.without-<name>...qmod) is the module that the
+        // AOT module was compiled against, without the declarations that the missing optional modules give it: an
+        // AOT module that uses one of them fails when it is initialized, and its source is loaded then (qore#7005)
+        if (m && is_aot) {
+            size_t slash = file.rfind('/');
+            size_t without = file.find(".without-", slash == std::string::npos ? 0 : slash);
+            if (without != std::string::npos && file.size() > 5 && !file.compare(file.size() - 5, 5, ".qmod")
+                    && compiled_against.count(file.substr(0, without) + ".qmod")) {
+                continue;
+            }
+        }
         if (!qore_aot_dependency_is_compiled_one(name, file, is_aot, compiled_against, fingerprints, allowed)) {
             // the file is named as the code requesting the load may see it (qore#7507)
             stale_desc = std::string("it was compiled against other files of module '") + name + "' than '"
@@ -4016,6 +4027,17 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
         if (version) {
             check_qore_version(name, op, *version, xsink);
         }
+        return nullptr;
+    }
+
+    // a module made unavailable in this process (qcc --without-module) fails as a module that is not installed
+    // (qore#7005)
+    if (qore_aot_module_unavailable(name)) {
+        if (not_found) {
+            *not_found = true;
+        }
+        xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(name), "module '%s' is unavailable in this "
+            "process (it is left out of the compile with qcc --without-module)", name);
         return nullptr;
     }
 
@@ -7249,7 +7271,7 @@ static qore_binary_module_desc_t get_binary_module_desc(void* ptr, const char* f
 int QoreModuleManager::loadAOTBinaryModuleDependencies(ExceptionSink& xsink,
         const std::vector<std::string>& dependencies, QoreProgram* path_pgm,
         const std::vector<QoreModuleDependencyRestriction>* restrictions, int64 relief_dom,
-        const std::vector<std::string>* post_header_dependencies, int64 restricted_dom) {
+        const std::vector<std::string>* post_header_dependencies, int64 restricted_dom, std::string* failed_dep) {
     // a record whose requests before the module's header could not be recorded exactly (QMDR_INEXACT) relieves no
     // dependency, neither with the module's declared domains nor with a relief in effect from a module loading it,
     // whatever its other fields say: what the module requests before its header can depend on where it is loaded
@@ -7302,7 +7324,14 @@ int QoreModuleManager::loadAOTBinaryModuleDependencies(ExceptionSink& xsink,
         loadModuleIntern(xsink, xsink, dep.c_str(), nullptr, false,
             MOD_OP_NONE, nullptr, nullptr, nullptr, QMLO_NONE, QP_WARN_MODULES,
             nullptr, path_pgm);
-        return xsink ? -1 : 0;
+        if (xsink) {
+            // the module that cannot be loaded, for a load of an optional-module variant (qore#7005)
+            if (failed_dep) {
+                *failed_dep = dep_feature.c_str();
+            }
+            return -1;
+        }
+        return 0;
     };
 
     // the modules that the module's directives loaded first, in the order of the directives, each with the options
@@ -7600,10 +7629,100 @@ static int qore_check_module_file_integrity(const char* path, QoreString& err) {
 #endif
 }
 
+std::string QoreModuleManager::optionalModuleVariantPath(const char* path, const std::set<std::string>& missing) {
+    std::string rv(path);
+    if (rv.size() > 5 && !strcasecmp(rv.c_str() + rv.size() - 5, ".qmod")) {
+        rv.resize(rv.size() - 5);
+    }
+    rv += ".without";
+    for (const std::string& name : missing) {
+        rv += '-';
+        rv += name;
+    }
+    rv += ".qmod";
+    return rv;
+}
+
 QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& xsink, const char* path,
         const char* feature, bool reexport, QoreProgram* mpgm, QoreProgram* path_pgm,
         unsigned load_opt, qore_binary_module_desc_t mod_desc, bool source_available, ExceptionSink* wsink,
         int warning_mask, const char* found_path, const QoreModuleFoundIn* found_in) {
+    // the feature is the module's, also for its optional-module variants, whose file names name it with a suffix
+    QoreString feature_str;
+    if (!feature) {
+        feature_str = path;
+        feature = get_feature_from_path(feature_str);
+    }
+    // a reference of the module's Program for a load of a variant of the module; the load below takes the caller's
+    if (mpgm) {
+        mpgm->ref();
+    }
+    ReferenceHolder<QoreProgram> variant_pgm(mpgm, &xsink);
+    std::string failed_dep;
+    QoreAbstractModule* m = loadBinaryModuleFromPathIntern(xsink, path, feature, reexport, mpgm, path_pgm, load_opt,
+        mod_desc, source_available, wsink, warning_mask, found_path, found_in, nullptr, &failed_dep);
+    if (m || found_path) {
+        return m;
+    }
+    // a module that the module's code requires, which its initialization loads, is named by the exception
+    if (failed_dep.empty()) {
+        failed_dep = qore_binary_load_error_missing_module(xsink, feature);
+        if (failed_dep.empty()) {
+            return nullptr;
+        }
+    }
+    // an AOT module that requires a module that cannot be loaded is loaded from its variant compiled without the
+    // module (qcc --without-module), if there is one beside it: the variant was compiled with the module's
+    // %try-module request for the module failed, so it is the module as its source is without the module, and its
+    // source does not have to be parsed (qore#7005); a variant is used only if the modules that it was compiled
+    // without are exactly the ones that cannot be loaded, which the variant's metadata records
+    std::set<std::string> missing;
+    while (missing.insert(failed_dep).second) {
+        std::string variant_path = optionalModuleVariantPath(path, missing);
+        if (!q_path_is_readable(variant_path.c_str())) {
+            break;
+        }
+        ExceptionSink variant_xsink;
+        failed_dep.clear();
+        QoreProgram* vpgm = *variant_pgm;
+        if (vpgm) {
+            vpgm->ref();
+        }
+        // a variant found by the module search is judged where the module was found, by its own file name there
+        QoreModuleFoundIn variant_found_in;
+        if (found_in) {
+            variant_found_in = *found_in;
+            variant_found_in.rel = optionalModuleVariantPath(found_in->rel.c_str(), missing);
+        }
+        QoreAbstractModule* vm = loadBinaryModuleFromPathIntern(variant_xsink, variant_path.c_str(), feature,
+            reexport, vpgm, path_pgm, load_opt, nullptr, source_available, wsink, warning_mask, nullptr,
+            found_in ? &variant_found_in : nullptr, &missing, &failed_dep);
+        if (vm) {
+            printd(1, "QoreModuleManager::loadBinaryModuleFromPath() '%s': loaded the variant '%s'\n", path,
+                variant_path.c_str());
+            xsink.clear();
+            return vm;
+        }
+        // the variant also requires a module that cannot be loaded: the variant without both is tried; any other
+        // error of the variant leaves the error of the module, and the module's source is loaded instead, if any
+        if (failed_dep.empty()) {
+            failed_dep = qore_binary_load_error_missing_module(variant_xsink, feature);
+        }
+        printd(1, "QoreModuleManager::loadBinaryModuleFromPath() '%s': variant '%s' not loaded\n", path,
+            variant_path.c_str());
+        variant_xsink.clear();
+        if (failed_dep.empty()) {
+            break;
+        }
+    }
+    return nullptr;
+}
+
+QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPathIntern(ExceptionSink& xsink, const char* path,
+        const char* feature, bool reexport, QoreProgram* mpgm, QoreProgram* path_pgm,
+        unsigned load_opt, qore_binary_module_desc_t mod_desc, bool source_available, ExceptionSink* wsink,
+        int warning_mask, const char* found_path, const QoreModuleFoundIn* found_in,
+        const std::set<std::string>* variant_missing, std::string* failed_dep) {
     ReferenceHolder<QoreProgram> pholder(mpgm, &xsink);
     QoreModuleInfo mod_info;
 
@@ -7745,6 +7864,33 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& x
         return nullptr;
     }
 
+    // an optional-module variant is used only if it was compiled without exactly the modules that cannot be loaded
+    // (qore#7005): otherwise it is another module than the one that the source is now
+    if (variant_missing) {
+        std::set<std::string> recorded;
+        if (have_aot_info) {
+            for (const std::string& spec : aot_info.unavailable_optional_modules) {
+                recorded.insert(spec.substr(0, spec.find_first_of(" \t<>=!")));
+            }
+        }
+        if (!have_aot_info || recorded != *variant_missing) {
+            auto join = [](const std::set<std::string>& names) -> std::string {
+                std::string rv;
+                for (const std::string& name : names) {
+                    if (!rv.empty()) {
+                        rv += ", ";
+                    }
+                    rv += "'" + name + "'";
+                }
+                return rv.empty() ? std::string("none") : rv;
+            };
+            xsink.raiseExceptionArg("AOT-MODULE-STALE", qore_msg_path_node(path), "AOT module variant '%s' was "
+                "compiled without the optional modules %s, but the modules that cannot be loaded are %s; rebuild the "
+                "AOT module", qore_msg_path(path).c_str(), join(recorded).c_str(), join(*variant_missing).c_str());
+            return nullptr;
+        }
+    }
+
     // until the module is mapped, its dependencies are found as its initialization finds them, and as a source
     // module finds them: with its own %prepend-module-path and %append-module-path directories (written by qcc in
     // its metadata) around the lists of the Program loading it; a dependency found without them is another module
@@ -7806,7 +7952,7 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& x
         assert(!path_scope || path_scope->program() == path_pgm);
         if (loadAOTBinaryModuleDependencies(xsink, aot_info.dependencies, path_pgm,
                 &aot_info.dependency_restrictions, trusted ? aot_info.declared_domains : 0,
-                &aot_info.post_header_dependencies, aot_info.restricted_domains)) {
+                &aot_info.post_header_dependencies, aot_info.restricted_domains, failed_dep)) {
             return nullptr;
         }
         // a module of a build tree is out of date when a module it was compiled with is loaded from another module

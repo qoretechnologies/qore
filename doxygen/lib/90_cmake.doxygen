@@ -102,7 +102,7 @@
     qore_wrap_qpp(out_files_list in_files_list)
     @endcode
     
-    This macro generated C++ files and documentation headers from Qore Preprocessor (QPP).
+    This macro generates C++ files and documentation headers with the @ref qpp_reference "Qore preprocessor".
     It takes files from \c in_files_list for processing and it sets \c out_files_list
     with values of new C++ files stored in \c CMAKE_BINARY_DIR.
 

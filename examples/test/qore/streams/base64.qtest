@@ -1,0 +1,261 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class Base64StreamTest
+
+#! Returns the data in reads of at most the given size
+class ChunkStream inherits InputStream {
+    private {
+        binary data;
+        int offset = 0;
+        int chunk;
+    }
+
+    constructor(binary data, int chunk) {
+        self.data = data;
+        self.chunk = chunk;
+    }
+
+    *binary read(int limit) {
+        if (limit > chunk) {
+            limit = chunk;
+        }
+        if (limit > data.size() - offset) {
+            limit = data.size() - offset;
+        }
+        if (!limit) {
+            return NOTHING;
+        }
+        binary rv = data.substr(offset, limit);
+        offset += limit;
+        return rv;
+    }
+
+    int peek() {
+        return offset < data.size() ? data[offset] : -1;
+    }
+}
+
+#! The base64 transformations give the results of the base64 functions for any division of the data (issue #1605)
+class Base64StreamTest inherits QUnit::Test {
+    private {
+        #! the sizes of the blocks of the data written or read: every offset of a group of three and four bytes
+        const Chunks = (1, 2, 3, 4, 5, 6, 7, 8, 9, 13, 64, 1000, 100000);
+
+        #! the maximum line lengths tried; <= 0 is no line breaks
+        const LineLengths = (-1, 0, 1, 2, 3, 4, 5, 63, 64, 76);
+    }
+
+    constructor() : QUnit::Test("Base64Stream", "1.0", \ARGV) {
+        addTestCase("the encoder gives the output of make_base64_string()", \encoderTest());
+        addTestCase("the base64url encoder gives the output of make_base64_url_string()", \urlEncoderTest());
+        addTestCase("the decoder gives the output of parse_base64_string()", \decoderTest());
+        addTestCase("the base64url decoder gives the output of parse_base64_url_string()", \urlDecoderTest());
+        addTestCase("the input stream transformations", \inputStreamTest());
+        addTestCase("errors of the decoders are those of the parse functions", \errorTest());
+        addTestCase("the data ends at padding", \paddingTest());
+        addTestCase("NUL characters, line breaks, errors in input streams and after an error", \edgeTest());
+        set_return_value(main());
+    }
+
+    #! returns data of the given size whose bytes take every value
+    private static binary makeData(int size) {
+        binary rv = binary();
+        for (int i = 0; i < size; ++i) {
+            rv += chr((i * 7 + (i >> 8)) % 256).toBinary();
+        }
+        return rv;
+    }
+
+    #! returns the given data written to a TransformOutputStream in blocks of the given size
+    private static binary writeThrough(Transform t, binary data, int chunk) {
+        BinaryOutputStream bos();
+        TransformOutputStream tos(bos, t);
+        for (int i = 0; i < data.size(); i += chunk) {
+            tos.write(data.substr(i, chunk));
+        }
+        tos.close();
+        return bos.getData();
+    }
+
+    #! returns the given data read through a TransformInputStream from reads of the given size
+    private static binary readThrough(Transform t, binary data, int chunk, int read_size) {
+        TransformInputStream tis(new ChunkStream(data, chunk), t);
+        binary rv = binary();
+        while (*binary b = tis.read(read_size)) {
+            rv += b;
+        }
+        return rv;
+    }
+
+    #! returns the outcome of a call: its value, or the error and its description
+    private static hash<auto> outcome(code c) {
+        try {
+            return {"value": c()};
+        } catch (hash<ExceptionInfo> ex) {
+            return {"err": ex.err, "desc": ex.desc};
+        }
+    }
+
+    encoderTest() {
+        # every size of the last group, a size that needs more than one output buffer, and the empty data
+        foreach int size in ((0, 1, 2, 3, 4, 5, 6, 7, 47, 48, 49, 3000, 100001)) {
+            binary data = makeData(size);
+            foreach softint len in (LineLengths) {
+                string expected = make_base64_string(data, len);
+                foreach int chunk in (Chunks) {
+                    if (chunk > size + 1 && chunk != Chunks.last()) {
+                        continue;
+                    }
+                    assertEq(expected, writeThrough(get_base64_encoder(len), data, chunk).toString(),
+                        sprintf("size %d line length %d block %d", size, len, chunk));
+                }
+            }
+        }
+    }
+
+    urlEncoderTest() {
+        foreach int size in ((0, 1, 2, 3, 4, 5, 6, 7, 3000, 100001)) {
+            binary data = makeData(size);
+            string expected = make_base64_url_string(data);
+            foreach int chunk in (Chunks) {
+                assertEq(expected, writeThrough(get_base64_url_encoder(), data, chunk).toString(),
+                    sprintf("size %d block %d", size, chunk));
+            }
+        }
+    }
+
+    decoderTest() {
+        foreach int size in ((0, 1, 2, 3, 4, 5, 6, 7, 3000, 100001)) {
+            binary data = makeData(size);
+            # with and without line breaks: CR and LF characters are skipped
+            foreach softint len in ((-1, 1, 3, 4, 76)) {
+                string encoded = make_base64_string(data, len);
+                assertEq(data, parse_base64_string(encoded), "the parse function");
+                foreach int chunk in (Chunks) {
+                    assertEq(data, writeThrough(get_base64_decoder(), binary(encoded), chunk),
+                        sprintf("size %d line length %d block %d", size, len, chunk));
+                }
+            }
+        }
+    }
+
+    urlDecoderTest() {
+        foreach int size in ((0, 1, 2, 3, 4, 5, 6, 7, 3000, 100001)) {
+            binary data = makeData(size);
+            string encoded = make_base64_url_string(data);
+            foreach int chunk in (Chunks) {
+                assertEq(data, writeThrough(get_base64_url_decoder(), binary(encoded), chunk),
+                    sprintf("size %d block %d", size, chunk));
+            }
+        }
+    }
+
+    inputStreamTest() {
+        binary data = makeData(10007);
+        string encoded = make_base64_string(data, 76);
+        string url_encoded = make_base64_url_string(data);
+        foreach list<int> sizes in (((1, 1), (1, 7), (3, 2), (4, 5), (5, 4096), (4096, 3), (100000, 100000))) {
+            string label = sprintf("source block %d read size %d", sizes[0], sizes[1]);
+            assertEq(encoded, readThrough(get_base64_encoder(76), data, sizes[0], sizes[1]).toString(),
+                "encoder " + label);
+            assertEq(data, readThrough(get_base64_decoder(), binary(encoded), sizes[0], sizes[1]), "decoder " + label);
+            assertEq(url_encoded, readThrough(get_base64_url_encoder(), data, sizes[0], sizes[1]).toString(),
+                "base64url encoder " + label);
+            assertEq(data, readThrough(get_base64_url_decoder(), binary(url_encoded), sizes[0], sizes[1]),
+                "base64url decoder " + label);
+            # a round trip through both streams
+            assertEq(data, readThrough(get_base64_decoder(), readThrough(get_base64_encoder(3), data, sizes[0],
+                sizes[1]), sizes[0], sizes[1]), "round trip " + label);
+        }
+    }
+
+    errorTest() {
+        # invalid characters, padding where a character is needed, data that ends inside a group (also after CR/LF)
+        list<string> bad = ("Q", "QQ", "QUJ", "QQ=", "Q===", "QU JD", "QUJD\n=", "QUJD\r\nQ", "QQ\r\n",
+            "QU\nJ\r\n", "QUJD-_", "QUJD+/", "QUJ\t", "=QUJ", "QUJD!", "QU\n=", "\xc3\xa9QUJ", "QUJ=A", "QUJDQQ==QUJD");
+        foreach string s in (bad) {
+            hash<auto> expected = outcome(auto sub () { return parse_base64_string(s); });
+            hash<auto> url_expected = outcome(auto sub () { return parse_base64_url_string(s); });
+            foreach int chunk in ((1, 2, 3, 4, 5, 100)) {
+                assertEq(expected, outcome(auto sub () {
+                    return writeThrough(get_base64_decoder(), binary(s), chunk);
+                }), sprintf("%y block %d", s, chunk));
+                assertEq(url_expected, outcome(auto sub () {
+                    return writeThrough(get_base64_url_decoder(), binary(s), chunk);
+                }), sprintf("base64url %y block %d", s, chunk));
+            }
+        }
+        # the errors are raised: a sample of each kind
+        assertThrows("BASE64-PARSE-ERROR", "premature end of base64 string at string byte offset 2",
+            sub () { writeThrough(get_base64_decoder(), binary("QQ"), 1); });
+        assertThrows("BASE64-PARSE-ERROR", "ascii 032 \\(' '\\) is an invalid base64 character",
+            sub () { writeThrough(get_base64_decoder(), binary("QU JD"), 1); });
+        assertThrows("BASE64-PARSE-ERROR", "is an invalid base64-url character according to RFC-4648",
+            sub () { writeThrough(get_base64_url_decoder(), binary("QUJD+/"), 2); });
+    }
+
+    paddingTest() {
+        # '=' directly after the second or third character of a group ends the data; the rest is ignored
+        foreach string s in (("QQ==", "QQ=", "QQ=garbage", "QUI=", "QUI=QUJD", "QUJDQQ==QUJD")) {
+            binary expected = parse_base64_string(s);
+            foreach int chunk in ((1, 2, 3, 100)) {
+                assertEq(expected, writeThrough(get_base64_decoder(), binary(s), chunk),
+                    sprintf("%y block %d", s, chunk));
+            }
+        }
+        # base64url data ends without padding
+        assertEq(binary("AB"), writeThrough(get_base64_url_decoder(), binary("QUI"), 1));
+    }
+
+    edgeTest() {
+        # a NUL character ends the data where a group starts, and is a premature end inside a group
+        binary nul_start = binary("QUJD") + <00> + binary("QUJD");
+        binary nul_inside = binary("QU") + <00> + binary("JD");
+        binary url_nul = binary("QQ") + <00> + binary("garbage");
+        foreach int chunk in ((1, 2, 3, 100)) {
+            assertEq(binary("ABC"), writeThrough(get_base64_decoder(), nul_start, chunk), "NUL at a group start");
+            assertThrows("BASE64-PARSE-ERROR", "premature end of base64 string at string byte offset 2",
+                \writeThrough(), (get_base64_decoder(), nul_inside, chunk));
+            # base64url data ends after the second character of a group, also at a NUL character
+            assertEq(binary("A"), writeThrough(get_base64_url_decoder(), url_nul, chunk), "base64url NUL");
+            # base64url data that ends with a line break after the second or third character (qore#8164)
+            assertEq(binary("A"), writeThrough(get_base64_url_decoder(), binary("QQ\r\n"), chunk));
+            assertEq(binary("AB"), writeThrough(get_base64_url_decoder(), binary("QUI\n"), chunk));
+        }
+
+        # the errors of the decoders are raised through input streams as well
+        assertThrows("BASE64-PARSE-ERROR", "ascii 032 \\(' '\\) is an invalid base64 character",
+            \readThrough(), (get_base64_decoder(), binary("QUJDQU JD"), 1, 1));
+        assertThrows("BASE64-PARSE-ERROR", "premature end of base64 string at string byte offset 2",
+            \readThrough(), (get_base64_decoder(), binary("QQ"), 3, 2));
+
+        # the offset of a premature end is that of the whole data, not that of the block
+        string long_data = strmul("QUJD", 2500) + "Q";
+        foreach int chunk in ((7, 4096)) {
+            assertThrows("BASE64-PARSE-ERROR", "premature end of base64 string at string byte offset 10001",
+                \writeThrough(), (get_base64_decoder(), binary(long_data), chunk));
+        }
+
+        # after an error, the decoder raises an error for any further data, so that the data decoded before the
+        # error is never taken for the whole data
+        {
+            BinaryOutputStream bos();
+            TransformOutputStream tos(bos, get_base64_decoder());
+            assertThrows("BASE64-PARSE-ERROR", "invalid base64 character", \tos.write(), binary("QUJDQUJD!"));
+            assertThrows("BASE64-PARSE-ERROR", "after an earlier error", \tos.write(), binary("QUJD"));
+            assertThrows("BASE64-PARSE-ERROR", "after an earlier error", \tos.close());
+        }
+        {
+            TransformInputStream tis(new ChunkStream(binary("QUJDQUJD!QUJD"), 100), get_base64_decoder());
+            assertThrows("BASE64-PARSE-ERROR", "invalid base64 character", \tis.read(), 100);
+            assertThrows("BASE64-PARSE-ERROR", "after an earlier error", \tis.read(), 100);
+        }
+    }
+}
