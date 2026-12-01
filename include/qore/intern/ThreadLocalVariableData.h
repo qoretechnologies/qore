@@ -205,6 +205,9 @@ public:
             v = instantiate();
         } catch (...) {
             frame_marker_stack.pop_back();
+#ifdef DEBUG
+            qore_dbg_note_stack_block_failure(QDSBF_LOCAL_FRAME_BOUNDARY);
+#endif
             throw;
         }
         ++frame_count;

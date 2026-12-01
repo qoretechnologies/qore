@@ -14,18 +14,29 @@
 #! A call whose frame boundary cannot get its entry on the thread's local or closure variable stack fails with
 #! MEMORY-ALLOCATION-ERROR and leaves the stacks as they were (qore#8106)
 /** The allocation of a block of the stacks fails with dbg_fail_allocation(1, -3) (debug builds only) in recursions of
-    each depth, so that it fails for the frame boundary of a call on the local variable stack, for the one on the
-    closure variable stack after the one on the local variable stack was pushed, and for a parameter.  Before the fix,
-    the frame count of the stack was incremented before the entry was allocated, and the boundary on the local
-    variable stack stayed when the one on the closure variable stack failed: the next frame boundary that the stack
-    popped did not match its frame count, and a debug build ended with an assertion failure in the AST mode.  The
-    recursions run in child processes in the AST and IR modes, which bind the locals of the calls on the stacks; JIT
-    code ends the process on an allocation that no runtime helper handles (see alloc-failure.qtest).
+    each depth, and dbg_stack_block_failures() gives the frame boundaries whose push failed.  In the AST mode, with
+    empty stacks, the local variable stack reaches new blocks first: its frame boundaries and the parameters of the
+    calls fail; with spare blocks of the local variable stack that the recursions do not go beyond, the closure
+    variable stack does: its frame boundaries fail after those of the local variable stack were pushed, which are
+    popped again.  Before the fix, the frame count of a stack was incremented before the entry was allocated, and the
+    boundary on the local variable stack stayed when the one on the closure variable stack failed; the AST child ended
+    with the frame_marker_id assertion of popFrameBoundary().  The IR interpreter binds the calls of the recursions
+    without frame boundaries on the stacks: there the allocations of its other entries fail.  JIT code ends the
+    process on an allocation that no runtime helper handles (see alloc-failure.qtest).
 */
 class FrameBoundaryAllocFailureTest inherits QUnit::Test {
     public {
-        #! what the child prints
-        const Expected = "failed: yes\nresult: 306\nagain: 306\n";
+        #! what the child prints in each mode
+        const Expected = {
+            "ast": "empty stacks: local frame boundary: yes, closure frame boundary: no, other entries: yes\n"
+                "result: 306\nagain: 306\n"
+                "spare local blocks: local frame boundary: no, closure frame boundary: yes, other entries: no\n"
+                "result: 306\n",
+            "ir": "empty stacks: local frame boundary: no, closure frame boundary: no, other entries: yes\n"
+                "result: 306\nagain: 306\n"
+                "spare local blocks: local frame boundary: no, closure frame boundary: no, other entries: yes\n"
+                "result: 306\n",
+        };
     }
 
     private {
@@ -41,12 +52,12 @@ class FrameBoundaryAllocFailureTest inherits QUnit::Test {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("dbg_fail_allocation() is only in debug builds of the library");
         }
-        foreach string mode in ("ast", "ir") {
+        foreach string mode in (Expected.keyIterator()) {
             int rc;
             string out = backquote(sprintf("ulimit -c 0; %s --exec-mode=%s %s 2>&1",
                 quote(TestInterpreter::qore_interpreter()), mode, quote(child)), \rc);
             assertEq(0, rc, sprintf("%s: the process goes on: %s", mode, out));
-            assertEq(Expected, out, mode);
+            assertEq(Expected{mode}, out, mode);
         }
     }
 

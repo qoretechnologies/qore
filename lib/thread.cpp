@@ -4592,6 +4592,9 @@ void thread_push_frame_boundary() {
         td->tlpd->cvstack.pushFrameBoundary();
     } catch (...) {
         td->tlpd->lvstack.popFrameBoundary();
+#ifdef DEBUG
+        qore_dbg_note_stack_block_failure(QDSBF_CLOSURE_FRAME_BOUNDARY);
+#endif
         throw;
     }
 }

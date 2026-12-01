@@ -2611,6 +2611,17 @@ public:
 //! true if the debug hook armed with qore_dbg_fail_stack_block() makes this allocation of a block of a thread's local
 //! or closure variable stack fail (dbg_fail_allocation(n, -3); qore#8106)
 DLLLOCAL bool qore_dbg_stack_block_fails();
+
+//! the frame boundaries whose push failed for a stack block that the debug hook failed (dbg_stack_block_failures())
+enum qore_dbg_stack_block_failure_site {
+    //! the frame boundary of the local variable stack
+    QDSBF_LOCAL_FRAME_BOUNDARY = 0,
+    //! the frame boundary of the closure variable stack, after the one of the local variable stack was pushed
+    QDSBF_CLOSURE_FRAME_BOUNDARY = 1,
+};
+
+//! counts a frame boundary whose push failed in the current thread (debug builds only; qore#8106)
+DLLLOCAL void qore_dbg_note_stack_block_failure(qore_dbg_stack_block_failure_site site);
 #endif
 
 //! A stack of a thread in blocks of \a S1 entries: the local variable stack and the closure variable stack

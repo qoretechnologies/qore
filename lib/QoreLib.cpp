@@ -6096,12 +6096,33 @@ bool qore_dbg_lvalue_temp_save_fails() {
 
 //! the allocations of blocks of the thread's local and closure variable stacks left before one fails; 0: none fails
 static thread_local int64 qore_dbg_stack_block_fail_countdown = 0;
+//! the stack block allocations that failed in this thread
+static thread_local int64 qore_dbg_stack_block_failures = 0;
+//! the frame boundaries whose push failed in this thread, by qore_dbg_stack_block_failure_site
+static thread_local int64 qore_dbg_stack_block_failure_sites[2] = {0, 0};
 
 void qore_dbg_fail_stack_block(int64 n) {
     qore_dbg_stack_block_fail_countdown = n > 0 ? n : 0;
 }
 
 bool qore_dbg_stack_block_fails() {
-    return qore_dbg_stack_block_fail_countdown && !--qore_dbg_stack_block_fail_countdown;
+    if (qore_dbg_stack_block_fail_countdown && !--qore_dbg_stack_block_fail_countdown) {
+        ++qore_dbg_stack_block_failures;
+        return true;
+    }
+    return false;
+}
+
+void qore_dbg_note_stack_block_failure(qore_dbg_stack_block_failure_site site) {
+    assert(site == QDSBF_LOCAL_FRAME_BOUNDARY || site == QDSBF_CLOSURE_FRAME_BOUNDARY);
+    ++qore_dbg_stack_block_failure_sites[site];
+}
+
+void qore_dbg_take_stack_block_failures(int64& all, int64& local_frame_boundary, int64& closure_frame_boundary) {
+    all = qore_dbg_stack_block_failures;
+    local_frame_boundary = qore_dbg_stack_block_failure_sites[QDSBF_LOCAL_FRAME_BOUNDARY];
+    closure_frame_boundary = qore_dbg_stack_block_failure_sites[QDSBF_CLOSURE_FRAME_BOUNDARY];
+    qore_dbg_stack_block_failures = 0;
+    qore_dbg_stack_block_failure_sites[0] = qore_dbg_stack_block_failure_sites[1] = 0;
 }
 #endif
