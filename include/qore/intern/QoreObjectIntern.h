@@ -183,7 +183,10 @@ public:
 //! \a checked: every object that the walk marks or reads, every call reference and every reference that it finds, and
 //! the contents of the queues that it reads, must pass the tests that a governed registration makes, or the walk fails
 //! (QRMR_NOT_DETACHED): for the reads on demand of governed code (qore#7882)
-DLLLOCAL QoreRegisteredMarkWalk* qore_registered_mark_walk_new(bool governed, bool checked = false);
+//! \a what and \a class_name: the registration or change that the walk is made for, which the mark trace logs
+//! (QORE_REGISTERED_MARK_TRACE; nullptr if none is known)
+DLLLOCAL QoreRegisteredMarkWalk* qore_registered_mark_walk_new(bool governed, bool checked = false,
+        const char* what = nullptr, const char* class_name = nullptr);
 
 //! Returns the description of the reason why a marking walk could not mark a graph
 DLLLOCAL std::string qore_registered_mark_failure_desc(const QoreRegisteredMarkFailure& fail);
@@ -198,10 +201,13 @@ DLLLOCAL void qore_registered_raise_mark_error(const QoreRegisteredMarkFailure& 
     that it reads; with \a no_wait true, the thread holds a lock that it cannot release (the lock of an lvalue), and
     an object whose lock another thread holds makes the walk fail (QRMR_BUSY).
 
+    \a what and \a class_name: see qore_registered_mark_walk_new()
+
     @return 0 if the graphs are marked, -1 if not (\a fail says why; the objects marked stay marked)
 */
 DLLLOCAL int qore_sandbox_mark_registered_values(const QoreValue* values, size_t count, bool governed,
-        QoreRegisteredMarkFailure& fail, ExceptionSink* xsink, bool no_wait = false, bool checked = false) noexcept;
+        QoreRegisteredMarkFailure& fail, ExceptionSink* xsink, bool no_wait = false, bool checked = false,
+        const char* what = nullptr, const char* class_name = nullptr) noexcept;
 
 //! Marks the graphs of \a values before a change stores them in a registered object of class \a class_name, or a
 //! registration registers them (\a class_name nullptr); see qore_sandbox_mark_registered_values() (qore#7882)
@@ -251,6 +257,9 @@ DLLLOCAL bool qore_dbg_registration_walk_busy_once();
 DLLLOCAL void qore_dbg_set_registered_write_wait_hook(ResolvedCallReferenceNode* hook);
 //! Runs the code set with qore_dbg_set_registered_write_wait_hook(), if any, once (DEBUG builds; qore#7882)
 DLLLOCAL void qore_dbg_run_registered_write_wait_hook(ExceptionSink* xsink);
+//! Makes the host marking walks of the thread ignore qore_object_private::created_detached, so that a test shows that
+//! the condition decides on its own (DEBUG builds; qore#7882)
+DLLLOCAL void qore_dbg_set_ignore_created_detached(bool ignore);
 #endif
 
 //! the private:internal members of an object, per class, keyed by the class ID of the class that declares them
@@ -546,6 +555,11 @@ public:
     //! of a class that trusted code declared is not formatted, serialized or set by deserialization for code
     //! restricted from such a domain (see QoreSerializationCaller::restricts()); never read by calls
     bool lent_state = false;
+    //! true if the object was created in a detached call (qore_sandbox_call_detached()) that left out the trusting
+    //! sandboxes of its creator, or is a copy of such an object (qore#7882): it records no provenance, and is still not
+    //! the host's own; a walk of the host follows the edge from a registered callback to its bound object for it (see
+    //! QoreRegisteredGraphMarker::skipsBoundObject()); immutable after the construction
+    bool created_detached = false;
     cdmap_t* cdmap = nullptr;
 
     // used for garbage collection
@@ -875,6 +889,29 @@ public:
 
     //! checkSharedChange() for an object marked as shared
     DLLLOCAL QORE_INTERN_NOINLINE int checkSharedChangeIntern(const char* mem, ExceptionSink* xsink, bool del) const;
+
+    //! checkSharedChange() for the removal of member \a mem; returns 1 for trusted (governed) code that removes a
+    //! member of a registered object: the removal is then made only if the member's value holds no object or code
+    //! (checkRegisteredMemberRemoval(), called with the object's lock held; qore#7882)
+    DLLLOCAL int checkSharedMemberRemoval(const char* mem, ExceptionSink* xsink) const {
+        if (!share_state.load(std::memory_order_relaxed)) [[likely]] {
+            return 0;
+        }
+        return checkSharedMemberRemovalIntern(mem, xsink);
+    }
+
+    //! checkSharedMemberRemoval() for an object marked as shared
+    DLLLOCAL QORE_INTERN_NOINLINE int checkSharedMemberRemovalIntern(const char* mem, ExceptionSink* xsink) const;
+
+    //! Returns 0 if trusted (governed) code may remove member \a key of a registered object, whose value is \a ov: it
+    //! holds no object or code (plain data); raises SANDBOX-REGISTRATION-ERROR and returns -1 if not; called with the
+    //! object's lock held (qore#7882)
+    DLLLOCAL int checkRegisteredMemberRemoval(const char* key, const QoreValue ov, ExceptionSink* xsink) const;
+
+    //! checkRegisteredMemberRemoval() for the members named by \a l (a slice), all of which must hold plain data;
+    //! called with the object's lock held (qore#7882)
+    DLLLOCAL int checkRegisteredMembersRemoval(const QoreListNode* l, const qore_class_private* class_ctx,
+            SandboxWrite sandbox_write, ExceptionSink* xsink);
 
     //! Runs \a update with the object writable for the code of the Program that calls it; see
     //! SandboxManager::updateSharedObject()
@@ -1623,16 +1660,24 @@ public:
         @param try_lock true to take the object's read lock only if it is free now (for a walk made while the
         calling thread holds the lock of another object, so that the order of the locks cannot deadlock; qore#7882)
 
+        @param names if not nullptr, the name of each member is added, in the order of \a values (the mark trace,
+        qore#7882)
+
         @return 0 for OK, or a negative value if the members cannot be read now (the values given so far are in
         \a values): QRMV_SELF_LOCKED: the current thread holds the object's write lock or recursive section;
         QRMV_BUSY: the lock is not free (\a try_lock); QRMV_NO_MEMORY: an allocation failed
     */
     DLLLOCAL int getMemberValuesForCheck(std::vector<QoreValue>& values,
             std::vector<std::pair<qore_classid_t, AbstractPrivateData*>>* private_data = nullptr,
-            bool try_lock = false) const;
+            bool try_lock = false, std::vector<std::string>* names = nullptr) const;
 
     DLLLOCAL QoreSandboxContext* getSandboxOwner() const {
         return sandbox_owner.load(std::memory_order_acquire);
+    }
+
+    //! Returns true if the object was created in a detached call (see created_detached)
+    DLLLOCAL bool createdDetached() const {
+        return created_detached;
     }
 
     //! Marks a new object owned by a sandbox if the code that creates it makes it owned (qore#6842)

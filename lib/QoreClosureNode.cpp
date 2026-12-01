@@ -349,7 +349,7 @@ void qore_dbg_set_closure_capture_busy(int index, ResolvedCallReferenceNode* cod
 #endif
 
 int QoreClosureBase::getCapturedValuesForCheck(std::vector<QoreValue>& values, bool skip_references,
-        const ClosureVarValue** busy) const {
+        const ClosureVarValue** busy, bool with_bound_object) const {
     if (!cvec) {
         return 0;
     }
@@ -389,11 +389,11 @@ int QoreClosureBase::getCapturedValuesForCheck(std::vector<QoreValue>& values, b
 }
 
 int QoreObjectClosureNode::getCapturedValuesForCheck(std::vector<QoreValue>& values, bool skip_references,
-        const ClosureVarValue** busy) const {
+        const ClosureVarValue** busy, bool with_bound_object) const {
     if (int rc = QoreClosureBase::getCapturedValuesForCheck(values, skip_references, busy)) {
         return rc;
     }
-    if (obj) {
+    if (obj && with_bound_object) {
         try {
             values.push_back(QoreValue());
         } catch (std::bad_alloc&) {

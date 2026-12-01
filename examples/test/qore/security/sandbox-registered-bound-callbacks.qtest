@@ -1,0 +1,688 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+
+%exec-class SandboxRegisteredBoundCallbacksTest
+
+#! The object that a registered callback is bound to, the removals of plain data from registered objects, the message
+#! of a refused removal, and the mark trace (qore#7882)
+/** A registration of a callback (a method reference, or a closure created in a method) marks the values that the
+    callback holds, but not the object that it is bound to unless that object records the provenance of a sandbox:
+    the host's own object stays the host's, and code that a sandbox governs changes it as before.  An object that
+    records the provenance of a sandbox is still marked.  Code that a sandbox governs may remove plain data from a
+    registered object, but not an object or code that it holds; the message of such a refusal does not name an
+    isolation domain.  QORE_REGISTERED_MARK_TRACE logs each object that a marking walk marks.
+*/
+
+#! a pool of the host, as a server library keeps one
+class HostPool {
+    public {
+        list<hash<auto>> avail = ();
+        hash<string, bool> bh = {};
+    }
+
+    constructor() {
+        avail += {"sock": new Mutex()};
+    }
+
+    #! takes an entry and returns it
+    useIt() {
+        hash<auto> h = shift avail;
+        push avail, h;
+    }
+
+    #! a plain-data set and delete
+    blockUnblock(string ds) {
+        bh{ds} = True;
+        delete bh{ds};
+    }
+
+    #! adds a new object of the library
+    attach() {
+        avail += {"sock": new Mutex()};
+    }
+}
+
+class HostClient {
+    public {
+        HostPool pool();
+    }
+}
+
+#! an application object of the host, which registers a callback bound to itself
+class HostApp {
+    public {
+        HostClient client();
+        #! a registry of its own, which the host registers separately
+        HostRegistry registry();
+        HostBox other();
+    }
+
+    sigHandler(softint s) {
+    }
+
+    #! a closure bound to the object that captures a method reference bound to another object
+    code wrapper(code inner) {
+        return auto sub () { return inner(); };
+    }
+
+    #! a closure bound to the object, which captures \a b
+    code closure(object b) {
+        return auto sub () { return (self.client, b); };
+    }
+}
+
+class HostBox {
+    public {
+        *string data;
+    }
+}
+
+#! a registry of the host
+class HostRegistry {
+    public {
+        auto o = new HostBox();
+        auto v = (1, 2);
+    }
+}
+
+#! a holder whose members code that a sandbox governs removes
+class HostHolder {
+    public {
+        hash<string, bool> bh = {"a": True, "b": True, "c": True};
+        auto v = (1, 2);
+        auto w = "str";
+        list<int> pl = (1, 2, 3);
+        hash<auto> ph = {"a": 1, "b": "x", "c": 2.5, "d": True};
+        auto o;
+        list<auto> ol;
+        hash<auto> oh;
+        hash<auto> deep;
+        *code c;
+        *code cr;
+        auto x1 = 1;
+        auto x2 = "two";
+        auto wh;
+        auto r;
+    }
+
+    constructor() {
+        o = new HostBox();
+        ol = (1, new HostBox());
+        oh = {"k": new HostBox(), "p": 1};
+        deep = {"a": {"b": (1, {"c": new HostBox()})}, "n": 1};
+        c = sub () {};
+        cr = \host_api();
+        wh := oh;
+        r = \RefTarget::v;
+    }
+}
+
+#! the target of a reference that a registered holder holds
+class RefTarget {
+    public {
+        static int v = 1;
+    }
+}
+
+#! the application object that host_api() works on
+our HostApp api_app;
+
+#! server code that code that a sandbox governs calls (the host's code)
+nothing sub host_api(string op) {
+    switch (op) {
+        case "use": api_app.client.pool.useIt(); break;
+        case "block": api_app.client.pool.blockUnblock("ds"); break;
+        case "attach": api_app.client.pool.attach(); break;
+        default: throw "UNKNOWN-OP", op;
+    }
+}
+
+#! creates an application object of the host for its caller
+HostApp sub host_new_app() {
+    return new HostApp();
+}
+
+class SandboxRegisteredBoundCallbacksTest inherits QUnit::Test {
+    private {
+        #! the keys of the application registry that the test set
+        hash<string, bool> reg_keys;
+    }
+
+    public {
+        #! a module of server code that qcc compiles: the object of a callback that it creates, and the removals that
+        #! it makes for code that a sandbox governs
+        const CompiledModuleSource = "%modern
+module %s {
+    version = \"1.0\";
+    desc = \"compiled server code\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+
+public namespace %s {
+    public class CompiledServer {
+        public {
+            list<auto> pool = (1, 2, 3);
+            hash<string, bool> bh = {\"a\": True, \"b\": True};
+            auto o = new Mutex();
+        }
+
+        handler() {
+        }
+
+        code getHandler() {
+            return \\handler();
+        }
+
+        removePlain() {
+            delete bh.a;
+            shift pool;
+        }
+
+        removeObject() {
+            remove o;
+        }
+    }
+}
+";
+
+        #! the code of the tenant
+        const TenantSource = "
+class TApp {
+    public {
+        hash<auto> h = {};
+    }
+
+    m() {
+    }
+
+    code getClosure() {
+        return sub () { return self.h; };
+    }
+}
+
+string sub run(code c) {
+    try {
+        c();
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+
+string sub api(string op) {
+    return run(sub () { host_api(op); });
+}
+
+TApp sub tenant_app() {
+    return new TApp();
+}
+
+#! the objects that the tenant kept
+our hash<auto> kept;
+
+#! a closure of the tenant's own object, and a method reference to it
+code sub tenant_closure() {
+    TApp t();
+    kept.closure = t;
+    return t.getClosure();
+}
+
+code sub tenant_mref() {
+    TApp t();
+    kept.mref = t;
+    return \\t.m();
+}
+
+#! a method reference that the tenant creates to an object of the host
+code sub tenant_host_mref() {
+    object a = host_new_app();
+    kept.host_mref = a;
+    return \\a.sigHandler();
+}
+
+#! a callback and an object of the host created in a detached call
+code sub detached_host_mref() {
+    return SandboxManager::callDetached(sub () {
+        object a = host_new_app();
+        kept.detached = a;
+        return \\a.sigHandler();
+    });
+}
+
+#! the tenant registers a callback created in a detached call, then changes its object
+string sub register_detached(string k) {
+    return run(sub () {
+        code c = SandboxManager::callDetached(sub () {
+            object a = host_new_app();
+            kept.reg_detached = a;
+            return \\a.sigHandler();
+        });
+        set_app_registry(k, c);
+    });
+}
+
+string sub change_detached() {
+    return run(sub () { kept.reg_detached.registry.v = new TApp(); });
+}
+
+object sub tenant_host_app() {
+    return host_new_app();
+}
+
+# removals of plain data
+string sub delete_key(object h) { return run(sub () { delete h.bh.a; }); }
+string sub remove_key(object h) { return run(sub () { remove h.bh.b; }); }
+string sub remove_member(object h) { return run(sub () { remove h.v; }); }
+string sub delete_member(object h) { return run(sub () { delete h.w; }); }
+string sub shift_plain(object h) { return run(sub () { shift h.pl; }); }
+string sub pop_plain(object h) { return run(sub () { pop h.pl; }); }
+string sub extract_plain(object h) { return run(sub () { extract h.pl, 0, 1; }); }
+string sub minus_key(object h) { return run(sub () { h.ph -= 'a'; }); }
+string sub remove_key_slice(object h) { return run(sub () { remove h.ph{'b', 'c'}; }); }
+string sub remove_member_slice(object h) { return run(sub () { remove h{'x1', 'x2'}; }); }
+# removals that drop an object or code
+string sub remove_object_member(object h) { return run(sub () { remove h.o; }); }
+string sub remove_object_key(object h) { return run(sub () { remove h.oh.k; }); }
+string sub pop_object(object h) { return run(sub () { pop h.ol; }); }
+string sub remove_deep(object h) { return run(sub () { remove h.deep.a; }); }
+string sub delete_object_key(object h) { return run(sub () { delete h.oh.k; }); }
+string sub remove_call_ref(object h) { return run(sub () { remove h.cr; }); }
+string sub remove_member_slice_object(object h) { return run(sub () { remove h{'x1', 'o'}; }); }
+string sub remove_weak_key(object h) { return run(sub () { remove h.wh.p; }); }
+string sub remove_reference(object h) { return run(sub () { remove h.r; }); }
+string sub remove_code_member(object h) { return run(sub () { remove h.c; }); }
+string sub delete_object(object h) { return run(sub () { delete h; }); }
+";
+    }
+
+    constructor() : QUnit::Test("SandboxRegisteredBoundCallbacksTest", "1.0") {
+        addTestCase("a bound method reference", \boundMethodReferenceTest());
+        addTestCase("a closure bound to an object", \boundClosureTest());
+        addTestCase("a registry reachable from a callback's object", \ownRegistryTest());
+        addTestCase("a signal handler bound to an object", \signalHandlerTest());
+        addTestCase("callbacks of the tenant registered by the host", \tenantCallbackTest());
+        addTestCase("a host callback to an object of the tenant", \tenantBoundObjectTest());
+        addTestCase("a callback created in a detached call", \detachedCallbackTest());
+        addTestCase("the detached creation alone decides", \detachedConditionTest());
+        addTestCase("a wrapper chain", \wrapperChainTest());
+        addTestCase("removals of plain data", \plainDataRemovalTest());
+        addTestCase("removals that drop an object, code or a reference", \droppingRemovalTest());
+        addTestCase("the message of a refused removal", \messageTest());
+        addTestCase("the mark trace", \markTraceTest());
+        addTestCase("compiled code", \compiledTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        foreach string k in (reg_keys.keyIterator()) {
+            set_app_registry(k, NOTHING);
+        }
+        remove api_app;
+    }
+
+    #! returns a key of the application registry for this run
+    private string key(string name) {
+        string k = sprintf("q7882-bound-%s-%d", name, getpid());
+        reg_keys{k} = True;
+        return k;
+    }
+
+    private static SandboxManager manager(*string domain) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        if (domain) {
+            sm.setIsolationDomain(domain);
+        }
+        return sm;
+    }
+
+    #! returns a new tenant Program, governed by a trusted sandbox (with an isolation domain if \a domain is set)
+    private static Program tenant(*string domain) {
+        Program p(PO_NEW_STYLE);
+        foreach string f in (("host_api", "host_new_app")) {
+            p.importFunction(f);
+        }
+        p.setSandboxManager(manager(domain));
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! code that a sandbox governs calls the host's server code, which changes the host's application object
+    private checkApi(Program p, string label) {
+        foreach string op in (("use", "block", "attach")) {
+            assertEq("ok", p.callFunction("api", op), label + ": " + op);
+        }
+        # one entry, taken and returned, and one attached
+        assertEq(2, api_app.client.pool.avail.size(), label + ": attached");
+        assertEq({}, api_app.client.pool.bh, label + ": blocked and unblocked");
+    }
+
+    #! returns the objects that the tenant kept
+    private static hash<auto> kept(Program p) {
+        return p.getGlobalVariable("kept");
+    }
+
+    boundMethodReferenceTest() {
+        Program p = tenant();
+        api_app = new HostApp();
+        string k = key("method-ref");
+        set_app_registry(k, \api_app.sigHandler());
+        # the bound object, and what it holds, are the host's: not marked
+        assertFalse(SandboxManager::isRegisteredObject(api_app), "bound object");
+        assertFalse(SandboxManager::isRegisteredObject(api_app.client), "member of the bound object");
+        assertFalse(SandboxManager::isRegisteredObject(api_app.client.pool), "graph of the bound object");
+        checkApi(p, "method reference");
+    }
+
+    boundClosureTest() {
+        Program p = tenant();
+        api_app = new HostApp();
+        HostBox b();
+        string k = key("closure");
+        set_app_registry(k, api_app.closure(b));
+        assertFalse(SandboxManager::isRegisteredObject(api_app), "bound object");
+        assertFalse(SandboxManager::isRegisteredObject(api_app.client.pool), "graph of the bound object");
+        # a value that the closure captured is part of the registered graph, as before
+        assertTrue(SandboxManager::isRegisteredObject(b), "captured value");
+        checkApi(p, "closure");
+    }
+
+    #! a registry that the object holds and that the host registers itself stays protected
+    ownRegistryTest() {
+        Program p = tenant();
+        api_app = new HostApp();
+        set_app_registry(key("own-registry"), api_app.registry);
+        set_app_registry(key("own-registry-cb"), \api_app.sigHandler());
+        assertFalse(SandboxManager::isRegisteredObject(api_app), "bound object");
+        assertTrue(SandboxManager::isRegisteredObject(api_app.registry), "registry");
+        HostBox o = api_app.registry.o;
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: ", p.callFunction("remove_object_member", api_app.registry),
+            "registry protected");
+        assertEq(o, api_app.registry.o, "registry unchanged");
+        checkApi(p, "registry");
+    }
+
+    #! the shape of a server's signal handler
+    signalHandlerTest() {
+        if (!Option::HAVE_SIGNAL_HANDLING) {
+            testSkip("no signal handling");
+        }
+        Program p = tenant();
+        api_app = new HostApp();
+        set_signal_handler(SIGUSR2, \api_app.sigHandler());
+        on_exit remove_signal_handler(SIGUSR2);
+        assertFalse(SandboxManager::isRegisteredObject(api_app), "bound object");
+        assertFalse(SandboxManager::isRegisteredObject(api_app.client.pool), "graph of the bound object");
+        checkApi(p, "signal handler");
+    }
+
+    #! a closure and a method reference of the tenant, which record its provenance, protect their objects
+    tenantCallbackTest() {
+        Program p = tenant();
+        set_app_registry(key("tenant-closure"), p.callFunction("tenant_closure"));
+        set_app_registry(key("tenant-mref"), p.callFunction("tenant_mref"));
+        set_app_registry(key("tenant-host-mref"), p.callFunction("tenant_host_mref"));
+        hash<auto> k = kept(p);
+        assertTrue(SandboxManager::isRegisteredObject(k.closure), "closure");
+        assertTrue(SandboxManager::isRegisteredObject(k.mref), "method reference");
+        assertTrue(SandboxManager::isRegisteredObject(k.host_mref), "method reference to a host object");
+        assertTrue(SandboxManager::isRegisteredObject(k.host_mref.client.pool), "its graph");
+    }
+
+    #! a callback that host code creates with no sandbox on the stack, bound to an object of the tenant
+    tenantBoundObjectTest() {
+        Program p = tenant();
+        # an object of the tenant's own class
+        object t = p.callFunction("tenant_app");
+        set_app_registry(key("tenant-object"), \t.m());
+        assertTrue(SandboxManager::isRegisteredObject(t), "tenant object");
+        # an object of the host's class that host code created for the tenant (it records the tenant's provenance)
+        HostApp a = p.callFunction("tenant_host_app");
+        set_app_registry(key("tenant-host-object"), \a.sigHandler());
+        assertTrue(SandboxManager::isRegisteredObject(a), "host object of the tenant");
+        assertTrue(SandboxManager::isRegisteredObject(a.client.pool), "graph of the host object of the tenant");
+        HostBox b();
+        set_app_registry(key("tenant-host-closure"), a.closure(b));
+        assertTrue(SandboxManager::isRegisteredObject(b), "captured value");
+    }
+
+    #! a callback and its object created in a detached call record no provenance, and are still not the host's
+    detachedCallbackTest() {
+        Program p = tenant();
+        # registered by the host, off the tenant's stack
+        code c = p.callFunction("detached_host_mref");
+        set_app_registry(key("detached-host"), c);
+        hash<auto> k = kept(p);
+        assertTrue(SandboxManager::isRegisteredObject(k.detached), "object marked");
+        assertTrue(SandboxManager::isRegisteredObject(k.detached.client.pool), "graph marked");
+        # registered by the tenant itself (governed): the object is marked, and the tenant cannot attach to it
+        assertEq("ok", p.callFunction("register_detached", key("detached-tenant")), "registered");
+        k = kept(p);
+        assertTrue(SandboxManager::isRegisteredObject(k.reg_detached), "object marked (governed)");
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: ", p.callFunction("change_detached"), "change refused");
+        assertEq((1, 2), kept(p).reg_detached.registry.v, "unchanged");
+    }
+
+    #! the object of a callback created in a detached call passes every other condition: the mark of its detached
+    #! creation alone keeps the host's walk following it (a test hook of DEBUG builds ignores the mark)
+    detachedConditionTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test hook needs a library with debugging");
+        }
+        Program p = tenant();
+        code c = p.callFunction("detached_host_mref");
+%ifdef QoreDebug
+        call_function("dbg_registration_ignore_created_detached", True);
+        on_exit call_function("dbg_registration_ignore_created_detached", False);
+%endif
+        set_app_registry(key("detached-condition"), c);
+        # without the mark, the walk takes the object as the host's own and does not follow it
+        assertFalse(SandboxManager::isRegisteredObject(kept(p).detached), "object not marked without the mark");
+    }
+
+    #! each call reference of a chain is judged on its own
+    wrapperChainTest() {
+        Program p = tenant();
+        api_app = new HostApp();
+        # a closure of the host bound to its own object that captures a reference to an object of the tenant
+        object t = p.callFunction("tenant_app");
+        set_app_registry(key("chain-tenant"), api_app.wrapper(\t.m()));
+        assertFalse(SandboxManager::isRegisteredObject(api_app), "host object");
+        assertTrue(SandboxManager::isRegisteredObject(t), "tenant object of the inner reference");
+        # and one that captures a reference to another object of the host
+        HostApp other();
+        set_app_registry(key("chain-host"), api_app.wrapper(\other.sigHandler()));
+        assertFalse(SandboxManager::isRegisteredObject(other), "host object of the inner reference");
+        checkApi(p, "chain");
+    }
+
+    #! returns a registered holder
+    private HostHolder registeredHolder(string name) {
+        HostHolder h();
+        set_app_registry(key(name), h);
+        assertTrue(SandboxManager::isRegisteredObject(h), name + ": registered");
+        assertTrue(SandboxManager::isRegisteredObject(h.o), name + ": graph registered");
+        return h;
+    }
+
+    plainDataRemovalTest() {
+        Program p = tenant();
+        HostHolder h = registeredHolder("plain");
+        assertEq("ok", p.callFunction("delete_key", h), "delete key");
+        assertEq("ok", p.callFunction("remove_key", h), "remove key");
+        assertEq({"c": True}, h.bh, "keys removed");
+        assertEq("ok", p.callFunction("remove_member", h), "remove member");
+        assertNothing(h.v, "member removed");
+        assertEq("ok", p.callFunction("delete_member", h), "delete member");
+        assertNothing(h.w, "member deleted");
+        assertEq("ok", p.callFunction("shift_plain", h), "shift");
+        assertEq((2, 3), h.pl, "shifted");
+        assertEq("ok", p.callFunction("pop_plain", h), "pop");
+        assertEq((2,), h.pl, "popped");
+        assertEq("ok", p.callFunction("extract_plain", h), "extract");
+        assertEq((), h.pl, "extracted");
+        assertEq("ok", p.callFunction("minus_key", h), "-=");
+        assertEq("ok", p.callFunction("remove_key_slice", h), "key slice");
+        assertEq({"d": True}, h.ph, "keys removed");
+        assertEq("ok", p.callFunction("remove_member_slice", h), "member slice");
+        assertNothing(h.x1, "member slice removed");
+        assertNothing(h.x2, "member slice removed");
+    }
+
+    droppingRemovalTest() {
+        Program p = tenant();
+        HostHolder h = registeredHolder("dropping");
+        HostBox o = h.o;
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: ", p.callFunction("remove_object_member", h), "object member");
+        assertEq(o, h.o, "object member kept");
+        HostBox ok = h.oh.k;
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: ", p.callFunction("remove_object_key", h), "object key");
+        assertEq(ok, h.oh.k, "object key kept");
+        assertEq(1, h.oh.p, "plain key kept");
+        # a delete of a key that holds a registered object: refused, and the object is not destroyed
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: ", p.callFunction("delete_object_key", h), "delete object key");
+        assertEq(ok, h.oh.k, "object key kept");
+        # an object that was destroyed throws OBJECT-ALREADY-DELETED here
+        assertNothing(ok.data, "not destroyed");
+        HostBox oe = h.ol[1];
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: ", p.callFunction("pop_object", h), "pop of an object");
+        assertEq(2, h.ol.size(), "object element kept");
+        assertEq(oe, h.ol[1], "object element kept");
+        HostBox deep = h.deep.a.b[1].c;
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: ", p.callFunction("remove_deep", h), "object deep in the value");
+        assertEq(deep, h.deep.a.b[1].c, "deep object kept");
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: ", p.callFunction("remove_code_member", h), "code member");
+        assertTrue(h.c.typeCode() == NT_CLOSURE, "code member kept");
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: ", p.callFunction("remove_call_ref", h), "call reference");
+        assertTrue(h.cr.typeCode() == NT_CALLREF, "call reference kept");
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: ", p.callFunction("remove_member_slice_object", h),
+            "member slice with an object");
+        assertEq(1, h.x1, "member slice: nothing removed");
+        assertEq(o, h.o, "member slice: nothing removed");
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: ", p.callFunction("remove_weak_key", h), "weak hash");
+        assertEq(1, h.oh.p, "weak hash target kept");
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: ", p.callFunction("remove_reference", h), "reference");
+        assertEq(1, RefTarget::v, "reference target kept");
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: ", p.callFunction("delete_object", h), "the object itself");
+        assertTrue(exists h.o, "not deleted");
+    }
+
+    messageTest() {
+        Program p = tenant();
+        HostHolder h = registeredHolder("message");
+        # a removal that drops an object: the value check's reason
+        string err = p.callFunction("remove_object_member", h);
+        assertRegex("drops an object or code that the member held", err, "drop");
+        assertNRegex("isolation domain", err, "drop");
+        # a change refused with no value to check (the deletion of the object itself): trusted (governed) code
+        err = p.callFunction("delete_object", h);
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: code that a sandbox governs cannot delete an object of class "
+            "'HostHolder', because code that a sandbox governs cannot remove or drop an object or code that a "
+            "registered object holds", err, "governed");
+        assertNRegex("isolation domain", err, "governed");
+        # code under an isolation domain: no change at all, with the message that names it
+        Program dp = tenant("q7882-bound");
+        err = dp.callFunction("delete_key", h);
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: code that a sandbox with an isolation domain governs cannot",
+            err, "isolation domain");
+        assertTrue(h.bh.a, "not removed under an isolation domain");
+    }
+
+    #! the same rules in compiled code: the object of a callback that compiled server code creates and the host
+    #! registers is not marked, and the removals that it makes for code that a sandbox governs follow the drop rule
+    compiledTest() {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        *string qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE;
+        if (!qcc_bin && is_file(dirname(qore_bin) + DirSep + "qcc")) {
+            qcc_bin = dirname(qore_bin) + DirSep + "qcc";
+        }
+        if (!qcc_bin) {
+            testSkip("the in-tree qcc executable is not available; set QCC to test compiled code");
+        }
+        string name = sprintf("BoundCallbacksO%d", getpid());
+        TmpDir tmp("qore-registered-bound-");
+        string src = tmp.path + DirSep + name + ".qm";
+        File f();
+        f.open2(src, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf(CompiledModuleSource, name, name));
+        f.close();
+        string qmod = tmp.path + DirSep + name + ".qmod";
+        string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s "
+            "--module -O2 --strip-source -o %s %s 2>&1", libqore_dir, libqore_dir, libqore_dir,
+            ENV.QORE_MODULE_DIR ?? "", qcc_bin, qmod, src));
+        if (!is_file(qmod)) {
+            throw "COMPILE-ERROR", out;
+        }
+        unlink(src);
+        Program host(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        host.loadModule(qmod);
+        host.parse(sprintf("%%new-style\nobject sub make() { return new %s::CompiledServer(); }\n", name), "host");
+        # a callback that compiled code creates, bound to an object of the host: the object is not marked
+        object cb_obj = host.callFunction("make");
+        set_app_registry(key("compiled-cb"), cb_obj.getHandler());
+        assertFalse(SandboxManager::isRegisteredObject(cb_obj), "object of a compiled callback");
+        # a registered object of compiled code, changed by its own code for code that a sandbox governs
+        object h = host.callFunction("make");
+        set_app_registry(key("compiled-reg"), h);
+        assertTrue(SandboxManager::isRegisteredObject(h));
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(manager());
+        p.parse("
+string sub try_it(code c) { try { c(); return 'ok'; } catch (hash<ExceptionInfo> ex) { return ex.err; } }
+list<string> sub run(object h) {
+    return (try_it(sub () { h.removePlain(); }), try_it(sub () { h.removeObject(); }));
+}", "compiled-tenant");
+        assertEq(("ok", "SANDBOX-REGISTRATION-ERROR"), p.callFunction("run", h));
+        assertEq({"b": True}, h.bh, "plain data removed");
+        assertEq((2, 3), h.pool, "plain data removed");
+        assertTrue(exists h.o, "object kept");
+    }
+
+    markTraceTest() {
+        TmpDir tmp("qore-registered-mark-trace-");
+        string script = tmp.path + DirSep + "trace.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%new-style\n%strict-args\n%require-types\n"
+            "class Inner { public { int i = 1; } }\n"
+            "class Outer { public { Inner inner(); list<auto> l = (new Inner(),); } }\n"
+            "class App { public { Outer outer(); } handler() {} }\n"
+            "set_app_registry('q7882-trace', {'v': new Outer()});\n"
+            "Outer o = get_app_registry('q7882-trace').v;\n"
+            "o.inner = new Inner();\n"
+            "App a();\n"
+            "set_app_registry('q7882-trace-cb', \\a.handler());\n"
+            "set_app_registry('q7882-trace', NOTHING);\n"
+            "set_app_registry('q7882-trace-cb', NOTHING);\n");
+        f.close();
+        string log = tmp.path + DirSep + "trace.log";
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string out = backquote(sprintf("QORE_REGISTERED_MARK_TRACE=%s %s %s 2>&1", log, qore_bin, script));
+        assertEq("", out, "output; log: " + ReadOnlyFile::readTextFile(log));
+        list<string> lines = ReadOnlyFile::readTextFile(log).split("\n");
+        string prefix = "QORE_REGISTERED_MARK_TRACE: marked an object of class ";
+        assertEq((
+            prefix + "'Outer' for: change the application registry; path: <value>{v}",
+            prefix + "'Inner' for: change the application registry; path: <value>{v} -> Outer.inner",
+            prefix + "'Inner' for: change the application registry; path: <value>{v} -> Outer.l[0]",
+            prefix + "'Inner' for: change member 'inner' of an object of class 'Outer'; path: <value>",
+        ), lines);
+        # the object that the callback is bound to is not marked: nothing logged for it
+        assertEq((), (select lines, $1 =~ /'App'/), "no object of the callback");
+    }
+}

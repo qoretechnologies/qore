@@ -697,14 +697,40 @@ restricted one of shared objects (qore#7879):
 - code that a sandbox without an isolation domain governs, trusted (governed) or restricted: a **data** change passes only plain data
   (scalars, lists and hashes of them) and objects that are registered too, or constants of the whole process; an
   **attach** change (adding or replacing an object, code or a callback that the object uses) passes only an object
-  that is registered too; a **removal** of what the object uses, and its deletion, are refused.  Such code registers a
-  new value instead, which the registration checks in full
+  that is registered too; a **removal** passes only if it drops no object, code or reference that the member held
+  (plain data: scalars, NOTHING, NULL, and lists and hashes of only these): a removal inside a member's value (a key,
+  an element, `pop`, `shift`, `extract`, `-=`, a slice) is a registered write of a copy of the member like a change,
+  which `qore_registered_changes_check()` checks against the old value before it is committed; a removal of whole
+  members (`takeMember()`, `takeMembers()`) checks the values removed with the same function, with the object's lock
+  held, before anything is removed.  A removal of a member held by accessors, a removal through a weak list or hash
+  reference (`refuseRegisteredWeakWrite()`) or a reference, and the deletion of the object stay refused.  A weak
+  reference is not a reference held to its target: dropping one prunes nothing that the drop rule sees, and its
+  target stays as it is.  Such code registers a new value instead, which the registration checks in full
 - code under an isolation domain: every change is refused; restricted code is refused every change of an object that
   is also shared, by the shared-object rule (`SHARED-OBJECT-ERROR`); consuming the values of a registered queue
   (`get()`, `pop()`) is its use and stays allowed
-- a refusal raises `SANDBOX-REGISTRATION-ERROR` and changes nothing (fails closed); a change that the object's own
+- a refusal raises `SANDBOX-REGISTRATION-ERROR` and changes nothing (fails closed); its message names the isolation
+  domain only for code under one (decision -1); for trusted (governed) code it says that such code cannot remove or
+  drop an object or code that a registered object holds (`raiseRegisteredChangeError()`); a change that the object's own
   class code makes in an update scope for it (`SandboxManager::updateSharedObject()`) is allowed, as for a shared
   object
+
+The object that a registered callback is bound to (qore#7882): the marking walk of code that no sandbox governs (a
+host registration, `qore_registered_mark_before_store()`, and the propagation of a host store into a registered
+object, `LValueHelper::markRegisteredWrite()`) does not follow the edge from a call reference to the object that it
+is bound to (the object of a method reference, the object of a closure created in a method) when
+`QoreRegisteredGraphMarker::skipsBoundObject()` holds: the reference records no provenance, no origin restrictions,
+and its code is not a sandboxed Program's (the test of `QoreDetachedValueCheck::checkCallReference()`); the object
+passes the registration check's tests of the object itself (`qore_registered_object_is_detached()`), has no sandbox
+owner, and was not created in a detached call (`qore_object_private::created_detached`, set from the `undetached`
+context of its creation, and kept by a copy).  The other captured values and the callback of a bound callback are
+still followed, each reference judged on its own.  A governed walk or a checked walk always follows the edge: a
+registration of governed code accepts only references with no provenance, created in a detached call, and marks
+their objects.  The object of a host callback, and what it holds, are the host's (a server's application object
+bound to its signal handler); a host that hands it to governed code is responsible for it, as for references
+(qore#8185).  `QORE_REGISTERED_MARK_TRACE` (`1` or `stderr`, or a file name) logs each object that a marking walk
+marks, with its class, the registration or change and the member path, for the audit of the roots of a process; it is
+read once at startup, the walk tests one static pointer when it is off, and it records strings only.
 
 Where it is enforced:
 

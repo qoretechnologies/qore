@@ -186,11 +186,20 @@ public:
         holds the lock of an object, qore#7882); for one that another thread holds, it is set to the variable, and -2
         returned
 
+        @param with_bound_object false to leave out the object that the closure is bound to, which the caller then
+        gets with getBoundObjectForCheck() (the registration walks, which follow it only if it records the provenance
+        of a sandbox, qore#7882)
+
         @return 0 for OK, -1 if a captured variable cannot be read safely now (the thread holds its lock), holds a
         reference (with \a skip_references false), or an allocation failed (fails closed); -2: see \a busy
     */
     DLLLOCAL virtual int getCapturedValuesForCheck(std::vector<QoreValue>& values, bool skip_references = false,
-            const ClosureVarValue** busy = nullptr) const;
+            const ClosureVarValue** busy = nullptr, bool with_bound_object = true) const;
+
+    //! Returns the object that the closure is bound to (the \c self of the method that created it), or nullptr
+    DLLLOCAL virtual const QoreObject* getBoundObjectForCheck() const {
+        return nullptr;
+    }
 
 protected:
     const QoreClosureParseNode* closure;
@@ -474,7 +483,11 @@ public:
 
     //! The captured values, and the object that the closure is bound to (qore#7745)
     DLLLOCAL int getCapturedValuesForCheck(std::vector<QoreValue>& values, bool skip_references = false,
-            const ClosureVarValue** busy = nullptr) const override;
+            const ClosureVarValue** busy = nullptr, bool with_bound_object = true) const override;
+
+    DLLLOCAL const QoreObject* getBoundObjectForCheck() const override {
+        return obj;
+    }
 
     DLLLOCAL virtual QoreObject* refSelfForBackground(ExceptionSink* xsink) const;
 
