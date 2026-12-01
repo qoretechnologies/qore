@@ -1428,6 +1428,15 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
     are locked so that they cannot be made less restrictive.  This is to prevent user modules from circumventing
     functional restrictions imposed by parse options.
 
+    @subsection aot_module_dependencies The Modules That an AOT Module Imports
+    An AOT-compiled module imports into its own @ref Qore::Program "Program" the modules that the module directives
+    of its source loaded when \c qcc compiled it, in the order of the source, and reexports those that its source
+    reexports, as its source module does: every @ref requires "%requires" directive, and every
+    @ref try-module "%try-module" directive whose module was available, in the module's files and in the files that
+    they @ref include "%include", whatever their line ends.  A \c %%try-module request whose module was not
+    available when the module was compiled imports nothing: the compiled module keeps the code for the module being
+    missing.  The modules that it imports are its direct requirements in @ref Qore::get_module_hash() "get_module_hash()".
+
     @subsection aot_module_compile_cycles Compiling Modules That Require Themselves
     \c qcc compiles a module as the module loader loads it: the module's name is reserved while its source is
     parsed, so a @ref requires "%requires" of the module in its own source, or in the source of a module that it

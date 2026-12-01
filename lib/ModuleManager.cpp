@@ -6268,6 +6268,15 @@ int QoreModuleManager::parseLoadModule(ExceptionSink& xsink, ExceptionSink& wsin
         }
         // a request before or after the header of the module parsed (qore#6351)
         pp->addModuleRequest(str.c_str(), mod->getName(), mod->getRegistrationSeq() > reg_seq_before);
+        // a module that a directive of the parse loaded, in parse order: an AOT module or program compiled from the
+        // Program imports it (qore#8195)
+        if (loc) {
+            pp->addParseModuleImport(str.c_str(), mod->getName(), reexport);
+        }
+    } else if (loc && !xsink && strcmp(str.c_str(), "qore")
+            && qoreFeatureList.find(str.c_str()) != qoreFeatureList.end()) {
+        // a builtin feature that the Program has (ex: "debug"), which a compiled program requires as well (qore#8195)
+        qore_program_private::get(*pgm)->addParseModuleImport(str.c_str(), str.c_str(), reexport);
     }
 
     if (loc && xsink && qore_has_thread_stack_error(xsink)) {
