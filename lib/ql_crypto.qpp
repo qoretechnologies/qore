@@ -42,7 +42,6 @@
 #include <openssl/rand.h>
 #include <openssl/x509.h>
 
-#ifdef OPENSSL_3_PLUS
 #include <openssl/kdf.h>
 #include <map>
 #include <string>
@@ -54,7 +53,6 @@ static digest_cache_t digest_cache;
 static QoreThreadLock digest_cache_lock;
 // the digest cache can be used in a child process created with fork() (see QoreForkHandlers.h)
 static QoreForkThreadLock digest_cache_fork_handler(digest_cache_lock, QFLR_LEAF, "digest_cache");
-#endif
 
 #define QCRYPTO_DECRYPT 0
 #define QCRYPTO_ENCRYPT 1
@@ -255,7 +253,6 @@ private:
 };
 
 static const EVP_MD* q_lookup_digest(const char* digest) {
-#ifdef OPENSSL_3_PLUS
     // refs #4910: use cache to avoid memory leaks from EVP_MD_fetch()
     AutoLocker al(digest_cache_lock);
     digest_cache_t::iterator di = digest_cache.find(digest);
@@ -269,14 +266,8 @@ static const EVP_MD* q_lookup_digest(const char* digest) {
         digest_cache[digest] = md;
     }
     return md;
-#else
-    // find digest
-    digest_map_t::const_iterator i = digest_map.find(digest);
-    return i == digest_map.end() ? nullptr : i->second;
-#endif
 }
 
-#ifdef OPENSSL_3_PLUS
 void digest_cache_cleanup() {
     // refs #4910: free all cached digest references
     AutoLocker al(digest_cache_lock);
@@ -285,10 +276,8 @@ void digest_cache_cleanup() {
     }
     digest_cache.clear();
 }
-#endif
 
 int HMACHelper::doHMAC(const char* err, const char* digest, const char* ptr, size_t len, ExceptionSink* xsink) {
-#ifdef OPENSSL_3_PLUS
     EVP_MAC* mac = EVP_MAC_fetch(nullptr, "hmac", nullptr);
     if (!mac) {
         xsink->raiseException(err, "error looking up MAC '%s'", digest);
@@ -316,34 +305,6 @@ int HMACHelper::doHMAC(const char* err, const char* digest, const char* ptr, siz
         return -1;
     }
     md_len = (unsigned int)len;
-#else
-    QoreHmacHelper ctx;
-    if (!*ctx) {
-        xsink->raiseException(err, "error allocating HMAC object");
-        return -1;
-    }
-    const EVP_MD* md = q_lookup_digest(digest);
-    if (!md) {
-        xsink->raiseException("DIGEST-ERROR", "error looking up digest '%s' for HMAC", digest);
-        return -1;
-    }
-#ifdef HAVE_OPENSSL_HMAC_RV
-    int rc = HMAC_Init_ex(*ctx, ptr, len, md, 0);
-    if (!rc) {
-        xsink->raiseException(err, "error initializing HMAC");
-        return -1;
-    }
-    if (!HMAC_Update(*ctx, input, input_len)
-        || !HMAC_Final(*ctx, md_value, &md_len)) {
-        xsink->raiseException(err, "error calculating HMAC");
-        return -1;
-    }
-#else
-    HMAC_Init_ex(*ctx, ptr, len, md, 0);
-    HMAC_Update(*ctx, input, input_len);
-    HMAC_Final(*ctx, md_value, &md_len);
-#endif
-#endif
     return 0;
 }
 
@@ -767,15 +728,15 @@ const CRYPTO_DIGEST_RIPEMD160 = "ripemd160";
 //! A hash keyed by supported digest name where each value is @ref True "True"
 /** @since %Qore 0.9.3
 
-    @note If %Qore is compiled with OpenSSL 3+, it will use dynamic lookups of all digests known to the OpenSSL
-    library, so digest names not included as keys in this hash may also be recognized as aliases for known digests
+    @note %Qore uses dynamic lookups of all digests known to the OpenSSL library, so digest names not included as keys
+    in this hash may also be recognized as aliases for known digests
 */
 const DigestMap = qore(init_digest_map_hash());
 
 //! A hash keyed by supported cipher name where each value is an informational hash
 /**
-    @note If %Qore is compiled with OpenSSL 3+, it will use dynamic lookups of all ciphers known to the OpenSSL
-    library, so cipher names not included as keys in this hash may also be recognized as aliases for known ciphers
+    @note %Qore uses dynamic lookups of all ciphers known to the OpenSSL library, so cipher names not included as keys
+    in this hash may also be recognized as aliases for known ciphers
 
     @since %Qore 1.4
 */
@@ -829,7 +790,6 @@ binary bin = des_random_key();
     calls to it are never elided.
  */
 binary des_random_key() {
-#ifdef OPENSSL_3_PLUS
     QoreEvpCipherCtxHelper ctx;
     if (!ctx) {
         xsink->outOfMemory();
@@ -854,11 +814,6 @@ binary des_random_key() {
         return QoreValue();
     }
     return new BinaryNode(key, len);
-#else
-    DES_cblock* db = (DES_cblock*)malloc(sizeof(DES_cblock));
-    DES_random_key(db);
-    return new BinaryNode(db, sizeof(DES_cblock));
-#endif
 }
 
 //! Encrypts data using the <a href="http://en.wikipedia.org/wiki/Cipher_block_chaining#Cipher-block_chaining_.28CBC.29">Cipher Block Chaining</a> function for the <a href="http://www.counterpane.com/blowfish.html">blowfish algorithm</a>
@@ -1919,14 +1874,17 @@ string rc5_decrypt_cbc_to_string(binary[doc] data, data[doc] key, data[doc] iv =
 string str = MD2("hello"); # returns "a9046c73e00331af68917d3804f70655"
     @endcode
 
-    @throw MD2-DIGEST-ERROR error calculating digest (should not normally happen)
+    @throw MISSING-FEATURE-ERROR the OpenSSL library that %Qore was built with does not support MD2
+    (@ref Qore::Option::HAVE_MD2 "HAVE_MD2" is @ref False)
+    @throw MD2-DIGEST-ERROR error calculating digest (ex: OpenSSL's \c legacy provider, which provides MD2, is not
+    available)
 
     @see
     - MD2_bin()
     - digest()
  */
 string MD2(data[doc] data) [flags=NAMED_ARGS] {
-#if !defined(OPENSSL_NO_MD2) && !defined(NO_MD2)
+#ifndef OPENSSL_NO_MD2
     DigestHelper dh(args);
     if (dh.doDigest(MD2_ERR, EVP_md2(), xsink)) {
         return QoreValue();
@@ -2013,17 +1971,8 @@ string str = SHA("hello"); returns "ac62a630ca850b4ea07eda664eaecf9480843152"
     - digest()
 */
 string SHA(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#ifdef HAVE_OPENSSL_SHA
-    DigestHelper dh(args);
-    if (dh.doDigest(SHA_ERR, EVP_sha(), xsink)) {
-        return QoreValue();
-    }
-
-    return dh.getString();
-#else
     missing_openssl_feature("SHA", xsink);
     return 0;
-#endif
 }
 
 //! Returns the <a href="http://en.wikipedia.org/wiki/SHA-1">SHA1</a> message digest of the supplied argument as a hex string
@@ -2077,16 +2026,12 @@ string str = SHA224("hello"); # returns "ea09ae9cc6768c50fcee903ed054556e5bfc834
     - SHA224_bin()
 */
 string SHA224(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA256) && defined(HAVE_OPENSSL_SHA512)
     DigestHelper dh(args);
     if (dh.doDigest(SHA224_ERR, EVP_sha224(), xsink)) {
         return QoreValue();
     }
 
     return dh.getString();
-#else
-    return missing_openssl_feature("SHA224", xsink);
-#endif
 }
 
 //! Returns the SHA-256 message digest (a variant of <a href="http://en.wikipedia.org/wiki/SHA-2">SHA-2</a>) of the supplied argument as a hex string
@@ -2112,16 +2057,12 @@ string str = SHA256("hello"); # returns "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5
     - digest()
 */
 string SHA256(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA256) && defined(HAVE_OPENSSL_SHA512)
     DigestHelper dh(args);
     if (dh.doDigest(SHA256_ERR, EVP_sha256(), xsink)) {
         return QoreValue();
     }
 
     return dh.getString();
-#else
-    return missing_openssl_feature("SHA256", xsink);
-#endif
 }
 
 //! Returns the SHA-384 message digest (a variant of <a href="http://en.wikipedia.org/wiki/SHA-2">SHA-2</a>) of the supplied argument as a hex string
@@ -2147,16 +2088,12 @@ string str = SHA384("hello"); # returns "59e1748777448c69de6b800d7a33bbfb9ff1b46
     - digest()
 */
 string SHA384(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA512) && defined(HAVE_OPENSSL_SHA512)
     DigestHelper dh(args);
     if (dh.doDigest(SHA384_ERR, EVP_sha384(), xsink)) {
         return QoreValue();
     }
 
     return dh.getString();
-#else
-    return missing_openssl_feature("SHA384", xsink);
-#endif
 }
 
 //! Returns the SHA-512 message digest (a variant of <a href="http://en.wikipedia.org/wiki/SHA-2">SHA-2</a>) of the supplied argument as a hex string
@@ -2182,16 +2119,12 @@ string str = SHA512("hello"); # returns "9b71d224bd62f3785d96d46ad3ea3d73319bfbc
     - digest()
 */
 string SHA512(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA512) && defined(HAVE_OPENSSL_SHA512)
     DigestHelper dh(args);
     if (dh.doDigest(SHA512_ERR, EVP_sha512(), xsink)) {
         return QoreValue();
     }
 
     return dh.getString();
-#else
-    return missing_openssl_feature("SHA512", xsink);
-#endif
 }
 
 //! Returns the DSS message digest (based on SHA-0 and <a href="http://en.wikipedia.org/wiki/Digital_Signature_Algorithm">DSA</a>) of the supplied argument as a hex string
@@ -2211,19 +2144,11 @@ string str = DSS("hello"); # returns "aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d"
     - DSS_bin()
     - digest()
 
-    @note this digest algorithm is considered outdated and is included for backwards-compatibility only when %Qore is built with an older openssl library
+    @note this outdated digest algorithm is not supported by OpenSSL 3.5 or later, which %Qore requires, so this
+    function always throws a \c MISSING-FEATURE-ERROR exception
 */
 string DSS(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#ifndef HAVE_OPENSSL_INIT_CRYPTO
-    DigestHelper dh(args);
-    if (dh.doDigest(DSS_ERR, EVP_dss(), xsink)) {
-        return QoreValue();
-    }
-
-    return dh.getString();
-#else
     missing_openssl_feature("DSS", xsink);
-#endif
 }
 
 //! Returns the DSS1 message digest (based on <a href="http://en.wikipedia.org/wiki/SHA-1">SHA1</a> and <a href="http://en.wikipedia.org/wiki/Digital_Signature_Algorithm">DSA</a>) of the supplied argument as a hex string
@@ -2243,19 +2168,11 @@ string str = DSS1("hello"); # returns "aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d"
     - DSS1_bin()
     - digest()
 
-    @note this digest algorithm is considered outdated and is included for backwards-compatibility only when %Qore is built with an older openssl library
+    @note this outdated digest algorithm is not supported by OpenSSL 3.5 or later, which %Qore requires, so this
+    function always throws a \c MISSING-FEATURE-ERROR exception
  */
 string DSS1(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#ifndef HAVE_OPENSSL_INIT_CRYPTO
-    DigestHelper dh(args);
-    if (dh.doDigest(DSS1_ERR, EVP_dss1(), xsink)) {
-        return QoreValue();
-    }
-
-    return dh.getString();
-#else
     missing_openssl_feature("DSS", xsink);
-#endif
 }
 
 //! Returns the <a href="http://en.wikipedia.org/wiki/MDC2">MDC2 message digest</a> of the supplied argument as a hex string
@@ -2272,14 +2189,17 @@ string DSS1(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
 string str = MDC2("hello"); # returns "4517036cf97b2407d6fe22aa5ab878a3"
     @endcode
 
-    @throw MDC2-DIGEST-ERROR error calculating digest (should not normally happen)
+    @throw MISSING-FEATURE-ERROR the OpenSSL library that %Qore was built with does not support MDC2
+    (@ref Qore::Option::HAVE_MDC2 "HAVE_MDC2" is @ref False)
+    @throw MDC2-DIGEST-ERROR error calculating digest (ex: OpenSSL's \c legacy provider, which provides MDC2, is not
+    available)
 
     @see
     - MDC2_bin()
     - digest()
  */
 string MDC2(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#ifdef OPENSSL_HAVE_MDC2
+#ifndef OPENSSL_NO_MDC2
     DigestHelper dh(args);
     if (dh.doDigest(MDC2_ERR, EVP_mdc2(), xsink)) {
         return QoreValue();
@@ -2331,16 +2251,19 @@ string RIPEMD160(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
 binary bin = MD2_bin("hello");
     @endcode
 
-    @throw MD2-DIGEST-ERROR error calculating digest (should not normally happen)
+    @throw MISSING-FEATURE-ERROR the OpenSSL library that %Qore was built with does not support MD2
+    (@ref Qore::Option::HAVE_MD2 "HAVE_MD2" is @ref False)
+    @throw MD2-DIGEST-ERROR error calculating digest (ex: OpenSSL's \c legacy provider, which provides MD2, is not
+    available)
 
     @see
     - MD2()
     - digest()
 */
 binary MD2_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#ifdef OPENSSL_HAVE_MDC2
+#ifndef OPENSSL_NO_MD2
     DigestHelper dh(args);
-    if (dh.doDigest(MD2_ERR, EVP_mdc2(), xsink)) {
+    if (dh.doDigest(MD2_ERR, EVP_md2(), xsink)) {
         return QoreValue();
     }
 
@@ -2421,17 +2344,8 @@ binary bin = SHA_bin("hello");
     - digest()
 */
 binary SHA_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#ifdef HAVE_OPENSSL_SHA
-    DigestHelper dh(args);
-    if (dh.doDigest(SHA_ERR, EVP_sha(), xsink)) {
-        return QoreValue();
-    }
-
-    return dh.getBinary();
-#else
     missing_openssl_feature("SHA", xsink);
     return 0;
-#endif
 }
 
 //! Returns the <a href="http://en.wikipedia.org/wiki/SHA-1">SHA1</a> message digest of the supplied argument as a binary value
@@ -2481,16 +2395,12 @@ binary bin = SHA224_bin("hello");
     - digest()
 */
 binary SHA224_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA256) && defined(HAVE_OPENSSL_SHA512)
     DigestHelper dh(args);
     if (dh.doDigest(SHA224_ERR, EVP_sha224(), xsink)) {
         return QoreValue();
     }
 
     return dh.getBinary();
-#else
-    return missing_openssl_feature("SHA224", xsink);
-#endif
 }
 
 //! Returns the SHA-256 message digest (a variant of <a href="http://en.wikipedia.org/wiki/SHA-2">SHA-2</a>) of the supplied argument as a binary value
@@ -2514,16 +2424,12 @@ binary bin = SHA256_bin("hello");
     - digest()
 */
 binary SHA256_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA256) && defined(HAVE_OPENSSL_SHA512)
     DigestHelper dh(args);
     if (dh.doDigest(SHA256_ERR, EVP_sha256(), xsink)) {
         return QoreValue();
     }
 
     return dh.getBinary();
-#else
-    return missing_openssl_feature("SHA256", xsink);
-#endif
 }
 
 //! Returns the SHA-384 message digest (a variant of <a href="http://en.wikipedia.org/wiki/SHA-2">SHA-2</a>) of the supplied argument as a binary value
@@ -2547,16 +2453,12 @@ binary bin = SHA384_bin("hello");
     - digest()
 */
 binary SHA384_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA512) && defined(HAVE_OPENSSL_SHA512)
     DigestHelper dh(args);
     if (dh.doDigest(SHA384_ERR, EVP_sha384(), xsink)) {
         return QoreValue();
     }
 
     return dh.getBinary();
-#else
-    return missing_openssl_feature("SHA384", xsink);
-#endif
 }
 
 //! Returns the SHA-512 message digest (a variant of <a href="http://en.wikipedia.org/wiki/SHA-2">SHA-2</a>) of the supplied argument as a binary value
@@ -2580,16 +2482,12 @@ binary bin = SHA512_bin("hello");
     - digest()
 */
 binary SHA512_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA512) && defined(HAVE_OPENSSL_SHA512)
     DigestHelper dh(args);
     if (dh.doDigest(SHA512_ERR, EVP_sha512(), xsink)) {
         return QoreValue();
     }
 
     return dh.getBinary();
-#else
-    return missing_openssl_feature("SHA512", xsink);
-#endif
 }
 
 //! Returns the DSS message digest (based on SHA-0 and <a href="http://en.wikipedia.org/wiki/Digital_Signature_Algorithm">DSA</a>) of the supplied argument as a binary value
@@ -2609,19 +2507,11 @@ binary bin = DSS_bin("hello");
     - DSS()
     - digest()
 
-    @note this digest algorithm is considered outdated and is included for backwards-compatibility only when %Qore is built with an older openssl library
+    @note this outdated digest algorithm is not supported by OpenSSL 3.5 or later, which %Qore requires, so this
+    function always throws a \c MISSING-FEATURE-ERROR exception
 */
 binary DSS_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#ifndef HAVE_OPENSSL_INIT_CRYPTO
-    DigestHelper dh(args);
-    if (dh.doDigest(DSS_ERR, EVP_dss(), xsink)) {
-        return QoreValue();
-    }
-
-    return dh.getBinary();
-#else
     missing_openssl_feature("DSS", xsink);
-#endif
 }
 
 //! Returns the DSS1 message digest (based on SHA-0 and <a href="http://en.wikipedia.org/wiki/Digital_Signature_Algorithm">DSA</a>) of the supplied argument as a binary value
@@ -2641,19 +2531,11 @@ binary bin = DSS1_bin("hello");
     - DSS1()
     - digest()
 
-    @note this digest algorithm is considered outdated and is included for backwards-compatibility only when %Qore is built with an older openssl library
+    @note this outdated digest algorithm is not supported by OpenSSL 3.5 or later, which %Qore requires, so this
+    function always throws a \c MISSING-FEATURE-ERROR exception
 */
 binary DSS1_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#ifndef HAVE_OPENSSL_INIT_CRYPTO
-    DigestHelper dh(args);
-    if (dh.doDigest(DSS1_ERR, EVP_dss1(), xsink)) {
-        return QoreValue();
-    }
-
-    return dh.getBinary();
-#else
     missing_openssl_feature("DSS", xsink);
-#endif
 }
 
 //! Returns the <a href="http://en.wikipedia.org/wiki/MDC2">MDC2 message digest</a> of the supplied argument as a binary value
@@ -2670,14 +2552,17 @@ binary DSS1_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
 binary bin = MDC2_bin("hello");
     @endcode
 
-    @throw MDC2-DIGEST-ERROR error calculating digest (should not normally happen)
+    @throw MISSING-FEATURE-ERROR the OpenSSL library that %Qore was built with does not support MDC2
+    (@ref Qore::Option::HAVE_MDC2 "HAVE_MDC2" is @ref False)
+    @throw MDC2-DIGEST-ERROR error calculating digest (ex: OpenSSL's \c legacy provider, which provides MDC2, is not
+    available)
 
     @see
-    - MDC2_bin()
+    - MDC2()
     - digest()
 */
 binary MDC2_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
-#ifdef OPENSSL_HAVE_MDC2
+#ifndef OPENSSL_NO_MDC2
     DigestHelper dh(args);
     if (dh.doDigest(MDC2_ERR, EVP_mdc2(), xsink)) {
         return QoreValue();
@@ -2685,7 +2570,7 @@ binary MDC2_bin(data[doc] data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
 
     return dh.getBinary();
 #else
-   return missing_openssl_feature("MDC2", xsink);
+    return missing_openssl_feature("MDC2", xsink);
 #endif
 }
 
@@ -2755,6 +2640,10 @@ string str = MD2_hmac("Hello There This is a Test - 1234567890", "a key");
 # returns "27f5f17500b408e97643403ea8ef1413"
     @endcode
 
+    @throw MISSING-FEATURE-ERROR the OpenSSL library that %Qore was built with does not support MD2
+    (@ref Qore::Option::HAVE_MD2 "HAVE_MD2" is @ref False)
+    @throw DIGEST-ERROR the HMAC cannot be set up for MD2 (ex: OpenSSL's \c legacy provider, which provides MD2, is
+    not available)
     @throw MD2-HMAC-ERROR error calculating digest (should not normally happen)
 
     @see
@@ -2762,7 +2651,7 @@ string str = MD2_hmac("Hello There This is a Test - 1234567890", "a key");
     - MD2_bin()
  */
 string MD2_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
-#if !defined(OPENSSL_NO_MD2) && !defined(NO_MD2)
+#ifndef OPENSSL_NO_MD2
     HMACHelper dh(args);
     const char* ptr;
     size_t len;
@@ -2858,21 +2747,9 @@ string str = SHA_hmac("Hello There This is a Test - 1234567890", "a key");
     @see hmac()
  */
 string SHA_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
-#ifdef HAVE_OPENSSL_SHA
-    HMACHelper dh(args);
-    const char* ptr;
-    size_t len;
-    q_get_data(key, ptr, len);
-    if (dh.doHMAC("SHA-HMAC-ERROR", "sha", ptr, len, xsink)) {
-        return QoreValue();
-    }
-
-    return dh.getString();
-#else
     (void)key;
     missing_openssl_feature("SHA", xsink);
     return QoreValue();
-#endif
 }
 
 //! Returns the <a href="http://en.wikipedia.org/wiki/Secure_Hash_Algorithm">SHA1</a> based HMAC of the supplied argument as a hex string
@@ -2927,7 +2804,6 @@ string str = SHA224_hmac("Hello There This is a Test - 1234567890", "a key");
     @see hmac()
  */
 string SHA224_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA256) && defined(HAVE_OPENSSL_SHA512)
     HMACHelper dh(args);
     const char* ptr;
     size_t len;
@@ -2937,10 +2813,6 @@ string SHA224_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
     }
 
     return dh.getString();
-#else
-    (void)key;
-    return missing_openssl_feature("SHA224", xsink);
-#endif
 }
 
 //! Returns the <a href="http://en.wikipedia.org/wiki/Secure_Hash_Algorithm">SHA256</a> based HMAC of the supplied argument as a hex string
@@ -2964,7 +2836,6 @@ string str = SHA256_hmac("Hello There This is a Test - 1234567890", "a key");
     @see hmac()
 */
 string SHA256_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA256) && defined(HAVE_OPENSSL_SHA512)
     HMACHelper dh(args);
     const char* ptr;
     size_t len;
@@ -2974,10 +2845,6 @@ string SHA256_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
     }
 
     return dh.getString();
-#else
-    (void)key;
-    return missing_openssl_feature("SHA256", xsink);
-#endif
 }
 
 //! Returns the <a href="http://en.wikipedia.org/wiki/Secure_Hash_Algorithm">SHA384</a> based HMAC of the supplied argument as a hex string
@@ -3001,7 +2868,6 @@ string str = SHA384_hmac("Hello There This is a Test - 1234567890", "a key");
     @see hmac()
 */
 string SHA384_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA256) && defined(HAVE_OPENSSL_SHA512)
     HMACHelper dh(args);
     const char* ptr;
     size_t len;
@@ -3011,10 +2877,6 @@ string SHA384_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
     }
 
     return dh.getString();
-#else
-    (void)key;
-    return missing_openssl_feature("SHA384", xsink);
-#endif
 }
 
 //! Returns the <a href="http://en.wikipedia.org/wiki/Secure_Hash_Algorithm">SHA512</a> based HMAC of the supplied argument as a hex string
@@ -3038,7 +2900,6 @@ string str = SHA512_hmac("Hello There This is a Test - 1234567890", "a key");
     @see hmac()
 */
 string SHA512_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
-#if !defined(OPENSSL_NO_SHA256) && defined(HAVE_OPENSSL_SHA512)
     HMACHelper dh(args);
     const char* ptr;
     size_t len;
@@ -3048,10 +2909,6 @@ string SHA512_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
     }
 
     return dh.getString();
-#else
-    (void)key;
-    return missing_openssl_feature("SHA512", xsink);
-#endif
 }
 
 //! Returns the DSS (SHA-0 and <a href="http://en.wikipedia.org/wiki/Digital_Signature_Algorithm">DSA</a>) based HMAC of the supplied argument as a hex string
@@ -3067,27 +2924,16 @@ string str = DSS_hmac("Hello There This is a Test - 1234567890", "a key");
 # returns "37a3cc73159aa129b0eb22bbdf4b9309d389f629"
     @endcode
 
-    @note this digest algorithm is considered outdated and is included for backwards-compatibility only when %Qore is built with an older openssl library
+    @note this outdated digest algorithm is not supported by OpenSSL 3.5 or later, which %Qore requires, so this
+    function always throws a \c MISSING-FEATURE-ERROR exception
 
     @throw DSS-HMAC-ERROR error calculating digest (should not normally happen)
 
     @see hmac()
 */
 string DSS_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
-#ifndef HAVE_OPENSSL_INIT_CRYPTO
-    HMACHelper dh(args);
-    const char* ptr;
-    size_t len;
-    q_get_data(key, ptr, len);
-    if (dh.doHMAC(DSS_ERR, "dss", ptr, len, xsink)) {
-        return QoreValue();
-    }
-
-    return dh.getString();
-#else
     (void)key;
     missing_openssl_feature("DSS", xsink);
-#endif
 }
 
 //! Returns the DSS1 (SHA-1 and <a href="http://en.wikipedia.org/wiki/Digital_Signature_Algorithm">DSA</a>) based HMAC of the supplied argument as a hex string
@@ -3103,31 +2949,23 @@ string str = DSS1_hmac("Hello There This is a Test - 1234567890", "a key");
 # returns "37a3cc73159aa129b0eb22bbdf4b9309d389f629"
     @endcode
 
-    @note this digest algorithm is considered outdated and is included for backwards-compatibility only when %Qore is built with an older openssl library
+    @note this outdated digest algorithm is not supported by OpenSSL 3.5 or later, which %Qore requires, so this
+    function always throws a \c MISSING-FEATURE-ERROR exception
 
     @throw DSS1-HMAC-ERROR error calculating digest (should not normally happen)
 
     @see hmac()
 */
 string DSS1_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
-#ifndef HAVE_OPENSSL_INIT_CRYPTO
-    HMACHelper dh(args);
-    const char* ptr;
-    size_t len;
-    q_get_data(key, ptr, len);
-    if (dh.doHMAC(DSS1_ERR, "dss1", ptr, len, xsink)) {
-        return QoreValue();
-    }
-
-    return dh.getString();
-#else
     (void)key;
     missing_openssl_feature("DSS", xsink);
-#endif
 }
 
 //! Returns the <a href="http://en.wikipedia.org/wiki/MDC2">MDC2</a> based HMAC of the supplied argument as a hex string
 /**
+    @par Platform Availability:
+    @ref Qore::Option::HAVE_MDC2
+
     @param data the data to process and produce a digest for; the trailing null character is not included in the digest when processing string arguments
     @param key a secret passphrase/key
 
@@ -3139,12 +2977,16 @@ string str = MDC2_hmac("Hello There This is a Test - 1234567890", "a key");
 # returns "e0ef6a6803e58807c5db395e180a999c"
     @endcode
 
+    @throw MISSING-FEATURE-ERROR the OpenSSL library that %Qore was built with does not support MDC2
+    (@ref Qore::Option::HAVE_MDC2 "HAVE_MDC2" is @ref False)
+    @throw DIGEST-ERROR the HMAC cannot be set up for MDC2 (ex: OpenSSL's \c legacy provider, which provides MDC2, is
+    not available)
     @throw MDC2-HMAC-ERROR error calculating digest (should not normally happen)
 
     @see hmac()
 */
 string MDC2_hmac(data[doc] data, data key) [flags=NAMED_ARGS] {
-#ifdef OPENSSL_HAVE_MDC2
+#ifndef OPENSSL_NO_MDC2
     HMACHelper dh(args);
     const char* ptr;
     size_t len;
@@ -3204,9 +3046,8 @@ binary bin = digest("md2", "Hello There This is a Test - 1234567890");
     @throw DIGEST-ERROR unknown digest, or the digest name contains a NUL character
     @throw DIGEST-CALCULATION-ERROR error calculating digest (should not normally happen)
 
-    @note If %Qore is compiled with OpenSSL 3+, it will use dynamic lookups of all digests known to the OpenSSL
-    library, otherwise it tried to match the digest with known digests at compile time; use @ref DigestMap
-    for a list of known digests
+    @note %Qore uses dynamic lookups of all digests known to the OpenSSL library; use @ref DigestMap for a list of
+    known digests
 
     @since %Qore 0.9.3
 */
@@ -3241,9 +3082,8 @@ binary bin = hmac("ripemd160", "Hello There This is a Test - 1234567890", "a key
 
     @see @ref Qore::DigestMap "DigestMap"
 
-    @note If %Qore is compiled with OpenSSL 3+, it will use dynamic lookups of all digests known to the OpenSSL
-    library, otherwise it tried to match the digest with known digests at compile time; use @ref DigestMap
-    for a list of known digests
+    @note %Qore uses dynamic lookups of all digests known to the OpenSSL library; use @ref DigestMap for a list of
+    known digests
 
     @since %Qore 0.9.3
 */
@@ -3322,9 +3162,8 @@ Qore::TransformOutputStream ts(of, get_encryptor(Qore::CRYPTO_ALG_BLOWFISH, key)
     - @ref Qore::get_crypto_info()
     - @ref Qore::get_decryptor()
 
-    @note If %Qore is compiled with OpenSSL 3+, it will use dynamic lookups of all ciphers known to the OpenSSL
-    library, otherwise it tried to match the cipher with known ciphers at compile time; use @ref CipherMap
-    for a list of known ciphers
+    @note %Qore uses dynamic lookups of all ciphers known to the OpenSSL library; use @ref CipherMap for a list of
+    known ciphers
 
     @since %Qore 0.8.13
  */
@@ -3384,9 +3223,8 @@ Qore::TransformOutputStream ts(of, get_decryptor(Qore::CRYPTO_ALG_BLOWFISH, key)
     - @ref Qore::get_crypto_info()
     - @ref Qore::get_encryptor()
 
-    @note If %Qore is compiled with OpenSSL 3+, it will use dynamic lookups of all ciphers known to the OpenSSL
-    library, otherwise it tried to match the cipher with known ciphers at compile time; use @ref CipherMap
-    for a list of known ciphers
+    @note %Qore uses dynamic lookups of all ciphers known to the OpenSSL library; use @ref CipherMap for a list of
+    known ciphers
 
     @since %Qore 0.8.13
  */
@@ -3447,9 +3285,8 @@ binary bin = encrypt(Qore::CRYPTO_ALG_BLOWFISH, data, key);
     - @ref Qore::get_decryptor()
     - @ref Qore::get_encryptor()
 
-    @note If %Qore is compiled with OpenSSL 3+, it will use dynamic lookups of all ciphers known to the OpenSSL
-    library, otherwise it tried to match the cipher with known ciphers at compile time; use @ref CipherMap
-    for a list of known ciphers
+    @note %Qore uses dynamic lookups of all ciphers known to the OpenSSL library; use @ref CipherMap for a list of
+    known ciphers
 
     @since %Qore 0.8.13
  */
@@ -3519,9 +3356,8 @@ binary bin = decrypt_to_binary(Qore::CRYPTO_ALG_BLOWFISH, data, key);
     - @ref Qore::get_decryptor()
     - @ref Qore::get_encryptor()
 
-    @note If %Qore is compiled with OpenSSL 3+, it will use dynamic lookups of all ciphers known to the OpenSSL
-    library, otherwise it tried to match the cipher with known ciphers at compile time; use @ref CipherMap
-    for a list of known ciphers
+    @note %Qore uses dynamic lookups of all ciphers known to the OpenSSL library; use @ref CipherMap for a list of
+    known ciphers
 
     @since %Qore 0.8.13
  */
@@ -3590,9 +3426,8 @@ string str = decrypt_to_string(Qore::CRYPTO_ALG_BLOWFISH, data, key);
     - @ref Qore::get_decryptor()
     - @ref Qore::get_encryptor()
 
-    @note If %Qore is compiled with OpenSSL 3+, it will use dynamic lookups of all ciphers known to the OpenSSL
-    library, otherwise it tried to match the cipher with known ciphers at compile time; use @ref CipherMap
-    for a list of known ciphers
+    @note %Qore uses dynamic lookups of all ciphers known to the OpenSSL library; use @ref CipherMap for a list of
+    known ciphers
 
     @since %Qore 0.8.13
  */
@@ -3673,21 +3508,7 @@ hash<auto> h = get_crypto_info();
     @since %Qore 0.8.13
  */
 hash<auto> get_crypto_info() [flags=RET_VALUE_ONLY] {
-#ifdef OPENSSL_3_PLUS
     return init_cipher_map_hash();
-#else
-    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
-
-    int iter = 0;
-    for (auto& i : crypto_map) {
-        if (++iter % 100 == 0 && qore_check_cancel(xsink, "building crypto info")) {
-            return QoreValue();
-        }
-        rv->setKeyValue(i.first.c_str(), i.second.getInfo(), nullptr);
-    }
-
-    return rv.release();
-#endif
 }
 
 //! Returns the locations of the CA certificates that TLS connections trust by default
@@ -3726,9 +3547,8 @@ hash<auto> get_default_ssl_ca_locations() [flags=RET_VALUE_ONLY;dom=EXTERNAL_INF
 
     @return a hash with information about the cipher or @ref NOTHING if the cipher is unknown
 
-    @note If %Qore is compiled with OpenSSL 3+, it will use dynamic lookups of all ciphers known to the OpenSSL
-    library, otherwise it tried to match the cipher with known ciphers at compile time; use @ref CipherMap
-    for a list of known ciphers
+    @note %Qore uses dynamic lookups of all ciphers known to the OpenSSL library; use @ref CipherMap for a list of
+    known ciphers
 
     @throw ENCODING-CONVERSION-ERROR this error is thrown if the string cannot be converted to the
     @ref default_encoding "default character encoding"
@@ -3748,19 +3568,11 @@ hash<auto> get_default_ssl_ca_locations() [flags=RET_VALUE_ONLY;dom=EXTERNAL_INF
         return QoreValue();
     }
 
-#ifdef OPENSSL_3_PLUS
     const EVP_CIPHER* c = q_lookup_cipher(temp->c_str());
     if (!c) {
         return QoreValue();
     }
     return q_get_cipher_hash(c);
-#else
-    crypto_map_t::const_iterator i = crypto_map.find(temp->c_str());
-    if (i == crypto_map.end()) {
-        return QoreValue();
-    }
-    return i->second.getInfo();
-#endif
 }
 
 //! Returns @ref True if the given digest is supported, @ref False if not
@@ -3768,9 +3580,8 @@ hash<auto> get_default_ssl_ca_locations() [flags=RET_VALUE_ONLY;dom=EXTERNAL_INF
 
     @return @ref True if the given digest is supported, @ref False if not
 
-    @note If %Qore is compiled with OpenSSL 3+, it will use dynamic lookups of all digests known to the OpenSSL
-    library, otherwise it tried to match the digest with known digests at compile time; use @ref DigestMap
-    for a list of known digests
+    @note %Qore uses dynamic lookups of all digests known to the OpenSSL library; use @ref DigestMap for a list of
+    known digests
 
     @throw ENCODING-CONVERSION-ERROR this error is thrown if the string cannot be converted to the
     @ref default_encoding "default character encoding"
@@ -3817,7 +3628,7 @@ binary key = pbkdf2("sha256", "my password", salt, 600000, 32);
     @ref default_encoding "default character encoding"
 
     @note
-    - If %Qore is compiled with OpenSSL 3+, it uses the EVP_KDF API; otherwise it uses PKCS5_PBKDF2_HMAC()
+    - The key is derived with OpenSSL's EVP_KDF API
     - The iteration count is capped at 100,000,000, which keeps a single call to well under a minute of CPU time,
       as for the @ref password_hashing "password hashing functions"
     - A string password or salt is used with the bytes of its own encoding; for password storage, use
@@ -3880,7 +3691,6 @@ binary pbkdf2(string digest, data password, data salt, int iterations, int key_l
     SimpleRefHolder<BinaryNode> rv(new BinaryNode);
     rv->preallocate(key_length);
 
-#ifdef OPENSSL_3_PLUS
     EVP_KDF* kdf = EVP_KDF_fetch(nullptr, "PBKDF2", nullptr);
     if (!kdf) {
         xsink->raiseException("PBKDF2-ERROR", "error fetching PBKDF2 KDF implementation");
@@ -3911,25 +3721,6 @@ binary pbkdf2(string digest, data password, data salt, int iterations, int key_l
             temp->c_str(), buf);
         return QoreValue();
     }
-#else
-    const EVP_MD* md = q_lookup_digest(temp->c_str());
-    if (!md) {
-        xsink->raiseException("DIGEST-ERROR", "unknown digest '%s'; check DigestMap for supported digests",
-            temp->c_str());
-        return QoreValue();
-    }
-
-    int rc = PKCS5_PBKDF2_HMAC(pass_ptr, (int)pass_len, (const unsigned char*)salt_ptr, (int)salt_len,
-        (int)iterations, md, (int)key_length, (unsigned char*)rv->getPtr());
-    if (rc != 1) {
-        unsigned long err = ERR_get_error();
-        char buf[121];
-        ERR_error_string(err, buf);
-        xsink->raiseException("PBKDF2-ERROR", "error deriving PBKDF2 key with digest '%s': %s",
-            temp->c_str(), buf);
-        return QoreValue();
-    }
-#endif
 
     return rv.release();
 }

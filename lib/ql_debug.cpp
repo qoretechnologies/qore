@@ -135,9 +135,6 @@
 
 #include <openssl/evp.h>
 #include <openssl/x509.h>
-#if OPENSSL_VERSION_NUMBER < 0x30000000L
-#include <openssl/ec.h>
-#endif
 
 #include <arpa/inet.h>
 #include <cerrno>
@@ -23786,18 +23783,7 @@ static void ut_connect_loopback_and_close(int port);
 
 //! Returns a new P-256 key, or nullptr
 static EVP_PKEY* ut_tls_make_key() {
-#if OPENSSL_VERSION_NUMBER >= 0x30000000L
     return EVP_EC_gen("P-256");
-#else
-    EVP_PKEY_CTX* pctx = EVP_PKEY_CTX_new_id(EVP_PKEY_EC, nullptr);
-    EVP_PKEY* key = nullptr;
-    if (pctx && EVP_PKEY_keygen_init(pctx) > 0
-            && EVP_PKEY_CTX_set_ec_paramgen_curve_nid(pctx, NID_X9_62_prime256v1) > 0) {
-        EVP_PKEY_keygen(pctx, &key);
-    }
-    EVP_PKEY_CTX_free(pctx);
-    return key;
-#endif
 }
 
 //! Returns a new self-signed certificate for the key, or nullptr
@@ -23870,9 +23856,7 @@ struct UtTlsPeer {
         if (!ok) {
             return -1;
         }
-#if OPENSSL_VERSION_NUMBER >= 0x10101000L
         SSL_CTX_set_num_tickets(ctx, 0);
-#endif
         if (max_version) {
             SSL_CTX_set_max_proto_version(ctx, max_version);
         }
@@ -23950,7 +23934,7 @@ struct UtTlsPeer {
     }
 };
 
-#if defined(DEBUG) && OPENSSL_VERSION_NUMBER >= 0x10101000L
+#ifdef DEBUG
 //! Controls only the transport BIO of a private loopback connection. All SSL operations are real.
 class DLLLOCAL TlsDuplexPollTest {
     struct Gate {
@@ -31407,13 +31391,11 @@ static QoreValue f_dbg_run_http1_duplex_tests(const QoreListNode* params, Runtim
     return make_unit_test_result(c, xsink);
 }
 
-#if OPENSSL_VERSION_NUMBER >= 0x10101000L
 static QoreValue f_dbg_run_tls_duplex_tests(const QoreListNode*, RuntimeConfig&, ExceptionSink* xsink) {
     UnitTestCounters c;
     TlsDuplexPollTest::run(c);
     return make_unit_test_result(c, xsink);
 }
-#endif
 #endif
 
 #ifdef DEBUG
@@ -33778,7 +33760,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_manager_pool_sandbox(c);
     ut_tls_close_sends_close_notify(c);
     ut_tls_close_full_send_buffer(c);
-#if defined(DEBUG) && OPENSSL_VERSION_NUMBER >= 0x10101000L
+#ifdef DEBUG
     TlsDuplexPollTest::run(c);
 #endif
     ut_socket_object_accept_returns_valid_socket(c);
@@ -41887,10 +41869,8 @@ void init_debug_functions(QoreNamespace& qns) {
 #endif
     qns.addBuiltinVariant("dbg_run_variant_search_tests", f_dbg_run_variant_search_tests, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
-#if OPENSSL_VERSION_NUMBER >= 0x10101000L
     qns.addBuiltinVariant("dbg_run_tls_duplex_tests", f_dbg_run_tls_duplex_tests, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
-#endif
     qns.addBuiltinVariant("dbg_http1_transport_backlink", f_dbg_http1_transport_backlink, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 3, QC_HTTP1CONNECTION->getTypeInfo(), QORE_PARAM_NO_ARG, "connection",
         boolTypeInfo, QORE_PARAM_NO_ARG, "through_socket", objectTypeInfo, QORE_PARAM_NO_ARG, "backlink");

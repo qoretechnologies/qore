@@ -16285,10 +16285,6 @@ static void qore_thread_cleanup(void* n = nullptr) {
         mpfr_free_cache();
     }
 #endif
-#ifndef HAVE_OPENSSL_INIT_CRYPTO
-    // issue #2135: ERR_remove_state() is deprecated and a noop in openssl 1.0.0+
-    ERR_remove_state(0);
-#endif
 }
 
 //! Runs qore_thread_cleanup() once: where run() is called, or when the thread function's scope is left without it
