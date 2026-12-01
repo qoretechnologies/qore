@@ -1019,8 +1019,9 @@ static const QoreProgramLocation* qore_ir_statement_location(const QoreProgramLo
     can change while the expression runs - a global, thread-local or closure-bound variable, a local that a closure
     uses or that a reference is taken of, a variable that holds a reference, a static class variable or a member of
     the current object - which the AST interpreter holds as a temporary (see temporary_lifetime): its release is the
-    last one when the variable is changed, which a destructor can observe (qore#6288).  A read of another local, of
-    an element or of the implicit argument holds a reference only.
+    last one when the variable is changed, which a destructor can observe (qore#6288); and the value of an assignment
+    that an operator holding its operand as a temporary takes (qore#8156).  A read of another local, of an element or
+    of the implicit argument holds a reference only.
 */
 static bool expressionMayCreateIntermediateObservableTemp(const QoreValue& val) {
     return anyOperandMayCreateTemp(val, [](const QoreValue& operand) {
@@ -1039,6 +1040,16 @@ static bool expressionMayCreateIntermediateObservableTemp(const QoreValue& val) 
         }
         if (dynamic_cast<const SelfVarrefNode*>(node) || dynamic_cast<const StaticClassVarRefNode*>(node)) {
             return qore_ir_type_may_hold_object(getExprTypeInfo(operand));
+        }
+        // the value of an assignment (=, :=, @=, a list assignment, +=, -=, *=, unshift), which an operator that holds
+        // its operand as a temporary of the statement (a cast, a method call's receiver, a comparison) takes with a
+        // reference of its own when the assignment gives one: without a scope for each element, the value that the
+        // first element's assignment gave lived until the end of the statement, as an element whose assignment gives
+        // NOTHING does not replace it, where the same operand with a call or a new object is released with its element
+        // (qore#8156)
+        if (dynamic_cast<const QoreBinaryLValueOperatorNode*>(node)) {
+            return qore_ir_type_may_hold_object(getExprTypeInfo(operand))
+                || expressionMayCreateIntermediateObservableTemp(operand);
         }
         return expressionMayCreateIntermediateObservableTemp(operand);
     });
@@ -21046,20 +21057,27 @@ static bool qore_ir_map_select_cleanup_predicate(QoreIRValue value, QoreIRValue 
             [&value](const QoreIRValue& v) { return v.id == value.id; });
 }
 
-//! Returns true if the AST interpreter borrows every value that the expression \a expr can give from a variable, or
-//! gives a constant
-/** The expression is a read of a local variable (a VarRefNode of a local, not a declaration), an object cast of such
-    an expression (QoreClassCastOperatorNode::evalImpl() gives a value read from a variable as it was read), a ternary,
-    a null coalescing or a value coalescing operator whose value operands are such expressions (each gives the value of
-    the operand it chose as it was evaluated), or a literal value.  An assignment (<tt>o = x</tt>), a call or any other
-    expression gives a reference of its own, which the AST interpreter's predicate holds until the element has been
-    decided on, also when its code reads a local after writing it (qore#8125)
+//! How the AST interpreter's predicate holds the values that an expression gives (see qore_ir_expr_borrow_kind())
+enum class QoreIRPredicateBorrow {
+    //! a value of its own, or one that the code cannot tell
+    None,
+    //! every value is borrowed from a local variable, or a constant
+    All,
+    //! the left operand of a null or a value coalescing operator borrows from local variables, the right one can give
+    //! a value of its own (<tt>o ?? new Obj()</tt>, <tt>o ?? $1</tt>)
+    Mixed,
+};
+
+//! Returns true if every local that the expression \a expr reads holds NOTHING (\a null) or a false value (not
+//! \a null) whenever the value of the expression is NOTHING or false (respectively)
+/** For the left operand of a null coalescing (\a null) or a value coalescing operator whose right operand is chosen:
+    a read of a local, an object cast of an expression that holds for NOTHING (a cast gives NOTHING only for NOTHING,
+    and an object is never false), or the same operator of such expressions; a ternary (whose branch that is not
+    chosen can hold anything), or a null coalescing operator under a value coalescing one (<tt>p ?? q</tt> gives
+    <tt>p</tt> when it is 0, whatever <tt>q</tt> holds), and the other way round, are not (qore#8156)
 */
-static bool qore_ir_expr_borrows_locals(const QoreValue& expr, int depth = 0) {
-    if (!expr.hasNode()) {
-        return true;
-    }
-    if (depth > 16) {
+static bool qore_ir_expr_locals_unset_when(const QoreValue& expr, bool null, int depth = 0) {
+    if (!expr.hasNode() || depth > 16) {
         return false;
     }
     const AbstractQoreNode* node = expr.getInternalNode();
@@ -21067,42 +21085,165 @@ static bool qore_ir_expr_borrows_locals(const QoreValue& expr, int depth = 0) {
         return var->getType() == VT_LOCAL && !dynamic_cast<const VarRefDeclNode*>(var);
     }
     if (auto* cast = dynamic_cast<const QoreClassCastOperatorNode*>(node)) {
-        return qore_ir_expr_borrows_locals(cast->getExp(), depth + 1);
+        return qore_ir_expr_locals_unset_when(cast->getExp(), true, depth + 1);
     }
-    if (auto* q = dynamic_cast<const QoreQuestionMarkOperatorNode*>(node)) {
-        return qore_ir_expr_borrows_locals(q->get(1), depth + 1) && qore_ir_expr_borrows_locals(q->get(2), depth + 1);
-    }
-    if (auto* nc = dynamic_cast<const QoreNullCoalescingOperatorNode*>(node)) {
-        return qore_ir_expr_borrows_locals(nc->getLeft(), depth + 1)
-            && qore_ir_expr_borrows_locals(nc->getRight(), depth + 1);
+    if (null) {
+        if (auto* nc = dynamic_cast<const QoreNullCoalescingOperatorNode*>(node)) {
+            return qore_ir_expr_locals_unset_when(nc->getLeft(), true, depth + 1)
+                && qore_ir_expr_locals_unset_when(nc->getRight(), true, depth + 1);
+        }
+        return false;
     }
     if (auto* vc = dynamic_cast<const QoreValueCoalescingOperatorNode*>(node)) {
-        return qore_ir_expr_borrows_locals(vc->getLeft(), depth + 1)
-            && qore_ir_expr_borrows_locals(vc->getRight(), depth + 1);
+        return qore_ir_expr_locals_unset_when(vc->getLeft(), false, depth + 1)
+            && qore_ir_expr_locals_unset_when(vc->getRight(), false, depth + 1);
     }
-    // a literal value; any other expression is evaluated
-    return !dynamic_cast<const ParseNode*>(node);
+    return false;
+}
+
+//! Returns how the AST interpreter's predicate holds the values that the expression \a expr can give
+/** - QoreIRPredicateBorrow::All: the expression is a read of a local variable (a VarRefNode of a local, not a
+      declaration), an object cast of such an expression (QoreClassCastOperatorNode::evalImpl() gives a value read
+      from a variable as it was read), a ternary, a null coalescing or a value coalescing operator whose value operands
+      are such expressions (each gives the value of the operand it chose as it was evaluated), or a literal value;
+    - QoreIRPredicateBorrow::Mixed: a null or a value coalescing operator whose left operand is such an expression and
+      whose right operand is any other (or Mixed) expression: the operator gives the left operand's value as it was
+      borrowed, or the right operand's own value, which the predicate holds until the element has been decided on;
+      the right operand is chosen only when the left one's value is NOTHING or false, and the left operand must then
+      leave every local that it reads NOTHING or false (qore_ir_expr_locals_unset_when()), so a value of its own is
+      never the value that one of those locals holds, except a value that holds no object (qore#8156);
+    - QoreIRPredicateBorrow::None: anything else.  An assignment (<tt>o = x</tt>), a call or any other expression gives
+      a reference of its own, also when its code reads a local after writing it (qore#8125); a cast of an expression
+      that can give a value of its own holds that value as a temporary of the statement
+      (QoreStatementTempScope::holdReceiver()), and a ternary's branches are not told apart
+*/
+static QoreIRPredicateBorrow qore_ir_expr_borrow_kind(const QoreValue& expr, int depth = 0) {
+    if (!expr.hasNode()) {
+        return QoreIRPredicateBorrow::All;
+    }
+    if (depth > 16) {
+        return QoreIRPredicateBorrow::None;
+    }
+    const AbstractQoreNode* node = expr.getInternalNode();
+    if (auto* var = dynamic_cast<const VarRefNode*>(node)) {
+        return var->getType() == VT_LOCAL && !dynamic_cast<const VarRefDeclNode*>(var)
+            ? QoreIRPredicateBorrow::All : QoreIRPredicateBorrow::None;
+    }
+    if (auto* cast = dynamic_cast<const QoreClassCastOperatorNode*>(node)) {
+        return qore_ir_expr_borrow_kind(cast->getExp(), depth + 1) == QoreIRPredicateBorrow::All
+            ? QoreIRPredicateBorrow::All : QoreIRPredicateBorrow::None;
+    }
+    if (auto* q = dynamic_cast<const QoreQuestionMarkOperatorNode*>(node)) {
+        return qore_ir_expr_borrow_kind(q->get(1), depth + 1) == QoreIRPredicateBorrow::All
+            && qore_ir_expr_borrow_kind(q->get(2), depth + 1) == QoreIRPredicateBorrow::All
+            ? QoreIRPredicateBorrow::All : QoreIRPredicateBorrow::None;
+    }
+    QoreValue left, right;
+    bool null;
+    if (auto* nc = dynamic_cast<const QoreNullCoalescingOperatorNode*>(node)) {
+        left = nc->getLeft();
+        right = nc->getRight();
+        null = true;
+    } else if (auto* vc = dynamic_cast<const QoreValueCoalescingOperatorNode*>(node)) {
+        left = vc->getLeft();
+        right = vc->getRight();
+        null = false;
+    } else {
+        // a literal value; any other expression is evaluated
+        return dynamic_cast<const ParseNode*>(node) ? QoreIRPredicateBorrow::None : QoreIRPredicateBorrow::All;
+    }
+    if (qore_ir_expr_borrow_kind(left, depth + 1) != QoreIRPredicateBorrow::All) {
+        return QoreIRPredicateBorrow::None;
+    }
+    QoreIRPredicateBorrow right_kind = qore_ir_expr_borrow_kind(right, depth + 1);
+    if (right_kind == QoreIRPredicateBorrow::All) {
+        return QoreIRPredicateBorrow::All;
+    }
+    // the right operand gives a value of its own: only when the left operand's locals hold no object then
+    return qore_ir_expr_locals_unset_when(left, null) ? QoreIRPredicateBorrow::Mixed : QoreIRPredicateBorrow::None;
+}
+
+//! Adds the local variables that the left operands of the null and value coalescing operators of \a expr read, whose
+//! values the AST interpreter's predicate borrows, to \a locals (see qore_ir_expr_borrow_kind())
+/** \a expr is an expression that qore_ir_expr_borrow_kind() gives QoreIRPredicateBorrow::Mixed for: the left operand
+    of the operator, and those of a right operand that is Mixed itself (<tt>o ?? p ?? new Obj()</tt>), read only
+    locals that hold NOTHING or a false value when the right operand is chosen (qore_ir_expr_locals_unset_when())
+*/
+static void qore_ir_expr_mixed_left_locals(const QoreValue& expr, std::unordered_set<const LocalVar*>& locals,
+        int depth = 0) {
+    if (!expr.hasNode() || depth > 16) {
+        return;
+    }
+    const AbstractQoreNode* node = expr.getInternalNode();
+    // the locals of a left operand
+    std::function<void(const QoreValue&, int)> add_reads = [&](const QoreValue& e, int d) {
+        if (!e.hasNode() || d > 16) {
+            return;
+        }
+        const AbstractQoreNode* n = e.getInternalNode();
+        if (auto* var = dynamic_cast<const VarRefNode*>(n)) {
+            if (var->getType() == VT_LOCAL && var->ref.id) {
+                locals.insert(var->ref.id);
+            }
+        } else if (auto* cast = dynamic_cast<const QoreClassCastOperatorNode*>(n)) {
+            add_reads(cast->getExp(), d + 1);
+        } else if (auto* nc = dynamic_cast<const QoreNullCoalescingOperatorNode*>(n)) {
+            add_reads(nc->getLeft(), d + 1);
+            add_reads(nc->getRight(), d + 1);
+        } else if (auto* vc = dynamic_cast<const QoreValueCoalescingOperatorNode*>(n)) {
+            add_reads(vc->getLeft(), d + 1);
+            add_reads(vc->getRight(), d + 1);
+        }
+    };
+    QoreValue left, right;
+    if (auto* nc = dynamic_cast<const QoreNullCoalescingOperatorNode*>(node)) {
+        left = nc->getLeft();
+        right = nc->getRight();
+    } else if (auto* vc = dynamic_cast<const QoreValueCoalescingOperatorNode*>(node)) {
+        left = vc->getLeft();
+        right = vc->getRight();
+    } else {
+        return;
+    }
+    add_reads(left, depth + 1);
+    if (qore_ir_expr_borrow_kind(right, depth + 1) == QoreIRPredicateBorrow::Mixed) {
+        qore_ir_expr_mixed_left_locals(right, locals, depth + 1);
+    }
 }
 
 //! Returns true if \a value, the value of a map-select's predicate that the code of the operator (\a body_block and
-//! the blocks from \a body_block_count on) just gave, borrows the values of plain locals
+//! the blocks from \a body_block_count on) just gave, borrows the values of plain locals on the paths that \a kind
+//! names
 /** Such a value is a plain read of a local (qore_ir_is_plain_local_read(): not through a reference, not of a
     closure-bound or a top-level local), an object cast of such a value (<tt>cast<*Obj>(o)</tt>, which gives its
     operand), a Phi whose incoming values are all such values or constants (<tt>o ?? o</tt>,
-    <tt>c ? o : cast<*Obj>(o)</tt>, <tt>c ? NOTHING : o</tt>) or the value that an expression kept of one
-    (DiscardTempsKeep: the temp scope of a ternary's branches); the expression of the predicate (\a expr) must give
-    such values in the AST interpreter (qore_ir_expr_borrows_locals()): the IR of an assignment reads the local after
-    writing it, and its value is the assignment's own reference there.  The AST
-    interpreter's predicate borrows it from the variable, which keeps it (QoreClassCastOperatorNode::evalImpl() gives a
-    value read from a variable as it was read, as ?:, ?? and ?* give the value of their branch), while the compiled
-    code holds references of its own: a plain read in its frame slot until the next element's read or the end of the
-    statement, a cast, a kept value and the IR interpreter's Phi in theirs (qore#8093, qore#8125).  \a derived gets
-    the casts, Phis and kept values, \a value first, and \a reads the plain reads
+    <tt>c ? o : cast<*Obj>(o)</tt>, <tt>c ? NOTHING : o</tt>, <tt>o ?? 1.5n</tt>) or the value that an expression kept
+    of one (DiscardTempsKeep: the temp scope of a ternary's branches); the expression of the predicate (\a expr) must
+    give such values in the AST interpreter (qore_ir_expr_borrow_kind()): the IR of an assignment reads the local
+    after writing it, and its value is the assignment's own reference there.  The AST interpreter's predicate borrows
+    it from the variable, which keeps it, while the compiled code holds references of its own: a plain read in its
+    frame slot until the next element's read or the end of the statement, a cast, a kept value and the IR
+    interpreter's Phi in theirs (qore#8093, qore#8125).  \a derived gets the casts, Phis and kept values, \a value
+    first, and \a reads the plain reads.
+
+    With QoreIRPredicateBorrow::Mixed (<tt>o ?? new Obj()</tt>, <tt>o ?? $1</tt>), \a value is a Phi (or a value kept of
+    one) that also gives values of their own: \a derived and \a reads then get only the values under it that borrow
+    from the locals of the operators' left operands (qore_ir_expr_mixed_left_locals(), \a left_locals) or are
+    constants, and every value under them; anything else, the element and the reads of other locals among them, is
+    left as it is (qore#8156).  The predicate's code must not write the left operands' locals: the value of an
+    assignment in the right operand would then be what such a local holds.  A Mixed value whose every value borrows
+    (<tt>o ?? CO</tt> with an object constant) is one that borrows on every path: \a kind is set to
+    QoreIRPredicateBorrow::All then
 */
 static bool qore_ir_predicate_borrows_locals(const QoreIRFunction& func, const QoreIRBasicBlock* body_block,
-        size_t body_block_count, QoreIRValue value, const QoreValue& expr, std::vector<QoreIRValue>& derived,
-        std::vector<QoreIRValue>& reads) {
-    if (!qore_ir_expr_borrows_locals(expr)) {
+        size_t body_block_count, QoreIRValue value, QoreIRPredicateBorrow& kind,
+        const std::unordered_set<const LocalVar*>& left_locals, std::vector<QoreIRValue>& derived,
+        std::vector<QoreIRValue>& reads, std::unordered_set<uint32_t>* borrowed = nullptr) {
+    if (kind == QoreIRPredicateBorrow::None) {
+        return false;
+    }
+    const bool mixed = kind == QoreIRPredicateBorrow::Mixed;
+    if (mixed && left_locals.empty()) {
         return false;
     }
     // the instruction of the operator's code that gives a value
@@ -21126,77 +21267,277 @@ static bool qore_ir_predicate_borrows_locals(const QoreIRFunction& func, const Q
     };
     // a predicate of a few nested casts and Phis is followed; a bigger one is released as any other value
     constexpr size_t Budget = 16;
-    std::vector<QoreIRValue> pending{value};
-    std::unordered_set<uint32_t> visited;
-    while (!pending.empty()) {
-        QoreIRValue v = pending.back();
-        pending.pop_back();
+    size_t visits = 0;
+    bool over_budget = false;
+    // the values whose borrowing is known (memo)
+    std::unordered_map<uint32_t, bool> known;
+    // returns true if every value that \a v can give borrows from a plain local (one of left_locals with Mixed) or is
+    // a constant, and adds the values under it to derived and reads in that case; the operands of a value that does
+    // not are still followed with Mixed, as they can borrow
+    std::function<bool(QoreIRValue)> borrows = [&](QoreIRValue v) -> bool {
         if (!v.isValid()) {
             return false;
         }
-        if (!visited.insert(v.id).second) {
-            continue;
+        auto k = known.find(v.id);
+        if (k != known.end()) {
+            return k->second;
         }
-        if (visited.size() > Budget) {
+        if (++visits > Budget) {
+            over_budget = true;
             return false;
         }
+        // a value under a Phi that is followed again through another path is not added twice
+        known[v.id] = false;
+        bool rc = false;
         const QoreIRInstruction* def = find_def(v.id);
-        if (!def) {
-            return false;
+        if (def) {
+            switch (def->opcode) {
+                case QoreIROpcode::LoadLocal: {
+                    const auto* load = static_cast<const QoreIRLocalInstruction*>(def);
+                    if (qore_ir_is_plain_local_read(*load) && (!mixed || left_locals.count(load->local))) {
+                        reads.push_back(v);
+                        rc = true;
+                    }
+                    break;
+                }
+                case QoreIROpcode::CastObject:
+                case QoreIROpcode::DiscardTempsKeep:
+                    if (!def->operands.empty() && borrows(def->operands[0])) {
+                        derived.push_back(v);
+                        rc = true;
+                    }
+                    break;
+                case QoreIROpcode::Invoke:
+                    // the cast in a try block
+                    if (static_cast<const QoreIRInvokeInstruction*>(def)->invoke_opcode == QoreIROpcode::CastObject
+                            && !def->operands.empty() && borrows(def->operands[0])) {
+                        derived.push_back(v);
+                        rc = true;
+                    }
+                    break;
+                case QoreIROpcode::Phi: {
+                    // every incoming value is followed, so that the values of a Mixed predicate that borrow are found
+                    bool all = true;
+                    for (const auto& inc : static_cast<const QoreIRPhiInstruction*>(def)->incoming) {
+                        if (!borrows(inc.value)) {
+                            all = false;
+                        }
+                    }
+                    if (all) {
+                        derived.push_back(v);
+                        rc = true;
+                    }
+                    break;
+                }
+                // a constant of a Phi, which holds no object that its release can destroy: a literal, a constant
+                // (LoadConstant: its entry keeps the value) or an enum value
+                case QoreIROpcode::ConstInt:
+                case QoreIROpcode::ConstFloat:
+                case QoreIROpcode::ConstBool:
+                case QoreIROpcode::ConstNothing:
+                case QoreIROpcode::ConstNull:
+                case QoreIROpcode::ConstString:
+                case QoreIROpcode::ConstDate:
+                case QoreIROpcode::ConstChar:
+                case QoreIROpcode::ConstBoolBoxed:
+                case QoreIROpcode::ConstEnum:
+                case QoreIROpcode::LoadConstant:
+                    rc = v.id != value.id;
+                    break;
+                default:
+                    break;
+            }
         }
-        switch (def->opcode) {
-            case QoreIROpcode::LoadLocal:
-                if (!qore_ir_is_plain_local_read(*static_cast<const QoreIRLocalInstruction*>(def))) {
-                    return false;
-                }
-                reads.push_back(v);
-                break;
-            case QoreIROpcode::CastObject:
-            case QoreIROpcode::DiscardTempsKeep:
-                if (def->operands.empty()) {
-                    return false;
-                }
-                derived.push_back(v);
-                pending.push_back(def->operands[0]);
-                break;
-            case QoreIROpcode::Invoke:
-                // the cast in a try block
-                if (static_cast<const QoreIRInvokeInstruction*>(def)->invoke_opcode != QoreIROpcode::CastObject
-                        || def->operands.empty()) {
-                    return false;
-                }
-                derived.push_back(v);
-                pending.push_back(def->operands[0]);
-                break;
-            case QoreIROpcode::Phi:
-                derived.push_back(v);
-                for (const auto& inc : static_cast<const QoreIRPhiInstruction*>(def)->incoming) {
-                    pending.push_back(inc.value);
-                }
-                break;
-            // a constant of a Phi, which holds no object
-            case QoreIROpcode::ConstInt:
-            case QoreIROpcode::ConstFloat:
-            case QoreIROpcode::ConstBool:
-            case QoreIROpcode::ConstNothing:
-            case QoreIROpcode::ConstNull:
-            case QoreIROpcode::ConstString:
-            case QoreIROpcode::ConstDate:
-            case QoreIROpcode::ConstChar:
-            case QoreIROpcode::ConstBoolBoxed:
-                if (v.id == value.id) {
-                    return false;
-                }
-                break;
-            default:
-                return false;
+        known[v.id] = rc;
+        return rc;
+    };
+    // the value itself: with Mixed, a Phi that also gives values of its own, or a value kept of one
+    bool all = borrows(value);
+    if (over_budget || reads.empty()) {
+        return false;
+    }
+    if (borrowed) {
+        for (const auto& k : known) {
+            if (k.second) {
+                borrowed->insert(k.first);
+            }
         }
     }
-    return !reads.empty();
+    if (!mixed) {
+        if (!all) {
+            return false;
+        }
+        // the value first
+        auto i = std::find_if(derived.begin(), derived.end(), [&value](const QoreIRValue& v) {
+            return v.id == value.id;
+        });
+        if (i != derived.end()) {
+            std::rotate(derived.begin(), i, i + 1);
+        }
+        return true;
+    }
+    // the predicate's code does not write the left operands' locals (the right operand's assignment: o ?? (o = x))
+    auto writes = [&left_locals](const QoreIRBasicBlock* b) -> bool {
+        for (const auto& inst : b->instructions) {
+            const LocalVar* written = qore_ir_get_written_local(inst.get());
+            if (written && left_locals.count(written)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (writes(body_block)) {
+        return false;
+    }
+    for (size_t i = body_block_count; i < func.blocks.size(); ++i) {
+        if (func.blocks[i].get() != body_block && writes(func.blocks[i].get())) {
+            return false;
+        }
+    }
+    if (all) {
+        // a Mixed expression whose every value borrows (a right operand that is a constant: o ?? CO) is released as a
+        // value that borrows on every path
+        kind = QoreIRPredicateBorrow::All;
+        auto i = std::find_if(derived.begin(), derived.end(), [&value](const QoreIRValue& v) {
+            return v.id == value.id;
+        });
+        if (i != derived.end()) {
+            std::rotate(derived.begin(), i, i + 1);
+        }
+    }
+    return true;
 }
 
-//! Converts \a predicate_result, the value of a map-select's or a hash map-select's predicate \a expr, to a bool, and
-//! returns the bool; \a predicate_value gets the value if the element releases it
+//! Returns a native bool that is true when the value \a value of a Mixed predicate came from a path that borrows (a
+//! value of \a borrowed), or an invalid value if the code cannot tell
+/** \a value is a Phi of the predicate's code (the blocks \a body_block and those from \a body_block_count on), or the
+    value that an expression kept of one (DiscardTempsKeep).  The flag is a Phi of the same block with the same
+    predecessors (QoreIRPhiValueKind::NativeBool): for each incoming value, a constant true if the value borrows, the
+    flag of a Phi under it (a Mixed right operand: <tt>o ?? p ?? new Obj()</tt>), or a constant false; the constants
+    are set at the end of the predecessor, before its terminator, and the Phi after the Phis of its block, so that the
+    code only picks the flag of the path that it took, at no cost but the Phi's (qore#8156)
+*/
+static QoreIRValue qore_ir_borrow_path_flag(QoreIRBuilder& builder, const QoreIRBasicBlock* body_block,
+        size_t body_block_count, QoreIRValue value, const std::unordered_set<uint32_t>& borrowed,
+        const QoreProgramLocation* loc) {
+    QoreIRFunction* func = builder.getFunction();
+    // the instruction of the predicate's code that gives a value, with its block
+    auto find_def = [&](uint32_t id, QoreIRBasicBlock*& def_block) -> QoreIRInstruction* {
+        auto find_in = [id](QoreIRBasicBlock* b) -> QoreIRInstruction* {
+            for (auto i = b->instructions.rbegin(), e = b->instructions.rend(); i != e; ++i) {
+                if ((*i)->result.isValid() && (*i)->result.id == id) {
+                    return i->get();
+                }
+            }
+            return nullptr;
+        };
+        for (size_t i = func->blocks.size(); i-- > body_block_count;) {
+            QoreIRBasicBlock* b = func->blocks[i].get();
+            if (b != body_block) {
+                if (QoreIRInstruction* def = find_in(b)) {
+                    def_block = b;
+                    return def;
+                }
+            }
+        }
+        for (const auto& b : func->blocks) {
+            if (b.get() == body_block) {
+                def_block = b.get();
+                return find_in(b.get());
+            }
+        }
+        return nullptr;
+    };
+    // the constants and Phis are made in other blocks: the builder's current block is restored on every way out,
+    // also when an exception leaves the function
+    class BuilderBlockRestore {
+    public:
+        explicit BuilderBlockRestore(QoreIRBuilder& b) : builder(b), saved(b.getBlock()) {
+        }
+        ~BuilderBlockRestore() {
+            builder.setBlock(saved);
+        }
+        BuilderBlockRestore(const BuilderBlockRestore&) = delete;
+        BuilderBlockRestore& operator=(const BuilderBlockRestore&) = delete;
+
+    private:
+        QoreIRBuilder& builder;
+        QoreIRBasicBlock* saved;
+    } restore_block(builder);
+    // a constant at the end of a block, before its terminator
+    auto constant_in = [&](QoreIRBasicBlock* b, bool v) -> QoreIRValue {
+        if (b->instructions.empty() || !isTerminator(b->instructions.back()->opcode)) {
+            return QoreIRValue();
+        }
+        builder.setBlock(b);
+        QoreIRValue rv = builder.createConstBool(v, loc)->result;
+        auto& insts = b->instructions;
+        std::iter_swap(insts.end() - 1, insts.end() - 2);
+        return rv;
+    };
+    // the flags of the Phis, by the Phi's value
+    std::unordered_map<uint32_t, QoreIRValue> flags;
+    size_t visits = 0;
+    std::function<QoreIRValue(QoreIRValue)> flag_of = [&](QoreIRValue v) -> QoreIRValue {
+        if (++visits > 16) {
+            return QoreIRValue();
+        }
+        QoreIRBasicBlock* def_block = nullptr;
+        QoreIRInstruction* def = find_def(v.id, def_block);
+        if (!def) {
+            return QoreIRValue();
+        }
+        if (def->opcode == QoreIROpcode::DiscardTempsKeep && !def->operands.empty()) {
+            return flag_of(def->operands[0]);
+        }
+        if (def->opcode != QoreIROpcode::Phi) {
+            return QoreIRValue();
+        }
+        auto f = flags.find(v.id);
+        if (f != flags.end()) {
+            return f->second;
+        }
+        const auto* phi = static_cast<const QoreIRPhiInstruction*>(def);
+        std::vector<QoreIRPhiIncoming> incoming;
+        for (const auto& inc : phi->incoming) {
+            if (!inc.block) {
+                return QoreIRValue();
+            }
+            QoreIRValue in_flag;
+            if (borrowed.count(inc.value.id)) {
+                in_flag = constant_in(inc.block, true);
+            } else {
+                QoreIRBasicBlock* in_block = nullptr;
+                QoreIRInstruction* in_def = find_def(inc.value.id, in_block);
+                bool nested = in_def && (in_def->opcode == QoreIROpcode::Phi
+                    || in_def->opcode == QoreIROpcode::DiscardTempsKeep);
+                in_flag = nested ? flag_of(inc.value) : QoreIRValue();
+                if (!in_flag.isValid()) {
+                    in_flag = constant_in(inc.block, false);
+                }
+            }
+            if (!in_flag.isValid()) {
+                return QoreIRValue();
+            }
+            incoming.push_back({in_flag, inc.block});
+        }
+        // after the Phis of the block
+        builder.setBlock(def_block);
+        QoreIRValue rv = builder.createPhi(incoming, loc, QoreIRPhiValueKind::NativeBool)->result;
+        auto& insts = def_block->instructions;
+        size_t pos = 0;
+        while (pos + 1 < insts.size() && insts[pos]->opcode == QoreIROpcode::Phi) {
+            ++pos;
+        }
+        std::rotate(insts.begin() + pos, insts.end() - 1, insts.end());
+        flags[v.id] = rv;
+        return rv;
+    };
+    return flag_of(value);
+}
+
+//! Converts \a predicate_result, the value of the predicate \a expr of a map-select, a hash map-select or a select,
+//! to a bool, and returns the bool; \a predicate_value gets the value if the element releases it
 /** A value that borrows the values of plain locals (qore_ir_predicate_borrows_locals()) is released right after its
     conversion, with the reads of the locals, which makes its lifetime the AST interpreter's also when the operator's
     expressions or the rest of the statement write a local (directly or through a reference), and the reads are
@@ -21206,31 +21547,75 @@ static bool qore_ir_predicate_borrows_locals(const QoreIRFunction& func, const Q
     values are the releases of their own references, which the element released otherwise (the value) or the end of
     the statement (the others).  A release finds nothing in a slot that the code has released already (the end of a
     ternary's temp scope) or that the element's path did not set: the IR interpreter's slot then has no cleanup entry,
-    and native code's is NOTHING.  The operator's exception cleanup does not list
-    the value, which nothing else holds then (qore#8093, qore#8125).  Any other value (\a predicate_value) is released
-    when the element has been decided on (see QoreIRLowering::releasePredicateValue()); \a may_hold_object is false if
-    the type of the predicate holds no object: its releases cannot be observed, and none is made
+    and native code's is NOTHING.  The operator's exception cleanup does not list the value, which nothing else holds
+    then (qore#8093, qore#8125).
+
+    A value that borrows on some paths only (QoreIRPredicateBorrow::Mixed: <tt>o ?? new Obj()</tt>, <tt>o ?? $1</tt>)
+    is released after its conversion when the code took a path of the operators' left operands, which a flag that the
+    code sets on each path tells (qore_ir_borrow_path_flag()): the element releases it otherwise, and the exception
+    cleanup lists it, as any other value; the casts, Phis and kept values under it that borrow from the left operands'
+    locals, and their reads, are released as above (qore#8156).
+
+    Any other value (\a predicate_value) is released when the element has been decided on (see
+    QoreIRLowering::releasePredicateValue()); with \a immediate (a select), every value is released right after the
+    conversion instead, and \a predicate_value gets none.  \a may_hold_object is false if the type of the predicate
+    holds no object: its releases cannot be observed, and none is made
 */
 static QoreIRValue qore_ir_lower_predicate_bool(QoreIRBuilder& builder, const QoreIRBasicBlock* body_block,
-        size_t body_block_count, QoreIRValue predicate_result, const QoreValue& expr, bool may_hold_object,
-        QoreIRValue& predicate_value, const QoreProgramLocation* loc) {
+        size_t body_block_count, QoreIRValue predicate_result, const QoreValue& expr, QoreIRValue element,
+        bool may_hold_object, bool immediate, QoreIRValue& predicate_value, const QoreProgramLocation* loc) {
     std::vector<QoreIRValue> derived;
     std::vector<QoreIRValue> reads;
+    QoreIRPredicateBorrow kind = qore_ir_expr_borrow_kind(expr);
+    std::unordered_set<const LocalVar*> left_locals;
+    if (kind == QoreIRPredicateBorrow::Mixed) {
+        qore_ir_expr_mixed_left_locals(expr, left_locals);
+    }
+    std::unordered_set<uint32_t> borrowed;
     bool borrows = qore_ir_predicate_borrows_locals(*builder.getFunction(), body_block, body_block_count,
-        predicate_result, expr, derived, reads);
+        predicate_result, kind, left_locals, derived, reads, &borrowed);
     QoreIRValue rv = builder.createUnaryOp(QoreIROpcode::ToBool, predicate_result, loc)->result;
     if (!borrows) {
-        predicate_value = predicate_result;
+        if (!immediate) {
+            predicate_value = predicate_result;
+        } else if (may_hold_object && predicate_result.id != element.id) {
+            builder.createReleaseOwnedTemp(predicate_result, loc);
+        }
         return rv;
     }
-    if (may_hold_object) {
-        QoreIRFunction* func = builder.getFunction();
-        for (const QoreIRValue& v : derived) {
-            builder.createReleaseOwnedTemp(v, loc);
-        }
-        for (const QoreIRValue& read : reads) {
-            builder.createReleaseOwnedTemp(read, loc);
-            func->elidable_predicate_reads.insert(read.id);
+    if (!may_hold_object) {
+        return rv;
+    }
+    QoreIRFunction* func = builder.getFunction();
+    const bool mixed = kind == QoreIRPredicateBorrow::Mixed;
+    // with Mixed, the value itself is not among them: a select releases it here, any other operator below
+    assert(!mixed || std::none_of(derived.begin(), derived.end(),
+        [&predicate_result](const QoreIRValue& v) { return v.id == predicate_result.id; }));
+    if (mixed && immediate) {
+        builder.createReleaseOwnedTemp(predicate_result, loc);
+    }
+    for (const QoreIRValue& v : derived) {
+        builder.createReleaseOwnedTemp(v, loc);
+    }
+    for (const QoreIRValue& read : reads) {
+        builder.createReleaseOwnedTemp(read, loc);
+        func->elidable_predicate_reads.insert(read.id);
+    }
+    if (mixed && !immediate) {
+        predicate_value = predicate_result;
+        // released right away on the paths of the operators' left operands, which the AST interpreter's predicate
+        // borrows: a flag that the code sets on each path tells them (see qore_ir_borrow_path_flag())
+        QoreIRValue flag = qore_ir_borrow_path_flag(builder, body_block, body_block_count, predicate_result, borrowed,
+            loc);
+        if (flag.isValid()) {
+            const std::string suffix = std::to_string(predicate_result.id);
+            QoreIRBasicBlock* release_block = builder.createBlock("predicate.borrowed.release." + suffix);
+            QoreIRBasicBlock* next_block = builder.createBlock("predicate.borrowed.next." + suffix);
+            builder.createBranchIf(flag, release_block, next_block, loc);
+            builder.setBlock(release_block);
+            builder.createReleaseOwnedTemp(predicate_result, loc);
+            builder.createBranch(next_block, loc);
+            builder.setBlock(next_block);
         }
     }
     return rv;
@@ -23661,16 +24046,20 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
             // (qore#5680)
             predicate_bool = lowerWithImplicitContext(element_val, index_val, select->loc, nullptr, error,
                 [&]() -> QoreIRValue {
+                    const QoreIRBasicBlock* pred_block = builder.getBlock();
+                    const size_t pred_block_count = builder.getFunction()->blocks.size();
                     QoreIRValue predicate_result = lowerElementExpression(select->getRight(), select->loc, error);
                     if (!predicate_result.isValid()) {
                         return QoreIRValue();
                     }
-                    QoreIRValue rv = builder.createUnaryOp(QoreIROpcode::ToBool, predicate_result,
-                        select->loc)->result;
                     // the predicate's value is released when the element has been decided on, as in the AST
-                    // interpreter (see releasePredicateValue())
-                    releasePredicateValue(predicate_result, select->getRight(), element_val, select->loc);
-                    return rv;
+                    // interpreter, with the reads of locals whose values it borrows (see
+                    // qore_ir_lower_predicate_bool(), qore#8156)
+                    QoreIRValue unused;
+                    return qore_ir_lower_predicate_bool(builder, pred_block, pred_block_count, predicate_result,
+                        select->getRight(), element_val,
+                        qore_ir_type_may_hold_object(getExprTypeInfo(select->getRight())), true, unused,
+                        select->loc);
                 });
             if (!predicate_bool.isValid()) {
                 return QoreIRValue();
@@ -23685,6 +24074,8 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
             virtual_implicit.active = true;
             virtual_implicit.runtime = false;
 
+            const QoreIRBasicBlock* pred_block = builder.getBlock();
+            const size_t pred_block_count = builder.getFunction()->blocks.size();
             QoreIRValue predicate_result = lowerElementExpression(select->getRight(), select->loc, error);
 
             // Restore virtual context
@@ -23695,9 +24086,12 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
             }
 
             // Convert predicate to bool; the predicate's value is released when the element has been decided on, as
-            // in the AST interpreter (see releasePredicateValue())
-            predicate_bool = builder.createUnaryOp(QoreIROpcode::ToBool, predicate_result, select->loc)->result;
-            releasePredicateValue(predicate_result, select->getRight(), element_val, select->loc);
+            // in the AST interpreter, with the reads of locals whose values it borrows (see
+            // qore_ir_lower_predicate_bool(), qore#8156)
+            QoreIRValue unused;
+            predicate_bool = qore_ir_lower_predicate_bool(builder, pred_block, pred_block_count, predicate_result,
+                select->getRight(), element_val, qore_ir_type_may_hold_object(getExprTypeInfo(select->getRight())),
+                true, unused, select->loc);
         }
 
         // the blocks that the predicate created (a ternary, a short-circuit operator) come before the blocks after
@@ -23895,13 +24289,17 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
     // thread-local stack also holds when it needs them (qore#5680), and is converted to a bool; see
     // lowerWithImplicitContext()
     auto lower_predicate = [&]() -> QoreIRValue {
+        const QoreIRBasicBlock* pred_block = builder.getBlock();
+        const size_t pred_block_count = builder.getFunction()->blocks.size();
         QoreIRValue predicate_result = lowerElementExpression(select->getRight(), select->loc, error);
         if (!predicate_result.isValid()) {
             return QoreIRValue();
         }
-        QoreIRValue rv = builder.createUnaryOp(QoreIROpcode::ToBool, predicate_result, select->loc)->result;
-        releasePredicateValue(predicate_result, select->getRight(), element_val, select->loc);
-        return rv;
+        // released with the reads of locals whose values it borrows (see qore_ir_lower_predicate_bool(), qore#8156)
+        QoreIRValue unused;
+        return qore_ir_lower_predicate_bool(builder, pred_block, pred_block_count, predicate_result,
+            select->getRight(), element_val, qore_ir_type_may_hold_object(getExprTypeInfo(select->getRight())), true,
+            unused, select->loc);
     };
     QoreIRValue predicate_bool;
     if (qore_ir_body_needs_implicit_context(select->getRight(), 1)) {
@@ -24820,8 +25218,9 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
             // a value that borrows the values of plain locals is released once it has been converted to a bool
             // (see qore_ir_lower_predicate_bool())
             return qore_ir_lower_predicate_bool(builder, body_block, body_block_count, predicate_result,
-                ms->get(2), qore_ir_type_may_hold_object(getExprTypeInfo(ms->get(2))),
-                predicate_value, ms->loc);
+                ms->get(2), element_val,
+                qore_ir_type_may_hold_object(getExprTypeInfo(ms->get(2))), false, predicate_value,
+                ms->loc);
         };
         auto lower_map = [&]() -> QoreIRValue {
             // a value that is not used is a statement of its own for each element (see design/temporary-lifetime.md)
@@ -25136,8 +25535,9 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
         // a value that borrows the values of plain locals is released once it has been converted to a bool
         // (see qore_ir_lower_predicate_bool())
         return qore_ir_lower_predicate_bool(builder, body_block, body_block_count, predicate_result,
-            ms->get(2), qore_ir_type_may_hold_object(getExprTypeInfo(ms->get(2))),
-            predicate_value, ms->loc);
+            ms->get(2), element_val,
+            qore_ir_type_may_hold_object(getExprTypeInfo(ms->get(2))), false, predicate_value,
+            ms->loc);
     };
     QoreIRValue appended_type_state;
     auto lower_map = [&]() -> QoreIRValue {
@@ -25824,8 +26224,9 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
             // a value that borrows the values of plain locals is released once it has been converted to a bool
             // (see qore_ir_lower_predicate_bool())
             return qore_ir_lower_predicate_bool(builder, body_block, body_block_count, predicate_result,
-                hms->get(3), qore_ir_type_may_hold_object(getExprTypeInfo(hms->get(3))),
-                predicate_value, hms->loc);
+                hms->get(3), element_val,
+                qore_ir_type_may_hold_object(getExprTypeInfo(hms->get(3))), false, predicate_value,
+                hms->loc);
         };
         QoreIRValue inserted_type_state;
         // the key and the value of the last selected element, which an exception that leaves the loop releases (see
@@ -26086,8 +26487,9 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
         // a value that borrows the values of plain locals is released once it has been converted to a bool
         // (see qore_ir_lower_predicate_bool())
         return qore_ir_lower_predicate_bool(builder, body_block, body_block_count, predicate_result,
-            hms->get(3), qore_ir_type_may_hold_object(getExprTypeInfo(hms->get(3))),
-            predicate_value, hms->loc);
+            hms->get(3), element_val,
+            qore_ir_type_may_hold_object(getExprTypeInfo(hms->get(3))), false, predicate_value,
+            hms->loc);
     };
     QoreIRValue inserted_type_state;
     // the key and the value of the last selected element, which an exception that leaves the loop releases (see
@@ -26566,15 +26968,12 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
         if (!pred_result.isValid()) {
             return QoreIRValue();
         }
-        if (kept_value) {
-            // a value that borrows the values of plain locals is released once it has been converted to a bool
-            // (see qore_ir_lower_predicate_bool(), qore#8125)
-            return qore_ir_lower_predicate_bool(builder, pred_block, pred_block_count, pred_result, *pred,
-                qore_ir_type_may_hold_object(getExprTypeInfo(*pred)), *kept_value, pred_loc);
-        }
-        QoreIRValue rv = builder.createUnaryOp(QoreIROpcode::ToBool, pred_result, pred_loc)->result;
-        releasePredicateValue(pred_result, *pred, element_val, pred_loc);
-        return rv;
+        // a value that borrows the values of plain locals is released once it has been converted to a bool, as is
+        // the value of a select stage's predicate (see qore_ir_lower_predicate_bool(), qore#8125, qore#8156)
+        QoreIRValue unused;
+        return qore_ir_lower_predicate_bool(builder, pred_block, pred_block_count, pred_result, *pred, element_val,
+            qore_ir_type_may_hold_object(getExprTypeInfo(*pred)), !kept_value, kept_value ? *kept_value : unused,
+            pred_loc);
     };
 
     // the fold expression runs with (accumulator, element) as the implicit argument list also at run time only when
@@ -28186,15 +28585,12 @@ bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* forea
         if (!pred_result.isValid()) {
             return QoreIRValue();
         }
-        if (kept_value) {
-            // a value that borrows the values of plain locals is released once it has been converted to a bool
-            // (see qore_ir_lower_predicate_bool(), qore#8125)
-            return qore_ir_lower_predicate_bool(builder, pred_block, pred_block_count, pred_result, *pred,
-                qore_ir_type_may_hold_object(getExprTypeInfo(*pred)), *kept_value, pred_loc);
-        }
-        QoreIRValue rv = builder.createUnaryOp(QoreIROpcode::ToBool, pred_result, pred_loc)->result;
-        releasePredicateValue(pred_result, *pred, element_val, pred_loc);
-        return rv;
+        // a value that borrows the values of plain locals is released once it has been converted to a bool, as is
+        // the value of a select stage's predicate (see qore_ir_lower_predicate_bool(), qore#8125, qore#8156)
+        QoreIRValue unused;
+        return qore_ir_lower_predicate_bool(builder, pred_block, pred_block_count, pred_result, *pred, element_val,
+            qore_ir_type_may_hold_object(getExprTypeInfo(*pred)), !kept_value, kept_value ? *kept_value : unused,
+            pred_loc);
     };
 
     // the message is the AST interpreter's (QoreStreamingOperatorNode::getFunctionalIteratorImpl())

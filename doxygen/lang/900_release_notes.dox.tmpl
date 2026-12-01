@@ -3261,6 +3261,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - the AST interpreter destroys the value of an assignment that a cast takes as its operand in the expression or
+      the condition of a functional operator, such as <tt>cast<*C>(o = p)</tt>, with its element, as for a call or a
+      new object, not at the end of the statement (see @ref functional_element_temporaries;
+      <a href="https://github.com/qoretechnologies/qore/issues/8156">issue 8156</a>)
     - the type in the declaration of a global variable is resolved in the namespace of the variable, before the code
       that uses the variable, not in the namespace of the code that used it first; a use with the namespace path
       aborted a debug build (see @ref global_variable_type_resolution;
