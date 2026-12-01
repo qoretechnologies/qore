@@ -968,6 +968,20 @@ authenticate();
     sandboxed code declares with the name and the declarations of a trusted class is another class, with no private
     access to the objects of the trusted class (see @ref private_access_class_identity).
 
+    @anchor sandbox_privileged_class_members
+    A class that holds privileges, such as a connection with its credentials, an HTTP server with its listeners, a REST
+    client or a database table, can be inherited by sandboxed code, whose subclass can call every method and use every
+    member of the class that is not \c private:internal.  The helpers of such a class and the state that only the
+    class uses are therefore \c private:internal (ex: the listener, routing and stop state of
+    @ref HttpServer::HttpServer "HttpServer"); the members and methods that remain visible to subclasses
+    (\c private, which is \c private:hierarchy) are the ones meant for them, such as the hooks of
+    @ref ConnectionProvider::AbstractConnection "AbstractConnection" that a connection class implements and the checks
+    of a lent connection's target that it calls.  A test of the standard modules
+    (\c examples/test/qlib/PrivilegedClassMembers/privileged-class-members.qtest) lists those of
+    @ref ConnectionProvider::AbstractConnection "AbstractConnection", @ref HttpServer::HttpServer "HttpServer",
+    @ref RestClient::RestClient "RestClient" and @ref SqlUtil::AbstractTable "AbstractTable", and fails for any other,
+    so that a member added later is declared \c private:internal or listed as meant for subclasses.
+
     The same applies to the code of a module that changes such state for its caller: a registry, lookup, resolver,
     serializer, codec, schema or type cache of a standard module, which every caller uses, refuses registrations,
     replacements and removals from restricted code, and from code that a sandbox with an isolation domain governs,

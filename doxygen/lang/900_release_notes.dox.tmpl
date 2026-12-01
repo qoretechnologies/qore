@@ -475,6 +475,12 @@
     @ref sandbox_module_state; <a href="https://github.com/qoretechnologies/qore/issues/6748">issue 6748</a>,
     <a href="https://github.com/qoretechnologies/qore/issues/6848">issue 6848</a>).
 
+    @par The Internal State and Helpers of HttpServer Are Not Visible to Subclasses
+    The state of an @ref HttpServer::HttpServer "HttpServer" that only the class uses and its internal helper methods
+    are \c private:internal, so that no subclass, which sandboxed code can declare, reaches them (see
+    @ref sandbox_privileged_class_members; <a href="https://github.com/qoretechnologies/qore/issues/7046">issue
+    7046</a>).
+
     @par The Socket and Goal of System Poll Operations Are Not Visible to Subclasses
     The \c sock and \c goal members of the poll operations and the file members of \c LoggerAppenderFile are
     \c private:internal, so subclasses use their accessors and \c %y no longer shows them (see
