@@ -105,14 +105,17 @@ QORE_JIT_SYNC_COMPILE=1 qore --exec-mode=jit script.qr
 
     @subsection jit_debugging Debugging JIT-Compiled Code
 
-    JIT-compiled code registers symbols through the GDB JIT interface. Debuggers
-    can see JIT function symbols after code is compiled and registered.  The code
+    With \c QORE_JIT_DEBUG_INFO set (see @ref environment_variables), the JIT emits
+    DWARF debug information and registers its code with the GDB JIT interface, and
+    debuggers can see the JIT functions and their source lines after the code is
+    compiled and registered; without it (the default, which saves compile time and
+    memory), debuggers do not see the JIT functions.  The code
     of a deleted Program is removed from the JIT and unregistered from the
     interface (LLVM itself does not unregister it; see
     <a href="https://github.com/llvm/llvm-project/issues/242224">llvm-project#242224</a>).
 
     @code{.sh}
-$ gdb --args qore --exec-mode=jit script.qr
+$ QORE_JIT_DEBUG_INFO=1 gdb --args qore --exec-mode=jit script.qr
 (gdb) set breakpoint pending on
 (gdb) break __jit_debug_register_code
 (gdb) run
@@ -132,17 +135,17 @@ $ gdb --args qore --exec-mode=jit script.qr
     @subsection jit_optimization_level JIT Optimization Level
 
     Native code generation applies LLVM optimization passes at a configurable
-    level before emitting machine code.
+    level before emitting machine code, and generates the machine code at a matching level.
 
     <b>JIT Optimization Levels</b>
     |!Level|!Description
-    |\c 0|No LLVM optimization; the fastest to compile and the slowest to run
-    |\c 1|Basic optimization
+    |\c 0|No LLVM optimization, and machine code generated without optimization (fast instruction selection and register allocation); the fastest to compile and the slowest to run
+    |\c 1|Basic optimization; machine code generated with less optimization
     |\c 2|A middle setting, retained for callers that want it
     |\c 3|Default; most aggressive optimization, matching the \c qcc AOT compiler
 
-    The level applies only to the LLVM passes; %Qore's own IR optimizer runs
-    beforehand in every case, so the difference between levels \c 1, \c 2 and
+    The level applies to the LLVM passes and to the generation of the machine code;
+    %Qore's own IR optimizer runs beforehand in every case, so the difference between levels \c 1, \c 2 and
     \c 3 is normally small, while turning optimization off entirely (\c 0) has a
     measurable cost in generated-code speed.  The default matches the \c qcc AOT
     compiler so that a function generates the same code whether it is compiled by
