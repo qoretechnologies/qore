@@ -981,9 +981,10 @@ private:
     uintptr_t pgm_ref;
     //! set in \c pgm_ref if it is the Program of the code that created the reference
     static constexpr uintptr_t PGM_CREATOR = 1;
-    //! set in \c pgm_ref if the class context of the creator has a lent-domain gate (qore_class_private::lent_gate,
-    //! qore#8007): a call is made in that class context once the gate is set (qore_call_ref_eval_as_creator()); the
-    //! call of a reference without it tests the flags of the value that it loads anyway, as before
+    //! set in \c pgm_ref if the creator had a class context with a lent-domain gate (qore_class_private::lent_gate,
+    //! any class of a Program; qore#8007): a call is made in that class context once the gate is set
+    //! (qore_call_ref_eval_as_creator()), tested after the process-wide gate (qore_owner_rules_present); the call
+    //! of a reference without it tests the flags of the value that it loads anyway, as before
     static constexpr uintptr_t PGM_LENT_CTX = 2;
     //! the flags of \c pgm_ref
     static constexpr uintptr_t PGM_FLAGS = PGM_CREATOR | PGM_LENT_CTX;

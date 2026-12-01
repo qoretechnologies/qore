@@ -1178,9 +1178,10 @@ QoreValue RunTimeResolvedMethodReferenceNode::dispatchValue(const QoreListNode* 
     // does (StaticMethodCallReferenceNode)
     QoreProgram* pgm_ctx = reinterpret_cast<QoreProgram*>(pgm_ref);
     // the flags are tested in the value loaded for the Program: a reference without them pays nothing more
-    if (pgm_ref & PGM_FLAGS) [[unlikely]] {
-        // the call is the creator's (qore#8007)
-        if (pgm_ref & PGM_LENT_CTX) {
+    if (pgm_ref & PGM_FLAGS) {
+        // the call is the creator's (qore#8007) once a class whose source Program restricted a lent domain exists
+        if ((pgm_ref & PGM_LENT_CTX)
+                && __builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0)) {
             return evalLentCtx(rc, [this, xsink, &rc, args] (QoreProgram* pc) {
                 return qore_method_private::eval(*method, xsink, rc, obj, args, qc, pc);
             });
@@ -1206,9 +1207,10 @@ QoreValue RunTimeResolvedMethodReferenceNode::execValueTmpArgs(QoreListNode* arg
     }
     QoreProgram* pgm_ctx = reinterpret_cast<QoreProgram*>(pgm_ref);
     // the flags are tested in the value loaded for the Program: a reference without them pays nothing more
-    if (pgm_ref & PGM_FLAGS) [[unlikely]] {
-        // the call is the creator's (qore#8007)
-        if (pgm_ref & PGM_LENT_CTX) {
+    if (pgm_ref & PGM_FLAGS) {
+        // the call is the creator's (qore#8007) once a class whose source Program restricted a lent domain exists
+        if ((pgm_ref & PGM_LENT_CTX)
+                && __builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0)) {
             return evalLentCtx(rc, [this, xsink, &rc, args] (QoreProgram* pc) {
                 return qore_method_private::evalGivenArgs(*method, xsink, rc, obj, args, qc, pc);
             });
@@ -1236,9 +1238,10 @@ QoreValue RunTimeResolvedMethodReferenceNode::dispatchNamed(const QoreListNode* 
     // the Program of the call as for a call with positional arguments (see dispatchValue())
     QoreProgram* pgm_ctx = reinterpret_cast<QoreProgram*>(pgm_ref);
     // the flags are tested in the value loaded for the Program: a reference without them pays nothing more
-    if (pgm_ref & PGM_FLAGS) [[unlikely]] {
-        // the call is the creator's (qore#8007)
-        if (pgm_ref & PGM_LENT_CTX) {
+    if (pgm_ref & PGM_FLAGS) {
+        // the call is the creator's (qore#8007) once a class whose source Program restricted a lent domain exists
+        if ((pgm_ref & PGM_LENT_CTX)
+                && __builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0)) {
             return evalLentCtx(rc, [this, xsink, &rc, args, policy, &arg_names] (QoreProgram* pc) {
                 return qore_method_private::evalNamed(*method, xsink, rc, obj, args, false, qc, nullptr, nullptr,
                     arg_names, policy, pc);
@@ -1276,9 +1279,10 @@ QoreValue RunTimeResolvedMethodReferenceNode::dispatchLexicalValue(const QoreLis
     // does (StaticMethodCallReferenceNode)
     QoreProgram* pgm_ctx = reinterpret_cast<QoreProgram*>(pgm_ref);
     // the flags are tested in the value loaded for the Program: a reference without them pays nothing more
-    if (pgm_ref & PGM_FLAGS) [[unlikely]] {
-        // the call is the creator's (qore#8007)
-        if (pgm_ref & PGM_LENT_CTX) {
+    if (pgm_ref & PGM_FLAGS) {
+        // the call is the creator's (qore#8007) once a class whose source Program restricted a lent domain exists
+        if ((pgm_ref & PGM_LENT_CTX)
+                && __builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0)) {
             return evalLentCtx(rc, [this, xsink, &rc, args, policy] (QoreProgram* pc) {
                 return qore_method_private::eval(policy, *method, xsink, rc, obj, args, qc, pc);
             });
@@ -1469,9 +1473,10 @@ QoreValue RunTimeObjectMethodReferenceNode::evalInContext(F f) const {
     // direct call (qore#7220)
     // so does the call of the code of a class whose source Program restricted a lent domain, which is checked as the
     // creator's call (qore#8007)
-    if (ctx_check && qc != runtime_get_class() && (missing || !qc || lookup_without_ctx
+    if (ctx_check && (missing || !qc || lookup_without_ctx
             || (__builtin_expect(qore_owner_rules_present.load(std::memory_order_relaxed), 0)
-                && qore_call_ref_lent_ctx(qc)))) {
+                && qore_call_ref_lent_ctx(qc)))
+            && qc != runtime_get_class()) {
         ClassOnlySubstitutionHelper csh(qc);
         return f();
     }
