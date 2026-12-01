@@ -1845,8 +1845,11 @@ public class HttpAsyncSocketIoController {
         # from a shared queue could run with the wrong context (qore#7494); the body is handed over to it, so that the
         # worker drops its last reference inside its active count, not this thread when the worker ended first
         # (qore#7792); if the submission fails, the handoff releases it here without running it
-        Priv::HttpHandlerHandoff handoff(target, remove body);
-        submitHandlerTask(pool, handlerTaskRunner(pool, handoff));
+        Priv::HttpTaskHandoff handoff(target, remove body);
+        # the handoff is the task's cancel data, with which the pool's task error callback runs the body of a task
+        # whose target was deleted before its dispatch context was saved (Priv::HttpHandlerPool::taskError(),
+        # qore#8116)
+        submitHandlerTask(pool, handlerTaskRunner(pool, handoff), handoff);
     }
 
     #! Submits code to the handler pool with submitToHandlerPool() and hands it over; gives it back if it fails
@@ -1922,8 +1925,10 @@ public class HttpAsyncSocketIoController {
 
         @param pool the handler pool
         @param task the task to submit
-        @param cancel_data the handoff of an HTTP/1.1 dispatch, which the pool's task cancel callback gets if the pool
-        cancels the task (see Priv::HttpHandlerPool::cancelTask())
+        @param cancel_data the task's handoff: that of an HTTP/1.1 dispatch, which the pool's task cancel callback gets
+        if the pool cancels the task (see Priv::HttpHandlerPool::cancelTask()), or that of a task of
+        submitToHandlerPool(), which its task error callback gets if the task raises an exception (see
+        Priv::HttpHandlerPool::taskError())
 
         @throw any exception raised by ThreadPool::submit() (e.g. when stopping)
     */
@@ -1956,14 +1961,20 @@ public class HttpAsyncSocketIoController {
         the item (an HTTP/2 or HTTP/3 request, or a task that a subclass of the controller submitted) is released with
         nothing done, as the pool's task cancel callback releases it (see Priv::HttpHandlerPool::cancelTask()), and the
         \c OBJECT-ALREADY-DELETED of the call is not raised again: it was an unhandled exception of the pool's thread
-        (see dispatchTaskRunner(), qore#8088).  The exception of a run that took the work item is raised again
+        (see dispatchTaskRunner(), qore#8088).  The exception is raised again for a run that took the work item, for
+        one whose controller exists (the run leaves its work item in the handoff until its target's dispatch context
+        is saved, so that an \c OBJECT-ALREADY-DELETED of the save, or of the target's own code, is the task's error,
+        see runHandlerBody()), and for one whose target was deleted before its dispatch context was saved (the save
+        raises \c OBJECT-ALREADY-DELETED when another thread deleted it), whose work item the pool's task error
+        callback runs, so that its request is refused (Priv::HttpTaskHandoff::leftForDeletedTarget(), qore#8116)
     */
-    private code<nothing()> handlerTaskRunner(Priv::HttpHandlerPool pool, Priv::HttpHandlerHandoff handoff) {
+    private code<nothing()> handlerTaskRunner(Priv::HttpHandlerPool pool, Priv::HttpTaskHandoff handoff) {
         return sub () {
             try {
                 runHandlerPoolTask(pool, handoff);
             } catch (hash<ExceptionInfo> ex) {
-                if (ex.err == "OBJECT-ALREADY-DELETED" && handoff.take()) {
+                if (ex.err == "OBJECT-ALREADY-DELETED" && !handoff.leftForDeletedTarget() && !self
+                        && handoff.take()) {
                     return;
                 }
                 rethrow;
@@ -2123,7 +2134,7 @@ public class HttpAsyncSocketIoController {
     }
 
     #! Runs a task of submitToHandlerPool(); runDispatchPoolTask() is its variant for HTTP/1.1 dispatches (keep in step)
-    private runHandlerPoolTask(Priv::HttpHandlerPool pool, Priv::HttpHandlerHandoff handoff) {
+    private runHandlerPoolTask(Priv::HttpHandlerPool pool, Priv::HttpTaskHandoff handoff) {
         # ThreadPool clears thread-local variables after releasing the submitted callable. Leaving the pool
         # identity installed also recognizes a stop in a destructor run by that release.
         Priv::running_handler_pool = pool;
@@ -2141,18 +2152,21 @@ public class HttpAsyncSocketIoController {
 
     #! The body, target and dispatch context are released before this worker drops its active count; runDispatchBody()
     #! is its variant for HTTP/1.1 dispatches (keep in step).
-    private runHandlerBody(Priv::HttpHandlerHandoff handoff) {
-        # the work item of this worker's own submission (qore#7494)
-        *hash<auto> task = handoff.take();
-
-        *HttpAsyncTarget target = task.target;
-        *code<nothing()> body = task.body;
-        if (!exists target || !exists body) {
-            runIncompleteHandlerTask(body);
+    private runHandlerBody(Priv::HttpTaskHandoff handoff) {
+        # the work item of this worker's own submission (qore#7494): it is taken once the target's dispatch context has
+        # been saved, so that a save that raises an exception (the target was deleted after the test below, by another
+        # thread) leaves it in the handoff, which is the task's cancel data: the pool's task error callback then runs
+        # its body, as runIncompleteHandlerTask() would (Priv::HttpHandlerPool::taskError(), qore#8116), with no cost
+        # for a task that runs
+        *HttpAsyncTarget target = handoff.task.target;
+        if (!exists target) {
+            runIncompleteHandlerTask(handoff.take().body);
             return;
         }
 
         auto save = target.saveDispatchContext();
+        # the handoff is created with its body, and only this runner takes it
+        *code<nothing()> body = handoff.take().body;
         on_exit {
             Priv::running_dispatch = NOTHING;
             # a target that the request deleted (qore#7996) is no value: it has no context to restore
@@ -2174,6 +2188,7 @@ public class HttpAsyncSocketIoController {
         @param body the task's body, if it has one
     */
     private:internal runIncompleteHandlerTask(*code<nothing()> body) {
+        # keep in step with Priv::HttpTaskHandoff::runForDeletedTarget()
         if (!exists body) {
             log(LoggerLevel::ERROR, "handler-pool task without its body: nothing is run");
             return;
@@ -9428,8 +9443,9 @@ public class HttpAsyncSocketIoController {
 #! @cond nodoc
 namespace Priv {
 #! The pool stays until the last worker of that generation returns.
-/** The controller submits tasks to it (HttpAsyncSocketIoController::submitHandlerTask()); the task of an HTTP/1.1
-    dispatch has its handoff as its cancel data (see cancelTask())
+/** The controller submits tasks to it (HttpAsyncSocketIoController::submitHandlerTask()); a task has its handoff as
+    its cancel data: an HttpHandlerHandoff for an HTTP/1.1 dispatch (see cancelTask()), an HttpTaskHandoff for a task
+    of HttpAsyncSocketIoController::submitToHandlerPool() (see taskError())
 */
 class HttpHandlerPool inherits ThreadPool {
     public {
@@ -9438,9 +9454,10 @@ class HttpHandlerPool inherits ThreadPool {
 
     constructor(hash<auto> opts) : ThreadPool(opts.max_handler_threads ?? 0,
             opts.min_idle_handler_threads ?? 0, opts.max_idle_handler_threads ?? 0) {
-        # set once for the pool, so that a task costs nothing more (qore#7784); a static method, which refers to
-        # neither the pool nor the controller, as the pool can outlive the controller
+        # set once for the pool, so that a task costs nothing more (qore#7784, qore#8116); static methods, which refer
+        # to neither the pool nor the controller, as the pool can outlive the controller
         setTaskCancelCallback(\HttpHandlerPool::cancelTask());
+        setTaskErrorCallback(\HttpHandlerPool::taskError());
     }
 
     #! Called by the pool for each task that it cancels (qore#7784)
@@ -9461,6 +9478,117 @@ class HttpHandlerPool inherits ThreadPool {
         if (cancel_data instanceof HttpHandlerHandoff) {
             cast<HttpHandlerHandoff>(cancel_data).abortDispatch();
         }
+    }
+
+    #! Called by the pool, in the worker that ran it, for each task that raises an exception (qore#8116)
+    /** A task of HttpAsyncSocketIoController::submitToHandlerPool() has its HttpTaskHandoff as its cancel data: one
+        whose target was deleted after the task tested it and before its dispatch context was saved (by another
+        thread), so that the save raised an exception, has left its work item in it, whose body runs, as for a task
+        that finds its target deleted (see HttpTaskHandoff::runForDeletedTarget()), so that an HTTP/2 or HTTP/3 request
+        is refused (503, Service Unavailable), and the exception, which is no error of the task, is handled.  The
+        exceptions of other tasks are reported as by a pool without the callback.  Called only when a task raises an
+        exception, so that a task that runs costs nothing more; see
+        @ref Qore::Thread::ThreadPool::setTaskErrorCallback() "ThreadPool::setTaskErrorCallback()"
+
+        @param task the callable of the task
+        @param cancel_data the task's cancel data: its handoff
+        @param ex the task's exception
+
+        @return @ref True if the exception was handled
+    */
+    static *bool taskError(code task, auto cancel_data, hash<ExceptionInfo> ex) {
+        if (cancel_data instanceof HttpTaskHandoff) {
+            return cast<HttpTaskHandoff>(cancel_data).runForDeletedTarget();
+        }
+    }
+}
+
+#! The work item of one task of HttpAsyncSocketIoController::submitToHandlerPool() (qore#7494, qore#8116)
+/** As HttpHandlerHandoff, which is the handoff of an HTTP/1.1 dispatch: a class of its own, so that the pool's task
+    cancel callback, which aborts the dispatch of an HttpHandlerHandoff, releases the task with nothing done, and so
+    that its task error callback, which runs the body of an HttpTaskHandoff whose target was deleted, never runs the
+    body of a dispatch.  Not a subclass, so that its creation costs what that of HttpHandlerHandoff does
+*/
+class HttpTaskHandoff {
+    public {
+        #! the work item, which the worker reads its target from and takes once its target's dispatch context is saved
+        *hash<auto> task;
+    }
+
+    constructor(object target, code body) {
+        task = {"target": target, "body": body};
+    }
+
+    #! Returns the work item and releases the handoff's reference to it; the worker calls it once
+    *hash<auto> take() {
+        *hash<auto> rv = remove task;
+        return rv;
+    }
+
+    #! Returns @ref True if the pool's task error callback runs the body of the work item (see runForDeletedTarget())
+    /** The work item is still here, the task reached HttpAsyncSocketIoController::runHandlerPoolTask() (the pool
+        identity is installed in the worker), and its target was deleted (it is no value for its class type then,
+        qore#7760); called by the task's runner when the task raised \c OBJECT-ALREADY-DELETED, so that a work item
+        that the callback runs is not released with nothing done when the controller was deleted too (see
+        HttpAsyncSocketIoController::handlerTaskRunner(), qore#8088, qore#8116); keep in step with runForDeletedTarget()
+        and runTakenForDeletedTarget()
+    */
+    bool leftForDeletedTarget() {
+        if (!running_handler_pool || !exists task) {
+            return False;
+        }
+        *HttpServerAsyncIo::HttpAsyncTarget target = task.target;
+        return !target && exists task.body;
+    }
+
+    #! Runs the body that a task left here because its target was deleted (qore#8116)
+    /** Called by the pool's task error callback (HttpHandlerPool::taskError()) in the worker of a task that raised an
+        exception.  A work item that is still here was not taken: the task's saveDispatchContext() call raised the
+        exception, or the task raised it before (its runner could not call the controller, which was deleted).  The
+        work is done within the active count of the worker's pool, as the task's own, so that the body and the target
+        are released there (qore#7792), and only if the task reached
+        HttpAsyncSocketIoController::runHandlerPoolTask(), whose pool identity is still installed in the worker then
+        (thread-local data is cleared after the task's data is released): otherwise the work item is released with
+        the task, without running, as before.  If the target was deleted (it is no value for its class type then,
+        qore#7760), the body runs without the target's dispatch context, as
+        HttpAsyncSocketIoController::runIncompleteHandlerTask() runs it (keep in step), so that the body of a request
+        answers it with the refusal of a deleted target, and the task's exception, whatever it is, is handled, as an
+        HTTP/1.1 dispatch does for the failed save of a deleted target (it is no error of the task: the refusal is
+        logged); otherwise the body is released without running, and the exception is reported, as before
+
+        @return @ref True if the body ran, so that the task's exception is handled
+    */
+    bool runForDeletedTarget() {
+        *HttpHandlerPool pool = cast<*HttpHandlerPool>(running_handler_pool);
+        if (!exists task || !pool) {
+            return False;
+        }
+        # as HttpAsyncSocketIoController::runHandlerPoolTask()
+        Counter count = pool.active;
+        count.inc();
+        handler_task_count = count;
+        on_exit {
+            running_dispatch = NOTHING;
+            if (handler_task_count) {
+                handler_task_count = NOTHING;
+                count.dec();
+            }
+        }
+        # a call of its own, so that the body and the target are released when it returns, within the count
+        return runTakenForDeletedTarget();
+    }
+
+    #! Takes the work item, and runs its body if its target was deleted; see runForDeletedTarget()
+    private bool runTakenForDeletedTarget() {
+        *hash<auto> t = remove task;
+        *code<nothing()> b = t.body;
+        *HttpServerAsyncIo::HttpAsyncTarget target = t.target;
+        if (target || !b) {
+            return False;
+        }
+        remove t;
+        b();
+        return True;
     }
 }
 
