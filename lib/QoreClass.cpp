@@ -1767,9 +1767,11 @@ unsigned AbstractMethodMap::runtimeInit(qore_class_private& qc, BCList* scl) {
     //    empty());
     // the methods that the parent classes created by resolving abstract methods are in the inheritance lists of the
     // class's methods (qore#7307); setting abstract_method_created changes the resolutions of the subclasses, which
-    // check it (qore#7993); each change increments the generation of the class at once (once), so that the subclasses
-    // are resolved again also if the resolution fails afterwards
-    unsigned bumps = qc.runtimeUpdateAbstractAncestors() ? 1 : 0;
+    // check it in all their ancestors (qore#7993)
+    qc.runtimeUpdateAbstractAncestors();
+    // a resolved variant increments the generation of the class at once (once), so that the subclasses are resolved
+    // again also if the resolution fails afterwards
+    unsigned bumps = 0;
     bool resolved_variant = false;
     // the access of the ancestors is computed once for the methods created (qore#7410)
     AncestorAccessCache ancestor_access;
@@ -1800,15 +1802,10 @@ unsigned AbstractMethodMap::runtimeInit(qore_class_private& qc, BCList* scl) {
                 // as in parseInit() (qore#7277)
                 abstract_variant_restrict_access(va, v, vi->second, qc, i->first.c_str());
                 const char* sig = vi->second->getAbstractSignature();
+                // the abstract variant is removed from the list of pending variants last, after the steps that can
+                // fail (std::bad_alloc), so that a resolution made again after a failure finds it again; recording it
+                // as resolved (a map keyed by its signature) can be done again
                 i->second->pending_save.insert(vmap_t::value_type(sig, vi->second));
-                vmap_t::iterator ti = vi++;
-
-                i->second->vlist.erase(ti);
-                if (!resolved_variant) {
-                    resolved_variant = true;
-                    qc.bumpAbstractGeneration();
-                    ++bumps;
-                }
 #ifdef DEBUG
                 qore_class_abstract_resolve_write();
 #endif
@@ -1824,6 +1821,13 @@ unsigned AbstractMethodMap::runtimeInit(qore_class_private& qc, BCList* scl) {
                     qc.abstract_method_created = true;
                 }
                 qore_method_private::get(*m)->getFunction()->replaceAbstractVariant(v, va);
+                vmap_t::iterator ti = vi++;
+                i->second->vlist.erase(ti);
+                if (!resolved_variant) {
+                    resolved_variant = true;
+                    qc.bumpAbstractGeneration();
+                    ++bumps;
+                }
                 continue;
             }
             ++vi;
@@ -13890,18 +13894,27 @@ void qore_class_private::parseUpdateAbstractAncestors(bool aot) {
     }
 }
 
-bool qore_class_private::runtimeUpdateAbstractAncestors() {
-    if (!scl || !parent_created_abstract_method(*scl)) {
-        return false;
+//! returns true if an ancestor of a class created at run time has created a method by resolving an abstract method
+/** All the ancestors are checked, not only the parent classes as in parent_created_abstract_method(): an ancestor
+    that created a method incremented its generation, which changed the sums of all its descendants
+    (QoreClass::runtimeResolveAbstractMethods()), and each of them rebuilds its lists from its ancestors at its next
+    resolution, whatever the order of the resolutions of the classes between them (qore#7993)
+*/
+static bool ancestor_created_abstract_method(const BCList& scl) {
+    for (auto& i : scl.sml.view()) {
+        if (qore_class_private::get(*i.first)->abstract_method_created) {
+            return true;
+        }
     }
-    // as in parseUpdateAbstractAncestors(); the subclasses check it in their parent classes
-    // (parent_created_abstract_method()): their resolutions depend on it (qore#7993)
-    bool set = !abstract_method_created;
-    if (set) {
-        abstract_method_created = true;
-        // at once, so that the subclasses are resolved again also if the rebuilding of the lists fails
-        bumpAbstractGeneration();
+    return false;
+}
+
+void qore_class_private::runtimeUpdateAbstractAncestors() {
+    if (!scl || !ancestor_created_abstract_method(*scl)) {
+        return;
     }
+    // as in parseUpdateAbstractAncestors()
+    abstract_method_created = true;
     AncestorAccessCache ancestor_access;
     for (auto& i : hm) {
         QoreMethod* m = i.second;
@@ -13916,7 +13929,6 @@ bool qore_class_private::runtimeUpdateAbstractAncestors() {
 #endif
         scl->addAncestors(m, &ancestor_access);
     }
-    return set;
 }
 
 void qore_class_private::recheckBuiltinMethodHierarchy() {
@@ -14549,9 +14561,11 @@ void QoreClass::runtimeResolveAbstractMethods() {
     AbstractResolveInsideHelper inside;
 #endif
     // a resolution that fails (std::bad_alloc) leaves the recorded generations as they were: the next call resolves
-    // again, which AbstractMethodMap::runtimeInit() supports; the generation of the class is incremented by the
-    // resolution itself when it changes what its subclasses' resolutions read (a variant resolved, a method created,
-    // abstract_method_created set): the class itself is resolved with its own changes
+    // again; AbstractMethodMap::runtimeInit() keeps an abstract variant pending until it is replaced, but a failure
+    // inside MethodFunctionBase::replaceAbstractVariant(), which is not transactional, can leave its replacement
+    // partial.  The generation of the class is incremented by the resolution itself when it resolves a variant (and
+    // possibly creates a method), which its subclasses' resolutions read: the class itself is resolved with its own
+    // change
     if (priv->scl) {
         gen += priv->ahm.runtimeInit(*priv, priv->scl);
     }

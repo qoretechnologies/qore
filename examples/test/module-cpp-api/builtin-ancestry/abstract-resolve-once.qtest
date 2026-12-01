@@ -40,7 +40,12 @@ class AbstractResolveOnceTest inherits QUnit::Test {
         addTestCase("threads that resolve copies of a class at the same time", \concurrentTest());
         addTestCase("a class resolved again once its parent class implements the abstract method",
             \parentLaterTest());
-        addTestCase("a subclass resolved again once its parent class is (three levels)", \threeLevelTest());
+        addTestCase("subclasses resolved again once an ancestor created a method (three levels)",
+            sub () { chainTest("three", 2); });
+        addTestCase("subclasses resolved again once an ancestor created a method (four levels)",
+            sub () { chainTest("four", 3); });
+        addTestCase("subclasses resolved again once an ancestor created a method (diamond)",
+            sub () { chainTest("diamond", 3); });
         addTestCase("a class resolved again once a base class is added to an ancestor", \baseLaterTest());
         addTestCase("a class resolved again once its relaxed matching is set", \relaxedTest());
         addTestCase("a copy added to a Program while another copy is resolved", \addSystemWaitTest());
@@ -172,21 +177,22 @@ class AbstractResolveOnceTest inherits QUnit::Test {
         }
     }
 
-    threeLevelTest() {
+    #! one copy of each subclass, the lowest class first, resolves each once (\a resolutions in all); the lowest class
+    #! then reaches H::m(string) through the inheritance list of its m()
+    chainTest(string shape, int resolutions) {
         Program p(PO_NEW_STYLE);
-        hash<auto> h = AncestryProbe::abstractResolveThreeLevel(p);
-        assertFalse(h.g_abstract);
-        assertFalse(h.y_abstract);
-        # Y::m("x") reaches H::m(string) through the inheritance list of Y::m(), which the resolution of Y builds again
-        # once X has the flag that G set: before the fix (qore#7993), the copy of Y resolved before the copy of X
-        # recorded the state of the hierarchy, and X's resolution did not change its generation, so Y was not
-        # resolved again
-        assertEq(42, h.y_m_string);
-        # Y::m() itself
-        assertEq(-1, h.y_m);
+        hash<auto> h = AncestryProbe::abstractResolveChain(p, shape);
+        assertFalse(h.g_abstract, shape);
+        assertFalse(h.low_abstract, shape);
+        # before the fix (qore#7993), the lowest class was resolved before the classes between it and G had the flag
+        # that G set, and was not resolved again: m("x") found no variant (RUNTIME-OVERLOAD-ERROR); since only
+        # H::m(string) accepts a string, the result does not depend on the parse options of the calling Program
+        assertEq(42, h.low_m_string, shape);
+        # its own m(int)
+        assertEq(-1, h.low_m_int, shape);
         if (exists h.copy_resolutions) {
-            # Y, X, Y again; then nothing
-            assertEq(3, h.copy_resolutions);
+            # one resolution for each class, whatever the order; then none
+            assertEq(resolutions, h.copy_resolutions, shape);
         }
     }
 

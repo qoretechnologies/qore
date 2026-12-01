@@ -330,8 +330,8 @@ struct AbstractMethodMap : amap_t {
     DLLLOCAL void parseDropResolvedInParents(const qore_class_private& qc, const BCList& scl);
 
     // runtime version of parseInit() for classes created dynamically (e.g., JNI classes)
-    //! returns the number of times that it incremented the generation of the class (qore#7993): once if it set
-    //! qore_class_private::abstract_method_created, once if it resolved a variant (and possibly created a method)
+    //! returns the number of times that it incremented the generation of the class (qore#7993): once if it resolved a
+    //! variant (and possibly created a method), otherwise 0
     DLLLOCAL unsigned runtimeInit(qore_class_private& qc, BCList* scl);
 
     DLLLOCAL QoreStringNode* checkAbstract(const char* cname) const;
@@ -4471,8 +4471,8 @@ public:
 
     //! the generation of the abstract resolution input of the class: incremented (release) when a normal method or a
     //! variant of one is added (addBuiltinMethod()), when a base class is added (linkBaseClass()), when the relaxed
-    //! matching of abstract variants is set, and by a resolution of the class that resolved a variant, created a
-    //! method or set abstract_method_created (which its subclasses' resolutions use)
+    //! matching of abstract variants is set, and by a resolution of the class that resolved a variant (and possibly
+    //! created a method, which its subclasses' resolutions use)
     std::atomic<uint64_t> abstract_gen{0};
     //! the sum of the generations of the class and of its ancestors (abstractGenerationSum()) that the last
     //! resolution by QoreClass::runtimeResolveAbstractMethods() resolved with, or NotResolvedGeneration; stored
@@ -7429,9 +7429,7 @@ public:
     DLLLOCAL void parseUpdateAbstractAncestors(bool aot);
     //! runtime version of parseUpdateAbstractAncestors() for classes created dynamically (AbstractMethodMap::
     //! runtimeInit())
-    //! returns true if it set abstract_method_created (which the resolutions of the subclasses read) and incremented
-    //! the generation of the class (qore#7993)
-    DLLLOCAL bool runtimeUpdateAbstractAncestors();
+    DLLLOCAL void runtimeUpdateAbstractAncestors();
     DLLLOCAL void parseCommit();
     DLLLOCAL void parseCommitRuntimeInit(ExceptionSink* xsink);
     DLLLOCAL void parseRollback();

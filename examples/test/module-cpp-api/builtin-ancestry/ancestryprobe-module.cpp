@@ -101,11 +101,11 @@
     - <tt>AncestryProbe::abstractResolveParentLater(Program pgm)</tt>: a class resolved while its parent class lacks
       the implementation of an abstract method is resolved again by the resolution of a copy once the parent class has
       it (qore#7993)
-    - <tt>AncestryProbe::abstractResolveThreeLevel(Program pgm)</tt>,
+    - <tt>AncestryProbe::abstractResolveChain(Program pgm, string shape)</tt>,
       <tt>AncestryProbe::abstractResolveBaseLater(Program pgm)</tt>,
       <tt>AncestryProbe::abstractResolveRelaxed(Program pgm)</tt>: a class is resolved again once an
-      ancestor two levels up created a method (whatever the order of the copies), once a base class is added to an
-      ancestor, and once its relaxed matching is set (qore#7993)
+      ancestor created a method (chains of three and four levels and a diamond, by one copy of each class, the lowest
+      first), once a base class is added to an ancestor, and once its relaxed matching is set (qore#7993)
 
     Qore Programming Language
 
@@ -3416,7 +3416,7 @@ QoreValue f_abstract_resolve_parent_later(const QoreListNode* args, RuntimeConfi
     return rv.release();
 }
 
-//! the value of the methods \c m() of \c X and \c Y of AncestryProbe::abstractResolveThreeLevel(), which differs from
+//! the value of the methods \c m(int) of the subclasses of AncestryProbe::abstractResolveChain(), which differs from
 //! the value of the private data of \c H (LateValue)
 constexpr int64 OwnValue = -1;
 
@@ -3448,25 +3448,32 @@ QoreValue call_on_new_object(const QoreClass* qc, const char* method, const Qore
     return v.release();
 }
 
-//! AncestryProbe::abstractResolveThreeLevel(Program pgm): builtin \c G inherits \c I (with the abstract method
-//! \c m()) and \c H, which gets its methods later; \c X inherits \c G and implements \c m(), and \c Y inherits \c X
-//! and implements \c m(); \c X and \c Y are resolved and registered; then \c H gets \c m() and \c m(string), and
-//! \c G is resolved (it creates \c G::m()); copies are then resolved in the order \c Y, \c X, \c Y: the resolution of
-//! \c X's copy sets the flag of \c X that \c Y's resolution reads, so the second copy of \c Y must resolve \c Y again
-//! and add the methods of \c H and \c G to the inheritance list of \c Y::m() (qore#7993); returns the value of
-//! \c m("x") for an object of \c Y, which only the inheritance list of \c Y::m() reaches (\c H::m(string)) when the
-//! calling Program does not accept extra arguments (%strict-args), and the value of \c m()
-QoreValue f_abstract_resolve_three_level(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
+//! AncestryProbe::abstractResolveChain(Program pgm, string shape): builtin \c G inherits \c I (with the abstract
+//! method \c m(int)) and \c H, which gets its methods later; subclasses of \c G implement \c m(int) and are resolved
+//! and registered: \c shape \c "three": \c X inherits \c G, \c Y inherits \c X; \c "four": also \c Z inherits
+//! \c Y; \c "diamond": \c X1 and \c X2 inherit \c G, \c D inherits \c X1 and \c X2.  Then \c H gets \c m(int)
+//! and \c m(string), and \c G is resolved (it creates \c G::m()); copies of the subclasses are resolved once each,
+//! the lowest class first (\c Y, \c X; \c Z, \c Y, \c X; \c D, \c X1, \c X2), then once each again.  The lowest
+//! class must be resolved again by its first copy, whatever the order, with the methods of \c H and \c G in the
+//! inheritance list of its \c m() (qore#7993).  Returns the value of \c m("x") for an object of the lowest class,
+//! which only that list reaches (\c H::m(string)), and the value of \c m(1) (its own \c m(int))
+QoreValue f_abstract_resolve_chain(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
     abstract_resolve_counters_t counters = get_abstract_resolve_counters();
     ReferenceHolder<QoreProgram> pgm(get_program(HARD_QORE_VALUE_OBJECT(args, 0), xsink), xsink);
     if (*xsink) {
+        return QoreValue();
+    }
+    HARD_QORE_VALUE_PARAM(shape_str, const QoreStringNode, args, 1);
+    std::string shape = shape_str->c_str();
+    if (shape != "three" && shape != "four" && shape != "diamond") {
+        xsink->raiseException("ANCESTRY-PROBE-ERROR", "unknown shape '%s'", shape.c_str());
         return QoreValue();
     }
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
     Scenario s;
     QoreClass* i = s.create("I");
     i->initializeBuiltin();
-    i->addAbstractMethod("m", Public, QCF_NO_FLAGS, bigIntTypeInfo, 0);
+    i->addAbstractMethod("m", Public, QCF_NO_FLAGS, bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "i");
     s.add(i);
     QoreClass* h = s.create("H");
     h->initializeBuiltin();
@@ -3477,26 +3484,42 @@ QoreValue f_abstract_resolve_three_level(const QoreListNode* args, RuntimeConfig
     g->addBaseClass(h, false);
     g->initializeBuiltin();
     g->runtimeResolveAbstractMethods();
-    // X::m() and Y::m() return OwnValue: m("x") returns LateValue only if it reaches H::m(string); the calling
-    // Program must not accept extra arguments (%strict-args, as in %modern), or Y::m() is chosen for m("x")
-    QoreClass* x = s.create("X");
-    x->addBaseClass(g, false);
-    x->initializeBuiltin();
-    x->addConstructor(nullptr, late_constructor);
-    x->setDestructor(recipe_destructor);
-    x->addMethod("m", own_value, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
-    x->runtimeResolveAbstractMethods();
-    s.add(x);
-    QoreClass* y = s.create("Y");
-    y->addBaseClass(x, false);
-    y->initializeBuiltin();
-    y->addConstructor(nullptr, late_constructor);
-    y->setDestructor(recipe_destructor);
-    y->addMethod("m", own_value, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
-    y->runtimeResolveAbstractMethods();
-    s.add(y);
+    // a subclass with its own m(int), which returns OwnValue: m("x") can only match H::m(string), through the
+    // inheritance list of m()
+    auto make = [&](const char* prefix, std::initializer_list<QoreClass*> parents) {
+        QoreClass* c = s.create(prefix);
+        for (QoreClass* p : parents) {
+            c->addBaseClass(p, false);
+        }
+        c->initializeBuiltin();
+        c->addConstructor(nullptr, late_constructor);
+        c->setDestructor(recipe_destructor);
+        c->addMethod("m", own_value, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo, 1, bigIntTypeInfo,
+            QORE_PARAM_NO_ARG, "i");
+        c->runtimeResolveAbstractMethods();
+        s.add(c);
+        return c;
+    };
+    // the subclasses, in the order of their copies: the lowest class first
+    std::vector<QoreClass*> order;
+    if (shape == "diamond") {
+        QoreClass* x1 = make("X", {g});
+        QoreClass* x2 = make("X", {g});
+        QoreClass* d = make("D", {x1, x2});
+        order = {d, x1, x2};
+    } else {
+        QoreClass* x = make("X", {g});
+        QoreClass* y = make("Y", {x});
+        if (shape == "four") {
+            QoreClass* z = make("Z", {y});
+            order = {z, y, x};
+        } else {
+            order = {y, x};
+        }
+    }
     // H gets its methods, and G is resolved with them: it creates G::m()
-    h->addMethod("m", late_value, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo);
+    h->addMethod("m", late_value, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo, 1, bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "i");
     h->addMethod("m", late_value, Public, QCF_NO_FLAGS, QDOM_DEFAULT, bigIntTypeInfo, 1, stringTypeInfo,
         QORE_PARAM_NO_ARG, "s");
     s.add(h);
@@ -3507,22 +3530,26 @@ QoreValue f_abstract_resolve_three_level(const QoreListNode* args, RuntimeConfig
     if (counters) {
         c0 = read_abstract_resolve_counters(counters);
     }
-    // Y before X
-    copy_and_resolve(y, *pgm);
-    copy_and_resolve(x, *pgm);
-    copy_and_resolve(y, *pgm);
-    // all resolved
-    copy_and_resolve(x, *pgm);
-    copy_and_resolve(y, *pgm);
+    // one copy of each, the lowest class first
+    for (QoreClass* c : order) {
+        copy_and_resolve(c, *pgm);
+    }
+    QoreClass* low = order.front();
+    ReferenceHolder<QoreListNode> sargs(new QoreListNode(autoTypeInfo), xsink);
+    sargs->push(new QoreStringNode("x"), xsink);
+    rv->setKeyValue("low_m_string", call_on_new_object(low, "m", *sargs), xsink);
+    ReferenceHolder<QoreListNode> iargs(new QoreListNode(autoTypeInfo), xsink);
+    iargs->push(static_cast<int64>(1), xsink);
+    rv->setKeyValue("low_m_int", call_on_new_object(low, "m", *iargs), xsink);
+    // all resolved: the copies resolve nothing
+    for (QoreClass* c : order) {
+        copy_and_resolve(c, *pgm);
+    }
     if (counters) {
         AbstractResolveCounters c1 = read_abstract_resolve_counters(counters);
         rv->setKeyValue("copy_resolutions", c1.resolutions - c0.resolutions, xsink);
     }
-    rv->setKeyValue("y_abstract", y->isAbstract(), xsink);
-    ReferenceHolder<QoreListNode> margs(new QoreListNode(autoTypeInfo), xsink);
-    margs->push(new QoreStringNode("x"), xsink);
-    rv->setKeyValue("y_m_string", call_on_new_object(y, "m", *margs), xsink);
-    rv->setKeyValue("y_m", call_on_new_object(y, "m", nullptr), xsink);
+    rv->setKeyValue("low_abstract", low->isAbstract(), xsink);
     return rv.release();
 }
 
@@ -3714,8 +3741,8 @@ static void ancestryprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink&
         QDOM_DEFAULT, autoHashTypeInfo, 1, listTypeInfo, QORE_PARAM_NO_ARG, "pgms");
     module_ns->addBuiltinVariant("abstractResolveParentLater", f_abstract_resolve_parent_later, QCF_NO_FLAGS,
         QDOM_DEFAULT, autoHashOrNothingTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "pgm");
-    module_ns->addBuiltinVariant("abstractResolveThreeLevel", f_abstract_resolve_three_level, QCF_NO_FLAGS,
-        QDOM_DEFAULT, autoHashTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "pgm");
+    module_ns->addBuiltinVariant("abstractResolveChain", f_abstract_resolve_chain, QCF_NO_FLAGS, QDOM_DEFAULT,
+        autoHashTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "pgm", stringTypeInfo, QORE_PARAM_NO_ARG, "shape");
     module_ns->addBuiltinVariant("abstractResolveBaseLater", f_abstract_resolve_base_later, QCF_NO_FLAGS,
         QDOM_DEFAULT, autoHashTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "pgm");
     module_ns->addBuiltinVariant("abstractResolveRelaxed", f_abstract_resolve_relaxed, QCF_NO_FLAGS,
