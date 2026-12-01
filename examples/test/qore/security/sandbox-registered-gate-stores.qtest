@@ -74,6 +74,20 @@ string sub register(string key, object o) {
     return run(sub () { set_app_registry(key, o); });
 }
 
+#! the tenant removes a slice of the members of a probe: a declared member, then one that the gate holds
+string sub remove_slice(object probe) {
+    return run(sub () { remove probe{'declared', 'dyn'}; });
+}
+
+#! the tenant removes a member that the accessors of a class hold, and a slice with it
+string sub remove_accessor(object probe) {
+    return run(sub () { remove probe.count; });
+}
+
+string sub remove_accessor_slice(object probe) {
+    return run(sub () { remove probe{'declared', 'count'}; });
+}
+
 #! the tenant merges a hash into an object that the host registered
 string sub merge_registered(string key, hash<auto> h) {
     return run(sub () { object o = get_app_registry(key); o += h; });
@@ -90,6 +104,8 @@ string sub merge_registered(string key, hash<auto> h) {
         addTestCase("a value that cannot be marked is not stored", \refusedStoreTest());
         addTestCase("a store into a probe registered meanwhile", \registeredMeanwhileTest());
         addTestCase("a governed store into a probe registered meanwhile", \governedMeanwhileTest());
+        addTestCase("a governed slice removal of a class with a write gate", \gatedSliceRemovalTest());
+        addTestCase("a governed removal of a member that accessors hold", \accessorRemovalTest());
         set_return_value(main());
     }
 
@@ -123,6 +139,36 @@ string sub merge_registered(string key, hash<auto> h) {
         p.setSandboxManager(sm);
         p.parse(TenantSource, "tenant");
         return p;
+    }
+
+    #! a slice of the members of an object of a class with a member write gate is removed one member at a time
+    #! (qore#7882): the plain-data member before the refused one stays removed, and the member that the gate holds,
+    #! which trusted (governed) code does not remove, is unchanged; no object or code is dropped
+    gatedSliceRemovalTest() {
+        Qore::CppApiTest::MemberWriteProbe probe = registeredProbe("gated-slice");
+        probe.dyn = 1;
+        assertEq(7, probe.declared);
+        Program p = tenant();
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("remove_slice", probe), "refused");
+        assertNothing(probe.declared, "the plain member before the refused one is removed");
+        assertEq(1, probe.memberGate("dyn"), "the gated member is unchanged");
+    }
+
+    #! trusted (governed) code does not remove a member of a registered object that the accessors of its class hold,
+    #! whose value cannot be checked before the accessors remove it; a slice with such a member is removed member by
+    #! member, and the plain-data member before it stays removed (qore#7882)
+    accessorRemovalTest() {
+        Qore::CppApiTest::MemberAccessorProbe probe();
+        probe.count = 3;
+        set_app_registry(key("accessor-removal"), probe);
+        assertTrue(SandboxManager::isRegisteredObject(probe));
+        Program p = tenant();
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("remove_accessor", probe), "member");
+        assertEq(3, probe.count, "the accessor member is unchanged");
+        assertEq(7, probe.declared);
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("remove_accessor_slice", probe), "slice");
+        assertNothing(probe.declared, "the plain member before the refused one is removed");
+        assertEq(3, probe.count, "the accessor member is unchanged");
     }
 
     rejectedTest() {

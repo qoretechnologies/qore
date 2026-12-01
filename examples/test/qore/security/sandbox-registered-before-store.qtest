@@ -32,6 +32,10 @@ class HostHolder {
         auto v;
         int n = 0;
     }
+
+    #! a method that a callback calls
+    touch() {
+    }
 }
 
 #! the list that the builder of host_lazy_list() built, read without a hand-out of the lazy value
@@ -333,6 +337,8 @@ int sub decision_of(code c) {
         addTestCase("an object that holds nothing that the walk reads", \fastPathTest());
         addTestCase("a governed assignment of a member of an object that a failed store marked",
             \pendingMemberAssignTest());
+        addTestCase("the checked read of a pending object follows the object of a callback",
+            \pendingBoundCallbackTest());
         addTestCase("a governed change of an object that a failed host store left pending, holding the tenant's object",
             \pendingTenantObjectTest());
         addTestCase("the read on demand for governed code refuses what a governed registration refuses",
@@ -963,6 +969,50 @@ int sub decision_of(code c) {
         assertTrue(SandboxManager::isRegisteredObject(q));
         assertFalse(call_function("dbg_registered_pending", q), "the queue is done at once");
         assertTrue(call_function("dbg_registered_pending", lg), "the logger is pending");
+    }
+
+    #! the checked walk that reads a pending object for governed code follows the object that a callback that the
+    #! object holds is bound to, as every governed or checked walk does: only a walk of code that no sandbox governs
+    #! skips it (qore#7882); with the restriction lifted (a test hook of debug builds) the object is not marked
+    pendingBoundCallbackTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        foreach bool lifted in ((False, True)) {
+            string label = lifted ? "restriction lifted" : "checked walk";
+            Program p = tenant();
+            HostHolder h();
+            h.v = 1;
+            set_app_registry(key("pending-cb-" + (lifted ? "lifted" : "checked")), h);
+            HostHolder hobj();
+            # a callback bound to an object of the host, created with no sandbox on the stack
+            HostHolder target();
+            hobj.v = \target.touch();
+            Logger lg("pending-cb");
+            p.callFunction("keep", "hobj", hobj);
+            # the host store fails for the logger, read first; hobj is left marked and unread (pending)
+            *hash<ExceptionInfo> err;
+            call_function("Qore::Logger::dbg_logger_with_lock", lg, sub () {
+                runInThread(sub () {
+                    try {
+                        h.v = (hobj, lg);
+                    } catch (hash<ExceptionInfo> ex) {
+                        err = ex;
+                    }
+                });
+            });
+            assertEq("SANDBOX-REGISTRATION-ERROR", err.err, label);
+            assertTrue(call_function("dbg_registered_pending", hobj), label + ": pending");
+            assertFalse(SandboxManager::isRegisteredObject(target), label + ": not reached yet");
+%ifdef QoreDebug
+            call_function("dbg_registration_skip_in_any_walk", lifted);
+            on_exit call_function("dbg_registration_skip_in_any_walk", False);
+%endif
+            # a governed change of hobj reads it on demand with the checked walk (completePendingForGoverned())
+            assertEq("changed", p.callFunction("set_n", "hobj", 5), label);
+            assertFalse(call_function("dbg_registered_pending", hobj), label + ": read on demand");
+            assertEq(!lifted, SandboxManager::isRegisteredObject(target), label + ": the bound object");
+        }
     }
 
     pendingMemberAssignTest() {

@@ -65,6 +65,7 @@ class HostApp {
         #! a registry of its own, which the host registers separately
         HostRegistry registry();
         HostBox other();
+        auto extra;
     }
 
     sigHandler(softint s) {
@@ -273,6 +274,32 @@ string sub register_detached(string k) {
     });
 }
 
+#! the tenant registers a callback that it creates in a detached call, bound to an object that the host gave it
+string sub register_held(string k, object o) {
+    return run(sub () {
+        code c = SandboxManager::callDetached(sub () { return \\o.sigHandler(); });
+        set_app_registry(k, c);
+    });
+}
+
+#! the tenant copies an object of the host outside a detached call, and keeps the copy
+object sub copy_held(object o) {
+    return kept.copy = o.copy();
+}
+
+#! the tenant stores an object of its own in an object
+string sub attach(object o) {
+    return run(sub () { o.extra = new TApp(); });
+}
+
+#! the tenant creates a callback bound to an object of the host in a detached call
+code sub detached_ref(object o) {
+    return SandboxManager::callDetached(sub () { return \\o.sigHandler(); });
+}
+
+string sub remove_nested_hash(object h) { return run(sub () { remove h.oh; }); }
+string sub delete_nested(object h) { return run(sub () { delete h.deep; }); }
+
 string sub change_detached() {
     return run(sub () { kept.reg_detached.registry.v = new TApp(); });
 }
@@ -316,6 +343,10 @@ string sub delete_object(object h) { return run(sub () { delete h; }); }
         addTestCase("a host callback to an object of the tenant", \tenantBoundObjectTest());
         addTestCase("a callback created in a detached call", \detachedCallbackTest());
         addTestCase("the detached creation alone decides", \detachedConditionTest());
+        addTestCase("a copy of an object created in a detached call", \detachedCopyTest());
+        addTestCase("a copy that governed code makes", \governedCopyTest());
+        addTestCase("a call reference created in a detached call", \detachedReferenceTest());
+        addTestCase("a governed registration of a callback bound to a host object", \governedHostObjectTest());
         addTestCase("a wrapper chain", \wrapperChainTest());
         addTestCase("removals of plain data", \plainDataRemovalTest());
         addTestCase("removals that drop an object, code or a reference", \droppingRemovalTest());
@@ -484,14 +515,78 @@ string sub delete_object(object h) { return run(sub () { delete h; }); }
             testSkip("the test hook needs a library with debugging");
         }
         Program p = tenant();
-        code c = p.callFunction("detached_host_mref");
+        # with the mark: a host callback to an object created in a detached call marks it
+        p.callFunction("detached_host_mref");
+        HostApp marked = kept(p).detached;
+        set_app_registry(key("detached-condition-marked"), \marked.sigHandler());
+        assertTrue(SandboxManager::isRegisteredObject(marked), "object marked with the mark");
+        p.callFunction("detached_host_mref");
+        HostApp a = kept(p).detached;
+        # the host creates the callback, with no sandbox on the stack: the reference is not marked, and only the mark of
+        # the object decides
 %ifdef QoreDebug
         call_function("dbg_registration_ignore_created_detached", True);
         on_exit call_function("dbg_registration_ignore_created_detached", False);
 %endif
-        set_app_registry(key("detached-condition"), c);
+        set_app_registry(key("detached-condition"), \a.sigHandler());
         # without the mark, the walk takes the object as the host's own and does not follow it
         assertFalse(SandboxManager::isRegisteredObject(kept(p).detached), "object not marked without the mark");
+    }
+
+    #! a copy that the host makes, with no sandbox on the stack, of an object created in a detached call keeps the mark
+    #! of its source (qore_object_private::setCopyProvenance()), so a host callback bound to the copy marks it
+    detachedCopyTest() {
+        Program p = tenant();
+        p.callFunction("detached_host_mref");
+        HostApp a = kept(p).detached;
+        HostApp c = a.copy();
+        set_app_registry(key("detached-copy"), \c.sigHandler());
+        assertTrue(SandboxManager::isRegisteredObject(c), "the copy is marked");
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            # the mark that the copy inherited is what decides
+            HostApp c2 = a.copy();
+%ifdef QoreDebug
+            call_function("dbg_registration_ignore_created_detached", True);
+            on_exit call_function("dbg_registration_ignore_created_detached", False);
+%endif
+            set_app_registry(key("detached-copy-ignored"), \c2.sigHandler());
+            assertFalse(SandboxManager::isRegisteredObject(c2), "without the mark");
+        }
+    }
+
+    #! a copy that governed code makes outside a detached call takes the provenance of its source (none for an object of
+    #! the host), and is still not the host's own: a host callback bound to it marks it, and the tenant cannot attach
+    #! its own objects to it
+    governedCopyTest() {
+        Program p = tenant();
+        HostApp a();
+        HostApp c = p.callFunction("copy_held", a);
+        # the host creates the callback, with no sandbox on the stack: only the mark of the copy decides
+        set_app_registry(key("governed-copy"), \c.sigHandler());
+        assertTrue(SandboxManager::isRegisteredObject(c), "the copy is marked");
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: ", p.callFunction("attach", c), "the tenant attaches nothing");
+        assertNothing(c.extra, "nothing attached");
+    }
+
+    #! a call reference created in a detached call is marked as such: a host registration of it follows its object,
+    #! also an object of the host that the tenant was given
+    detachedReferenceTest() {
+        Program p = tenant();
+        HostApp a();
+        code cb = p.callFunction("detached_ref", a);
+        set_app_registry(key("detached-ref"), cb);
+        assertTrue(SandboxManager::isRegisteredObject(a), "the object of the reference is marked");
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: ", p.callFunction("attach", a), "the tenant attaches nothing");
+    }
+
+    #! a registration of governed code of a callback that it created in a detached call, bound to an object that the
+    #! host created and gave it, marks the object: the check of a governed registration follows every bound object
+    governedHostObjectTest() {
+        Program p = tenant();
+        HostApp a();
+        assertEq("ok", p.callFunction("register_held", key("governed-held"), a));
+        assertTrue(SandboxManager::isRegisteredObject(a), "the object is marked");
+        assertTrue(SandboxManager::isRegisteredObject(a.client.pool), "its graph is marked");
     }
 
     #! each call reference of a chain is judged on its own
@@ -575,6 +670,13 @@ string sub delete_object(object h) { return run(sub () { delete h; }); }
         assertEq(o, h.o, "member slice: nothing removed");
         assertRegex("^SANDBOX-REGISTRATION-ERROR: ", p.callFunction("remove_weak_key", h), "weak hash");
         assertEq(1, h.oh.p, "weak hash target kept");
+        HostBox ok2 = h.oh.k;
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: ", p.callFunction("remove_nested_hash", h), "whole member with an "
+            "object");
+        assertEq(ok2, h.oh.k, "whole member kept");
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: ", p.callFunction("delete_nested", h), "delete of a whole member "
+            "with a nested object");
+        assertEq(deep, h.deep.a.b[1].c, "whole member kept");
         assertRegex("^SANDBOX-REGISTRATION-ERROR: ", p.callFunction("remove_reference", h), "reference");
         assertEq(1, RefTarget::v, "reference target kept");
         assertRegex("^SANDBOX-REGISTRATION-ERROR: ", p.callFunction("delete_object", h), "the object itself");
@@ -672,8 +774,10 @@ list<string> sub run(object h) {
         f.close();
         string log = tmp.path + DirSep + "trace.log";
         string qore_bin = TestInterpreter::qore_interpreter();
-        string out = backquote(sprintf("QORE_REGISTERED_MARK_TRACE=%s %s %s 2>&1", log, qore_bin, script));
+        string out = backquote(sprintf("umask 022; QORE_REGISTERED_MARK_TRACE=%s %s %s 2>&1", log, qore_bin, script));
         assertEq("", out, "output; log: " + ReadOnlyFile::readTextFile(log));
+        # the file is readable by its owner only, whatever the umask
+        assertEq(0600, hstat(log).mode & 0777, "file mode");
         list<string> lines = ReadOnlyFile::readTextFile(log).split("\n");
         string prefix = "QORE_REGISTERED_MARK_TRACE: marked an object of class ";
         assertEq((
