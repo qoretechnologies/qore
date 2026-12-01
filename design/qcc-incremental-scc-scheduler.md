@@ -1831,7 +1831,11 @@ epoch rather than removed when a run that published nothing found none (qore#772
   moved back as far: the qore binary, qcc, `QoreConfig.cmake` and every file outside the case that its build trees
   name as an input of the configuration or of a rule (`outsideBuildInputs()`), such as the CMake helpers of the
   Qore under test; one changed by a checkout just before the test would otherwise make CMake configure the build
-  tree again in the environment of the build and rebuild what that changes (`-outside-inputs`)
+  tree again in the environment of the build and rebuild what that changes.  An input that the build trees name
+  but that no longer exists fails the case too, as CMake takes a missing input of its configuration for a changed
+  one.  The inputs are read line by line from the `CMAKE_MAKEFILE_DEPENDS` list of `Makefile.cmake` (one quoted
+  path on each line, so a path may hold a parenthesis), and with the escapes of makefiles (`\ `, `\#`, `$$`) and
+  of `build.ninja` decoded (`-outside-inputs`)
 - `examples/test/ir/AOTAggregateContractDefaults.qtest` — which of a source object's contracts a
   member initializer, a static or hashdecl default, a default argument, a base class constructor
   argument, a member type, a new member and a method body move

@@ -167,8 +167,10 @@ public class CMakeBuildTest inherits QUnit::Test {
             }
         } else {
             string prefix = dirname(bin_dir);
+            # the multiarch directories (lib/<multiarch>/cmake/Qore), if any: glob() returns nothing when no path
+            # matches, and the configuration is then looked for in lib and lib64 only
             list<string> dirs = (prefix + "/lib/cmake/Qore", prefix + "/lib64/cmake/Qore")
-                + (map $1, sort(glob(prefix + "/lib/*/cmake/Qore")));
+                + ((map $1, sort(glob(prefix + "/lib/*/cmake/Qore"))) ?? ());
             foreach string dir in (dirs) {
                 if (is_file(dir + "/QoreConfig.cmake")) {
                     qore_dir = dir;
@@ -461,7 +463,12 @@ add_custom_target(sub-second-probe ALL DEPENDS \"${CMAKE_BINARY_DIR}/output.txt\
         qore binary, the qcc beside it, the package configuration of the Qore under test and the files outside the case
         that its build trees name as inputs (outsideBuildInputs())
 
-        @throw SHIFT-FILE-TIMES-ERROR one of the files is not older
+        An input that its build trees name but that no longer exists fails the case too: the build tool takes a
+        missing input of the configuration for one that changed and configures the build tree again (CMake's check
+        of its build system), and one of a rule for one newer than the outputs of the rule (or stops for the lack of
+        a rule to make it), so the next build would run steps for that file rather than for the change of the case
+
+        @throw SHIFT-FILE-TIMES-ERROR one of the files is not older, or no longer exists
     */
     private:internal checkOutsideInputs(string root) {
         date limit = case_oldest{root} - time_shifts{root} * BuildTimeShift;
@@ -475,9 +482,12 @@ add_custom_target(sub-second-probe ALL DEPENDS \"${CMAKE_BINARY_DIR}/output.txt\
         inputs += outsideBuildInputs(root);
         foreach string path in (inputs) {
             *hash<StatInfo> info = hstat(path);
-            # a file removed meanwhile
             if (!info) {
-                continue;
+                throw "SHIFT-FILE-TIMES-ERROR", sprintf("%y, which the builds of the case read, no longer exists: the "
+                    "build tool would take the missing file for a changed one (CMake would configure the build tree "
+                    "again for a missing input of its configuration), so the next build of the case would not run "
+                    "only what its own changes need; run the test when the Qore under test is neither being rebuilt "
+                    "nor changed (by a checkout, for example)", path);
             }
             if (info.mtime >= limit) {
                 throw "SHIFT-FILE-TIMES-ERROR", sprintf("%y, which the builds of the case read, was modified at %y, not "
@@ -494,10 +504,14 @@ add_custom_target(sub-second-probe ALL DEPENDS \"${CMAKE_BINARY_DIR}/output.txt\
         tool compares with their outputs: the inputs of the configuration (\c CMAKE_MAKEFILE_DEPENDS in
         \c CMakeFiles/Makefile.cmake with the Makefile generators, the inputs of the edge that runs CMake again in
         \c build.ninja with Ninja) and the prerequisites of the rules (the makefiles of the targets, with what the
-        depfiles added, and the edges of \c build.ninja).  Only the regular files named by an absolute path outside
-        \a root (as named, and as its real path) are returned, as the build trees name them.
+        depfiles added, and the edges of \c build.ninja).  Only the paths outside \a root (as named, and as its real
+        path) that are absolute and name a regular file or nothing (a file removed since the build trees named it)
+        are returned, as the build trees name them.
 
         @param root the directory of the case
+
+        @throw SHIFT-FILE-TIMES-ERROR the \c CMAKE_MAKEFILE_DEPENDS list of a \c Makefile.cmake cannot be read (see
+        addConfigureInputs())
     */
     private static list<string> outsideBuildInputs(string root) {
         list<string> inside = (root + "/",);
@@ -512,16 +526,7 @@ add_custom_target(sub-second-probe ALL DEPENDS \"${CMAKE_BINARY_DIR}/output.txt\
                 string name = basename(path);
                 string text = ReadOnlyFile::readTextFile(path);
                 if (name == "Makefile.cmake") {
-                    *string block = (text =~ x/set\(CMAKE_MAKEFILE_DEPENDS\s(.*?)\)/s)[0];
-                    if (block) {
-                        # one quoted path on each line
-                        foreach string line in (block.split("\n")) {
-                            *string quoted = (trim(line) =~ x/^"(.*)"$/)[0];
-                            if (quoted) {
-                                paths{quoted} = True;
-                            }
-                        }
-                    }
+                    addConfigureInputs(path, text, \paths);
                 } else if (name == "build.ninja") {
                     addNinjaInputs(text, \paths);
                 } else {
@@ -531,7 +536,12 @@ add_custom_target(sub-second-probe ALL DEPENDS \"${CMAKE_BINARY_DIR}/output.txt\
         }
         list<string> rv = ();
         foreach string path in (sort(keys paths)) {
-            if (!path.startsWith("/") || !is_file(path)) {
+            if (!path.startsWith("/")) {
+                continue;
+            }
+            # a directory or another file that is not regular is not compared; a missing one is returned
+            *hash<StatInfo> info = hstat(path);
+            if (info && info.type != "REGULAR") {
                 continue;
             }
             bool in_case;
@@ -598,8 +608,72 @@ add_custom_target(sub-second-probe ALL DEPENDS \"${CMAKE_BINARY_DIR}/output.txt\
         return rv;
     }
 
+    #! Adds the inputs of the configuration of a build tree that the \c Makefile.cmake in \a path names to \a paths
+    /** CMake writes the list as one quoted argument on each line, between the line <tt>set(CMAKE_MAKEFILE_DEPENDS</tt>
+        and a line with the closing parenthesis only, so the list is read line by line: a path may hold any character
+        a quoted argument holds, such as a parenthesis or \c #, and its escape sequences are decoded (\c "\\t",
+        \c "\\n" and \c "\\r", and a backslash before any other character that is not a letter, a digit or \c ;
+        for the character, as CMake writes \c "\\\\", \c "\\\"" and \c "\\$")
+
+        @param path the \c Makefile.cmake, for the message of an error
+        @param text the contents of \a path
+        @param paths the paths found so far, to which the inputs are added
+
+        @throw SHIFT-FILE-TIMES-ERROR the list has a line that is neither a quoted argument nor its end, or no end
+    */
+    private:internal static addConfigureInputs(string path, string text, reference<hash<string, bool>> paths) {
+        bool in_list;
+        foreach string line in (text.split("\n")) {
+            string item = trim(line);
+            if (!in_list) {
+                if (item == "set(CMAKE_MAKEFILE_DEPENDS") {
+                    in_list = True;
+                }
+                continue;
+            }
+            if (item == ")") {
+                return;
+            }
+            *string quoted = (item =~ x/^"((?:[^"\\]|\\.)*)"$/)[0];
+            if (!exists quoted) {
+                throw "SHIFT-FILE-TIMES-ERROR", sprintf("%s:%d: the CMAKE_MAKEFILE_DEPENDS list has a line that is not "
+                    "one quoted path: %y", path, $# + 1, line);
+            }
+            paths{decodeCMakeQuoted(quoted)} = True;
+        }
+        if (in_list) {
+            throw "SHIFT-FILE-TIMES-ERROR", sprintf("%s: the CMAKE_MAKEFILE_DEPENDS list has no end (a line with \")\" "
+                "only)", path);
+        }
+    }
+
+    #! Returns the value of the contents \a str of a CMake quoted argument: its escape sequences decoded
+    private:internal static string decodeCMakeQuoted(string str) {
+        if (str !~ /\\/) {
+            return str;
+        }
+        string rv;
+        for (int i = 0; i < str.length(); ++i) {
+            string c = str[i];
+            if (c != "\\" || i + 1 == str.length()) {
+                rv += c;
+                continue;
+            }
+            string next = str[++i];
+            switch (next) {
+                case "t": rv += "\t"; break;
+                case "n": rv += "\n"; break;
+                case "r": rv += "\r"; break;
+                # a list separator that stays escaped in the value
+                case ";": rv += "\\;"; break;
+                default: rv += next; break;
+            }
+        }
+        return rv;
+    }
+
     #! Adds the prerequisites of the rules of a makefile to \a paths: the words after the colon of each line that is
-    #! not a recipe, a comment or a variable assignment, with backslash-newline joined and \c "\ " and \c $$ unescaped
+    #! not a recipe, a comment or a variable assignment, with backslash-newline joined (see makeWords())
     private:internal static addMakeInputs(string text, reference<hash<string, bool>> paths) {
         text = replace(text, "\\\n", " ");
         foreach string line in (text.split("\n")) {
@@ -610,15 +684,33 @@ add_custom_target(sub-second-probe ALL DEPENDS \"${CMAKE_BINARY_DIR}/output.txt\
             if (!prerequisites) {
                 continue;
             }
-            # an escaped space is part of a word
-            prerequisites = replace(prerequisites, "\\ ", "\x01");
-            foreach string word in (prerequisites.split(" ")) {
-                word = trim(word);
-                if (word) {
-                    paths{replace(replace(word, "\x01", " "), "$$", "$")} = True;
-                }
+            foreach string word in (makeWords(prerequisites)) {
+                paths{word} = True;
             }
         }
+    }
+
+    #! Returns the words of the prerequisites \a str of a make rule as the paths they name
+    /** As CMake escapes the paths that it writes to a makefile: \c "\ " is a space and \c "\#" a \c # in a word (an
+        unescaped \c # starts a comment, which ends the words), and \c $$ is a \c $; any other backslash is part of the
+        word
+    */
+    private:internal static list<string> makeWords(string str) {
+        # the escaped characters are replaced by control characters that a path written by CMake does not hold
+        str = replace(replace(replace(str, "\\ ", "\x01"), "\\#", "\x02"), "$$", "\x03");
+        # a comment
+        int comment = str.find("#");
+        if (comment >= 0) {
+            str = str.substr(0, comment);
+        }
+        list<string> rv = ();
+        foreach string word in (str.split(" ")) {
+            word = trim(word);
+            if (word) {
+                rv += replace(replace(replace(word, "\x01", " "), "\x02", "#"), "\x03", "$");
+            }
+        }
+        return rv;
     }
 
     #! Adds the inputs of the edges of a \c build.ninja to \a paths: the words after the rule name of each \c build
