@@ -42,6 +42,9 @@
     - a request that deletes its server while a stop of the server is in progress in another thread: the destructor
       waited for that stop, which waited for the request (in its drain and in the stop of the listener) and for the
       request's task of the handler pool, forever (qore#8109)
+    - the same with an inline request (answered on the callback dispatcher worker): the stop also waited for the
+      request's callback in its flushes of the callbacks; the destructor now waits outside them
+      (AsyncIoController::waitOutsideCallback()), and the request's dispatch no longer counts (qore#8182)
 */
 
 %modern
@@ -259,6 +262,18 @@ class DeletingHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! A handler that answers its requests inline (on the callback dispatcher worker) and deletes its server there when
+#! it is released
+class InlineDeletingHandler inherits DeletingHandler {
+    bool canHandleInline(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    hash<HttpResponseInfo> handleInlineRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return handleRequest(cx, hdr, body);
+    }
+}
+
 #! The result of a request that released the last reference to its server
 hashdecl ReleaseInRequestInfo {
     #! the TID of the request's thread
@@ -290,6 +305,10 @@ class HttpServerStopInRequestTest inherits QUnit::Test {
             \deleteDuringStopTest(), True);
         addTestCase("a request deletes its server while another thread stops it without a drain",
             \deleteDuringStopTest(), False);
+        addTestCase("an inline request deletes its server while another thread stops it with a drain",
+            \inlineDeleteDuringStopTest(), True);
+        addTestCase("an inline request deletes its server while another thread's stop waits for it in a flush",
+            \inlineDeleteDuringStopTest(), False);
         set_return_value(main());
     }
 
@@ -355,6 +374,51 @@ class HttpServerStopInRequestTest inherits QUnit::Test {
         # the request deletes the server during the stop
         handler.release.push(True);
         assertEq(1, getOrExit(handler.deleted, "the deletion of the server in the request"),
+            "the deletion returns when the stop in progress has stopped the listener");
+        assertEq("stopped", getOrExit(handler.stop_done, "the end of the stop in the other thread"));
+        assertEq(0, client_done.waitForZero(HangTimeout), "the client's request ends");
+    }
+
+    #! An inline request deletes its server, whose destructor waits for the stop in progress in another thread
+    /** The stop waits for the request's callback in its flushes of the callbacks, and for its dispatch in its drain
+        and in the stop of the listener: the destructor waits outside the flushes of the callbacks, and the request's
+        dispatch no longer counts (qore#8182); the two waited for each other forever
+
+        @param drain if @ref True, the stop is in its drain, which waits for the request's dispatch, when the request
+        deletes the server; if @ref False, it waits for the request's callback in a flush of the callbacks
+    */
+    inlineDeleteDuringStopTest(bool drain) {
+        if (!drain && !Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for dbg_async_io_wait_flush_blocked()");
+        }
+        InlineDeletingHandler handler();
+        StopProgressLog progress();
+        hash<auto> h = startDeleting(handler, progress, drain);
+        *HttpServer server = h.server;
+        on_exit handler.release.push(True);
+        Counter client_done = request(h.port);
+        int request_tid = getOrExit(handler.entered, "the start of the inline request");
+        assertNeq(gettid(), request_tid, "the inline request runs in a callback dispatcher worker");
+
+        background sub () {
+            try {
+                server.stop();
+                handler.stop_done.push("stopped");
+            } catch (hash<ExceptionInfo> ex) {
+                handler.stop_done.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        if (drain) {
+            getOrExit(progress.drain, "the start of the drain of the stop in the other thread");
+        } else {
+            # called by name: the function exists only in a debug build of the library
+            assertTrue(call_function("dbg_async_io_wait_flush_blocked", HangTimeout),
+                "the stop in the other thread waits for the inline request's callback in a flush");
+        }
+        server = NOTHING;
+        # the request deletes the server during the stop
+        handler.release.push(True);
+        assertEq(1, getOrExit(handler.deleted, "the deletion of the server in the inline request"),
             "the deletion returns when the stop in progress has stopped the listener");
         assertEq("stopped", getOrExit(handler.stop_done, "the end of the stop in the other thread"));
         assertEq(0, client_done.waitForZero(HangTimeout), "the client's request ends");

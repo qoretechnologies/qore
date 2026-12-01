@@ -594,6 +594,8 @@ public class HttpAsyncSocketIoController {
 
     #! Sets the test hook that a stop of a controller calls at its phases (debug builds of the library only)
     /** For tests (qore#8109): the hook runs in the thread of the stop, with no lock held, at these phases:
+        - \c "last-flush": the stop of the running controller is about to make its last flush of the callbacks of the
+          async I/O controller (qore#8182)
         - \c "ended": the stop of the running controller has made its last flush of the callbacks of the async I/O
           controller, before it ends
         - \c "join-wait": a stop that joins the stop that runs starts to wait for it to end
@@ -657,7 +659,7 @@ public class HttpAsyncSocketIoController {
 
     #! Destructor stops the controller
     /** A stop of the controller in progress in another thread is waited for, also in a callback of the async I/O
-        controller (see stop())
+        controller, where the stop in progress does not wait for the callback meanwhile (see stop())
     */
     destructor() {
         # test hook (a debug build of the library only, qore#6967)
@@ -1213,14 +1215,20 @@ public class HttpAsyncSocketIoController {
         closes their connections; nothing is registered after it until the controller is started again (qore#8088)
 
         A stop that starts while another thread stops the controller joins that stop (qore#8109): it returns when that
-        stop has ended, except in a callback of the async I/O controller, which that stop waits for, where it returns
-        at once; in a task of the handler pool, the task no longer counts as an active task of the pool, so that the
-        stop does not wait for it.  The destructor of the controller returns only when a stop in progress has ended,
-        also in a callback: a stop in progress that has a flush of the callbacks left to make then waits for the
-        callback, and the two wait for each other, so a controller must not be deleted (or released for the last
-        time) in a callback of the async I/O controller while another thread stops it (see the follow-up issue for
-        waiting outside a callback flush).  A stop that waited for a stop in progress stops the controller again if it
-        was started after the stop in progress started (in another thread, before this stop or while it waited).
+        stop has ended, also in a callback of the async I/O controller, which waits outside the flushes of the
+        callbacks then (see @ref Qore::AsyncIoController::waitOutsideCallback(), qore#8182): the stop in progress does
+        not wait for the callback, which resumes when that stop has ended; in a task of the handler pool, the task no
+        longer counts as an active task of the pool, so that the stop does not wait for it.  The destructor of the
+        controller also returns only when a stop in progress has ended, so that the controller's members are not freed
+        under that stop, also when it runs in a callback.  A stop that waited for a stop in progress stops the
+        controller again if it was started after the stop in progress started (in another thread, before this stop or
+        while it waited).
+
+        A stop in a callback waits for the stop in progress, as in any other thread, rather than return at once
+        (before qore#8182, when it could not wait): a caller can then rely on the controller being stopped when
+        stop() returns (and start it again), wherever it runs.  So, as for the destructor, a callback that stops the
+        controller must not be one that a task of the handler pool waits for: the stop in progress waits for the
+        task, which would wait for the callback.
 
         The stop runs with thread cancellation deferred, so it also completes in a cancelled thread; the cancellation
         is raised at the next cancellation point after it.  The stop therefore cannot be cancelled for its whole
@@ -1311,11 +1319,10 @@ public class HttpAsyncSocketIoController {
     #! Waits for the stop of the running controller that runs in another thread (see stopIntern(), qore#8109)
     /** The stop that runs waits for the tasks of the handler pool and for the callbacks of the async I/O controller
         (it flushes them):
-        - in a callback, this stop cannot wait for it, which waits for the callback: it returns at once, and the stop
-          that runs ends when the callback has returned; except in the destructor, which must not free the
-          controller while the stop that runs uses it: it waits, and the stop that runs waits for the callback if it
-          has a flush of the callbacks left to make (a deadlock; see the follow-up issue for waiting outside a
-          callback flush)
+        - in a callback, this stop waits outside the flushes of the callbacks
+          (@ref Qore::AsyncIoController::waitOutsideCallback()): the stop that runs does not wait for the callback,
+          which resumes when that stop has ended (qore#8182); in the destructor, the controller's members are freed
+          only then
         - in a task of the handler pool, the task no longer counts as an active task of the pool, and the stop that
           runs does not wait for the task's worker (see beginTaskStopWait()); this stop returns when the stop that
           runs has ended
@@ -1346,19 +1353,6 @@ public class HttpAsyncSocketIoController {
                 return False;
             }
         }
-        bool in_callback;
-        try {
-            in_callback = AsyncIoController::inCallback();
-        } catch (hash<ExceptionInfo> ex) {
-            logShutdownException("checking for a callback", ex);
-        }
-        # the destructor waits also in a callback: once it returns, the controller's members are freed, which the
-        # stop that runs still uses; the stop that runs waits for this callback if it has a flush of the callbacks
-        # left to make, so this waits forever then, as before qore#8109 - see the follow-up issue for waiting outside
-        # a callback flush
-        if (in_callback && destructor_tid != gettid()) {
-            return False;
-        }
         int task = beginTaskStopWait(False);
         on_exit if (task == TaskWaits) {
             endTaskStopWait();
@@ -1370,14 +1364,30 @@ public class HttpAsyncSocketIoController {
         if (Option::HAVE_LIBRARY_DEBUGGING && dbg_stop_phase_hook) {
             callStopPhaseHook("join-wait");
         }
-        # the lock is released before the on_exit block above runs, which takes it again
-        {
+        # True once the wait has started
+        bool waiting;
+        code<bool()> wait = bool sub () {
+            waiting = True;
+            # the lock is released before the on_exit block above runs, which takes it again
             AutoWriteLock al(m);
             while (stop_running) {
                 stop_cond.wait(m);
             }
             return start_gen != gen;
+        };
+        # in a callback of the async I/O controller, the stop that runs does not wait for this callback while it
+        # waits, as it would wait for this wait (qore#8182); elsewhere the code is just called
+        try {
+            return AsyncIoController::waitOutsideCallback(wait);
+        } catch (hash<ExceptionInfo> ex) {
+            logShutdownException("waiting for the stop in progress", ex);
+            # the wait did not start (the async I/O controller is gone): the stop is waited for here; the destructor
+            # must not return before it has ended
+            if (!waiting) {
+                return wait();
+            }
         }
+        return False;
     }
 
     #! Ends the counts of the work that the calling task of the handler pool runs, for a wait for a stop of the
@@ -1437,7 +1447,10 @@ public class HttpAsyncSocketIoController {
     /** For a server whose destructor waits for its stop in progress: in a task of the handler pool, the stop would
         wait for the task, whose wait would not end.  The task no longer counts as an active task of the pool, nor its
         HTTP/1.1 dispatch, and the stop of the controller does not wait for the task's worker (see
-        beginTaskStopWait()); in another thread, the code is just called.
+        beginTaskStopWait()).  In a callback of the async I/O controller (an inline request), the stop would wait for
+        the callback in its flushes of the callbacks, and for the request's HTTP/1.1 dispatch: the dispatch no longer
+        counts, and the code waits outside the flushes of the callbacks
+        (@ref Qore::AsyncIoController::waitOutsideCallback(), qore#8182).  In another thread, the code is just called.
 
         @param wait the code that waits for the stop
     */
@@ -1448,7 +1461,30 @@ public class HttpAsyncSocketIoController {
         on_exit if (task == TaskWaits) {
             endTaskStopWait();
         }
-        wait();
+        # the dispatch of an inline request (or of the preparation of a request) that the calling callback runs ends
+        # here, as in a task (qore#8182); the request resumes after the stop, which no longer waits for it
+        if (task == TaskNone) {
+            if (*Counter own = Priv::running_dispatch) {
+                Priv::running_dispatch = NOTHING;
+                own.dec();
+            }
+        }
+        # True once the wait has started
+        bool waiting;
+        code<nothing()> outside_wait = sub () {
+            waiting = True;
+            wait();
+        };
+        try {
+            AsyncIoController::waitOutsideCallback(outside_wait);
+        } catch (hash<ExceptionInfo> ex) {
+            # the wait did not start (the async I/O controller is gone): the stop is waited for here
+            if (waiting) {
+                rethrow;
+            }
+            logShutdownException("waiting for the stop of the server in progress", ex);
+            wait();
+        }
     }
     #! @endcond
 
@@ -1809,6 +1845,10 @@ public class HttpAsyncSocketIoController {
             } catch (hash<ExceptionInfo> ex) {
                 logShutdownException("cancelling and closing late connection socket " + sock.uniqueHash(), ex);
             }
+        }
+        # test hook (a debug build of the library only): the last flush of the callbacks is about to be made
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_stop_phase_hook) {
+            callStopPhaseHook("last-flush");
         }
         try {
             controller.flushCallbacks();

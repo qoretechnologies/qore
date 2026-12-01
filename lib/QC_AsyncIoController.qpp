@@ -726,6 +726,12 @@ static nothing AsyncIoController::wakeSocket(AbstractPollableIoObjectBase[Abstra
     waiting for handler threads that are waiting for onComplete() to
     signal their done counter.
 
+    Called in a callback, the flush does not wait for that callback, which ends only when the flush has returned, nor
+    for the callbacks that flush at the same time.  No flush waits for a callback while it waits in
+    @ref waitOutsideCallback(): such a callback counts as done, and resumes when its wait has ended, which can be after
+    the flush has returned; so when the flush returns, every callback has returned except those that flush and those
+    that wait in @ref waitOutsideCallback()
+
     @since %Qore 3.0
 */
 static nothing AsyncIoController::flushCallbacks() {
@@ -762,6 +768,55 @@ static bool AsyncIoController::inCallback() {
     return ctrl->inCallback();
 }
 
+//! Calls code during which no flush of the callbacks of the global singleton waits for the callback that the calling thread runs
+/** For code that runs in a callback and must wait for work that flushes the callbacks, for example the destructor of
+    an object whose stop runs in another thread: the stop's @ref flushCallbacks() would wait for the callback, which
+    would wait for the stop.  While \a wait runs, @ref flushCallbacks() and, for the owner of the callback's operation
+    or timer, @ref flushCallbacksByOwner(), called by any thread, do not wait for the callback; it counts as done for
+    them, and resumes when \a wait has returned, which can be after such a flush has returned.  The code that flushes
+    must therefore not rely on the callback having ended: it must only be the work that the callback waits for (the
+    wait must not end before that work no longer uses what the callback goes on to use).
+
+    Nested calls count once.  Outside a callback (in a thread that runs no callback that @ref flushCallbacks() waits
+    for, see @ref inCallback(), as in a task of @ref submitTask()), the code is just called, so that code that can run
+    in a callback or elsewhere can call it in either case.  The callback is waited for again when \a wait returns, or
+    raises an exception (as when the thread is cancelled), which this method raises then.
+
+    @par Example:
+    @code{.py}
+# the callback waits for the stop that another thread runs, which flushes the callbacks
+AsyncIoController::waitOutsideCallback(sub () {
+    m.lock();
+    on_exit m.unlock();
+    while (stopping) {
+        cond.wait(m);
+    }
+});
+    @endcode
+
+    @param wait the code to call
+    @param ... the arguments for \a wait
+
+    @return the return value of \a wait
+
+    @since %Qore 3.0
+*/
+static auto AsyncIoController::waitOutsideCallback(code wait, ...) {
+    QoreObject* obj;
+    AsyncIoControllerPriv* ctrl = get_singleton(obj, xsink);
+    if (!ctrl) {
+        return QoreValue();
+    }
+    ReferenceHolder<AsyncIoControllerPriv> ctrl_holder(ctrl, xsink);
+    ReferenceHolder<QoreObject> obj_holder(obj, xsink);
+    ReferenceHolder<QoreListNode> vargs(xsink);
+    // the arguments after the code, if any
+    if (num_args(args) > 1) {
+        vargs = args->copyListFrom(1);
+    }
+    return ctrl->waitOutsideCallback(wait, *vargs, xsink);
+}
+
 //! Waits for in-flight callbacks tagged with the given owner to drain
 /** Narrowed-scope companion to @ref flushCallbacks() that only waits for
     callbacks whose operations were submitted with the matching @a owner.
@@ -776,6 +831,9 @@ static bool AsyncIoController::inCallback() {
 
     Code that is sandboxed, or acts for sandboxed code, discards only the callbacks of the operations of its own
     application (see @ref cancelByOwner()); the callbacks of other code's operations with the owner run
+
+    A callback with the owner that waits in @ref waitOutsideCallback() is not waited for: it resumes when its wait has
+    ended, which can be after this call has returned.
 
     @param owner the owner identifier to wait for
 

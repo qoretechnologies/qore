@@ -398,6 +398,34 @@ Phase 1, the I/O thread sets `processed_seq = submit_seq` and broadcasts `proces
 **Edge case**: If called before any `submit()`, both counters are 0 and it returns `True`
 immediately (provided `tid != 0`). This is correct — there is nothing to wait for.
 
+### flushCallbacks() and waitOutsideCallback()
+
+`flushCallbacks()` (`QoreCallDispatcher::waitForIdle()`) waits until no callback item is queued and no worker runs
+one, with three exceptions, all of callbacks that cannot end before the flush returns:
+
+- the callback of the calling worker, when a callback flushes (qore#6508);
+- for a callback caller, the callbacks of the other workers that flush at the same time (`callback_idle_waiters`,
+  qore#7509);
+- for every caller, the callbacks that wait in `AsyncIoController::waitOutsideCallback()` (`outside_callbacks`,
+  qore#8182).
+
+`waitOutsideCallback(code)` lets a callback wait for work that flushes the callbacks: the destructor of an
+`HttpAsyncSocketIoController` or an `HttpServer` that runs in a callback while another thread stops it must not
+return before that stop has ended (the object's members are freed when it returns), and the stop flushes the
+callbacks.  While the code runs, the worker counts in `outside_callbacks` and, under its item's owner (the
+thread-local `counted_callback_owner`, set with `counted_callback_dispatcher`), in `outside_per_owner`, which
+`waitForOwnerIdle()` subtracts from `active_per_owner`; both changes broadcast `idle_cond` and `owner_idle_cond`.
+A callback that flushes while it waits outside the flushes counts only in `outside_callbacks`, not in
+`callback_idle_waiters`, so that it is subtracted once.  Nested calls count once (thread-local depth), the count is
+restored by a guard on every exit (an exception, a cancellation), not in a child that the code forked, and outside a
+callback the code is just called.  `waitForProgramIdle()` (Program teardown) is not affected: it still waits for a
+Program's callbacks.
+
+The cost is the flush guarantee: a callback in such a wait counts as done and resumes after the flush has returned.
+That is sound only when the work that flushes is what the callback waits for and the wait ends only once that work no
+longer uses what the callback goes on to use; the controller's `joinStop()` waits for `stop_running` to be cleared,
+which the stop does as its last access to the controller.
+
 ### cancel() / cancelByKey()
 
 Cancel a single operation by socket unique hash or custom key.

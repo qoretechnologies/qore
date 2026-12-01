@@ -1,0 +1,413 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - async I/O callback workers, the flushes of their callbacks from other threads and the cancellation of a worker
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  Tests AsyncIoController::waitOutsideCallback() (qore#8182): while a callback runs the code, no flush of the
+    callbacks waits for the callback (flushCallbacks() called by any thread, and flushCallbacksByOwner() for the
+    owner of the callback's timer); the callback resumes when the code has returned, which can be after the flush has
+    returned.  The flushes still wait for the other callbacks; nested calls count once; the callback is waited for
+    again when the code returns or raises an exception, also when its thread is cancelled; outside a callback the
+    code is just called.
+
+    The callbacks are held with Queues and the flushes are checked to block with the debug functions of the library;
+    every wait has a bound that only a regression reaches, and every callback and thread is released and joined on
+    every exit of a test case.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class AsyncIoWaitOutsideCallbackTest
+
+#! Upper bound for any wait that a regression turns into a hang
+const HangTimeout = 30s;
+
+class AsyncIoWaitOutsideCallbackTest inherits QUnit::Test {
+    constructor() : Test("AsyncIoWaitOutsideCallbackTest", "1.0") {
+        addTestCase("outside a callback, the code is just called", \outsideCallbackTest());
+        addTestCase("a flush in another thread does not wait for a callback that waits outside the flushes",
+            \flushSkipsWaitingCallbackTest());
+        addTestCase("a flush still waits for the other callbacks", \flushWaitsForOthersTest());
+        addTestCase("a callback that flushes while it waits outside the flushes waits for the other callbacks",
+            \flushInWaitTest());
+        addTestCase("nested waits count once, and the callback is waited for again after them", \nestedTest());
+        addTestCase("the callback is waited for again after an exception in the wait", \exceptionTest());
+        addTestCase("the callback is waited for again after the cancellation of its thread in the wait",
+            \cancelTest());
+        addTestCase("a flush of the callback's owner does not wait for it", \ownerFlushSkipsTest());
+        addTestCase("a flush of the callback's owner still waits for the owner's other callbacks",
+            \ownerFlushWaitsForOthersTest());
+        set_return_value(main());
+    }
+
+    #! The code gets the arguments and its value is returned; in a thread and in a task, which are not callbacks
+    outsideCallbackTest() {
+        assertEq(5, AsyncIoController::waitOutsideCallback(int sub (int a, int b) { return a + b; }, 2, 3),
+            "the code gets the arguments, and its value is returned");
+        assertEq(NOTHING, AsyncIoController::waitOutsideCallback(sub () {}), "code without a value");
+        Queue result();
+        AsyncIoController::submitTask(sub () {
+            result.push(AsyncIoController::waitOutsideCallback(string sub (string s) {
+                return sprintf("%s:%y", s, AsyncIoController::inCallback());
+            }, "task"));
+        });
+        assertEq("task:False", result.get(HangTimeout), "in a task, which is not a callback, the code is called");
+        # an exception of the code is raised outside a callback too
+        assertThrows("TEST-ERROR", sub () {
+            AsyncIoController::waitOutsideCallback(sub () {
+                throw "TEST-ERROR", "raised";
+            });
+        });
+    }
+
+    #! A callback waits in waitOutsideCallback(); the flush of another thread returns, and the callback resumes after
+    flushSkipsWaitingCallbackTest() {
+        Queue inside();
+        Queue release();
+        Queue events();
+        Counter callback_done(1);
+        on_exit callback_done.waitForZero(HangTimeout);
+        on_exit release.push(True);
+        AsyncIoController::addTimerDelay(0s, sub () {
+            on_exit callback_done.dec();
+            AsyncIoController::waitOutsideCallback(sub () {
+                inside.push(AsyncIoController::inCallback());
+                release.get(HangTimeout);
+            });
+            events.push("callback resumed");
+        });
+        assertTrue(inside.get(HangTimeout), "the code runs in the callback");
+
+        Counter flusher_done(1);
+        on_exit flusher_done.waitForZero(HangTimeout);
+        background sub () {
+            on_exit flusher_done.dec();
+            AsyncIoController::flushCallbacks();
+            events.push("flushed");
+        }();
+        assertEq("flushed", events.get(HangTimeout), "the flush returns while the callback waits outside the flushes");
+        assertEq(0, events.size(), "the callback has not resumed");
+        release.push(True);
+        assertEq("callback resumed", events.get(HangTimeout), "the callback resumes when the code returns");
+    }
+
+    #! A flush waits for a held callback while another callback waits outside the flushes
+    flushWaitsForOthersTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for dbg_async_io_wait_flush_blocked()");
+        }
+        Queue inside();
+        Queue release_waiting();
+        Queue other_entered();
+        Queue release_other();
+        Queue events();
+        Counter callbacks_done(2);
+        on_exit callbacks_done.waitForZero(HangTimeout);
+        on_exit {
+            release_waiting.push(True);
+            release_other.push(True);
+        }
+        AsyncIoController::addTimerDelay(0s, sub () {
+            on_exit callbacks_done.dec();
+            AsyncIoController::waitOutsideCallback(sub () {
+                inside.push(True);
+                release_waiting.get(HangTimeout);
+            });
+        });
+        inside.get(HangTimeout);
+        AsyncIoController::addTimerDelay(0s, sub () {
+            on_exit callbacks_done.dec();
+            other_entered.push(True);
+            release_other.get(HangTimeout);
+            events.push("other callback ended");
+        });
+        other_entered.get(HangTimeout);
+
+        Counter flusher_done(1);
+        on_exit flusher_done.waitForZero(HangTimeout);
+        background sub () {
+            on_exit flusher_done.dec();
+            AsyncIoController::flushCallbacks();
+            events.push("flushed");
+        }();
+        # called by name: the function exists only in a debug build of the library
+        assertTrue(call_function("dbg_async_io_wait_flush_blocked", HangTimeout),
+            "the flush waits for the other callback");
+        assertEq(0, events.size(), "the flush has not returned while the other callback runs");
+        release_other.push(True);
+        assertEq("other callback ended", events.get(HangTimeout));
+        assertEq("flushed", events.get(HangTimeout),
+            "the flush returns when the other callback has ended, while the first one still waits");
+    }
+
+    #! A callback flushes in waitOutsideCallback(): it does not wait for itself, but for the other callbacks; it is
+    #! counted once (as a callback that waits outside the flushes, not also as one that flushes)
+    flushInWaitTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for dbg_async_io_wait_flush_blocked()");
+        }
+        Queue other_entered();
+        Queue release_other();
+        Queue events();
+        Counter callbacks_done(2);
+        on_exit callbacks_done.waitForZero(HangTimeout);
+        on_exit release_other.push(True);
+        AsyncIoController::addTimerDelay(0s, sub () {
+            on_exit callbacks_done.dec();
+            other_entered.push(True);
+            release_other.get(HangTimeout);
+            events.push("other callback ended");
+        });
+        other_entered.get(HangTimeout);
+        AsyncIoController::addTimerDelay(0s, sub () {
+            on_exit callbacks_done.dec();
+            AsyncIoController::waitOutsideCallback(sub () {
+                AsyncIoController::flushCallbacks();
+                events.push("flushed in the wait");
+            });
+        });
+        # called by name: the function exists only in a debug build of the library
+        assertTrue(call_function("dbg_async_io_wait_flush_blocked", HangTimeout),
+            "the flush in the wait waits for the other callback");
+        assertEq(0, events.size(), "the flush in the wait has not returned while the other callback runs");
+        release_other.push(True);
+        assertEq("other callback ended", events.get(HangTimeout));
+        assertEq("flushed in the wait", events.get(HangTimeout), "the flush in the wait returns then");
+    }
+
+    #! Nested waits: the callback is not waited for in the inner and the outer wait, and is waited for after them
+    nestedTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for dbg_async_io_wait_flush_blocked()");
+        }
+        Queue reached();
+        Queue release();
+        Counter callback_done(1);
+        on_exit callback_done.waitForZero(HangTimeout);
+        # released three times: in the inner wait, in the outer wait after it, and after the outer wait
+        on_exit {
+            release.push(True);
+            release.push(True);
+            release.push(True);
+        }
+        AsyncIoController::addTimerDelay(0s, sub () {
+            on_exit callback_done.dec();
+            AsyncIoController::waitOutsideCallback(sub () {
+                AsyncIoController::waitOutsideCallback(sub () {
+                    reached.push("inner");
+                    release.get(HangTimeout);
+                });
+                reached.push("outer");
+                release.get(HangTimeout);
+            });
+            reached.push("after");
+            release.get(HangTimeout);
+        });
+        assertEq("inner", reached.get(HangTimeout));
+        assertTrue(flushReturns(), "a flush does not wait for the callback in the inner wait");
+        release.push(True);
+        assertEq("outer", reached.get(HangTimeout));
+        assertTrue(flushReturns(), "a flush does not wait for the callback in the outer wait after the inner one");
+        release.push(True);
+        assertEq("after", reached.get(HangTimeout));
+        checkFlushWaits(release, "after the nested waits");
+    }
+
+    #! The code raises an exception: it is raised by waitOutsideCallback(), and the callback is waited for again
+    exceptionTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for dbg_async_io_wait_flush_blocked()");
+        }
+        Queue reached();
+        Queue release();
+        Counter callback_done(1);
+        on_exit callback_done.waitForZero(HangTimeout);
+        on_exit release.push(True);
+        AsyncIoController::addTimerDelay(0s, sub () {
+            on_exit callback_done.dec();
+            try {
+                AsyncIoController::waitOutsideCallback(sub () {
+                    throw "TEST-ERROR", "raised in the wait";
+                });
+                reached.push("no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                reached.push(ex.err);
+            }
+            release.get(HangTimeout);
+        });
+        assertEq("TEST-ERROR", reached.get(HangTimeout), "the exception of the code is raised");
+        checkFlushWaits(release, "after the exception");
+    }
+
+    #! The thread of the callback is cancelled while it waits outside the flushes: the cancellation is raised in the
+    #! wait, and the callback is waited for again
+    cancelTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for dbg_async_io_wait_flush_blocked()");
+        }
+        Queue inside();
+        Queue wait_q();
+        Queue reached();
+        Queue release();
+        Counter callback_done(1);
+        on_exit callback_done.waitForZero(HangTimeout);
+        on_exit {
+            wait_q.push(True);
+            release.push(True);
+        }
+        AsyncIoController::addTimerDelay(0s, sub () {
+            on_exit callback_done.dec();
+            try {
+                AsyncIoController::waitOutsideCallback(sub () {
+                    inside.push(gettid());
+                    wait_q.get(HangTimeout);
+                });
+                reached.push("not cancelled");
+            } catch (hash<ExceptionInfo> ex) {
+                reached.push(ex.err);
+            }
+            # the cancellation is pending, and would be raised again by the hold below
+            clear_thread_cancel();
+            release.get(HangTimeout);
+        });
+        int tid = inside.get(HangTimeout);
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", reached.get(HangTimeout), "the cancellation is raised in the wait");
+        checkFlushWaits(release, "after the cancellation");
+    }
+
+    #! An owner-tagged callback waits outside the flushes: a flush of its owner returns, and the callback resumes
+    ownerFlushSkipsTest() {
+        string owner = sprintf("wait-outside-owner-%d", clock_get_monotonic_us());
+        Queue inside();
+        Queue release();
+        Queue events();
+        Counter callback_done(1);
+        on_exit callback_done.waitForZero(HangTimeout);
+        on_exit release.push(True);
+        AsyncIoController::addTimerDelay(0s, sub () {
+            on_exit callback_done.dec();
+            AsyncIoController::waitOutsideCallback(sub () {
+                inside.push(True);
+                release.get(HangTimeout);
+            });
+            events.push("callback resumed");
+        }, owner);
+        inside.get(HangTimeout);
+
+        Counter flusher_done(1);
+        on_exit flusher_done.waitForZero(HangTimeout);
+        background sub () {
+            on_exit flusher_done.dec();
+            AsyncIoController::flushCallbacksByOwner(owner);
+            events.push("owner flushed");
+        }();
+        assertEq("owner flushed", events.get(HangTimeout),
+            "the flush of the owner returns while its callback waits outside the flushes");
+        assertEq(0, events.size(), "the callback has not resumed");
+        release.push(True);
+        assertEq("callback resumed", events.get(HangTimeout), "the callback resumes when the code returns");
+    }
+
+    #! Two callbacks of one owner: one waits outside the flushes, one is held; a flush of the owner waits for the
+    #! held one only
+    ownerFlushWaitsForOthersTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for dbg_async_io_wait_owner_flush_blocked()");
+        }
+        string owner = sprintf("wait-outside-owner-%d", clock_get_monotonic_us());
+        Queue inside();
+        Queue release_waiting();
+        Queue other_entered();
+        Queue release_other();
+        Queue events();
+        Counter callbacks_done(2);
+        on_exit callbacks_done.waitForZero(HangTimeout);
+        on_exit {
+            release_waiting.push(True);
+            release_other.push(True);
+        }
+        AsyncIoController::addTimerDelay(0s, sub () {
+            on_exit callbacks_done.dec();
+            AsyncIoController::waitOutsideCallback(sub () {
+                inside.push(True);
+                release_waiting.get(HangTimeout);
+            });
+        }, owner);
+        inside.get(HangTimeout);
+        AsyncIoController::addTimerDelay(0s, sub () {
+            on_exit callbacks_done.dec();
+            other_entered.push(True);
+            release_other.get(HangTimeout);
+            events.push("other callback ended");
+        }, owner);
+        other_entered.get(HangTimeout);
+
+        Counter flusher_done(1);
+        on_exit flusher_done.waitForZero(HangTimeout);
+        background sub () {
+            on_exit flusher_done.dec();
+            AsyncIoController::flushCallbacksByOwner(owner);
+            events.push("owner flushed");
+        }();
+        # called by name: the function exists only in a debug build of the library
+        assertTrue(call_function("dbg_async_io_wait_owner_flush_blocked", HangTimeout),
+            "the flush of the owner waits for the owner's held callback");
+        assertEq(0, events.size(), "the flush of the owner has not returned while the held callback runs");
+        release_other.push(True);
+        assertEq("other callback ended", events.get(HangTimeout));
+        assertEq("owner flushed", events.get(HangTimeout),
+            "the flush of the owner returns when the held callback has ended, while the other one still waits");
+    }
+
+    #! Returns True if a flush in another thread returns in time; the thread is joined
+    private bool flushReturns() {
+        Queue flushed();
+        Counter flusher_done(1);
+        on_exit flusher_done.waitForZero(HangTimeout);
+        background sub () {
+            on_exit flusher_done.dec();
+            AsyncIoController::flushCallbacks();
+            flushed.push(True);
+        }();
+        try {
+            return flushed.get(HangTimeout);
+        } catch (hash<ExceptionInfo> ex) {
+            return False;
+        }
+    }
+
+    #! Checks that a flush in another thread waits for the held callback, which is released then, and returns
+    /** The count of the callbacks that wait outside the flushes was restored: one left counted would let the flush
+        return at once, and one counted down too often would make it wait forever (the bound fails it then)
+
+        @param release releases the held callback
+        @param when what precedes the hold, for the messages
+    */
+    private checkFlushWaits(Queue release, string when) {
+        Queue flushed();
+        Counter flusher_done(1);
+        on_exit flusher_done.waitForZero(HangTimeout);
+        # the callback is released on every exit, so that the thread that flushes ends
+        on_exit release.push(True);
+        background sub () {
+            on_exit flusher_done.dec();
+            AsyncIoController::flushCallbacks();
+            flushed.push(True);
+        }();
+        # called by name: the function exists only in a debug build of the library
+        assertTrue(call_function("dbg_async_io_wait_flush_blocked", HangTimeout),
+            sprintf("a flush waits for the callback held %s", when));
+        assertEq(0, flushed.size(), sprintf("the flush has not returned while the callback held %s runs", when));
+        release.push(True);
+        bool returned;
+        try {
+            returned = flushed.get(HangTimeout);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        assertTrue(returned, sprintf("the flush returns when the callback held %s has ended", when));
+    }
+}
