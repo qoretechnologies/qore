@@ -2547,6 +2547,8 @@
     - @ref fsutilintro "FsUtil" module
       - @ref FsUtil::remove_tree() and @ref FsUtil::TmpDir can remove entries whose names use a different
         encoding from the process
+      - the new @ref FsUtil::create_file_no_replace() writes a file that appears at its path only complete and never
+        replaces a file there (<a href="https://github.com/qoretechnologies/qore/issues/8069">issue 8069</a>)
       - see @ref fsutil_v1_4 for all changes
 
     - @ref ftpclientdataproviderintro "FtpClientDataProvider" module

@@ -108,7 +108,7 @@ class SwitchCaseOperatorTest inherits QUnit::Test {
         if (!is_file(qcc_bin)) {
             testSkip("qcc is not available at " + qcc_bin);
         }
-        string exp = "== match\n< match\n>= match\n";
+        string exp = "== match\n< match\n>= match\n+ == match\n- < match\n- >= match\n> no match\n";
         TmpDir dir("switch-case-operator-zone-");
         foreach string opt in ("-O0", "-O3") {
             string exe = sprintf("%s/zone%s", dir.path, opt);

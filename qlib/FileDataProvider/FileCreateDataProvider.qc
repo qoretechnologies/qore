@@ -91,37 +91,30 @@ public class FileCreateDataProvider inherits FileDataProviderBase {
     /** @param path the path of the file
         @param data the data of the file
         @param mode the mode of a new file
-        @param exclusive if True, the file is created exclusively (\c O_EXCL): an existing file is never replaced,
+        @param exclusive if True, the file is created with @ref FsUtil::create_file_no_replace()
+        "create_file_no_replace()": it appears at the path only complete, and an existing file is never replaced,
         also one created concurrently (qore#8069)
 
         @throw PATH-EXISTS-ERROR \a exclusive is True and the file exists
     */
     private:internal static createFile(string path, data data, int mode, bool exclusive) {
-        File f();
         if (!exclusive) {
+            File f();
             f.open2(path, O_CREAT | O_TRUNC | O_WRONLY, mode);
             f.write(data);
             return;
         }
+        # the file is written to a temporary file that is renamed to the path without replacing a file when it is
+        # complete: if it cannot be written, only the temporary file is removed, never a file that another process
+        # created at the path in the meantime
         try {
-            f.open2(path, O_CREAT | O_EXCL | O_WRONLY, mode);
+            create_file_no_replace(path, sub (File nf) { nf.write(data); }, mode);
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "FILE-OPEN2-ERROR" && ex.arg == Err::EEXIST) {
+            if (ex.err == "PATH-EXISTS-ERROR") {
                 throw "PATH-EXISTS-ERROR", sprintf("file %y already exists", path);
             }
             rethrow;
         }
-        # the file was created by this request: it is removed again if it cannot be written
-        bool done;
-        on_exit {
-            if (!done) {
-                f.close();
-                unlink(path);
-            }
-        }
-        f.write(data);
-        f.close();
-        done = True;
     }
 
     #! Returns the description of a successful request message, if any
