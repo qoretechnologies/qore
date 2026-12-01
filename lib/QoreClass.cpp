@@ -11987,22 +11987,31 @@ void QoreClass::setSystemConstructor(q_system_constructor_t m) {
     priv->setBuiltinSystemConstructor(new BuiltinSystemConstructor(this, m));
 }
 
-QoreListNode* QoreClass::getMethodList() const {
-    QoreListNode* l = new QoreListNode(stringTypeInfo);
-
-    for (QoreMethod* m : qore_methods_in_declaration_order(priv->hm)) {
-        l->push(new QoreStringNode(m->getNameStr()), nullptr);
+//! returns a list of the names of the methods in declaration order
+/** the list is held while the names are made, and has room for every name before the first is made, so that a
+    failed allocation (std::bad_alloc) loses neither the list nor a name (qore#8071)
+*/
+static QoreListNode* qore_get_method_name_list(const hm_method_t& hm) {
+    std::vector<QoreMethod*> methods = qore_methods_in_declaration_order(hm);
+    ReferenceHolder<QoreListNode> l(new QoreListNode(stringTypeInfo), nullptr);
+    if (methods.empty()) {
+        return l.release();
     }
-    return l;
+    qore_list_private* lp = qore_list_private::get(**l);
+    lp->reserve(methods.size());
+    for (QoreMethod* m : methods) {
+        // cannot grow the list: it has room for every name
+        lp->pushIntern(new QoreStringNode(m->getNameStr()));
+    }
+    return l.release();
+}
+
+QoreListNode* QoreClass::getMethodList() const {
+    return qore_get_method_name_list(priv->hm);
 }
 
 QoreListNode* QoreClass::getStaticMethodList() const {
-    QoreListNode* l = new QoreListNode(stringTypeInfo);
-
-    for (QoreMethod* m : qore_methods_in_declaration_order(priv->shm)) {
-        l->push(new QoreStringNode(m->getNameStr()), nullptr);
-    }
-    return l;
+    return qore_get_method_name_list(priv->shm);
 }
 
 int qore_class_private::parseInitPartial() {

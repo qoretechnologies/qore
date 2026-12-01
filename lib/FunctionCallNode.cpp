@@ -44,6 +44,7 @@
 #include "qore/intern/QorePseudoMethods.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/QoreMiscMembersOps.h"
+#include "qore/intern/QoreAllocFailure.h"
 
 #include <string>
 #include <vector>
@@ -779,6 +780,45 @@ static void check_flags(const QoreProgramLocation* loc, QoreFunction* func, int6
         warn_deprecated(loc, func);
     }
 }
+
+void FunctionCallBase::copyExplicitParseTypeArgs(const ptype_vec_t& src) {
+    assert(!src.empty());
+    assert(explicit_parse_type_args.empty());
+    try {
+#ifdef DEBUG
+        if (qore_dbg_call_setup_fails()) {
+            throw std::bad_alloc();
+        }
+#endif
+        explicit_parse_type_args.reserve(src.size());
+        for (const QoreParseTypeInfo* pti : src) {
+#ifdef DEBUG
+            if (pti && qore_dbg_call_setup_fails()) {
+                throw std::bad_alloc();
+            }
+#endif
+            // cannot grow the vector: it has room for every copy
+            explicit_parse_type_args.push_back(pti ? pti->copy() : nullptr);
+        }
+    } catch (...) {
+        for (QoreParseTypeInfo* pti : explicit_parse_type_args) {
+            delete pti;
+        }
+        explicit_parse_type_args.clear();
+        throw;
+    }
+}
+
+#ifdef DEBUG
+void FunctionCallBase::dbgFailCopy() const {
+    for (size_t n : {type_param_instantiation.type_args.size(), explicit_type_args.size(),
+            parsed_arg_type_info.size(), explicit_runtime_type_param_instantiation.type_args.size()}) {
+        if (n && qore_dbg_call_setup_fails()) {
+            throw std::bad_alloc();
+        }
+    }
+}
+#endif
 
 void FunctionCallBase::resolveParseArgs() {
     if (!parse_args || args) {
@@ -1716,8 +1756,11 @@ QoreString* FunctionCallNode::getAsString(bool& del, int foff, ExceptionSink* xs
 
 FunctionCallNode* FunctionCallNode::makeRuntimeNamed(FunctionCallNode* call) {
     assert(call->getRuntimeArgNames());
-    // the arguments as parsed (not temporary) are taken over by the new call
-    FunctionCallNode* rv = new RuntimeNamedFunctionCallNode(*call, call->takeArgs(), call->tmp_args);
+    // the new call is made before it takes over the arguments, so that a failed allocation (std::bad_alloc) leaves
+    // the call as it was, owned by the caller (qore#8071)
+    FunctionCallNode* rv = new RuntimeNamedFunctionCallNode(*call, nullptr, call->tmp_args);
+    // the arguments as parsed (not temporary) are taken over by the new call; this cannot fail
+    rv->args = call->takeArgs();
     rv->parse_args = call->takeParseArgs();
     call->deref();
     return rv;
@@ -1742,8 +1785,39 @@ QoreListNode* AbstractFunctionCallNode::copyEvalTmpArgs(ReferenceHolder<QoreList
     return *holder;
 }
 
+void qore_release_call_args(QoreListNode* args) {
+    if (args) {
+        ExceptionSink xsink;
+        args->deref(&xsink);
+    }
+}
+
 FunctionCallNode* FunctionCallNode::copyWithArgs(QoreListNode* n_args) const {
-    return qore_make_function_call(getSemanticPolicy(), *this, n_args);
+    // the copy is made without the arguments, which it takes over once it exists (this cannot fail): the node's
+    // storage is allocated before its constructor runs, so a copy given the arguments that could not be allocated
+    // lost them (qore#8071)
+    FunctionCallNode* rv;
+    try {
+        rv = qore_make_function_call(getSemanticPolicy(), *this, static_cast<QoreListNode*>(nullptr));
+    } catch (...) {
+        qore_release_call_args(n_args);
+        throw;
+    }
+    rv->args = n_args;
+    return rv;
+}
+
+FunctionCallNode* RuntimeNamedFunctionCallNode::copyWithArgs(QoreListNode* n_args) const {
+    // see FunctionCallNode::copyWithArgs()
+    RuntimeNamedFunctionCallNode* rv;
+    try {
+        rv = new RuntimeNamedFunctionCallNode(*this, nullptr);
+    } catch (...) {
+        qore_release_call_args(n_args);
+        throw;
+    }
+    rv->args = n_args;
+    return rv;
 }
 
 // a named call resolved at run time by parameter name
