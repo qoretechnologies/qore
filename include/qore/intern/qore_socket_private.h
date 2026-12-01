@@ -2323,6 +2323,11 @@ struct qore_socket_private : public QoreReferenceCounter {
     //! dbg_force_staged_write_failure()
     std::atomic<bool> dbg_force_staged_write_failure{false};
 
+    //! Debug-only: every TLS write waits for the socket to be readable without writing (\c SOCK_POLLIN), as while the
+    //! read of a partly received TLS record must be retried first, until a TLS read returns data; set with
+    //! dbg_tls_write_waits_read() (qore#8065)
+    std::atomic<bool> dbg_tls_write_waits_read{false};
+
     //! Debug-only: prepares an abortive close if one was requested; returns true if so (close_m held)
     DLLLOCAL bool dbgAbortiveCloseLocked() {
         if (!dbg_abortive_close.load(std::memory_order_acquire)) {
@@ -4915,8 +4920,26 @@ public:
         return 0;
     }
 
-    DLLLOCAL int getSocketSockAddr(ExceptionSink* xsink, struct sockaddr_storage& addr, socklen_t& len) const {
+    //! Returns the effective \c IPV6_V6ONLY option of the socket: 1 if set, 0 if not, -1 if it cannot be read
+    DLLLOCAL int getV6Only() const {
+        int v6only = 0;
+        socklen_t vlen = sizeof(v6only);
+        if (getsockopt(sock, IPPROTO_IPV6, IPV6_V6ONLY, (GETSOCKOPT_ARG_4)&v6only, &vlen)) {
+            return -1;
+        }
+        return v6only ? 1 : 0;
+    }
+
+    //! Gets the local address of the socket
+    /** @param v6only if not null, set to the effective \c IPV6_V6ONLY option (0 or 1) when the address reported is
+        an IPv6 address, otherwise to -1
+    */
+    DLLLOCAL int getSocketSockAddr(ExceptionSink* xsink, struct sockaddr_storage& addr, socklen_t& len,
+            int* v6only = nullptr) const {
         assert(xsink);
+        if (v6only) {
+            *v6only = -1;
+        }
         if (sock == QORE_INVALID_SOCKET) {
             se_not_open("Socket", "getSocketInfo", xsink);
             return -1;
@@ -4938,6 +4961,9 @@ public:
         if (reportsIpv4MappedAsIpv4()) {
             unmapIpv4MappedAddr(addr, len);
         }
+        if (v6only && addr.ss_family == AF_INET6) {
+            *v6only = getV6Only();
+        }
         return 0;
     }
 
@@ -4955,10 +4981,11 @@ public:
     DLLLOCAL QoreHashNode* getSocketInfo(ExceptionSink* xsink, bool host_lookup = true) const {
         struct sockaddr_storage addr;
         socklen_t len;
-        if (getSocketSockAddr(xsink, addr, len)) {
+        int v6only;
+        if (getSocketSockAddr(xsink, addr, len, &v6only)) {
             return 0;
         }
-        return getAddrInfo(addr, len, host_lookup);
+        return getAddrInfo(addr, len, host_lookup, socketname, v6only);
     }
 
     DLLLOCAL QoreHashNode* getAddrInfo(const struct sockaddr_storage& addr, socklen_t len,
@@ -4967,18 +4994,22 @@ public:
     }
 
     DLLLOCAL static QoreHashNode* getAddrInfo(const struct sockaddr_storage& addr, socklen_t len, bool host_lookup,
-            const std::string& socketname) {
+            const std::string& socketname, int v6only = -1) {
         const char* hostname = nullptr;
         char host[INET6_ADDRSTRLEN];
         if ((addr.ss_family == AF_INET || addr.ss_family == AF_INET6) && host_lookup
                 && inet_ntop(addr.ss_family, qore_get_in_addr((struct sockaddr*)&addr), host, sizeof(host))) {
             hostname = host;
         }
-        return makeAddrInfo(addr, len, socketname, hostname);
+        return makeAddrInfo(addr, len, socketname, hostname, v6only);
     }
 
+    //! Makes a socket information hash
+    /** @param v6only the effective \c IPV6_V6ONLY option of an IPv6 socket (0 or 1), reported as the \c v6only key;
+        -1 to leave the key out (non-IPv6 addresses and peer addresses)
+    */
     DLLLOCAL static QoreHashNode* makeAddrInfo(const struct sockaddr_storage& addr, socklen_t len,
-            const std::string& socketname, const char* hostname = nullptr) {
+            const std::string& socketname, const char* hostname = nullptr, int v6only = -1) {
         QoreHashNode* h = new QoreHashNode(autoTypeInfo);
 
         if (addr.ss_family == AF_INET || addr.ss_family == AF_INET6) {
@@ -5006,6 +5037,9 @@ public:
             }
 
             h->setKeyValue("port", tport, 0);
+            if (addr.ss_family == AF_INET6 && v6only >= 0) {
+                h->setKeyValue("v6only", static_cast<bool>(v6only), 0);
+            }
         }
 #ifndef _Q_WINDOWS
         else if (addr.ss_family == AF_UNIX) {
@@ -6474,6 +6508,8 @@ DLLLOCAL QoreObject* qore_socket_dbg_new_controller_pollable(QoreSocket* s);
     registered (see SocketConnectInetHappyEyeballsPollState::continuePoll())
 */
 DLLLOCAL extern std::atomic<bool> qore_dbg_connect_no_immediate_check;
+//! Debug-only: if true, an IPv6 socket bound by bindINET() gets IPV6_V6ONLY=1 before the bind (qore#7951)
+DLLLOCAL extern std::atomic<bool> qore_dbg_socket_force_v6only;
 
 //! Debug builds: if true, a TCP connect attempt that connect() left in progress is checked only once it is writable
 /** For the C++ unit tests of the attempts whose result the check right after connect() finds, which on macOS a

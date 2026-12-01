@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore MewsTableBulkRecordInterface class definition
 
-/** MewsTableBulkRecordInterface.qc Copyright 2019 - 2024 Qore Technologies, s.r.o.
+/** MewsTableBulkRecordInterface.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -80,7 +80,9 @@ public class MewsTableBulkRecordInterface inherits DataProvider::AbstractDataPro
         return different results as long as data is available
     */
     private hash<string, list<auto>> getValueImpl() {
+        # the last page was read: no more records; another request would read the last page again
         if (done) {
+            return MewsTableBulkRecordInterface::getBlock(NOTHING, record_type);
         }
 
         hash<auto> req = self.req;
@@ -107,9 +109,27 @@ public class MewsTableBulkRecordInterface inherits DataProvider::AbstractDataPro
                 cursor = res.body.Cursor;
             }
         }
+        return MewsTableBulkRecordInterface::getBlock(bdata, record_type);
+    }
+
+    #! Returns the hash-of-lists block of the given records with the fields of the record type
+    /** Each value is one cell of its column, and a field that a record does not have has no value (@ref nothing)
+        in its row, so every column has one value for each record
+
+        @param bdata the records
+        @param record_type the record type, which gives the fields of the block
+
+        @return the hash-of-lists block of \a bdata with the fields of \a record_type
+    */
+    private static hash<string, list<auto>> getBlock(*list<auto> bdata,
+            hash<string, AbstractDataField> record_type) {
         hash<auto> rv = map {$1: ()}, keys record_type;
         foreach hash<auto> rec in (bdata) {
-            map rv{$1} += rec{$1}, keys record_type;
+            # push, not +=: "+=" drops a field with no value and concatenates the elements of a list value into the
+            # column, either of which misaligns the block (qore#7934)
+            foreach string key in (keys record_type) {
+                push rv{key}, rec{key};
+            }
         }
         return rv;
     }

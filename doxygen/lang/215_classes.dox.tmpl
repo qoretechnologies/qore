@@ -171,6 +171,10 @@ IntBox<int> explicit_box(2);
 # IntBox<string> invalid("x");  # PARSE-TYPE-ERROR
     @endcode
 
+    All specializations of a generic class share its static variables and constants.
+    Their declared types and initializer expressions therefore cannot use the class's type parameters.
+    Methods can declare and use their own type parameters.
+
     Static methods on source-defined generic classes can use class type
     parameters when the call target is parameterized:
 
@@ -809,8 +813,8 @@ D::p = new Program(PO_NEW_STYLE);
     runs when the variable is first read or assigned.  An initializer that reads or assigns its own variable sees its
     current value and does not run again; the value of the initializer then replaces any value it assigned.
 
-    While an initializer that runs at a first access runs, a first access in another thread waits for it, as for a
-    function-local static variable in C++: the initializer runs once, and the waiting thread reads its value, or gets
+    When two threads first access the same static variable with a deferred initializer, one runs the initializer
+    and the other waits. The waiting thread reads the initialized value or receives
     its exception if it fails (a later access then runs it again, as the variable has no value).  Initializers that
     read each other's variables in different threads raise \c THREAD-DEADLOCK instead of waiting for each other.  A
     copy of the class imported into another program while the initializer runs is not initialized, and runs the

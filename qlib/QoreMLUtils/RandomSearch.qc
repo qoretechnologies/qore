@@ -215,15 +215,15 @@ public class RandomSearch {
             int n_iter, int seed) {
         list<string> param_keys = distributions.keys();
 
-        # Seed the RNG for reproducibility
-        srand(seed > 0 ? seed : now_us().toInt());
+        # a generator of its own, seeded for reproducibility
+        MLRandom rng(seed);
 
         list<hash<auto>> result();
         for (int i = 0; i < n_iter; ++i) {
             hash<auto> combo();
             foreach string key in (param_keys) {
                 list<auto> candidates = distributions{key};
-                int idx = rand() % candidates.size();
+                int idx = rng.next(candidates.size());
                 combo{key} = candidates[idx];
             }
             push result, combo;

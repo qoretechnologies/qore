@@ -149,6 +149,10 @@ typedef std::vector<int> sig_vec_t;
 //! the isRestricting() methods of QoreNetworkSecurityManager and QoreFilesystemSecurityManager
 #define _QORE_HAS_SANDBOX_RESTRICTS_API 1
 
+//! defined for QoreClass::finalizeBuiltinWithoutRegistration(), which completes the members of the subclasses of a
+//! builtin class that is not registered in a namespace (qore#7701)
+#define _QORE_HAS_QORECLASS_FINALIZE_WITHOUT_REGISTRATION 1
+
 /** @defgroup qore_code_flags Qore Code Flags
     Flags describing properties of a builtin function or method variant.
 

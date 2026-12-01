@@ -67,10 +67,18 @@ private:
 */
 class DeclarationTypeParamScopeHelper {
 public:
-    DLLLOCAL DeclarationTypeParamScopeHelper() : signature_context(nullptr), hashdecl_context(nullptr) {
-    }
+    DLLLOCAL DeclarationTypeParamScopeHelper(const QoreClass* shared_owner = nullptr, const char* kind = nullptr,
+            const char* name = nullptr);
+    DLLLOCAL ~DeclarationTypeParamScopeHelper();
+    DLLLOCAL static const DeclarationTypeParamScopeHelper* getSharedDeclaration(const QoreClass* cls);
+    DLLLOCAL const char* getKind() const { return kind; }
+    DLLLOCAL const char* getName() const { return name; }
 
 private:
+    const DeclarationTypeParamScopeHelper* previous;
+    const QoreClass* shared_owner;
+    const char* kind;
+    const char* name;
     UserSignatureTypeParamContextHelper signature_context;
     HashDeclTypeParamContextHelper hashdecl_context;
 };

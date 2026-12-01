@@ -28,6 +28,14 @@ public namespace ConnectionProvider {
 /** supports the following runtime options in getImpl():
     - \c "path": overrides the path component in the URL at runtime
     - \c "path_add": appends the given string to the path component of the URL at runtime
+
+    The \c "ftppoller" data provider subtype polls the connection's server and directory with its login: a \c "url"
+    constructor option is accepted only if it names the connection's scheme, host, port and directory (scheme and host
+    names are compared without regard to case, a missing port is the default FTP port, and empty and \c "." path
+    segments and a trailing \c "/" are ignored) and gives no user name or password other than the connection's, a
+    \c "username" or \c "password" constructor option only if it is the connection's, and any other value raises
+    \c DATA-PROVIDER-ERROR; a caller that needs to poll another server or directory, or with another login, uses a
+    connection to that target
 */
 public class FtpConnection inherits AbstractConnectionWithInfo {
     #! The connection's clients connect to a network host (qore#6981)
@@ -79,6 +87,12 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
     }
 
     private {
+        #! The data provider subtype options that name the server, directory and login (qore#7874)
+        const SubtypeTargetOptions = ("url", "username", "password");
+
+        #! The default FTP port
+        const DefaultPort = 21;
+
         #! Data provider subtype info
         static hash<string, *hash<string, hash<DataProviderOptionInfo>>> subtype_info = {};
     }
@@ -174,10 +188,12 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         providers
         @param constructor_options any additional constructor options required by the data provider
 
-        @return a data provider object for the connection and subtype passed as an argument
+        @return a data provider object for the connection and subtype passed as an argument, which uses the
+        connection's URL and login
 
         @throw DATA-PROVIDER-ERROR this object does not support the data provider API or the given subtype is not
-        valid
+        valid; the \c "url", \c "username" or \c "password" constructor option names another server, directory or
+        login than the connection's
 
         @see
         - hasDataProvider()
@@ -192,10 +208,84 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
                 "subtypes: %y", subtype, keys getDataProviderSubtypes());
         }
         checkSubtypeInfo();
-        hash<auto> opts = {
-            "url": url,
-        } + getSubtypeOptions(subtype_info{subtype}, constructor_options);
-        return create_object(conf."class", opts);
+        # the connection's server, directory and login are the subtype's: a caller cannot point it at another target,
+        # and is told so rather than having its option replaced, as the poller deletes or moves the files that it
+        # finds (qore#7874)
+        checkSubtypeTarget(subtype, constructor_options);
+        return create_object(conf."class", getSubtypeOptions(subtype_info{subtype},
+            constructor_options - SubtypeTargetOptions) + {"url": url});
+    }
+
+    #! Refuses data provider subtype options that name another server, directory or login (qore#7874)
+    private:internal checkSubtypeTarget(string subtype, *hash<auto> constructor_options) {
+        # the user name and password that the subtype logs in with: those in the URL, else those of the options that
+        # the subtype is given
+        *hash<auto> ropts = getRealOptions();
+        list<auto> users = (urlh.username ?? ropts.username,);
+        list<auto> passwords = (urlh.password ?? ropts.password,);
+        foreach string key in (("username", "password")) {
+            auto v = constructor_options{key};
+            if (exists v && v !== "" && !isSubtypeTargetValue(v, key == "username" ? users : passwords)) {
+                throwSubtypeTargetError(subtype, key);
+            }
+        }
+
+        auto v = constructor_options.url;
+        if (!exists v || v === "") {
+            return;
+        }
+        if (v.typeCode() != NT_STRING) {
+            throwSubtypeTargetError(subtype, "url");
+        }
+        hash<UrlInfo> u;
+        try {
+            u = parse_url(cast<string>(v));
+        } catch (hash<ExceptionInfo> ex) {
+            throwSubtypeTargetError(subtype, "url");
+        }
+        # the scheme, host and port are compared as the poller connects: scheme and host names without regard to
+        # case, and with the default port of FTP
+        if ((u.protocol ?? "ftp").lwr() != (urlh.protocol ?? "ftp").lwr()
+            || (u.host ?? "").lwr() != (urlh.host ?? "").lwr()
+            || (u.port ?? DefaultPort) != (urlh.port ?? DefaultPort)
+            || normalizeSubtypePath(u.path) != normalizeSubtypePath(urlh.path)
+            || (exists u.username && !isSubtypeTargetValue(u.username, users))
+            || (exists u.password && !isSubtypeTargetValue(u.password, passwords))) {
+            throwSubtypeTargetError(subtype, "url");
+        }
+    }
+
+    #! Returns @ref True if the given option value is one of the connection's values
+    private:internal static bool isSubtypeTargetValue(auto v, list<auto> values) {
+        if (v.typeCode() != NT_STRING) {
+            return False;
+        }
+        foreach auto value in (values) {
+            if (exists value && value === v) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Returns the given URL path as the poller uses it: without empty and \c "." segments and a trailing \c "/"
+    /** No path (the login directory) differs from \c "/" (the root directory); \c ".." segments are kept, so that a
+        path with them names another directory than the connection's
+    */
+    private:internal static string normalizeSubtypePath(*string path) {
+        if (!path.val()) {
+            return "";
+        }
+        list<string> segments = select path.split("/"), $1 != "" && $1 != ".";
+        return "/" + segments.join("/");
+    }
+
+    #! Throws the exception for a data provider subtype option that names another server, directory or login
+    private:internal throwSubtypeTargetError(string subtype, string option) {
+        # the value of the option is not given, as it can hold a password
+        throw "DATA-PROVIDER-ERROR", sprintf("ftp connection %y: the %y data provider uses the connection's server, "
+            "directory and login (%s); the %y option names another target; use a connection to that target instead",
+            name, subtype, safe_url, option);
     }
 
     #! Sets child data provider capabilities

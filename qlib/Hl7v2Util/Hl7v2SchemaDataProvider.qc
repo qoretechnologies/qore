@@ -85,6 +85,10 @@ public namespace Hl7v2Util {
         #! Creates the schema provider
         constructor(*hash<auto> opts) {
             bool reload = opts.reload ?? False;
+            if (opts.path || opts.schema_dir) {
+                # the path is the creator's input (qore#7806, qore#6980)
+                check_creator_file_access("the 'path' and 'schema_dir' options of the HL7 v2 schema data provider");
+            }
             if (opts.path) {
                 schema = Hl7v2SchemaRegistry::loadFile(opts.path, reload);
             } else if (opts.version && opts.schema_dir) {

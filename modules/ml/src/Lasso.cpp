@@ -48,8 +48,9 @@ double QoreLasso::softThreshold(double x, double lambda) {
     return 0.0;
 }
 
-void QoreLasso::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+void QoreLasso::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink,
+        const std::vector<std::string>* names, const std::string* target) {
+    MLStateLock lk(mtx);
 
     if (X.rows() == 0 || X.cols() == 0) {
         xsink->raiseException("ML-LASSO-ERROR",
@@ -63,18 +64,26 @@ void QoreLasso::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink) 
         return;
     }
 
-    n_features = static_cast<int>(X.cols());
+    // the new state is built aside and replaces the current one only when the fit succeeds
+    int new_n_features = static_cast<int>(X.cols());
+    VectorXd new_means;
+    VectorXd new_stds;
+    VectorXd new_coefficients;
+    VectorXd new_col_norms;
+    double new_intercept = 0.0;
+    double new_r_squared = 0.0;
+    int new_iterations_run = 0;
 
     // Optionally normalize features
     MatrixXd X_proc = X;
     if (do_normalize) {
-        feature_means = X.colwise().mean();
-        feature_stds.resize(n_features);
-        for (int j = 0; j < n_features; ++j) {
-            double std_val = std::sqrt((X.col(j).array() - feature_means(j)).square().mean());
-            feature_stds(j) = (std_val > 1e-10) ? std_val : 1.0;
+        new_means = X.colwise().mean();
+        new_stds.resize(new_n_features);
+        for (int j = 0; j < new_n_features; ++j) {
+            double std_val = std::sqrt((X.col(j).array() - new_means(j)).square().mean());
+            new_stds(j) = (std_val > 1e-10) ? std_val : 1.0;
         }
-        X_proc = (X.rowwise() - feature_means.transpose()).array().rowwise() / feature_stds.transpose().array();
+        X_proc = (X.rowwise() - new_means.transpose()).array().rowwise() / new_stds.transpose().array();
     }
 
     // Center data if fit_intercept
@@ -92,29 +101,30 @@ void QoreLasso::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink) 
     int n_samples = static_cast<int>(X.rows());
 
     // Per-column L2 normalization for scale-invariant regularization
-    col_norms.resize(n_features);
-    for (int j = 0; j < n_features; ++j) {
-        col_norms(j) = X_c.col(j).norm();
-        if (col_norms(j) < 1e-10) {
-            col_norms(j) = 1.0;
+    new_col_norms.resize(new_n_features);
+    for (int j = 0; j < new_n_features; ++j) {
+        new_col_norms(j) = X_c.col(j).norm();
+        if (new_col_norms(j) < 1e-10) {
+            new_col_norms(j) = 1.0;
         } else {
-            X_c.col(j) /= col_norms(j);
+            X_c.col(j) /= new_col_norms(j);
         }
     }
 
     // Precompute squared norms of each normalized column
-    VectorXd X_col_sq(n_features);
-    for (int j = 0; j < n_features; ++j) {
+    VectorXd X_col_sq(new_n_features);
+    for (int j = 0; j < new_n_features; ++j) {
         X_col_sq(j) = X_c.col(j).squaredNorm();
     }
 
     // Initialize coefficients (warm start or zero)
-    if (!warm_start || !fitted || coefficients.size() != n_features) {
-        coefficients = VectorXd::Zero(n_features);
+    if (!warm_start || !fitted || coefficients.size() != new_n_features) {
+        new_coefficients = VectorXd::Zero(new_n_features);
     } else {
+        new_coefficients = coefficients;
         // Scale existing coefficients into normalized space
-        for (int j = 0; j < n_features; ++j) {
-            coefficients(j) *= col_norms(j);
+        for (int j = 0; j < new_n_features; ++j) {
+            new_coefficients(j) *= new_col_norms(j);
         }
     }
 
@@ -122,7 +132,7 @@ void QoreLasso::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink) 
     double lambda_base = alpha * n_samples;
 
     // Maintain residual vector: r = y_c - X_c * coefficients
-    VectorXd residual = y_c - X_c * coefficients;
+    VectorXd residual = y_c - X_c * new_coefficients;
 
     // Coordinate descent loop with duality gap convergence
     int iter = 0;
@@ -132,8 +142,8 @@ void QoreLasso::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink) 
             return;
         }
 
-        for (int j = 0; j < n_features; ++j) {
-            double old_coef_j = coefficients(j);
+        for (int j = 0; j < new_n_features; ++j) {
+            double old_coef_j = new_coefficients(j);
 
             // rho_j = X_j^T * (residual + X_j * old_coef_j)
             double rho_j = X_c.col(j).dot(residual) + X_col_sq(j) * old_coef_j;
@@ -141,14 +151,14 @@ void QoreLasso::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink) 
             // Apply soft-thresholding with per-feature penalty scaling
             double x_sq = X_col_sq(j);
             if (x_sq < 1e-10) {
-                coefficients(j) = 0.0;
+                new_coefficients(j) = 0.0;
             } else {
                 // Divide lambda by col_norm to penalize original-scale coefficients
-                coefficients(j) = softThreshold(rho_j, lambda_base / col_norms(j)) / x_sq;
+                new_coefficients(j) = softThreshold(rho_j, lambda_base / new_col_norms(j)) / x_sq;
             }
 
             // Update residual incrementally: r -= X_j * (new_coef_j - old_coef_j)
-            double delta = coefficients(j) - old_coef_j;
+            double delta = new_coefficients(j) - old_coef_j;
             if (delta != 0.0) {
                 residual -= X_c.col(j) * delta;
             }
@@ -156,8 +166,8 @@ void QoreLasso::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink) 
 
         // Duality gap convergence check (using original-scale coefficients)
         double l1_norm = 0.0;
-        for (int j = 0; j < n_features; ++j) {
-            l1_norm += std::abs(coefficients(j) / col_norms(j));
+        for (int j = 0; j < new_n_features; ++j) {
+            l1_norm += std::abs(new_coefficients(j) / new_col_norms(j));
         }
         double primal = 0.5 * residual.squaredNorm() / n_samples + alpha * l1_norm;
         VectorXd Xtr = X_c.transpose() * residual;
@@ -171,43 +181,68 @@ void QoreLasso::fit(const MatrixXd& X, const VectorXd& y, ExceptionSink* xsink) 
             break;
         }
     }
-    iterations_run = iter;
+    new_iterations_run = iter;
 
     // Scale coefficients back from normalized space
-    for (int j = 0; j < n_features; ++j) {
-        coefficients(j) /= col_norms(j);
+    for (int j = 0; j < new_n_features; ++j) {
+        new_coefficients(j) /= new_col_norms(j);
     }
 
     // Compute intercept
     if (fit_intercept) {
-        intercept = y_mean - X_mean * coefficients;
+        new_intercept = y_mean - X_mean * new_coefficients;
     } else {
-        intercept = 0.0;
+        new_intercept = 0.0;
     }
 
     // If normalized, transform coefficients back to original scale
     if (do_normalize) {
-        for (int j = 0; j < n_features; ++j) {
-            coefficients(j) /= feature_stds(j);
+        for (int j = 0; j < new_n_features; ++j) {
+            new_coefficients(j) /= new_stds(j);
         }
         if (fit_intercept) {
-            intercept -= coefficients.dot(feature_means);
+            new_intercept -= new_coefficients.dot(new_means);
         }
     }
 
     // Compute R-squared on original data
-    VectorXd y_pred = X * coefficients;
+    VectorXd y_pred = X * new_coefficients;
     if (fit_intercept) {
-        y_pred.array() += intercept;
+        y_pred.array() += new_intercept;
     }
     double ss_res = (y - y_pred).squaredNorm();
     double ss_tot = (y.array() - y.mean()).square().sum();
     if (ss_tot > 1e-10) {
-        r_squared = 1.0 - ss_res / ss_tot;
+        new_r_squared = 1.0 - ss_res / ss_tot;
     } else {
-        r_squared = (ss_res < 1e-10) ? 1.0 : 0.0;
+        new_r_squared = (ss_res < 1e-10) ? 1.0 : 0.0;
     }
 
+    std::vector<std::string> new_names;
+    std::string new_target;
+    if (names) {
+        new_names = *names;
+    }
+    if (target) {
+        new_target = *target;
+    }
+
+    n_features = new_n_features;
+    coefficients = std::move(new_coefficients);
+    col_norms = std::move(new_col_norms);
+    intercept = new_intercept;
+    r_squared = new_r_squared;
+    iterations_run = new_iterations_run;
+    if (do_normalize) {
+        feature_means = std::move(new_means);
+        feature_stds = std::move(new_stds);
+    }
+    if (names) {
+        field_names.swap(new_names);
+    }
+    if (target) {
+        target_field.swap(new_target);
+    }
     fitted = true;
 }
 
@@ -236,7 +271,12 @@ QoreHashNode* QoreLasso::predictInternal(const RowVectorXd& point, ExceptionSink
 }
 
 QoreHashNode* QoreLasso::predict(const RowVectorXd& point, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    StateLock lk(*this);
+    return predictLocked(lk, point, xsink);
+}
+
+QoreHashNode* QoreLasso::predictLocked(const StateLock& lk, const RowVectorXd& point, ExceptionSink* xsink) const {
+    assert(&lk.model == this);
     if (!fitted) {
         xsink->raiseException("ML-LASSO-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before predict()");
@@ -246,7 +286,7 @@ QoreHashNode* QoreLasso::predict(const RowVectorXd& point, ExceptionSink* xsink)
 }
 
 QoreListNode* QoreLasso::predictMatrix(const MatrixXd& X, ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-LASSO-ERROR",
             "model has not been fitted: call fit() or fitMatrix() before predictMatrix()");
@@ -276,7 +316,7 @@ QoreListNode* QoreLasso::predictMatrix(const MatrixXd& X, ExceptionSink* xsink) 
 }
 
 QoreHashNode* QoreLasso::getModelInfo(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-LASSO-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -300,7 +340,7 @@ QoreHashNode* QoreLasso::getModelInfo(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreLasso::getCoefficients(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-LASSO-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -314,7 +354,7 @@ QoreListNode* QoreLasso::getCoefficients(ExceptionSink* xsink) const {
 }
 
 double QoreLasso::getIntercept(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-LASSO-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -324,7 +364,7 @@ double QoreLasso::getIntercept(ExceptionSink* xsink) const {
 }
 
 double QoreLasso::getRSquared(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-LASSO-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -334,7 +374,7 @@ double QoreLasso::getRSquared(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreLasso::getFeatureMeans(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-LASSO-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -353,7 +393,7 @@ QoreListNode* QoreLasso::getFeatureMeans(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreLasso::getFeatureStds(ExceptionSink* xsink) const {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
     if (!fitted) {
         xsink->raiseException("ML-LASSO-ERROR",
             "model has not been fitted: call fit() or fitMatrix() first");
@@ -372,7 +412,7 @@ QoreListNode* QoreLasso::getFeatureStds(ExceptionSink* xsink) const {
 }
 
 void QoreLasso::fitSparse(const SparseMatrixXd& X, const VectorXd& y, ExceptionSink* xsink) {
-    std::lock_guard<std::mutex> lk(mtx);
+    MLStateLock lk(mtx);
 
     if (X.rows() == 0 || X.cols() == 0) {
         xsink->raiseException("ML-LASSO-ERROR",
@@ -386,7 +426,13 @@ void QoreLasso::fitSparse(const SparseMatrixXd& X, const VectorXd& y, ExceptionS
         return;
     }
 
-    n_features = static_cast<int>(X.cols());
+    // the new state is built aside and replaces the current one only when the fit succeeds
+    int new_n_features = static_cast<int>(X.cols());
+    VectorXd new_coefficients;
+    VectorXd new_col_norms;
+    double new_intercept = 0.0;
+    double new_r_squared = 0.0;
+    int new_iterations_run = 0;
     int n_samples = static_cast<int>(X.rows());
 
     // Convert to column-major for efficient column access in coordinate descent
@@ -403,26 +449,28 @@ void QoreLasso::fitSparse(const SparseMatrixXd& X, const VectorXd& y, ExceptionS
     }
 
     // Compute per-column L2 norms for scale-invariant regularization
-    col_norms.resize(n_features);
-    VectorXd X_col_sq(n_features);
-    for (int j = 0; j < n_features; ++j) {
-        col_norms(j) = X_cm.col(j).norm();
-        if (col_norms(j) < 1e-10) {
-            col_norms(j) = 1.0;
+    new_col_norms.resize(new_n_features);
+    VectorXd X_col_sq(new_n_features);
+    for (int j = 0; j < new_n_features; ++j) {
+        new_col_norms(j) = X_cm.col(j).norm();
+        if (new_col_norms(j) < 1e-10) {
+            new_col_norms(j) = 1.0;
         }
         X_col_sq(j) = X_cm.col(j).squaredNorm();
     }
 
     // Initialize coefficients (warm start or zero)
-    if (!warm_start || !fitted || coefficients.size() != n_features) {
-        coefficients = VectorXd::Zero(n_features);
+    if (!warm_start || !fitted || coefficients.size() != new_n_features) {
+        new_coefficients = VectorXd::Zero(new_n_features);
+    } else {
+        new_coefficients = coefficients;
     }
 
     // L1 penalty scaled by number of samples
     double lambda = alpha * n_samples;
 
     // Maintain residual vector (sparse col ops are O(nnz_j))
-    VectorXd residual = y_c - X_cm * coefficients;
+    VectorXd residual = y_c - X_cm * new_coefficients;
 
     // Coordinate descent with duality gap convergence
     int iter = 0;
@@ -431,19 +479,19 @@ void QoreLasso::fitSparse(const SparseMatrixXd& X, const VectorXd& y, ExceptionS
             return;
         }
 
-        for (int j = 0; j < n_features; ++j) {
-            double old_coef_j = coefficients(j);
+        for (int j = 0; j < new_n_features; ++j) {
+            double old_coef_j = new_coefficients(j);
             double rho_j = X_cm.col(j).dot(residual) + X_col_sq(j) * old_coef_j;
 
             double x_sq = X_col_sq(j);
             if (x_sq < 1e-10) {
-                coefficients(j) = 0.0;
+                new_coefficients(j) = 0.0;
             } else {
                 // Scale lambda by column norm for scale-invariant regularization
-                coefficients(j) = softThreshold(rho_j, lambda * col_norms(j)) / x_sq;
+                new_coefficients(j) = softThreshold(rho_j, lambda * new_col_norms(j)) / x_sq;
             }
 
-            double delta = coefficients(j) - old_coef_j;
+            double delta = new_coefficients(j) - old_coef_j;
             if (delta != 0.0) {
                 // Sparse column * scalar -> update residual efficiently
                 residual -= X_cm.col(j) * delta;
@@ -452,7 +500,7 @@ void QoreLasso::fitSparse(const SparseMatrixXd& X, const VectorXd& y, ExceptionS
 
         // Duality gap convergence check
         double primal = 0.5 * residual.squaredNorm() / n_samples
-            + alpha * coefficients.lpNorm<1>();
+            + alpha * new_coefficients.lpNorm<1>();
         VectorXd Xtr = X_cm.transpose() * residual;
         double dual_scale = std::max(1.0, Xtr.lpNorm<Eigen::Infinity>() / (alpha * n_samples));
         VectorXd theta = residual / (n_samples * dual_scale);
@@ -464,31 +512,37 @@ void QoreLasso::fitSparse(const SparseMatrixXd& X, const VectorXd& y, ExceptionS
             break;
         }
     }
-    iterations_run = iter;
+    new_iterations_run = iter;
 
     // Compute intercept
     if (fit_intercept) {
         VectorXd col_sums = X_cm.transpose() * VectorXd::Ones(n_samples);
         VectorXd X_mean = col_sums / n_samples;
-        intercept = y_mean - X_mean.dot(coefficients);
+        new_intercept = y_mean - X_mean.dot(new_coefficients);
     } else {
-        intercept = 0.0;
+        new_intercept = 0.0;
     }
 
     // R-squared
-    VectorXd y_pred = (X_cm * coefficients).array() + intercept;
+    VectorXd y_pred = (X_cm * new_coefficients).array() + new_intercept;
     double ss_res = (y - y_pred).squaredNorm();
     double ss_tot = (y.array() - y.mean()).square().sum();
     if (ss_tot > 1e-10) {
-        r_squared = 1.0 - ss_res / ss_tot;
+        new_r_squared = 1.0 - ss_res / ss_tot;
     } else {
-        r_squared = (ss_res < 1e-10) ? 1.0 : 0.0;
+        new_r_squared = (ss_res < 1e-10) ? 1.0 : 0.0;
     }
 
+    n_features = new_n_features;
+    coefficients = std::move(new_coefficients);
+    col_norms = std::move(new_col_norms);
+    intercept = new_intercept;
+    r_squared = new_r_squared;
+    iterations_run = new_iterations_run;
     fitted = true;
 }
 
-std::vector<uint8_t> QoreLasso::serializeState() const {
+std::vector<uint8_t> QoreLasso::serializeStateLocked(ExceptionSink* xsink) const {
     std::vector<uint8_t> buf;
     // Hyperparameters
     MLSerialization::writeScalar(buf, alpha);

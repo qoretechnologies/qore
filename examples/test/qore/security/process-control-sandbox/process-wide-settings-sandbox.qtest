@@ -1,0 +1,155 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - all checks run in workers with explicit execution modes
+# test-platform: macos - the environment, umask, working directory and signal handlers of the process under a sandbox
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../ExecModeHarness.qm
+%requires ../../../TestInterpreter.qm
+
+%exec-class ProcessWideSettingsSandboxTest
+
+#! Tests that the builtins that change settings that every Program of the process shares refuse restricted code (qore#7872)
+/** setenv(), unsetenv(), umask(), chdir(), srand(), qore_set_library_options() and set_global_http2_mode() are refused
+    with PROCESS-ACCESS-DENIED to code that a restricting sandbox governs, also when its Program was parsed with
+    trusted parse options, for host code run with SandboxManager::callGoverned() for it and for the code of a Program
+    restricted by its flag alone; trusted code that a trusting sandbox governs keeps them, as does a system-policy
+    capability of trusted code.  The signal handlers and module options refuse code that is restricted or acts for
+    restricted code, also the code of a Program sandboxed by its flag alone; trusted code that a trusting sandbox
+    governs may remove a signal handler and set a module option to a value that records no sandbox provenance, but
+    not register a handler that it created, which records the provenance of its sandboxed Program (qore#7745).  The
+    module parse option masks refuse every caller that is sandboxed or acts for sandboxed code.  Each call runs in a
+    worker (process-control-sandbox-worker.q), so that what it changes cannot affect the test.
+*/
+class ProcessWideSettingsSandboxTest inherits QUnit::Test {
+    public {
+        const Settings = ("setenv", "unsetenv", "umask", "chdir", "srand", "qore_set_library_options",
+            "set_global_http2_mode", "set_global_http2_mode_enum");
+        #! the process-wide registries and the error that they raise for sandboxed code
+        const Registries = {
+            "set_signal_handler": "SANDBOX-REGISTRATION-ERROR",
+            "remove_signal_handler": "SANDBOX-REGISTRATION-ERROR",
+            "set_module_option": "SANDBOX-REGISTRATION-ERROR",
+            "set_module_parse_option_mask": "MODULE-PARSE-OPTION-MASK-ERROR",
+            "add_module_parse_option_mask": "MODULE-PARSE-OPTION-MASK-ERROR",
+            "load_module_masked": "MODULE-PARSE-OPTION-MASK-ERROR",
+        };
+        const RestrictedContexts = ("governed", "call-governed");
+        #! host code that calls SandboxManager::callWithSystemPolicy() in SandboxManager::callGoverned(), which does
+        #! not lift the sandbox of the restricted code that it acts for
+        const RestrictedSettingsContexts = RestrictedContexts + ("barrier",);
+        const TrustedContexts = ("trusted", "trusted-call-governed");
+        #! the registries that code that a trusting sandbox governs may change with values that record no sandbox
+        #! provenance (the value-aware check of qore#7745); the others refuse it as they refuse restricted code
+        const TrustedAllowedRegistries = ("remove_signal_handler", "set_module_option");
+    }
+
+    private {
+        string worker = get_script_dir() + "/process-control-sandbox-worker.q";
+    }
+
+    constructor() : QUnit::Test("process-wide settings under a sandbox", "1.0") {
+        addTestCase("restricted code is refused the process-wide settings", \restricted());
+        addTestCase("trusted code that a trusting sandbox governs keeps them", \trusted());
+        addTestCase("a system-policy capability of trusted code keeps them", \capability());
+        addTestCase("the process-wide registries refuse restricted code", \registries());
+        addTestCase("trusted code that a trusting sandbox governs changes the registries with values that record no "
+            "sandbox provenance", \trustedRegistries());
+        addTestCase("the code of a Program sandboxed by its flag alone is refused them", \flagOnly());
+        addTestCase("host code with no sandbox keeps them", \host());
+        set_return_value(main());
+    }
+
+    private hash<ModeRunResult> runWorker(string mode, string ctx, string builtin) {
+        return ExecModeHarness::run_command(sprintf("%s -b --enable-debug --exec-mode=%s %s %s %s",
+            quote(TestInterpreter::qore_interpreter()), mode, quote(worker), ctx, builtin), True);
+    }
+
+    private checkRefused(string mode, string ctx, string builtin, string err) {
+        hash<ModeRunResult> r = runWorker(mode, ctx, builtin);
+        string label = sprintf("%s %s %s", mode, ctx, builtin);
+        assertEq(0, r.rc, label + ": the worker ends normally: " + r.stderr);
+        assertEq("REFUSED " + err + "\n", r.stdout, label);
+    }
+
+    private checkAllowed(string mode, string ctx, string builtin) {
+        hash<ModeRunResult> r = runWorker(mode, ctx, builtin);
+        string label = sprintf("%s %s %s", mode, ctx, builtin);
+        assertEq(0, r.rc, label + ": the worker ends normally: " + r.stderr);
+        assertRegex("^ALLOWED ", r.stdout, label);
+    }
+
+    restricted() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach string ctx in (RestrictedSettingsContexts) {
+                map checkRefused(mode, ctx, $1, "PROCESS-ACCESS-DENIED"), Settings;
+            }
+        }
+    }
+
+    trusted() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach string ctx in (TrustedContexts) {
+                map checkAllowed(mode, ctx, $1), Settings;
+            }
+        }
+    }
+
+    capability() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            map checkAllowed(mode, "capability", $1), Settings;
+        }
+    }
+
+    registries() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach string ctx in (RestrictedContexts) {
+                foreach hash<auto> i in (Registries.pairIterator()) {
+                    checkRefused(mode, ctx, i.key, i.value);
+                }
+            }
+        }
+    }
+
+    trustedRegistries() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            foreach string ctx in (TrustedContexts) {
+                foreach hash<auto> i in (Registries.pairIterator()) {
+                    if (TrustedAllowedRegistries.contains(i.key)) {
+                        checkAllowed(mode, ctx, i.key);
+                    } else {
+                        checkRefused(mode, ctx, i.key, i.value);
+                    }
+                }
+            }
+        }
+    }
+
+    flagOnly() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the Program is made flag-only with a test hook of a debug build of the library");
+        }
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            map checkRefused(mode, "flag-only", $1, "PROCESS-ACCESS-DENIED"), Settings;
+            foreach hash<auto> i in (Registries.pairIterator()) {
+                checkRefused(mode, "flag-only", i.key, i.value);
+            }
+        }
+    }
+
+    host() {
+        # also shows that the calls that the sandboxed cases make would succeed: add_module_parse_option_mask() is
+        # given a loaded module
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            map checkAllowed(mode, "host", $1), Settings + Registries.keys();
+        }
+    }
+
+    private static string quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+}

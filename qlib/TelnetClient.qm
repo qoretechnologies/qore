@@ -69,6 +69,9 @@ module TelnetClient {
     @section telnetclient_relnotes TelnetClient Module Release Notes
 
     @subsection telnetclient_v1_8 TelnetClient v1.8
+    - the constructors of the client are in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted
+      from the network cannot create a client, and a UNIX domain socket is refused to code restricted from the file
+      system (\c PERMISSION-DENIED; <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     - a client that code restricted from external information created or calls sends the server no values of the
       host's environment (\c DISPLAY, \c PRINTER, \c TERM) and not the hostname (see @ref sandbox_ambient_host_data)
     - errors no longer contain the values of options or credentials, which can be passwords or tokens
@@ -351,8 +354,13 @@ public class TelnetClient {
         @param port the port number of the telnet server
         @param log a closure or call reference for log messages; a single string argument will be passed to this code for logging
         @param dbglog a closure for debugging/technical log messages; a single string argument will be passed to this code for logging
+
+        @note The constructor is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from
+            the network cannot create the client; a client that the host created and lent connects for the code that
+            it is lent to (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
-    constructor(string host, softint port, *code log, *code dbglog) {
+    constructor(string host, softint port, *code log, *code dbglog) [dom=NETWORK] {
         if (host.empty())
             throw "TELNET-CONSTRUCTOR-ERROR", "the host parameter may not be empty";
 
@@ -378,8 +386,13 @@ public class TelnetClient {
         host portion of the URL providing the path to the UNIX domain socket.
 
         @throw INVALID-TARGET the connection argument contains a URL with an invalid target scheme or unsupported components (username, password, or path)
+
+        @note The constructor is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from
+            the network cannot create the client; a client that the host created and lent connects for the code that
+            it is lent to (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
-    constructor(string connect, *code log, *code dbglog) {
+    constructor(string connect, *code log, *code dbglog) [dom=NETWORK] {
         log_info = log;
         log_debug = dbglog;
         # the environment and the hostname are external information: it is decided when the client is created
@@ -412,6 +425,11 @@ public class TelnetClient {
         }
 
         self.connect = connect;
+        # a UNIX domain socket is a file: not for a creator restricted from the file system (qore#6943)
+        if (connect =~ /^\// && SandboxManager::isCallerRestricted(DOM_FILESYSTEM)) {
+            throw "PERMISSION-DENIED", sprintf("the UNIX domain socket %y cannot be used: the calling code is "
+                "restricted from the FILESYSTEM functional domain", connect);
+        }
         logDbg("server: %y", connect);
     }
 

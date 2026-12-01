@@ -50,13 +50,13 @@
 
 WebSocketClientPollOperationPriv::WebSocketClientPollOperationPriv(QoreObject* self,
         QoreSocketObject* sock, Queue* recv_queue, QoreObject* recv_queue_obj,
-        Queue* send_queue, QoreObject* send_queue_obj)
+        Queue* send_queue, QoreObject* send_queue_obj, size_t max_message_size)
     : SocketPollOperationBase(self),
       sock(sock),
       recv_queue(recv_queue),
       recv_queue_obj(recv_queue_obj),
       send_queue(send_queue),
-      send_queue_obj(send_queue_obj) {
+      send_queue_obj(send_queue_obj), max_frame_size(max_message_size) {
     // All pointers are already ref'd by the QPP constructor
 }
 
@@ -90,23 +90,16 @@ QoreHashNode* WebSocketClientPollOperationPriv::continuePoll(ExceptionSink* xsin
 
     int poll_events = 0;
 
-    // --- Phase 1: Drive active send operation ---
-    if (send_op) {
-#ifdef DEBUG
-        // what another thread's abort() does while the send operation is in progress: it closes the socket under it
-        if (PollStateCloseHook::take(this, "send-poll")) {
-            ExceptionSink abort_xsink;
-            abort(&abort_xsink);
-            abort_xsink.clear();
-            PollStateCloseHook::fired(goalReached());
-        }
-#endif
-        int send_events = qore_socket_poll_events_ops::continuePollEvents(send_op, xsink);
+    // the readiness that the active send operation waits for
+    int send_wait = 0;
+    // drives the active send operation; returns -1 if the operation has failed (the exception is raised)
+    auto drive_send = [&]() -> int {
+        send_wait = qore_socket_poll_events_ops::continuePollEvents(send_op, xsink);
         if (*xsink) {
             setError(xsink);
-            return nullptr;
+            return -1;
         }
-        if (!send_events) {
+        if (!send_wait) {
             // Send complete or failed
             if (send_op->goalReached()) {
                 releaseSendOp(xsink);
@@ -118,11 +111,25 @@ QoreHashNode* WebSocketClientPollOperationPriv::continuePoll(ExceptionSink* xsin
                         "send operation failed without reaching goal");
                 }
                 setError(xsink);
-                return nullptr;
+                return -1;
             }
-        } else {
-            // TLS can require the opposite direction to finish this operation.
-            poll_events |= send_events;
+        }
+        return 0;
+    };
+
+    // --- Phase 1: Drive active send operation ---
+    if (send_op) {
+#ifdef DEBUG
+        // what another thread's abort() does while the send operation is in progress: it closes the socket under it
+        if (PollStateCloseHook::take(this, "send-poll")) {
+            ExceptionSink abort_xsink;
+            abort(&abort_xsink);
+            abort_xsink.clear();
+            PollStateCloseHook::fired(goalReached());
+        }
+#endif
+        if (drive_send()) {
+            return nullptr;
         }
     }
 
@@ -201,6 +208,20 @@ QoreHashNode* WebSocketClientPollOperationPriv::continuePoll(ExceptionSink* xsin
             }
         }
     }
+
+    // --- Phase 2e: Send again after the read ---
+    // a TLS write waits for readability without writing (SOCK_POLLIN) while the read of a partly received TLS record
+    // must be retried first; the receive above can have completed the record, and the peer may send nothing more
+    // before it gets the message, so the send is driven again now that the read has run (TLS can require the
+    // opposite direction to finish this operation: then it waits again; qore#8065)
+    // a receive that failed can have closed the socket: the next pass ends the connection as lost then
+    if (send_wait == SOCK_POLLIN && send_op && !goalReached() && sock->isOpen()) {
+        if (drive_send()) {
+            return nullptr;
+        }
+    }
+    // TLS can require the opposite direction to finish the send operation
+    poll_events |= send_wait;
 
     // --- Phase 2b'': Protocol error ---
     // after a protocol error of the server, the connection ends once the close frame is written: the server's close
@@ -548,7 +569,7 @@ void WebSocketClientPollOperationPriv::processDecodedFrames(ExceptionSink* xsink
         }
 
         // Check frame size limit
-        if (frame.payload && frame.payload->size() > max_frame_size) {
+        if (frame.opcode < WSOP_CLOSE && frame.payload && frame.payload->size() > max_frame_size) {
             if (frame.payload) {
                 frame.payload->deref(xsink);
             }
@@ -853,6 +874,8 @@ void WebSocketClientPollOperationPriv::requestClose(uint16_t code, const char* r
     send_queue->push(xsink, request.release());
     if (!*xsink) {
         close_requested.store(true, std::memory_order_release);
+        // An extension can request a close on the delivery thread while the I/O thread waits for the peer.
+        wakeIoThread(xsink);
     }
 }
 
@@ -1240,6 +1263,7 @@ qclass WebSocketClientPollOperationBase [
 
 //! Creates the WebSocket client poll operation base
 /** @param socket the WebSocket Socket (after upgrade handshake complete)
+    @param max_message_size maximum incoming message size in bytes (0 uses the 16 MiB default)
 
     Creates internal recv and send Queues for communication between the I/O
     thread and handler threads.
@@ -1247,7 +1271,7 @@ qclass WebSocketClientPollOperationBase [
     The socket must be the underlying socket from the HTTPClient, already
     upgraded to WebSocket (HTTP/1.1 transport).
 */
-WebSocketClientPollOperationBase::constructor(Socket[QoreSocketObject] socket) [flags=NAMED_ARGS] {
+WebSocketClientPollOperationBase::constructor(Socket[QoreSocketObject] socket, int max_message_size = 0) [flags=NAMED_ARGS] {
     QoreSocketObject* sock_ptr = *socket;
 
     // Store socket as Qore member for DGC visibility
@@ -1276,7 +1300,8 @@ WebSocketClientPollOperationBase::constructor(Socket[QoreSocketObject] socket) [
 
     self->setPrivate(CID_WEBSOCKETCLIENTPOLLOPERATIONBASE,
         new WebSocketClientPollOperationPriv(self, sock_ptr,
-            recv_q, recv_q_obj, send_q, send_q_obj));
+            recv_q, recv_q_obj, send_q, send_q_obj,
+            max_message_size > 0 ? static_cast<size_t>(max_message_size) : WS_DEFAULT_MAX_FRAME_SIZE));
 }
 
 //! Destroys the object

@@ -25,8 +25,9 @@
 %requires qore >= 1.0
 # need mime definitions
 %requires Mime >= 1.0
-%requires Util >= 1.0
+%requires Util >= 3.0
 %requires(reexport) HttpServerUtil >= 1.0
+%requires FileLocationHandler
 %requires Logger
 %requires AsyncSocketIo
 %requires HttpServerAsyncIo
@@ -467,6 +468,13 @@ log("started listener on %s", lh.desc);
 
 
     @section http1_7 HttpServer 1.7
+    - the methods that add a listener raise \c PERMISSION-DENIED for code restricted from the network, also for
+      the code that a server is lent to (see @ref sandbox_caller_domains;
+      <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
+    - a listener on a UNIX socket path, whose file the listener removes and creates, and the \c cert_loc and
+      \c key_loc locations of a listener are refused to code restricted from the file system, also for a lent server
+      (@ref HttpServer::HttpServer::addListener() "addListener()";
+      <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     - a request holds its server until its response has been handed to the server's I/O: a server that the program
       releases while requests run is destroyed after the last of them, in its thread, and all of them are answered
       (see @ref httpserver_lifetime;
@@ -1713,11 +1721,11 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         #! Protects @ref controller_loggers and the global async I/O controller's logger as servers set and restore it
         static Mutex controller_logger_lck();
 
-        #! The results of getContentEncodingPreferences() by \c Accept-Encoding header value
+        #! The results of getContentEncodingInfo() by \c Accept-Encoding header value
         /** A client sends the same header on every request, so the result is computed once per distinct value; see
             @ref MaxCachedEncodingPreferences
         */
-        static hash<string, hash<string, float>> encoding_preferences_cache();
+        static hash<string, hash<Priv::ContentEncodingInfo>> encoding_preferences_cache();
 
         #! Protects @ref encoding_preferences_cache
         static Mutex encoding_preferences_lck();
@@ -1758,13 +1766,27 @@ public class HttpServer inherits HttpServer::AbstractLogger {
     signalStreamingHandlersToStop() {
         # Copy listeners under lock, then iterate outside to avoid holding lm
         # while calling handler.stop(), which could block or re-enter server state
-        *hash<string, HttpListener> llist;
+        *hash<string, auto> llist;
         {
             lm.enter();
             on_exit lm.exit();
             llist = listeners;
         }
-        map $1.signalHandlersToStop(), llist.iterator();
+        # a listener that was deleted while its stop runs is no value (qore#7760), and is left out, also one that is
+        # deleted by another thread after the test (qore#8017)
+        foreach auto v in (llist.iterator()) {
+            *HttpListener l = v;
+            if (!l) {
+                continue;
+            }
+            try {
+                l.signalHandlersToStop();
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "OBJECT-ALREADY-DELETED") {
+                    rethrow;
+                }
+            }
+        }
     }
 
     #! Returns True if the server passes requests with the given HTTP method to a handler
@@ -2091,6 +2113,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         description of each hash element in the list returned by this method
 
         @throw HTTPSERVER-ADDLISTENER-ERROR missing bind info, duplicate bind address, or duplicate listener name
+        @throw PERMISSION-DENIED a listener's \c node is a UNIX socket path, or its \c cert_loc or \c key_loc is
+        given, and the calling code (or the code that a lent server was lent to) is restricted from the file system or
+        from a functional domain of the location's handler (see @ref Util::check_caller_file_access() and
+        @ref FileLocationHandler::FileLocationHandler::checkCallerLocation() "checkCallerLocation()")
         @throw SOCKET-BIND-ERROR the socket could not be bound to the given address
         @throw HTTPLISTENER-BIND-ERROR the listener could not bind on the given address
         @throw HTTPSERVER-H3-BIND-ERROR the paired QUIC listener of an HTTP/3 listener could not be bound (see
@@ -2104,9 +2130,15 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @ref waitForAsyncIo() manually.
 
         @since HttpServer 0.3.13.1
+
+        @throw PERMISSION-DENIED the calling code (also the code that the server is lent to) is restricted from the
+            network (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
     list<hash<auto>> addListeners(string bind, hash<HttpListenerOptionInfo> info,
             *reference<hash<string, string>> errmap) {
+        # the server listens with the module's access: not for code restricted from the network (qore#6943)
+        check_caller_domain_access(DOM_NETWORK, "adding a listener");
         list<hash<auto>> rv = addListenersAsync(bind, info, \errmap).get();
         if (info.sync) {
             waitForAsyncIo();
@@ -2126,6 +2158,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         of HttpServer::getListenerInfo() for the description of each hash element in the list returned by this method
 
         @throw HTTPSERVER-ADDLISTENER-ERROR missing bind info, duplicate bind address, or duplicate listener name
+        @throw PERMISSION-DENIED a listener's \c node is a UNIX socket path, or its \c cert_loc or \c key_loc is
+        given, and the calling code (or the code that a lent server was lent to) is restricted from the file system or
+        from a functional domain of the location's handler (see @ref Util::check_caller_file_access() and
+        @ref FileLocationHandler::FileLocationHandler::checkCallerLocation() "checkCallerLocation()")
         @throw SOCKET-BIND-ERROR the socket could not be bound to the given address
         @throw HTTPLISTENER-BIND-ERROR the listener could not bind on the given address
         @throw HTTPSERVER-H3-BIND-ERROR the paired QUIC listener of an HTTP/3 listener could not be bound (see
@@ -2145,9 +2181,15 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @endcode
 
         @since HttpServer 1.6
+
+        @throw PERMISSION-DENIED the calling code (also the code that the server is lent to) is restricted from the
+            network (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
     Future addListenersAsync(string bind, hash<HttpListenerOptionInfo> info,
             *reference<hash<string, string>> errmap) {
+        # the server listens with the module's access: not for code restricted from the network (qore#6943)
+        check_caller_domain_access(DOM_NETWORK, "adding a listener");
         return addListenersInternAsync(bind, info, \errmap);
     }
 
@@ -2159,6 +2201,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         description of each hash element in the list returned by this method
 
         @throw HTTPSERVER-ADDLISTENER-ERROR missing bind info, duplicate bind address, or duplicate listener name
+        @throw PERMISSION-DENIED a listener's \c node is a UNIX socket path, or its \c cert_loc or \c key_loc is
+        given, and the calling code (or the code that a lent server was lent to) is restricted from the file system or
+        from a functional domain of the location's handler (see @ref Util::check_caller_file_access() and
+        @ref FileLocationHandler::FileLocationHandler::checkCallerLocation() "checkCallerLocation()")
         @throw SOCKET-BIND-ERROR the socket could not be bound to the given address
         @throw HTTPLISTENER-BIND-ERROR the listener could not bind on the given address
         @throw HTTPSERVER-H3-BIND-ERROR the paired QUIC listener of an HTTP/3 listener could not be bound (see
@@ -2172,8 +2218,14 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @ref waitForAsyncIo() manually.
 
         @since HttpServer 0.3.13.1
+
+        @throw PERMISSION-DENIED the calling code (also the code that the server is lent to) is restricted from the
+            network (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
     list<hash<auto>> addListeners(hash<HttpListenerOptionInfo> info, *reference<hash<string, string>> errmap) {
+        # the server listens with the module's access: not for code restricted from the network (qore#6943)
+        check_caller_domain_access(DOM_NETWORK, "adding a listener");
         list<hash<auto>> rv = addListenersAsync(info, \errmap).get();
         if (info.sync) {
             waitForAsyncIo();
@@ -2189,6 +2241,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         of HttpServer::getListenerInfo() for the description of each hash element in the list returned by this method
 
         @throw HTTPSERVER-ADDLISTENER-ERROR missing bind info, duplicate bind address, or duplicate listener name
+        @throw PERMISSION-DENIED a listener's \c node is a UNIX socket path, or its \c cert_loc or \c key_loc is
+        given, and the calling code (or the code that a lent server was lent to) is restricted from the file system or
+        from a functional domain of the location's handler (see @ref Util::check_caller_file_access() and
+        @ref FileLocationHandler::FileLocationHandler::checkCallerLocation() "checkCallerLocation()")
         @throw SOCKET-BIND-ERROR the socket could not be bound to the given address
         @throw HTTPLISTENER-BIND-ERROR the listener could not bind on the given address
         @throw HTTPSERVER-H3-BIND-ERROR the paired QUIC listener of an HTTP/3 listener could not be bound (see
@@ -2210,8 +2266,14 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @endcode
 
         @since HttpServer 1.6
+
+        @throw PERMISSION-DENIED the calling code (also the code that the server is lent to) is restricted from the
+            network (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
     Future addListenersAsync(hash<HttpListenerOptionInfo> info, *reference<hash<string, string>> errmap) {
+        # the server listens with the module's access: not for code restricted from the network (qore#6943)
+        check_caller_domain_access(DOM_NETWORK, "adding a listener");
         return addListenersInternAsync(info, \errmap);
     }
 
@@ -2222,6 +2284,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         description of the hash returned by this method
 
         @throw HTTPSERVER-ADDLISTENER-ERROR missing bind info, duplicate bind address, or duplicate listener name
+        @throw PERMISSION-DENIED a listener's \c node is a UNIX socket path, or its \c cert_loc or \c key_loc is
+        given, and the calling code (or the code that a lent server was lent to) is restricted from the file system or
+        from a functional domain of the location's handler (see @ref Util::check_caller_file_access() and
+        @ref FileLocationHandler::FileLocationHandler::checkCallerLocation() "checkCallerLocation()")
         @throw SOCKET-BIND-ERROR the socket could not be bound to the given address
         @throw HTTPLISTENER-BIND-ERROR the listener could not bind on the given address
         @throw HTTPSERVER-H3-BIND-ERROR the paired QUIC listener of an HTTP/3 listener could not be bound (see
@@ -2238,8 +2304,14 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         (port \c 0) is one that no IPv4 socket uses.  A program that later binds a specific address of the port, such
         as \c 127.0.0.1, is refused it, also with \c SO_REUSEADDR, on macOS as on Linux.  See
         @ref Qore::Socket::bindINET() "Socket::bindINET()"
+
+        @throw PERMISSION-DENIED the calling code (also the code that the server is lent to) is restricted from the
+            network (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
      */
     hash<auto> addListener(int port) {
+        # the server listens with the module's access: not for code restricted from the network (qore#6943)
+        check_caller_domain_access(DOM_NETWORK, "adding a listener");
         hash<auto> rv = addListenerAsync(port).get();
         # sync defaults to True, so wait for async I/O to be ready
         waitForAsyncIo();
@@ -2253,6 +2325,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         HttpServer::HttpServer::getListenerInfo() for the description of the hash returned by this method
 
         @throw HTTPSERVER-ADDLISTENER-ERROR missing bind info, duplicate bind address, or duplicate listener name
+        @throw PERMISSION-DENIED a listener's \c node is a UNIX socket path, or its \c cert_loc or \c key_loc is
+        given, and the calling code (or the code that a lent server was lent to) is restricted from the file system or
+        from a functional domain of the location's handler (see @ref Util::check_caller_file_access() and
+        @ref FileLocationHandler::FileLocationHandler::checkCallerLocation() "checkCallerLocation()")
         @throw SOCKET-BIND-ERROR the socket could not be bound to the given address
         @throw HTTPLISTENER-BIND-ERROR the listener could not bind on the given address
         @throw HTTPSERVER-H3-BIND-ERROR the paired QUIC listener of an HTTP/3 listener could not be bound (see
@@ -2270,8 +2346,14 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @endcode
 
         @since HttpServer 1.6
+
+        @throw PERMISSION-DENIED the calling code (also the code that the server is lent to) is restricted from the
+            network (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
      */
     Future addListenerAsync(int port) {
+        # the server listens with the module's access: not for code restricted from the network (qore#6943)
+        check_caller_domain_access(DOM_NETWORK, "adding a listener");
         return addListenerInternAsync(<HttpListenerOptionInfo>{
             "service": port,
         });
@@ -2284,13 +2366,17 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         description of the hash returned by this method
 
         @throw HTTPSERVER-ADDLISTENER-ERROR missing bind info, duplicate bind address, or duplicate listener name
+        @throw PERMISSION-DENIED a listener's \c node is a UNIX socket path, or its \c cert_loc or \c key_loc is
+        given, and the calling code (or the code that a lent server was lent to) is restricted from the file system or
+        from a functional domain of the location's handler (see @ref Util::check_caller_file_access() and
+        @ref FileLocationHandler::FileLocationHandler::checkCallerLocation() "checkCallerLocation()")
         @throw SOCKET-BIND-ERROR the socket could not be bound to the given address
         @throw HTTPLISTENER-BIND-ERROR the listener could not bind on the given address
         @throw HTTPSERVER-H3-BIND-ERROR the paired QUIC listener of an HTTP/3 listener could not be bound (see
         @ref httpserverhttp3)
 
         @note if \a sock begins with a "/" character then it is assumed to be a UNIX socket path and the \a family
-        key is ignored
+        key is ignored; the listener removes the file at that path and creates the socket there
 
         @note By default (\c sync: \c True), this method blocks until async I/O is ready to accept connections.
         Set \c sync: \c False in \a opts to add multiple listeners without blocking, then call
@@ -2305,8 +2391,14 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         (port \c 0) is one that no IPv4 socket uses.  A program that later binds a specific address of the port, such
         as \c 127.0.0.1, is refused it, also with \c SO_REUSEADDR, on macOS as on Linux.  See
         @ref Qore::Socket::bindINET() "Socket::bindINET()"
+
+        @throw PERMISSION-DENIED the calling code (also the code that the server is lent to) is restricted from the
+            network (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
      */
     hash<auto> addListener(hash<HttpListenerOptionInfo> opts) {
+        # the server listens with the module's access: not for code restricted from the network (qore#6943)
+        check_caller_domain_access(DOM_NETWORK, "adding a listener");
         hash<auto> rv = addListenerAsync(opts).get();
         if (opts.sync) {
             waitForAsyncIo();
@@ -2321,6 +2413,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         HttpServer::HttpServer::getListenerInfo() for the description of the hash returned by this method
 
         @throw HTTPSERVER-ADDLISTENER-ERROR missing bind info, duplicate bind address, or duplicate listener name
+        @throw PERMISSION-DENIED a listener's \c node is a UNIX socket path, or its \c cert_loc or \c key_loc is
+        given, and the calling code (or the code that a lent server was lent to) is restricted from the file system or
+        from a functional domain of the location's handler (see @ref Util::check_caller_file_access() and
+        @ref FileLocationHandler::FileLocationHandler::checkCallerLocation() "checkCallerLocation()")
         @throw SOCKET-BIND-ERROR the socket could not be bound to the given address
         @throw HTTPLISTENER-BIND-ERROR the listener could not bind on the given address
         @throw HTTPSERVER-H3-BIND-ERROR the paired QUIC listener of an HTTP/3 listener could not be bound (see
@@ -2341,8 +2437,14 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @endcode
 
         @since HttpServer 1.6
+
+        @throw PERMISSION-DENIED the calling code (also the code that the server is lent to) is restricted from the
+            network (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
      */
     Future addListenerAsync(hash<HttpListenerOptionInfo> opts) {
+        # the server listens with the module's access: not for code restricted from the network (qore#6943)
+        check_caller_domain_access(DOM_NETWORK, "adding a listener");
         return addListenerInternAsync(opts);
     }
 
@@ -2358,10 +2460,20 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @return a hash with \c port and \c name keys
 
         @throw HTTP3-ERROR if certificate/key missing
+        @throw PERMISSION-DENIED the calling code (also the code that the server is lent to) is restricted from the
+            network (see @ref sandbox_caller_domains,
+            <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
 
         @since Qore 3.0
     */
     hash<auto> addQuicListener(hash<HttpListenerOptionInfo> opts, int port = 0) {
+        # the server listens with the module's access: not for code restricted from the network (qore#6943)
+        check_caller_domain_access(DOM_NETWORK, "adding a listener");
+        return addQuicListenerIntern(opts, port);
+    }
+
+    #! Adds a QUIC listener; the caller's network domain was checked
+    private:internal hash<auto> addQuicListenerIntern(hash<HttpListenerOptionInfo> opts, int port = 0) {
         if (!opts.cert || !opts.key) {
             throw "HTTP3-ERROR", "QUIC requires SSL certificate and private key for TLS 1.3";
         }
@@ -2491,10 +2603,26 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     }
 
     #! returns a hash of listener information
-    /** @return a hash of listener info hashes keyed by listener ID; see the return value of HttpServer::getListenerInfo() for the description of each hash value
+    /** @return a hash of listener info hashes keyed by listener ID; see the return value of HttpServer::getListenerInfo() for the description of each hash value; a listener that was deleted while its stop runs is left out
      */
     hash<string, hash<auto>> getListeners() {
-        return (map {$1.key: $1.value.getInfo()}, listeners.pairIterator()) ?? {};
+        hash<string, hash<auto>> rv = {};
+        foreach hash<auto> i in (listeners.pairIterator()) {
+            # a listener that was deleted while its stop runs is no value (qore#7760), and is left out (qore#8017),
+            # also one that another thread deletes after the test
+            *HttpListener l = i.value;
+            if (!l) {
+                continue;
+            }
+            try {
+                rv{i.key} = l.getInfo();
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "OBJECT-ALREADY-DELETED") {
+                    rethrow;
+                }
+            }
+        }
+        return rv;
     }
 
     #! returns a hash of information about the listener given the listener ID
@@ -2509,6 +2637,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         - \c port: an integer port number if available (note that this key is not present when retrieving information about UNIX sockets)
         - \c family: the network address family (see @ref network_address_family_constants "Network Address Family Constants")
         - \c familystr: a string describing the network address family (ex: "ipv4")
+        - \c v6only: (IPv6 listeners only) @ref True "True" if the listener accepts only IPv6 clients, @ref False "False" if it is a dual-stack listener that also accepts IPv4 clients; see the \c v6only key of the @ref socket_info_hash "socket information hash"
         - \c proto: the protocol used; either \c "http" or \c "https" for secure listeners
         - \c id: the listener ID
         - \c bind: the bind specification used
@@ -2801,6 +2930,96 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
 
     # only called from the listeners - do not call externally
     listenerStopped(HttpListener l) {
+        listenerStoppedIntern(string(l.getID()), l.uniqueHash(), l.getAddress(), l.getName());
+    }
+
+    #! @cond nodoc
+    #! Ends the stop of a listener that was deleted while its stop ran; only called from the listeners (qore#8017)
+    /** A deleted listener is no value for its class type (qore#7760), and its stop, which runs as its own code, can
+        no longer call it (its destructor's stop returns at once, as the stop is in progress): the stop is ended here,
+        by the listener's ID and hash, with the steps of the listener's own stop that are left: the listener accepts
+        no new connection, its connections are closed, the requests whose handlers run are waited for and the
+        connections that their results registered are closed too, and the listener is removed from the async I/O
+        controller and from the server, whose stop it no longer holds (see listenerStopped()).  An error in a step is
+        logged unless \a silent is set, and the next steps are taken.
+
+        @param id the ID of the listener
+        @param lhash the unique hash of the listener, by which the async I/O controller finds it
+        @param address the bind address of the listener
+        @param name the name of the listener
+        @param end_threads the call that waits for the listener's connection threads and stops its dedicated socket
+        handlers, which the listener's stop could no longer run
+        @param silent if @ref True, nothing is logged
+
+        @return @ref True if this call ended the stop, @ref False if the listener was no longer registered
+    */
+    bool endDeletedListenerStop(int id, string lhash, auto address, string name, code<nothing()> end_threads,
+            *bool silent) {
+        string lid = string(id);
+        # the paired QUIC listener, whose stop waits for its requests and so runs without lm, as in the listener's own
+        # stop (HttpListener::stopConnections())
+        *HttpListener quic_l;
+        {
+            lm.enter();
+            on_exit lm.exit();
+            if (!listeners.hasKey(lid)) {
+                return False;
+            }
+            if (quic_listener_map.hasKey(lid)) {
+                quic_l = listeners{string(quic_listener_map{lid})};
+            }
+        }
+        if (asyncIo) {
+            list<hash<auto>> steps = (
+                {"action": "refusing new connections", "call": sub () { asyncIo.stopAccepting(lhash); }},
+                {"action": "closing the connections", "call": sub () { asyncIo.closeListenerConnections(lhash); }},
+                {"action": "waiting for the requests", "call": sub () { asyncIo.waitListenerDispatches(lhash); }},
+                {"action": "closing the connections", "call": sub () { asyncIo.closeListenerConnections(lhash); }},
+            );
+            foreach hash<auto> step in (steps) {
+                try {
+                    step.call();
+                } catch (hash<ExceptionInfo> ex) {
+                    if (!silent) {
+                        logError("deleted listener %d: error %s: %s: %s: %s", id, step.action, get_ex_pos(ex),
+                            ex.err, ex.desc);
+                    }
+                }
+            }
+        }
+        if (quic_l) {
+            try {
+                quic_l.stop(silent);
+            } catch (hash<ExceptionInfo> ex) {
+                if (!silent) {
+                    logError("deleted listener %d: error stopping its QUIC listener: %s: %s: %s", id, get_ex_pos(ex),
+                        ex.err, ex.desc);
+                }
+            }
+        }
+        try {
+            end_threads();
+        } catch (hash<ExceptionInfo> ex) {
+            if (!silent) {
+                logError("deleted listener %d: error ending its connection threads: %s: %s: %s", id, get_ex_pos(ex),
+                    ex.err, ex.desc);
+            }
+        }
+        listenerStoppedIntern(lid, lhash, address, name);
+        if (!silent) {
+            log("deleted listener %d (%y) stopped", id, name);
+        }
+        return True;
+    }
+    #! @endcond
+
+    #! Removes a listener whose stop has ended from the async I/O controller and from the server
+    /** @param lid the ID of the listener
+        @param lhash the unique hash of the listener
+        @param address the bind address of the listener
+        @param name the name of the listener
+    */
+    private listenerStoppedIntern(string lid, string lhash, auto address, string name) {
         # decrement listener count (guard against double-call from async cleanup + stop)
         on_exit {
             try {
@@ -2819,29 +3038,29 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         # the reservation of the stop (see reserveListenerStopUnlocked()) ends, and the calls that wait for the stop
         # return, also when an exception is raised below; the listener no longer drains (qore#7692)
         on_exit {
-            if (*Counter reserved = remove stop_reserved{l.getID()}) {
+            if (*Counter reserved = remove stop_reserved{lid}) {
                 Priv::StopReservation::end(reserved);
             }
-            remove draining_lids{l.getID()};
+            remove draining_lids{lid};
             listeners_draining = boolean(draining_lids);
         }
 
-        # Remove listener from async I/O controller if running
+        # Remove listener from async I/O controller if running; it is found by its hash, also when it was deleted
+        # (qore#8017)
         if (asyncIo) {
             try {
-                asyncIo.removeListener(l);
+                asyncIo.removeListener(lhash);
             } catch (hash<ExceptionInfo> ex) {
                 # Ignore error if listener was not registered (can happen during shutdown); another error does not
                 # keep the listener's paired QUIC listener from being stopped below (qore#7690)
                 if (ex.err != "CONTROLLER-REMOVE-LISTENER-ERROR"
                         && ex.err != "ASYNCSOCKETIO-CANCEL-ERROR") {
-                    logError("error removing listener %d from the async I/O controller: %s: %s: %s", l.getID(),
+                    logError("error removing listener %s from the async I/O controller: %s: %s: %s", lid,
                         get_ex_pos(ex), ex.err, ex.desc);
                 }
             }
         }
 
-        string lid = string(l.getID());
         {
             fast_routes_lock.lock();
             on_exit fast_routes_lock.unlock();
@@ -2866,8 +3085,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             # Stop the QUIC listener if it still exists.
             # NOTE: stop() triggers the QUIC listener's own listenerStopped()
             # flow which removes it from listeners{}, nmap{}, and smap{}.
-            if (listeners.hasKey(string(quic_lid))) {
-                HttpListener quic_l = listeners{quic_lid};
+            # a QUIC listener that was deleted while its stop runs is no value (qore#7760): its stop is ended by its own
+            # stop thread (qore#8017)
+            *HttpListener quic_l = listeners{quic_lid};
+            if (quic_l) {
                 try {
                     quic_l.stop();
                 } catch (hash<ExceptionInfo> ex) {
@@ -2885,10 +3106,19 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             }
         }
 
-        delete smap.(l.getAddress());
-        remove listeners.(l.getID());
-        remove nmap.(l.getName());
-        #printf("stopped %s c=%y\n", l.getAddress(), c.getCount());
+        # the bind addresses of the listener: a listener added on a random port (service "0") is renamed to the port
+        # that it was given, which its own address (getAddress()) does not follow, so the entries are found by the ID
+        # that they map to; one that stayed in smap after the stop made the next listener on the port refuse to bind
+        # (qore#8055); the ID is the listener's (lid), not taken from the listener object, which a request may have
+        # deleted (qore#8017)
+        int stopped_id = lid.toInt();
+        foreach string bind_key in (keys smap) {
+            if (smap{bind_key} == stopped_id) {
+                remove smap{bind_key};
+            }
+        }
+        remove listeners{lid};
+        remove nmap{name};
     }
 
     #! Stops the HTTP server and releases all resources, letting the requests in progress finish first
@@ -3062,7 +3292,21 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 lm.exit();
             }
 
-            map $1.stop(), listeners.iterator();
+            # a listener that was deleted while its stop runs is no value (qore#7760): its stop thread ends the stop
+            # by its ID (endDeletedListenerStop(), qore#8017); so does one that a request deletes after the test
+            foreach auto v in (listeners.iterator()) {
+                *HttpListener l = v;
+                if (!l) {
+                    continue;
+                }
+                try {
+                    l.stop();
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "OBJECT-ALREADY-DELETED") {
+                        rethrow;
+                    }
+                }
+            }
         }
 
         # Wait for all listener stopped callbacks outside of lm scope to avoid deadlock
@@ -3101,8 +3345,20 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         {
             lm.enter();
             on_exit lm.exit();
-            foreach HttpListener l in (listeners.iterator()) {
-                handlers += l.getDedicatedSocketHandlers();
+            # a listener that was deleted is no value (qore#7760), and has no handlers left (qore#8017), also one that
+            # a request deletes after the test
+            foreach auto v in (listeners.iterator()) {
+                *HttpListener l = v;
+                if (!l) {
+                    continue;
+                }
+                try {
+                    handlers += l.getDedicatedSocketHandlers();
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "OBJECT-ALREADY-DELETED") {
+                        rethrow;
+                    }
+                }
             }
         }
         HttpListener::closeHandlerConnections(handlers, NOTHING, sub (string fmt, ...) {
@@ -3126,12 +3382,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             lm.enter();
             on_exit lm.exit();
 
-            id = smap{bind};
-            if (!id) {
-                id = nmap{bind};
-            }
+            # the ID of the first listener is 0: it is tested for existence, not for truth (qore#8055)
+            id = smap{bind} ?? nmap{bind};
 
-            if (!id) {
+            if (!exists id) {
                 throw "INVALID-LISTENER-ERROR", sprintf("there is no listener with name or bind address %y", bind);
             }
             l = reserveListenerStopUnlocked(id, \in_progress);
@@ -3184,9 +3438,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @ref HttpServerAsyncIo::HttpAsyncTarget::saveDispatchContext() "saveDispatchContext()" raises an exception is
         not answered, its HTTP/1.1 connection is closed, and the stop waits only until it is closed (qore#7769); a
         request that is still queued in the server's handler pool when the server stops is run by the server's stop,
-        except when the server is stopped in one of its own requests and the thread that stops its handler pool cannot
-        be started (a thread limit): the pool then cancels the requests still queued when it is destroyed, and a stop
-        of their listener that runs then waits for them without end (qore#7784)
+        or, when the server is stopped in one of its own requests and the thread that stops its handler pool cannot be
+        started (a thread limit), by the pool, which then keeps running until its queued requests have run; a request
+        whose queued task the pool cancels is not answered, its connection is closed, and the stop does not wait for
+        it (qore#7784)
 
         @note Stops of listeners that wait for each other (a request of listener A stops listener B while a request of
         B stops A, or a cycle of more listeners) wait forever: each stop waits for the requests of its listener
@@ -3266,13 +3521,20 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         if (!listeners.hasKey(id)) {
             throw "INVALID-LISTENER-ERROR", sprintf("there is no listener with ID %d", id);
         }
+        # a listener that was deleted while its stop runs is no value (qore#7760): its stop, which the server ends,
+        # is waited for (qore#8017)
+        *HttpListener l = listeners{id};
         if (stop_reserved{id}) {
             # a call in a request of the listener (or of its paired QUIC listener) does not wait for the stop, which
             # waits for that request; nor does a call in a thread that held lm already (the stop's end needs it, see
             # listenerStopped())
-            if (lm.numInside() == 1 && !listeners{id}.isRequestOfListener()) {
+            # a listener that was deleted cannot tell: a call in any request does not wait then (qore#8017)
+            if (lm.numInside() == 1 && (l ? !l.isRequestOfListener() : !Priv::current_request)) {
                 in_progress = stop_reserved{id};
             }
+            return;
+        }
+        if (!l) {
             return;
         }
         if (protect_last_listener) {
@@ -3287,8 +3549,8 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             }
         }
         stop_reserved{id} = new Counter(1);
-        listeners{id}.setStopReservation(stop_reserved{id});
-        return listeners{id};
+        l.setStopReservation(stop_reserved{id});
+        return l;
     }
 
 %ifdef QoreDebug
@@ -3930,8 +4192,10 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
         lm.enter();
         on_exit lm.exit();
 
-        foreach HttpListener l in (listeners.iterator()) {
-            if (l.getHandlerView() === view) {
+        # a listener that was deleted while its stop runs is no value (qore#7760), and is left out (qore#8017)
+        foreach auto v in (listeners.iterator()) {
+            *HttpListener l = v;
+            if (l && l.getHandlerView() === view) {
                 return l;
             }
         }
@@ -4145,14 +4409,15 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
         self.maskfunc = maskfunc;
     }
 
-    #! Returns supported encodings in decreasing quality order, by ContentEncodingPreference on ties
+    #! Returns the content encodings of a response that an \c Accept-Encoding header value accepts
     /** The result depends only on the header value and every request of a client carries the same one, so it is
-        computed once per distinct value (see @ref encoding_preferences_cache)
+        computed once per distinct value (see @ref encoding_preferences_cache), with what each request takes from it
+        (qore#5759)
     */
-    private static hash<string, float> getContentEncodingPreferences(*string header) {
+    private static hash<Priv::ContentEncodingInfo> getContentEncodingInfo(*string header) {
         string key = header ?? "";
         if (key.size() > MaxCachedEncodingHeaderLength) {
-            return computeContentEncodingPreferences(header);
+            return computeContentEncodingInfo(header);
         }
         {
             encoding_preferences_lck.lock();
@@ -4161,7 +4426,7 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
                 return encoding_preferences_cache{key};
             }
         }
-        hash<string, float> rv = computeContentEncodingPreferences(header);
+        hash<Priv::ContentEncodingInfo> rv = computeContentEncodingInfo(header);
         {
             encoding_preferences_lck.lock();
             on_exit encoding_preferences_lck.unlock();
@@ -4173,7 +4438,32 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
         return rv;
     }
 
-    #! Computes the result of getContentEncodingPreferences() for a header value
+    #! Computes the result of getContentEncodingInfo() for a header value
+    private static hash<Priv::ContentEncodingInfo> computeContentEncodingInfo(*string header) {
+        hash<string, float> preferences = computeContentEncodingPreferences(header);
+        hash<Priv::ContentEncodingInfo> rv = <Priv::ContentEncodingInfo>{
+            "identity_acceptable": (preferences.identity ?? 1.0) > 0.0,
+        };
+        # the encodings in the order of preference up to identity, with a weight above zero
+        hash<string, bool> acceptable;
+        foreach string encoding in (keys preferences) {
+            if (preferences{encoding} <= 0.0) {
+                continue;
+            }
+            if (encoding == "identity") {
+                break;
+            }
+            if (!rv.encoding) {
+                rv.encoding = encoding;
+            }
+            acceptable{encoding} = True;
+        }
+        rv.acceptable = acceptable;
+        rv.weights = map {$1: preferences{$1}}, keys acceptable;
+        return rv;
+    }
+
+    #! Returns supported encodings in decreasing quality order, by ContentEncodingPreference on ties
     private static hash<string, float> computeContentEncodingPreferences(*string header) {
         hash<string, float> weights;
         foreach string item in ((header ?? "").split(",")) {
@@ -4358,13 +4648,29 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         if (created) {
             # a listener added from now on attaches the routes itself (see addListenerIntern()); the existing ones
             # are attached here, except those that serve only their own handlers (qore#7690)
-            *hash<string, HttpListener> llist;
+            *hash<string, auto> llist;
             {
                 lm.enter();
                 on_exit lm.exit();
                 llist = listeners;
             }
-            map $1.setHttpFastRoutes(routes), llist.iterator(), !$1.ownHandlersOnly();
+            # a listener that was deleted while its stop runs is no value (qore#7760), and is left out, also one that
+            # is deleted by another thread after the test (qore#8017)
+            foreach auto v in (llist.iterator()) {
+                *HttpListener l = v;
+                if (!l) {
+                    continue;
+                }
+                try {
+                    if (!l.ownHandlersOnly()) {
+                        l.setHttpFastRoutes(routes);
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "OBJECT-ALREADY-DELETED") {
+                        rethrow;
+                    }
+                }
+            }
             # the sockets of the QUIC listeners (their sessions are created from them)
             list<Socket> usocks;
             {
@@ -4718,14 +5024,19 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         remove hdr."Alt-Svc";
 
         # the responses of the fast routes carry the listener's Alt-Svc header too
-        list<HttpListener> targets;
+        list<auto> targets;
         {
             fast_routes_lock.lock();
             on_exit fast_routes_lock.unlock();
             targets = alt_svc_targets.values();
         }
-        foreach HttpListener l in (targets) {
-            applyAltSvcToFastRoutes(l);
+        # a listener that was deleted while its stop runs is no value (qore#7760), and is left out (qore#8017), also
+        # one that another thread deletes after the test (see applyAltSvcToFastRoutes())
+        foreach auto v in (targets) {
+            *HttpListener l = v;
+            if (l) {
+                applyAltSvcToFastRoutes(l);
+            }
         }
     }
 
@@ -4733,12 +5044,13 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     /** The sockets accepted from the listener, also those that are open, use it.  A listener whose socket is being
         stopped is ignored.
     */
-    private applyAltSvcToFastRoutes(HttpListener l) {
-        *string value = listener_alt_svc{string(l.getID())};
+    private applyAltSvcToFastRoutes(*HttpListener l) {
+        # a listener deleted by another thread (qore#8017) raises OBJECT-ALREADY-DELETED here too
         try {
+            *string value = listener_alt_svc{string(l.getID())};
             l.setHttpFastExtraHeaders(value ? {"Alt-Svc": value} : NOTHING);
         } catch (hash<ExceptionInfo> ex) {
-            # a listener that is being stopped
+            # a listener that is being stopped, or that was deleted
         }
     }
 
@@ -4848,8 +5160,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     /** @throw INVALID-LISTENER-ERROR invalid listener bind address
     */
     private int getListenerIdFromBindUnlocked(string bind) {
-        *int id;
-        if (!(id = (smap{bind} ?? nmap{bind}))){
+        # the ID of the first listener is 0: it is tested for existence, not for truth (qore#8055)
+        *int id = smap{bind} ?? nmap{bind};
+        if (!exists id) {
             throw "INVALID-LISTENER-ERROR", sprintf("there is no listener with name or bind address %y", bind);
         }
         return id;
@@ -4912,7 +5225,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         lm.enter();
         on_exit lm.exit();
 
-        if (smap{sock}) {
+        if (exists smap{sock}) {
             throw "HTTPSERVER-ADDLISTENER-ERROR", sprintf("cannot add listener on %y; there is already an existing listener with this bind address", sock);
         }
 
@@ -4940,7 +5253,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         int id = seqListeners.next();
         info.name = base_name + sprintf("-%d", id);
 
-        if (nmap{info.name}) {
+        if (exists nmap{info.name}) {
             throw "HTTPSERVER-ADDLISTENER-ERROR",
                 sprintf("there is already an active listener with name %y", info.name);
         }
@@ -5046,6 +5359,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     if (info.additional_info) {
                         quic_opts.additional_info = info.additional_info;
                     }
+                    # the public method, which a subclass can override; the caller's network domain was checked
                     hash<auto> quic_info = addQuicListener(quic_opts, linfo.port);
                     quic_port_map{id} = quic_info.port;
                     quic_alt_svc_max_age{id} = quic_info.alt_svc_max_age;
@@ -5898,24 +6212,15 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
 
         # Protocol header parsers expose encoding names but discard their q-values. Select
         # once from the original header so HTTP/1, HTTP/2, and HTTP/3 all honor exclusions.
-        hash<string, float> preferences = getContentEncodingPreferences(http_get_field(hdr, "accept-encoding"));
-        cx."identity-acceptable" = (preferences.identity ?? 1.0) > 0.0;
-        hash<string, bool> acceptable;
-        foreach string encoding in (keys preferences) {
-            if (preferences{encoding} <= 0.0) {
-                continue;
-            }
-            if (encoding == "identity") {
-                break;
-            }
-            if (!cx.encoding) {
-                cx.encoding = encoding;
-            }
-            acceptable{encoding} = True;
+        hash<Priv::ContentEncodingInfo> encoding_info = getContentEncodingInfo(http_get_field(hdr,
+            "accept-encoding"));
+        cx."identity-acceptable" = encoding_info.identity_acceptable;
+        if (!cx.encoding && encoding_info.encoding) {
+            cx.encoding = encoding_info.encoding;
         }
-        cx."header-info"."accept-encoding" = acceptable;
+        cx."header-info"."accept-encoding" = encoding_info.acceptable;
         # the weight of each acceptable encoding, and the levels for a handler that compresses its own stream
-        cx."header-info"."accept-encoding-weights" = map {$1: preferences{$1}}, keys acceptable;
+        cx."header-info"."accept-encoding-weights" = encoding_info.weights;
         cx."compression-levels" = compression_levels;
 
         # the effective maximum request body size of the listener, read once per request so a change made with
@@ -6000,7 +6305,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 return;
             } else {
                 hi = handlers.findHandler(hdr, \score, False, \root_path);
-                if (score < 3) {
+                # the dynamic handlers are searched only if there are any: a server without them does not take their
+                # lock and pass the references of the call for each request (qore#5759); a dynamic handler that is
+                # set while this request runs serves the requests that read it as set
+                if (score < 3 && dhandlers.handlers) {
                     *HandlerInfo dhi = dhandlers.findHandler(hdr, \score, \dhh, \root_path);
                     if (dhi)
                         hi = dhi;
@@ -7421,12 +7729,16 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         refs.target @= asyncTarget;
         return sub (code<nothing()> c) {
             # work of the module cleanup that leaves the end to another thread hands itself over to it (qore#7239)
-            c = AsyncIoController::wrapModuleCleanupWork(c);
+            # the code is handed over to the wrapper, so that this frame keeps no reference to it
+            *code<nothing()> w = AsyncIoController::wrapModuleCleanupWork(remove c);
             *HttpServerAsyncIo::HttpAsyncSocketIoController ctrl = refs.ctrl;
             *HttpServerAsyncIo::HttpAsyncTarget target = refs.target;
             if (ctrl && target) {
+                # the code is handed over to the task that runs it, and given back only if the submission fails, so
+                # that it is released in the worker, not in this thread (qore#7986)
+                *code<nothing()> unsubmitted;
                 try {
-                    ctrl.submitToHandlerPool(target, c);
+                    ctrl.submitToHandlerPoolOrGiveBack(target, remove w, \unsubmitted);
                     return;
                 } catch (hash<ExceptionInfo> ex) {
                     # code that may not be run in another thread is refused, never run elsewhere (qore#7056)
@@ -7434,16 +7746,21 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         rethrow;
                     }
                     # the pool is stopping or refuses the task: run it on a thread of its own
+                    w = remove unsubmitted;
+                    if (!w) {
+                        # a task took the code: it runs there
+                        return;
+                    }
                 }
             }
             try {
-                background c();
+                background w();
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "PERMISSION-DENIED") {
                     rethrow;
                 }
                 # no thread can be started (a thread limit): the end must still run, so it runs here
-                c();
+                w();
             }
         };
     }
@@ -8376,6 +8693,14 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         self.name = opts.name;
         self.handleRequest = handleRequest;
         handler_view = new HttpListenerHandlerView(self);
+        # the locations are the caller's input, also for a server that the host lent, and also when the certificate
+        # is given as well: the listener reads them again when its certificate is reloaded (qore#6980)
+        if (opts.cert_loc) {
+            FileLocationHandler::checkCallerLocation(opts.cert_loc);
+        }
+        if (opts.key_loc) {
+            FileLocationHandler::checkCallerLocation(opts.key_loc);
+        }
         if (opts.cert_loc && !opts.cert) {
             opts += http_get_ssl_objects(opts.cert_loc, opts.key_loc, opts.key_password);
         }
@@ -8440,6 +8765,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             } else {
                 socket = opts.node;
                 if (opts.node =~ /^\//) {
+                    # the path of a UNIX domain socket is a file that the listener removes and creates: refused to a
+                    # caller restricted from the file system (qore#6980)
+                    check_caller_file_access(sprintf("the UNIX socket path %y of a listener", opts.node));
                     # try to unlink the file first if it's a UNIX domain socket
                     unlink(opts.node);
                     bindUNIX(opts.node);
@@ -9424,6 +9752,17 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             own_request.releaseForStop(cThreads);
         }
 
+        # the stop holds the server until it has notified it (qore#7509): the stop calls the server, and a reference
+        # that such a call takes was the last one once the requests that the stop waits for had released theirs, so
+        # the server was destroyed in the stop before the stop had released the server's count of the listener, which
+        # the destructor's stop waits for; the hold is released last (on_exit blocks run in reverse order); it is
+        # taken when the stop starts, below
+        *HttpServer server_hold;
+        # what the stop needs to end if the listener is deleted while the stop runs, read when it starts, with the
+        # lock that marks the stop as started: the destructor's stop of a listener whose stop is in progress returns
+        # at once, and leaves an object that this stop, which runs as its code, can no longer call; the stop is then
+        # ended by the listener's ID and hash (see endDeletedStop(), qore#8017)
+        hash<auto> deleted_stop;
         {
             m.lock();
             on_exit m.unlock();
@@ -9437,32 +9776,173 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             }
 
             exit = True;
+            server_hold = serv;
+
+            # no dedicated socket handler is registered from here on (see registerDedicatedSocket()); the handlers
+            # are taken as they are, also one that was deleted, which getDeletedThreadsEnd() leaves out, so that this
+            # raises no exception before the stop's end is set up below
+            deleted_stop = {
+                "id": id,
+                "hash": self.uniqueHash(),
+                "address": socket,
+                "name": name,
+                "wg": server_stop_wg,
+                "reservation": stop_reservation,
+                "cthreads": cThreads,
+                "dthreads": dThreads,
+                "handlers": shh,
+                "stopc": stopc,
+                "started": started,
+            };
         }
 
-        # the stop holds the server until it has notified it (qore#7509): the stop calls the server, and a reference
-        # that such a call takes was the last one once the requests that the stop waits for had released theirs, so
-        # the server was destroyed in the stop before the stop had released the server's count of the listener, which
-        # the destructor's stop waits for; the hold is released last (on_exit blocks run in reverse order)
-        *HttpServer server_hold = serv;
+        # set when the listener was deleted while the stop runs
+        bool deleted;
+        # the steps of finishStop() that have run, which the end of the stop of a deleted listener does not run again
+        hash<auto> finished = {};
         on_exit remove server_hold;
         # the stop ends with the server's notification also when it raises an exception: the server waits for the
         # stop of each of its listeners (qore#7690)
-        on_exit finishStop(silent);
+        on_exit {
+            if (!deleted) {
+                try {
+                    finishStop(silent, \finished);
+                } catch (hash<ExceptionInfo> ex) {
+                    *HttpListener live = self;
+                    if (!HttpListener::deletedInStop(live)) {
+                        rethrow;
+                    }
+                    deleted = True;
+                }
+            }
+            if (deleted) {
+                HttpListener::endDeletedStop(server_hold, deleted_stop, finished, silent);
+            }
+        }
         # the requests in progress are waited for and the connections of the listener are stopped also when an
         # exception is raised below, before the server is notified (on_exit blocks run in reverse order)
-        on_exit stopConnections(silent);
-
-        # no new connection or session is accepted from here on, before the stop waits for the requests in progress;
-        # the listener is no longer advertised as an HTTP/3 alternative service (qore#7690); best effort: an error
-        # here does not prevent the stop
-        serverCall("refusing new connections", "stopListenerAccepting",
-            sub (HttpServer s) { s.stopListenerAccepting(self); }, silent);
-
-        # test hook (a debug build of the library only): the listener is marked as stopping, so that another stop
-        # returns at once, and accepts no new connection (see dbgSetStoppingHook())
-        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_stopping_hook) {
-            dbg_stopping_hook(self);
+        on_exit if (!deleted) {
+            try {
+                stopConnections(silent);
+            } catch (hash<ExceptionInfo> ex) {
+                *HttpListener live = self;
+                if (!HttpListener::deletedInStop(live)) {
+                    rethrow;
+                }
+                deleted = True;
+            }
         }
+
+        try {
+            # no new connection or session is accepted from here on, before the stop waits for the requests in
+            # progress; the listener is no longer advertised as an HTTP/3 alternative service (qore#7690); best
+            # effort: an error here does not prevent the stop
+            serverCall("refusing new connections", "stopListenerAccepting",
+                sub (HttpServer s) { s.stopListenerAccepting(self); }, silent);
+            # the server's reservation of the stop, which it may have set above, for the end of the stop of a deleted
+            # listener (see endDeletedStop())
+            deleted_stop.reservation = stop_reservation ?? deleted_stop.reservation;
+
+            # test hook (a debug build of the library only): the listener is marked as stopping, so that another stop
+            # returns at once, and accepts no new connection (see dbgSetStoppingHook())
+            if (Option::HAVE_LIBRARY_DEBUGGING && dbg_stopping_hook) {
+                dbg_stopping_hook(self);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            *HttpListener live = self;
+            if (!HttpListener::deletedInStop(live)) {
+                rethrow;
+            }
+            deleted = True;
+        }
+    }
+
+    #! Returns @ref True if the listener, as the stop reads it, was deleted (qore#8017)
+    /** A deleted listener is no value (qore#7760), and it can no longer be called
+
+        @param live the listener as the stop reads it (@ref nothing if it was deleted)
+    */
+    private static bool deletedInStop(*HttpListener live) {
+        return !live;
+    }
+
+    #! Ends the stop of a listener that was deleted while the stop ran (qore#8017)
+    /** A static method, as the listener can no longer be called: the server ends the stop by the listener's ID and
+        hash (see HttpServer::endDeletedListenerStop()), and the listener's connection threads are waited for and its
+        dedicated socket handlers are stopped (see getDeletedThreadsEnd()).  A server whose destructor runs in another
+        thread refuses the call (qore#7509), and stops the async I/O controller and its listeners itself: the threads
+        and handlers are ended here then, and the server's count of the listener and its reservation of the
+        listener's stop are released here, as finishStop() does.  The steps of finishStop() that have run are not run
+        again; the stop notification is called if finishStop() did not call it and the stop of the listener was ended
+        here.
+
+        @param server the server, if it still existed when the stop started
+        @param st what the stop read before it started
+        @param finished the steps of finishStop() that have run: \c notified (the server was notified or its refusal
+        was handled) and \c stopc (the stop notification was called)
+        @param silent if @ref True, nothing is logged
+    */
+    private static endDeletedStop(*HttpServer server, hash<auto> st, hash<auto> finished, *bool silent) {
+        bool ended = True;
+        if (server && !finished.notified) {
+            code<nothing()> end_threads = HttpListener::getDeletedThreadsEnd(st);
+            try {
+                ended = server.endDeletedListenerStop(st.id, st.hash, st.address, st.name, end_threads, silent);
+            } catch (hash<ExceptionInfo> ex) {
+                if (!HttpListener::refusedCall(ex, "endDeletedListenerStop")) {
+                    rethrow;
+                }
+                # the server's count of the listener and its reservation are released also if the end of the threads
+                # raises an exception
+                on_exit HttpListener::releaseServerStop(st.wg, st.reservation);
+                end_threads();
+            }
+        }
+        # the stop notification, which is called only for a listener that started (qore#7430); it is not logged: the
+        # listener is gone, and the server may be
+        if (ended && !finished.stopc && st.stopc && st.started) {
+            try {
+                call_function(st.stopc, st.name);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+    }
+
+    #! Returns the call that ends the connection threads and the dedicated socket handlers of a deleted listener
+    /** As the end of stopConnections() does: the connection threads are waited for, the connections of the
+        dedicated socket handlers are closed with their protocol's closing handshake, the handlers are stopped, and
+        their threads are waited for (qore#8017).  Errors are ignored: the listener is gone, and the server may be.
+
+        @param st what the stop of the listener read before it started
+    */
+    private static code<nothing()> getDeletedThreadsEnd(hash<auto> st) {
+        return sub () {
+            WaitGroup ct = st.cthreads;
+            ct.wait();
+            # the handlers by their unique hashes; a handler that was deleted is no value (qore#7760), and is left out
+            hash<string, AbstractHttpSocketHandlerInterface> handlers = {};
+            foreach auto v in (st.handlers.iterator()) {
+                *AbstractHttpSocketHandlerInterface h = v;
+                if (h) {
+                    try {
+                        handlers{h.uniqueHash()} = h;
+                    } catch (hash<ExceptionInfo> ex) {
+                    }
+                }
+            }
+            try {
+                HttpListener::closeHandlerConnections(handlers, st.id);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            foreach AbstractHttpSocketHandlerInterface handler in (handlers.iterator()) {
+                try {
+                    handler.stop(st.id);
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            }
+            WaitGroup dt = st.dthreads;
+            dt.wait();
+        };
     }
 
     #! Drains and closes the connections of the listener whose stop has started, and stops its dedicated connections
@@ -9595,8 +10075,13 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
 
     #! Ends the stop of the listener: marks it as stopped and notifies the server and the stop notification closure
     /** Called at the end of stop(), also when it raised an exception (qore#7690)
+
+        @param silent if @ref True, nothing is logged
+        @param finished set to the steps that have run: \c notified (the server was notified, or its refusal was
+        handled) and \c stopc (the stop notification was called), which the end of the stop of a listener deleted
+        meanwhile does not run again (see endDeletedStop(), qore#8017)
     */
-    private finishStop(*bool silent) {
+    private finishStop(*bool silent, reference<hash<auto>> finished) {
         stopped = True;
 
         # Notify the server BEFORE logging, because log() may access the server
@@ -9608,15 +10093,21 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         # a server that is being destroyed in another thread cannot be called (qore#7509): its destructor waits for
         # this listener's stop in its count of listeners, and a call that stops the listener for its reservation of
         # the stop; both are released here
+        # read before the call, so that a refusal is handled also when the listener is deleted meanwhile, which
+        # leaves the steps to the end of the stop of a deleted listener otherwise (see endDeletedStop(), qore#8017)
+        *WaitGroup wg = server_stop_wg;
+        *Counter reservation = remove stop_reservation;
         serverCall("notifying the server of the stop", "listenerStopped",
             sub (HttpServer s) { s.listenerStopped(self); }, silent, sub () {
-                serverStopDone();
-                endStopReservation();
+                HttpListener::releaseServerStop(wg, reservation);
             });
+        # the steps that have run, for a listener deleted in the rest of this method (see endDeletedStop())
+        finished.notified = True;
         # the stop notification is called here, not through the server: the server's notification above can let the
         # destruction of the server end in another thread, which clears 'serv', and the notification was then not
         # called (qore#6967); it is called only for a listener that started (qore#7430)
         if (stopc && started) {
+            finished.stopc = True;
             try {
                 call_function(stopc, name);
             } catch (hash<ExceptionInfo> ex) {
@@ -9651,6 +10142,12 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 c(serv);
             }
         } catch (hash<ExceptionInfo> ex) {
+            # a listener that was deleted meanwhile cannot be called: its stop is ended by its ID and hash (see
+            # stop(), qore#8017); the error is not taken as the server's, which would hide the deletion
+            *HttpListener live = self;
+            if (HttpListener::deletedInStop(live)) {
+                rethrow;
+            }
             if (HttpListener::refusedCall(ex, method)) {
                 if (on_refusal) {
                     on_refusal();
@@ -9684,6 +10181,29 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         stop_reservation = reservation;
     }
     #! @endcond
+
+    #! Releases the server's count of a listener and its reservation of the listener's stop when the server cannot be
+    #! notified of the stop (qore#7509)
+    /** A static method, as the listener may have been deleted meanwhile (qore#8017)
+
+        @param wg the server's count of its listeners that have not stopped
+        @param reservation the server's reservation of the listener's stop
+    */
+    private static releaseServerStop(*WaitGroup wg, *Counter reservation) {
+        if (wg) {
+            try {
+                wg.done();
+            } catch (hash<ExceptionInfo> ex) {
+                # as in HttpServer::listenerStopped(): the count can have been released already
+                if (ex.err != "WAITGROUP-ERROR") {
+                    rethrow;
+                }
+            }
+        }
+        if (reservation) {
+            Priv::StopReservation::end(reservation);
+        }
+    }
 
     #! Releases the server's reservation of the stop of this listener when the server cannot be notified (qore#7509)
     private endStopReservation() {
@@ -11166,26 +11686,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             phi.clear();
         }
 
-        # Some handlers report persistence that legitimately toggles
-        # per-request (e.g. a handler that pins a thread only for the
-        # duration of an open transaction) while the underlying client
-        # connection continues to carry further persistent requests
-        # multiplexed over the same HTTP/2 stream set or HTTP/3 QUIC
-        # session.  For such handlers, tearing the dedicated thread down
-        # (and deregistering the persistent queue) on every per-request
-        # persistence clear races the next in-flight request on the same
-        # multiplexed connection: it is dispatched to a fresh pool thread
-        # that has none of the dedicated thread's thread-local resources.
-        # When the handler asks to keep the connection dedicated for its
-        # full lifetime, the dedicated thread is released only on
-        # connection close, an explicit end-of-session request, or the
-        # idle TTL (the contract documented in the QUEUE-TIMEOUT branch
-        # below).  The persistent-queue filter (getPersistentQueueFilter())
-        # already restricts which requests are routed to the dedicated
-        # thread, so unrelated requests on the same connection are
-        # unaffected.  Default handler behaviour (one-shot persistence) is
-        # unchanged: the flag stays False and the dedicated thread is
-        # released as soon as persistence clears.
+        # An HTTP/1.x handler can retain thread affinity between transactions on this connection. All requests on
+        # the connection continue to use its queue while the thread is dedicated.
         bool keep_connection_dedicated =
             phi.handler && phi.handler.keepPersistentConnectionDedicated();
 
@@ -11733,8 +12235,9 @@ class HttpListenerHandlerView inherits HttpServer::HttpListenerInterface {
     /** The variant without the handler cannot tell whose connection it removes, so it is refused to code that may
         act only on what it owns (see checkAnyOwner()); such code calls removeExternalDedicatedSocket(softstring,
         AbstractHttpSocketHandlerInterface) with its own handler, as the standard socket handlers do.  Trusted code
-        that a sandbox without an isolation domain governs only for its resource limits, interrupts or I/O policy, and
-        code that is restricted only by the parse options of its Program, with no sandbox, may use it.
+        that only sandboxes at the @ref Qore::QSEL_CODE_SAFETY "code-safety" enforcement level govern (for their
+        resource limits, interrupts or I/O policy), and code that is restricted only by the parse options of its
+        Program, with no sandbox, may use it.
 
         @throw HTTPLISTENER-ACCESS-ERROR the calling code is restricted or the code of a tenant
     */
@@ -11787,8 +12290,8 @@ class HttpListenerHandlerView inherits HttpServer::HttpListenerInterface {
     /** As removeExternalDedicatedSocket(softstring), the variant without the handler cannot tell whose session it
         closes, so it is refused to code that may act only on what it owns (see checkAnyOwner()); such code calls
         signalPersistentSessionClose(softstring, AbstractHttpRequestHandler) with its own handler.  As there, trusted
-        code that a sandbox without an isolation domain governs, and code that is restricted only by the parse options
-        of its Program, may use it.
+        code that only sandboxes at the @ref Qore::QSEL_CODE_SAFETY "code-safety" enforcement level govern, and code
+        that is restricted only by the parse options of its Program, may use it.
 
         @throw HTTPLISTENER-ACCESS-ERROR the calling code is restricted or the code of a tenant
     */
@@ -11810,12 +12313,16 @@ class HttpListenerHandlerView inherits HttpServer::HttpListenerInterface {
         code that acts for it (a governing sandbox refuses uncontrolled APIs, see
         @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()", also through the sandbox that the
         thread carries for restricted code, see @ref Qore::SandboxManager::createsSharedObjects()
-        "SandboxManager::createsSharedObjects()"), and to the code of a tenant (a governing sandbox has an
-        @ref sandbox_isolation_domains "isolation domain", as @ref Qore::SandboxManager::getCallerIsolationDomain()
-        "SandboxManager::getCallerIsolationDomain()" resolves it), whose sandbox may allow uncontrolled APIs.  Trusted
-        code that a sandbox without an isolation domain governs only for its resource limits, interrupts or I/O policy
-        is allowed.  The check fails closed: code that the sandboxes of more than one tenant govern together belongs to
-        no tenant and is refused.
+        "SandboxManager::createsSharedObjects()"), and to the code of a tenant, whose sandbox may allow uncontrolled
+        APIs: code that the owner rules apply to, as for the other owner checks of the sandbox (a governing sandbox has
+        the enforcement level @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION", the default of a new sandbox,
+        with or without an @ref sandbox_isolation_domains "isolation domain"; see
+        @ref Qore::SandboxManager::isTenantIsolated() "SandboxManager::isTenantIsolated()" and
+        @ref sandbox_enforcement_level).  Trusted code that only sandboxes at the enforcement level
+        @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" govern (for their resource limits, interrupts or I/O policy) is
+        allowed, also with an isolation domain.  The strictest level of the sandboxes that govern the code decides, also
+        for code that the sandboxes of more than one tenant govern together, and the check fails closed: sandboxed code
+        that no sandbox manager governs is refused.
 
         @param what what the refused code can do instead, for the message of the exception
 
@@ -11824,18 +12331,9 @@ class HttpListenerHandlerView inherits HttpServer::HttpListenerInterface {
     private:internal static checkAnyOwner(string what) {
         # isRestricted() first: createsSharedObjects() answers that the code is not restricted when its sandbox cannot
         # be resolved
-        bool refused = SandboxManager::isRestricted() || !SandboxManager::createsSharedObjects();
-        if (!refused) {
-            try {
-                refused = exists SandboxManager::getCallerIsolationDomain();
-            } catch (hash<ExceptionInfo> ex) {
-                if (ex.err != "SANDBOX-ISOLATION-ERROR") {
-                    rethrow;
-                }
-                refused = True;
-            }
-        }
-        if (refused) {
+        # the code of a tenant: the owner rules apply to it (qore#6842)
+        if (SandboxManager::isRestricted() || !SandboxManager::createsSharedObjects()
+            || SandboxManager::isTenantIsolated()) {
             throw "HTTPLISTENER-ACCESS-ERROR", sprintf("restricted code and the code of a tenant can %s", what);
         }
     }
@@ -14472,6 +14970,20 @@ class Http1HandlerSocket inherits Qore::Socket {
 
 #! Private namespace
 namespace Priv {
+#! the content encodings of a response that an \c Accept-Encoding header value accepts; see
+#! HttpServer::getContentEncodingInfo()
+hashdecl ContentEncodingInfo {
+    #! @ref True if the identity encoding is acceptable (\c cx."identity-acceptable")
+    bool identity_acceptable;
+    #! the most preferred acceptable encoding other than identity, if any (\c cx.encoding)
+    *string encoding;
+    #! the acceptable encodings preferred to identity, in the order of preference
+    #! (\c cx."header-info"."accept-encoding")
+    *hash<string, bool> acceptable;
+    #! the weight of each encoding of \c acceptable (\c cx."header-info"."accept-encoding-weights")
+    *hash<auto> weights;
+}
+
 #! a running server's logger set on the global async I/O controller; see HttpServer::setControllerLogger()
 hashdecl ControllerLoggerInfo {
     #! the server's unique hash
@@ -14670,7 +15182,9 @@ class HttpHandlerList {
         # find a handler for the request
         HandlerInfo rv;
 
-        foreach HandlerInfo hi in (handlers.iterator()) {
+        # the values of the hash, in its order: a list is cheaper to make than the iterator object of the hash, and
+        # this runs for each request whose path is no key of the tree map (qore#5759)
+        foreach HandlerInfo hi in (handlers.values()) {
             int scr = hi.matchRequest(hdr, score);
             #printf("findHandler() path: %s ct: %y %y score: %d (regex: %y)\n", hdr.path, hdr."content-type", hi.name,
             #    scr, hi.isregex);
@@ -15124,16 +15638,20 @@ hashdecl HttpAsyncResponseInfo {
 }
 
 #! Calls the after_send callback of a response exactly once
-/** @see HttpServer::HttpResponseInfo::after_send
+/** The call takes the callback and the request context from this object, so that they are released in the thread that
+    calls the callback (a thread of the handler pool) when the call returns, whichever thread releases this object last
+    (qore#7989).
+
+    @see HttpServer::HttpResponseInfo::after_send
 
     @since HttpServer 1.7
 */
 class ResponseAfterSendNotifier {
     private:internal {
-        #! the callback
-        code<nothing(hash<auto>, bool)> callback;
-        #! the request context
-        hash<auto> cx;
+        #! the callback, until it is called
+        *code<nothing(hash<auto>, bool)> callback;
+        #! the request context, until the callback is called
+        *hash<auto> cx;
         #! the handler whose thread-local data the callback runs under
         *HttpServer::AbstractHttpRequestHandler handler;
         #! the listener for logging errors
@@ -15191,14 +15709,19 @@ class ResponseAfterSendNotifier {
         @param sent @ref True "True" if the response has been completely sent, @ref False "False" if not
     */
     notify(bool sent) {
+        *code<nothing(hash<auto>, bool)> cb;
+        *hash<auto> ctx;
         {
             AutoLock al(m);
             if (called) {
                 return;
             }
             called = True;
+            # the callback and the context are released in this thread, when the call returns (qore#7989)
+            cb = remove callback;
+            ctx = remove cx;
         }
-        ResponseAfterSendNotifier::call(callback, cx, handler, listener, sent);
+        ResponseAfterSendNotifier::call(cb, ctx, handler, listener, sent);
     }
 
     #! Calls the callback under the handler's thread-local data; exceptions are logged

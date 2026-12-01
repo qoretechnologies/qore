@@ -708,9 +708,12 @@ public hash<string, string> sub get_data_provider_map() { ... }
 public hash<string, string> sub get_type_provider_map() { ... }
     @endcode
 
-    The modules that the variable names by their module name when this module is initialized are loaded as the
-    host's, also for code with restrictions; a module that it names by its path, or that it names only later, is
-    loaded by the calling code, with the calling code's restrictions (see @ref program_creator_restrictions).
+    The modules that the variable names by their module name in the environment that the process started with
+    (\c ENV, which setenv() does not change) are loaded as the host's, also for code with restrictions; a module
+    that it names by its path, or that the host's own code names only later with setenv(), is loaded by the calling
+    code, with the calling code's restrictions (see @ref program_creator_restrictions); code that may not receive the
+    host's secrets or that a sandbox governs looks up only the modules of the environment that the process started
+    with.
     For code that a sandbox or its parse options restrict, a provider module must therefore be configured by its
     module name and found in a directory of library code in the module path; an entry that is a path is loaded as a
     module of the calling code, restricted like it.
@@ -884,6 +887,44 @@ DataProviderRetryUtil::setTransportRetryDelayUnit(1ms);
     This preserves \c BufferColumns and \c DataFrameBlock values for shape-aware pipelines.  The older
     @ref DataProvider::AbstractDataProviderBulkRecordInterface::getValue() "getValue()" method remains the
     compatibility API and materializes a hash-of-lists view when the native block is columnar.
+
+    @subsection dataprovider_bulk_empty_records Bulk Blocks of Records With No Fields or With Different Fields
+
+    The bulk APIs give and take the same records as the per-record APIs:
+    - <b>Records with different fields are aligned</b>: a hash-of-lists block built from records that do not all
+      have the same fields has a column for each field of any of its records, with one value for each record; a field
+      that a record does not have is @ref nothing in its row.  This applies to the blocks of
+      @ref DataProvider::DefaultBulkRecordInterface "DefaultBulkRecordInterface", to lists of records given to
+      @ref DataProvider::AbstractDataProvider::createRecordsBulk() "createRecordsBulk()",
+      @ref DataProvider::AbstractDataProvider::upsertRecordsBulk() "upsertRecordsBulk()",
+      @ref DataProvider::AbstractDataProvider::createRecordsShape() "createRecordsShape()",
+      @ref DataProvider::AbstractDataProvider::upsertRecordsShape() "upsertRecordsShape()" and
+      @ref DataProvider::AbstractDataProviderBulkOperation::queueData() "AbstractDataProviderBulkOperation::queueData()",
+      to lists of records submitted to a pipeline and to the results of bulk creates; see
+      @ref DataProvider::AbstractDataProcessor::alignedRecordsToHashList() "AbstractDataProcessor::alignedRecordsToHashList()".
+      A value that is not a hash is refused.
+    - <b>No record is lost</b>: a hash of lists with no columns cannot give the number of its records, so a bulk
+      read block whose records all have no fields is a @ref DataProvider::DataProviderShape::RowRecords "RowRecords"
+      list of empty hashes, such as <tt>({}, {})</tt>
+      (@ref DataProvider::AbstractDataProcessor::hasOnlyEmptyRecords() "AbstractDataProcessor::hasOnlyEmptyRecords()").
+      @ref DataProvider::AbstractDataProviderBulkRecordInterface::getShapedValue() "getShapedValue()" returns it and
+      counts each of its records for \c limit, \c max_records and \c requires_result, and the stream ends only
+      when its source has no more records.  A block with records with and without fields is an aligned hash of lists,
+      where a record with no fields has @ref nothing in every column.  The record iterator of a bulk reader
+      (@ref DataProvider::AbstractDataProviderBulkRecordInterface::getRecordIterator() "getRecordIterator()"), the
+      bulk create and upsert stream overloads, the bulk inserter and upserter, pipelines and the bulk paths of
+      the \c Mapper module accept such a list block;
+      @ref DataProvider::AbstractDataProviderBulkRecordInterface::getValue() "getValue()", which can only return a
+      hash of lists, returns the next block after it.
+    - <b>Writers match the per-record path</b>: each record with no fields of a list given to a bulk create or
+      upsert, of a bulk read stream or of a @ref Qore::HashListIterator "HashListIterator" is created or upserted as
+      @ref DataProvider::AbstractDataProvider::createRecord() "createRecord()" or
+      @ref DataProvider::AbstractDataProvider::upsertRecord() "upsertRecord()" does, also by a data provider that
+      supports bulk creates and upserts, and the data written that a bulk create returns has one value for each
+      record.  @ref DataProvider::DefaultBulkInserter "DefaultBulkInserter" and
+      @ref DataProvider::DefaultBulkUpserter "DefaultBulkUpserter" take an empty hash as one record: in a buffer with
+      columns it is a row with no value, and in a buffer with no columns it is written with a list of empty hashes
+      when the buffer is flushed.
 
     @subsection dataprovider_pipeline_shapes Data Provider Pipeline Shape Negotiation
 
@@ -1835,6 +1876,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       in Qore::SandboxManager::callDetached()); restricted code is still refused
       (@ref DataProvider::DataProvider::checkSharedRegistrationOf() "DataProvider::checkSharedRegistrationOf()";
       <a href="https://github.com/qoretechnologies/qore/issues/7745">issue 7745</a>)
+    - added @ref DataProvider::WatchCheckpointCommit "WatchCheckpointCommit", the capability that the watch base classes
+      pass only to the provider's own step, with which a watch data provider that sandboxed code declares stores its
+      checkpoint through the host's saver (see @ref watch_checkpoint_commit)
+      (<a href="https://github.com/qoretechnologies/qore/issues/7032">issue 7032</a>)
     - @ref DataProvider::AbstractDataField::getDisplayName() "AbstractDataField::getDisplayName()" renders display
       names in sentence case in English and without a locale, and keeps the case of a word written with a capital
       after its first letter in sentence case
@@ -1868,6 +1913,25 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       from records that do not all have the same fields with columns of different lengths, misaligning the values
       of later records; a field that a record lacks is now @ref nothing in that record's row
       (<a href="https://github.com/qoretechnologies/qore/issues/7718">issue 7718</a>)
+    - fixed a bug where a bulk read with @ref DataProvider::DefaultBulkRecordInterface "DefaultBulkRecordInterface"
+      ended at a block of records with no fields, so the records after it were not read
+      (<a href="https://github.com/qoretechnologies/qore/issues/7933">issue 7933</a>)
+    - bulk blocks built from records that do not all have the same fields have one value for each record in every
+      column, also in bulk creates and upserts, the bulk inserter and a list of records submitted to a pipeline;
+      see @ref DataProvider::AbstractDataProcessor::alignedRecordsToHashList() "alignedRecordsToHashList()" and
+      @ref DataProvider::AbstractDataProcessor::appendHashListBlock() "appendHashListBlock()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/7933">issue 7933</a>)
+    - fixed bulk reads to keep a block of records with no fields as a list of empty hashes, so that such records at
+      the end of a stream or in a stream of only such records are not lost, and bulk creates, upserts, the bulk
+      inserter and upserter to write one record for each empty hash as the per-record APIs do; the list overloads of
+      @ref DataProvider::AbstractDataProvider::createRecordsBulk() "createRecordsBulk()" and
+      @ref DataProvider::AbstractDataProvider::upsertRecordsBulk() "upsertRecordsBulk()" align records with
+      different fields instead of refusing them; see @ref dataprovider_bulk_empty_records
+      (<a href="https://github.com/qoretechnologies/qore/issues/7980">issue 7980</a>)
+    - fixed @ref DataProvider::DefaultBulkInserter "DefaultBulkInserter", @ref DataProvider::DefaultBulkUpserter
+      "DefaultBulkUpserter" and the other bulk operations to write a value of a bulk block that is not a list as a
+      value of each of its records instead of dropping it
+      (<a href="https://github.com/qoretechnologies/qore/issues/7982">issue 7982</a>)
     - fixed @ref DataProvider::HashDataType::getDefaultValue() "HashDataType::getDefaultValue()" to remove the default
       value of the type only when the type refuses it, not when its check fails in the context of the caller
       (<a href="https://github.com/qoretechnologies/qore/issues/7734">issue 7734</a>)
@@ -1925,7 +1989,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       them in its initialization, even when it is loaded lazily
       (<a href="https://github.com/qoretechnologies/qore/issues/6845">issue 6845</a>)
     - @ref DataProvider::DataProviderMessageFormat "DataProviderMessageFormat" describes registered and indexed
-      delivery forms and checks a saved form against the installed action and variant (issue 6880)
+      delivery forms, checks a saved form against the installed action and variant, and evaluates provider-declared
+      Boolean conditions on the current action options (issues 6880 and 8020)
     - added optional processing-locality and billing-model metadata to apps and actions: the \c processing
       (@ref DataProvider::DataProviderProcessingInfo "DataProviderProcessingInfo") and \c billing
       (@ref DataProvider::DataProviderBillingInfo "DataProviderBillingInfo") fields of
@@ -3209,4 +3274,20 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 #! contains all public definitions in the DataProvider module
 public namespace DataProvider {
+#! Refuses the directories of native catalog discovery options that the calling code gives (qore#6980)
+/** The presentation catalogs are read with the module's access: a search path that the options name (\c search_path
+    or \c override_path) is refused for code restricted from the file system; the default search path is not.  The
+    code that gives the options is judged as their creator (see @ref Util::check_creator_file_access()
+    "check_creator_file_access()"): a catalog object that the host created with its options and lent to such code
+    discovers its catalogs with them, also when it builds them later, for the code that it is lent to
+
+    @param opts the discovery options
+*/
+sub check_catalog_search_path(*hash<auto> opts) {
+    if (!exists opts.search_path && !exists opts.override_path) {
+        return;
+    }
+    check_creator_file_access(sprintf("the catalog search path %y", opts.search_path ?? opts.override_path));
+}
+
 }

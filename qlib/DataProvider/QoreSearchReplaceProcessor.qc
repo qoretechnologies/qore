@@ -246,7 +246,8 @@ public class QoreSearchReplaceProcessor inherits AbstractDataProvider {
                 case DataProviderShape::RowRecords:
                     return processed.size() == 1 ? processed[0] : processed;
                 case DataProviderShape::HashOfLists:
-                    return AbstractDataProcessor::recordsToHashList(processed);
+                    # the records may have different fields; every column has one value for each record
+                    return AbstractDataProcessor::alignedRecordsToHashList(processed);
                 case DataProviderShape::DataFrameBlock:
                     return AbstractDataProcessor::getDataFrameClass().newObject(processed);
                 case DataProviderShape::BufferColumns:

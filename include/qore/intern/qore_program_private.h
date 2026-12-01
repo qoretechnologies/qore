@@ -619,6 +619,33 @@ DLLLOCAL void qore_dbg_parse_scope_begin(QoreProgram* pgm, const char* kind);
 DLLLOCAL void qore_dbg_parse_scope_end(QoreProgram* pgm, const char* kind);
 #endif
 
+//! Refuses a value of \a pgm that code restricted from external information fetched by name (a global variable, the
+//! result of an expression) if it holds code of a Program that may read external information and that is not the
+//! calling code's own (qore#7693)
+/** Code is a closure, a call reference or an object (whose methods are code), also in a hash or a list, or through a
+    weak reference.  Such code, called later by the restricted code, would run in its Program and answer its requests
+    of information for the host: a value that the host's code hands out is the host's choice, but one fetched by name
+    is the borrower's, so it fails closed.
+
+    @return 0 if the value may be given, -1 if \c SANDBOX-ACCESS-ERROR was raised
+*/
+DLLLOCAL int qore_program_check_fetched_code_value(const QoreProgram* pgm, const QoreValue& val, const char* what,
+        ExceptionSink* xsink);
+
+//! Refuses code that code restricted from external information writes (an expression, source parsed into the
+//! Program) in \a pgm if the Program is not restricted from it itself and is not the calling code's own (qore#7693)
+/** The code, written by the restricted code, would run as the Program's code: what it returns or its side effects
+    (code of the Program stored in a container of the restricted code, passed to its callback) could hand out code
+    that answers for the host, which no check of a value can see; it fails closed.
+
+    @param pgm the Program that the code would be compiled into
+    @param what the action refused, for the message (ex: "create an expression")
+    @param xsink for the exception
+
+    @return 0 if the code may be created, -1 if \c SANDBOX-ACCESS-ERROR was raised
+*/
+DLLLOCAL int qore_program_check_code_creation(const QoreProgram* pgm, const char* what, ExceptionSink* xsink);
+
 #ifdef DEBUG
 //! test hook: called with the Program's lock held when its teardown waits for a batch JIT compile's hold (qore#5874)
 DLLLOCAL void qore_program_dbg_teardown_waits_for_compile_hold();
@@ -914,6 +941,24 @@ public:
         are not in the set
     */
     std::set<std::string> tenant_module_paths;
+    //! the lock of prepended_module_paths, appended_module_paths and tenant_module_paths
+    /** A parse directive adds to the lists while another thread can search the module path for the Program (a module
+        load at run time) or copy them (a Program or module Program that takes them): every access after the Program is
+        created takes it.  A leaf lock: no other lock is taken while it is held (qore#7908)
+    */
+    mutable QoreThreadLock module_path_lock;
+
+    //! returns true if \a dir is in tenant_module_paths, under module_path_lock
+    DLLLOCAL bool isTenantModulePath(const std::string& dir) const {
+        AutoLocker al(module_path_lock);
+        return tenant_module_paths.find(dir) != tenant_module_paths.end();
+    }
+
+    //! returns a copy of tenant_module_paths, taken under module_path_lock
+    DLLLOCAL std::set<std::string> getTenantModulePaths() const {
+        AutoLocker al(module_path_lock);
+        return tenant_module_paths;
+    }
 
     // parse lock, making parsing actions atomic and thread-safe, also for runtime thread attachment
     mutable QoreThreadLock plock;
@@ -941,6 +986,10 @@ public:
     //! deletes the Program can run code in it (see deleteOwnedConstantObjects(); #6791)
     std::vector<QoreObject*> owned_constant_objects;
     QoreNamespace* QoreNS = nullptr;
+
+    //! returns true if the library can define \a name in this Program depending on where its code is loaded: the define
+    //! of a parse option, of a library option (Qore::Option) or \c QoreDebug (qore#5810, qore#6351)
+    DLLLOCAL bool libraryMayDefine(const char* name) const;
 
     // when true, parse errors and warnings are also captured as structured diagnostics (machine-readable
     // form for tooling / AI coding assistants); see Program::setParseDiagnosticsCollected()
@@ -1032,6 +1081,19 @@ public:
     //! an empty hash for \c ENV and an empty list for \c ARGV and \c QORE_ARGV
     DLLLOCAL QoreValue getRestrictedProcessInfoValue(const Var* v) const;
 
+    //! returns the value that a process-information variable has in a Program created without the restriction of
+    //! external information: a copy of the process's \c ENV, \c ARGV or \c QORE_ARGV, or an empty list for
+    //! \c ARGV and \c QORE_ARGV if the process has none (qore_setup_argv() was not called)
+    DLLLOCAL QoreValue getProcessInfoValue(const Var* v) const;
+
+    //! gives the process-information variables the values that they have in a Program created without the
+    //! restriction of external information (getProcessInfoValue())
+    /** Called when the functional domains that a library module declares remove the restriction that its Program
+        inherited from the Program loading it (setModuleOwnDomainsIntern()), before the module's code can run.  The
+        old values are kept until the Program's data are released (parkProcessInfoValue())
+    */
+    DLLLOCAL void fillProcessInfoVars();
+
     //! returns true if the calling code may not be given the values of the Program's process-information variables
     /** They are external information: code restricted from it (see qore_caller_restricts_domain()) gets them as they
         are in its own Program, empty, unless this Program is restricted from external information itself and its
@@ -1053,6 +1115,13 @@ public:
     /** A Program whose own options no longer restrict external information is no longer one whose
         process-information variables are known to be empty
     */
+    //! stores \a po as the Program's own parse options (under the write lock of the options)
+    /** A removal of PO_NO_CHILD_PO_RESTRICTIONS changes the restriction epoch (QoreRestrictionChangeHelper): the
+        records of the restrictions for the creation of Programs that leave out the Program's restrictions are then
+        checked again when they are used (QoreProgramCreationRecord::holds(); qore#7039)
+    */
+    DLLLOCAL void storeOwnParseOptions(const QoreParseOptions& po);
+
     DLLLOCAL void noteOwnOptionsChanged() {
         if (!restrictsExternalInfo()) {
             resetProcessInfoCleared();
@@ -1730,6 +1799,16 @@ public:
     */
     std::atomic<QoreSandboxManager*> creator_policy_manager{nullptr};
 
+    //! the manager of the creator's sandbox that the teardown of the Program kept (referenced), or nullptr
+    /** Set by releaseSandboxManagers() with \c keep_creator from \c creator_sandbox_manager, and released by
+        releaseRetiredCreatorSandbox() after del() or by any later releaseSandboxManagers(); read only by
+        getKeptCreatorSandboxRefs() (qore_program_get_creator_sandbox()), so it governs no code.  Written and read
+        under \c sm_lock (qore#7028)
+    */
+    QoreSandboxManager* retired_creator_sandbox = nullptr;
+    //! the policy manager that the teardown kept with \c retired_creator_sandbox (referenced), or nullptr
+    QoreSandboxManager* retired_creator_policy = nullptr;
+
     //! the sandbox of the code that parsed the pending code of the Program (referenced), or nullptr
     /** Set by a parse entry point for sandboxed code (pendCreatorSandbox()) once the parse may go ahead, attached to
         the Program (addCreatorSandbox()) when internParseCommit() commits the code, and dropped when the code is
@@ -1761,8 +1840,8 @@ public:
 
     //! the defines in dmap that were not set by the Program's host: defined in its source with %define, or with
     //! Program::define() by code that is not trusted (see qore_caller_is_untrusted())
-    /** They do not shape library code that code that is not trusted loads (see inheritParseDefines()); guarded like
-        dmap
+    /** A conditional on one of them in an AOT module makes the module depend on where it is loaded (see
+        parseIsDefined()); guarded like dmap
     */
     std::set<std::string> source_defines;
     //! the names of the built-in defines, which are fixed for the library (qore#6351)
@@ -2145,7 +2224,7 @@ public:
         std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
         // the options are the API's from now on
         directive_compat = QoreParseOptions();
-        pwo.parse_options = withImplications(po);
+        storeOwnParseOptions(withImplications(po));
         noteOwnOptionsChanged();
         syncExecModeWithParseOptions();
     }
@@ -2197,6 +2276,44 @@ public:
 
     //! the options that a locked Program may disable although they are locked in: free options, positive options and
     //! the options of style and backward compatibility (see checkDisableParseOptions())
+    //! returns true if setting (\a set) or disabling \a po leaves the options in effect, \a current, as they are
+    /** Such a change, a parse directive or a call that restates an option in effect, is accepted on a Program whose
+        options are locked, as it adds and lifts nothing; any other change is checked against the lock (qore#8070).
+        The options in effect have the options that they imply already (withImplications()), so a set changes nothing
+        if they have every option that it sets and %modern resets none of them; the test is made on the masks only,
+        as the options given are not validated yet (a conflict of %modern with a compatibility option is refused
+        after it)
+
+        @param reset the compatibility options that %modern resets with the change (see getModernResetOptions())
+    */
+    DLLLOCAL static bool isNoOptionChange(const QoreParseOptions& current, const QoreParseOptions& po, bool set,
+            const QoreParseOptions& reset = QoreParseOptions()) {
+        return set ? (!(po & ~current) && !(current & reset)) : !(current & po);
+    }
+
+    //! returns true if the lock of the parse options refuses setting (\a set) or disabling \a po, given the options
+    //! in effect, \a current; po_mutex must be held
+    DLLLOCAL bool lockRefuses(const QoreParseOptions& po, bool set, const QoreParseOptions& current,
+            const QoreParseOptions& reset = QoreParseOptions()) {
+        return (set ? checkSetParseOptions(po) : checkDisableParseOptions(po))
+            && lockRefusesChange(po, set, current, reset);
+    }
+
+    //! returns true if the lock of the parse options refuses a change that checkSetParseOptions() or
+    //! checkDisableParseOptions() refused, given the options in effect, \a current; po_mutex must be held
+    /** A change that leaves the options in effect as they are is accepted (qore#8070), except that the module whose
+        Program has the lock of the restrictions of the code that loads it (po_module_caller_lock) may not set a
+        positive option that gives a capability (one not in moduleLockMaySet()), also when its Program has it already
+        from the Program that loads the module (qore#7860)
+    */
+    DLLLOCAL bool lockRefusesChange(const QoreParseOptions& po, bool set, const QoreParseOptions& current,
+            const QoreParseOptions& reset) {
+        if (set && po_module_caller_lock && !!(po & QoreParseOptions::POSITIVE_OPTIONS & ~moduleLockMaySet())) {
+            return true;
+        }
+        return !isNoOptionChange(current, po, set, reset);
+    }
+
     DLLLOCAL static const QoreParseOptions& lockedMayDisable() {
         static const QoreParseOptions may_disable = QoreParseOptions::FREE_OPTIONS
             | QoreParseOptions::POSITIVE_OPTIONS
@@ -2259,7 +2376,7 @@ public:
             const QoreParseOptions& reset = QoreParseOptions()) {
         // the execution mode follows the options; another change must not come between them
         std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
-        pwo.parse_options = withImplications((pwo.parse_options.loadShared() & ~reset) | po);
+        storeOwnParseOptions(withImplications((pwo.parse_options.loadShared() & ~reset) | po));
         noteOwnOptionsChanged();
         syncExecModeWithParseOptions();
     }
@@ -3166,7 +3283,23 @@ public:
     DLLLOCAL void dropPendingCreatorSandbox();
 
     //! Releases every sandbox manager of the Program; when it is cleared, and when it is destroyed without being so
-    DLLLOCAL void releaseSandboxManagers(ExceptionSink* xsink);
+    /** @param keep_creator keeps the references to the managers of the code that created the Program (\c
+        retired_creator_sandbox and \c retired_creator_policy) for qore_program_get_creator_sandbox() until
+        releaseRetiredCreatorSandbox() releases them, once the data that modules keep in the Program has been released
+        (del()); they govern nothing from now on, as when they are released.  The managers that an earlier call kept
+        are released by a call without it
+    */
+    DLLLOCAL void releaseSandboxManagers(ExceptionSink* xsink, bool keep_creator = false);
+
+    //! Releases the managers of the creator's sandbox that releaseSandboxManagers() kept, if any (qore#7028)
+    DLLLOCAL void releaseRetiredCreatorSandbox(ExceptionSink* xsink);
+
+    //! Returns references to both managers of the creator's sandbox for qore_program_get_creator_sandbox()
+    /** As getCreatorSandboxRefs(), and in the teardown of the Program, after its managers were released, the managers
+        that releaseSandboxManagers() kept (qore#7028): a module that asks while its data in the Program is released
+        finds the creator's sandbox of a Program that has one
+    */
+    DLLLOCAL void getKeptCreatorSandboxRefs(QoreSandboxManager*& creator, QoreSandboxManager*& policy);
 
     //! Attaches the sandbox of the pending code to the Program; called with the parse lock held before the commit
     /** @return 0 for OK, -1 if it could not be attached for lack of memory (an exception is raised in \a xsink): the
@@ -4529,6 +4662,44 @@ public:
         return checkParseIntern(xsink);
     }
 
+    //! Restores the parse and warning sinks that startParsing() replaced when the scope of the parse ends (issue #7928)
+    /** The sinks belong to the caller of the parse, normally on its stack: a sink left set after the parse would be
+        used by code that runs later and reports to it (getParseExceptionSink(), as the run-time construction of a
+        NewObjectCallNode in the initialization of a binary module does), which would write into the memory of a frame
+        that has ended.  The parse paths clear the sinks themselves where the parse ends; this restores the sinks that
+        were set when the scope was entered (none, or those of an enclosing parse of the same Program, whose caller's
+        frame is still active) on every way out, a return or a C++ exception, once arm() has been called after
+        startParsing().  Declared before the ParseStartGuard of the parse, which it outlives.
+    */
+    class ParseSinkScope {
+    public:
+        DLLLOCAL ParseSinkScope(qore_program_private_base& pp) : pp(pp), old_parse_sink(pp.parseSink),
+                old_warn_sink(pp.warnSink) {
+        }
+
+        DLLLOCAL ~ParseSinkScope() {
+            if (armed) {
+                pp.parseSink = old_parse_sink;
+                pp.warnSink = old_warn_sink;
+            }
+        }
+
+        //! called once startParsing() has set the sinks
+        DLLLOCAL void arm() {
+            armed = true;
+        }
+
+        ParseSinkScope(const ParseSinkScope&) = delete;
+        ParseSinkScope& operator=(const ParseSinkScope&) = delete;
+
+    private:
+        qore_program_private_base& pp;
+        //! the sinks when the scope was entered
+        ExceptionSink* old_parse_sink;
+        ExceptionSink* old_warn_sink;
+        bool armed = false;
+    };
+
     //! Clears parsing_in_progress if a parse that set it with beginParse() does not start or ends with an exception
     /** Once the parse has started (handOver()), it manages the flag itself: a parse commit or a rollback clears it
         (the rollback only with PO_ALLOW_REPARSE; see internParseRollback()), and code that is parsed with
@@ -4556,9 +4727,7 @@ public:
                     xsink.clear();
                 } catch (...) {
                 }
-#ifdef DEBUG
                 pp.parseSink = nullptr;
-#endif
                 return;
             }
             // a parse that has not started (or parseFile() for a file with no code) has nothing to commit or roll back
@@ -4631,20 +4800,20 @@ public:
             return -1;
         }
 
+        ParseSinkScope sink_scope(*this);
         ParseStartGuard psg(*this);
         if (beginParse(xsink, psg) || pendCreatorSandbox(pcs, xsink)) {
             return -1;
         }
 
         startParsing(xsink, wS, wm);
+        sink_scope.arm();
 
         psg.handOver();
         int rc = internParsePending(xsink, code, label, orig_src, offset);
         addExceptionDiagnostics(xsink);
         warnSink = nullptr;
-#ifdef DEBUG
         parseSink = nullptr;
-#endif
         return rc;
     }
 
@@ -4695,12 +4864,14 @@ public:
             return -1;
         }
 
+        ParseSinkScope sink_scope(*this);
         ParseStartGuard psg(*this);
         if (beginParse(xsink, psg)) {
             return -1;
         }
 
         startParsing(xsink, wS, wm);
+        sink_scope.arm();
 
         // finalize parsing, back out or commit all changes
         psg.handOver();
@@ -4713,9 +4884,7 @@ public:
         }
         addExceptionDiagnostics(xsink);
 
-#ifdef DEBUG
         parseSink = nullptr;
-#endif
         warnSink = nullptr;
         // release program-level parse lock
         return rc;
@@ -4787,12 +4956,14 @@ public:
                 return;
             }
 
+            ParseSinkScope sink_scope(*this);
             ParseStartGuard psg(*this);
             if (beginParse(xsink, psg, nested) || pendCreatorSandbox(pcs, xsink)) {
                 return;
             }
 
             startParsing(xsink, wS, wm);
+            sink_scope.arm();
 
             // save this file name for storage in the parse tree and deletion
             // when the QoreProgram object is deleted
@@ -4835,9 +5006,7 @@ public:
             }
             addExceptionDiagnostics(xsink);
 
-#ifdef DEBUG
             parseSink = nullptr;
-#endif
             warnSink = nullptr;
             // read with the parse lock held, which is released below
             skipped = only_first_except && exceptions_raised > 1 ? exceptions_raised : 0;
@@ -4902,12 +5071,14 @@ public:
             return;
         }
 
+        ParseSinkScope sink_scope(*this);
         ParseStartGuard psg(*this);
         if (beginParse(xsink, psg) || pendCreatorSandbox(pcs, xsink)) {
             return;
         }
 
         startParsing(xsink, wS, wm);
+        sink_scope.arm();
 
         // parse text given
         psg.handOver();
@@ -4920,9 +5091,7 @@ public:
         }
         addExceptionDiagnostics(xsink);
 
-#ifdef DEBUG
         parseSink = nullptr;
-#endif
         warnSink = nullptr;
     }
 
@@ -5011,8 +5180,10 @@ public:
             return -1;
         }
 
+        ParseSinkScope sink_scope(*this);
         NonStandardParseFlagHelper nspfh(*this);
         startParsing(xsink, wS, wm);
+        sink_scope.arm();
 
         // parse text given
         if (!internParsePending(xsink, code, label, orig_src, offset, false)) {
@@ -5022,9 +5193,7 @@ public:
         }
         addExceptionDiagnostics(xsink);
 
-#ifdef DEBUG
         parseSink = nullptr;
-#endif
         warnSink = nullptr;
         return *xsink ? -1 : 0;
     }
@@ -5116,8 +5285,10 @@ public:
         exp_code.append(code);
         exp_code += ");";
 
+        ParseSinkScope sink_scope(*this);
         NonStandardParseFlagHelper nspfh(*this);
         startParsing(xsink, wS, wm);
+        sink_scope.arm();
 
         // parse text given; the Program had no code pending, so the parse state ends with the expression's parse
         if (!internParsePending(xsink, exp_code, label, orig_src, offset, false)) {
@@ -5131,9 +5302,7 @@ public:
         }
         addExceptionDiagnostics(xsink);
 
-#ifdef DEBUG
         parseSink = nullptr;
-#endif
         warnSink = nullptr;
 
         expression_mode = false;
@@ -5397,6 +5566,13 @@ public:
     }
 
     DLLLOCAL void doTopLevelInstantiation(ThreadLocalProgramData& tlpd) {
+        // the variables are instantiated at the base of the thread's stack of local variables in the Program, where
+        // the top-level code finds them; an entry made while a function of the Program runs in the thread (the
+        // callbacks of a debugger that a constant's initializer attaches, for example) leaves them for a later entry,
+        // as they would be instantiated in the frame of that function and dropped with it (qore#5860)
+        if (tlpd.lvstack.getFrameCount() >= 0) {
+            return;
+        }
         // instantiate top-level vars for this thread
         const LVList* lvl = sb.getLVList();
         if (lvl) {
@@ -5599,7 +5775,7 @@ public:
         // the execution mode follows the options; another change must not come between them
         std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
         directive_compat &= ~po;
-        pwo.parse_options = withImplications(pwo.parse_options.loadShared() & ~po);
+        storeOwnParseOptions(withImplications(pwo.parse_options.loadShared() & ~po));
         noteOwnOptionsChanged();
         syncExecModeWithParseOptions();
     }
@@ -5790,7 +5966,7 @@ public:
             std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
             // as setParseOptions() / disableParseOptions(); the parse errors are raised without po_mutex, as raising
             // one takes other locks
-            if (isLocked(po, set)) {
+            if (isLocked(po, set, frame)) {
                 parse_error(*loc, "parse options have been locked on this program object");
                 return -1;
             }
@@ -5867,9 +6043,12 @@ public:
     }
 
     //! returns true if setting (\a set) or disabling \a po is refused by the lock of the parse options
-    DLLLOCAL bool isLocked(const QoreParseOptions& po, bool set) {
+    DLLLOCAL bool isLocked(const QoreParseOptions& po, bool set, const ParseOptionsOverlayFrame* frame = nullptr) {
+        // the write lock before po_mutex (see po_mutex); the callers hold it already
+        std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
+        QoreParseOptions current = frame ? frame->view(pwo.parse_options.loadShared()) : pwo.parse_options.loadShared();
         std::lock_guard<std::mutex> po_guard(po_mutex);
-        return set ? checkSetParseOptions(po) : checkDisableParseOptions(po);
+        return lockRefuses(po, set, current);
     }
 
     //! sets (\a set) or disables \a po unless the lock of the parse options refuses it; returns true if refused
@@ -5887,11 +6066,21 @@ public:
         std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
         std::lock_guard<std::mutex> po_guard(po_mutex);
         if (set ? checkSetParseOptions(po) : checkDisableParseOptions(po)) {
-            return true;
+            // the options in effect: a change that leaves them as they are is accepted, but nothing is recorded for
+            // it, neither in the frame (its overlay would keep the options in the frame if the Program's own options
+            // change while it is in effect) nor as options that the code set itself (qore#8070); a module of
+            // restricted code is refused a capability also then (qore#7860)
+            QoreParseOptions current = frame ? frame->view(pwo.parse_options.loadShared())
+                : pwo.parse_options.loadShared();
+            return lockRefusesChange(po, set, current, reset);
         }
         if (frame) {
+            // the restrictions that the parsing thread's scoped options get are noted before they are applied (see
+            // qore_program_restrictions_seen; qore#8023)
             QoreParseOptions before = frame->view(pwo.parse_options.loadShared());
-            frame->applyChange(before, withImplications(set ? ((before & ~reset) | po) : (before & ~po)), po, set);
+            QoreParseOptions after = withImplications(set ? ((before & ~reset) | po) : (before & ~po));
+            qore_note_program_parse_options(after);
+            frame->applyChange(before, after, po, set);
             if (!set) {
                 frame->directive_compat &= ~po;
             } else if (directive) {
@@ -6482,6 +6671,8 @@ public:
     DLLLOCAL QoreParseOptions linkModuleHeaderFrame(ParseOptionsOverlayFrame& frame, const QoreParseOptions& header_po) {
         assert(frame.kind == ParseOptionsOverlayFrame::MODULE_HEADER);
         QoreParseOptions added = header_po & ~pwo.parse_options.load();
+        // noted before the frame applies them (see qore_program_restrictions_seen; qore#8023)
+        qore_note_program_parse_options(added);
         linkDeltaFrame(frame);
         frame.add |= added;
         frame.remove &= ~added;
@@ -7392,14 +7583,19 @@ public:
 
     DLLLOCAL static bool parseIsDefined(QoreProgram* pgm, const char* name) {
         // a conditional on a define that is neither built in (fixed for the library) nor set by the code itself can
-        // take another branch where the code is loaded than where it is compiled (a parse option, a define of the
-        // loading code): an AOT module records it (qore#6351)
+        // take another branch where the code is loaded than where it is compiled: a parse option, a library option, or
+        // a define that the host set on the Program; an AOT module records it (qore#6351).  A module's Program gets no
+        // defines of the loading code (qore#5810), so a define that the library never sets and that the Program does
+        // not have is not defined where the module is loaded either: a conditional on it takes the same branch (the
+        // loading code re-restricts a module through its parse options only)
         qore_program_private* pp = pgm->priv;
+        bool defined = pp->isDefined(name);
         if (pp->builtin_defines.find(name) == pp->builtin_defines.end()
-                && pp->source_defines.find(name) == pp->source_defines.end()) {
+                && pp->source_defines.find(name) == pp->source_defines.end()
+                && (defined || pp->libraryMayDefine(name))) {
             pp->load_dependent_parse = true;
         }
-        return pp->isDefined(name);
+        return defined;
     }
 
     //! records that the parse depends on the environment where the code is loaded (an included file found through an
@@ -7457,33 +7653,9 @@ public:
         return pgm->priv->getSourceParseFunctionImportRecords();
     }
 
-    //! Copies all defines from `parent` into `child`.
-    /** Used by user-module loading to make the calling Program's host-application
-        defines (e.g. `HasQorusLocalRestHelper` in Qorus) visible during the module's
-        own source parse, so `%ifdef`/`%ifndef` directives in the module evaluate
-        against the same view as the caller.  Without this, host-side parse defines
-        do not propagate to the per-module Program created in loadUserModuleFromPath
-        et al., and conditional `%requires` blocks fire unintentionally.
-
-        Existing defines in `child` (typically platform/builtin values like
-        `QoreVersionString`, `Unix`, etc., set by `qore_program_private_base::newProgram()`)
-        are overwritten with the parent's value.  Since the parent's platform values
-        match the child's, this is idempotent for those entries; user-set entries
-        propagate as intended.
-     */
-    //! with \a host_only, only the defines that the parent's host set (see source_defines)
-    DLLLOCAL static void inheritParseDefines(QoreProgram& child, QoreProgram& parent, bool host_only = false) {
-        for (const auto& i : parent.priv->dmap) {
-            if (host_only && parent.priv->source_defines.find(i.first) != parent.priv->source_defines.end()) {
-                continue;
-            }
-            QoreValue val = i.second.refSelf();
-            child.priv->setDefine(i.first.c_str(), val, child.priv->parseSink);
-        }
-    }
-
     //! Copies parent's reexport-marked imported classes & hashdecls into `child`.
-    /** Symmetric to \ref inheritParseDefines for symbol resolution.
+    /** A module's Program inherits no defines of the requiring Program (qore#5810); it inherits these imports for
+        symbol resolution.
 
         Called by ModuleManager's child-Program creation paths
         (\ref loadSeparatedModule / \ref loadUserModuleFromPath /
@@ -7517,7 +7689,7 @@ public:
     //! Copies parent's %prepend-module-path / %append-module-path lists into `child`, deduped.
     /** Called by ModuleManager's child-Program creation paths
         (\ref loadSeparatedModule / \ref loadUserModuleFromPath /
-        \ref loadUserModuleFromSource), alongside \ref inheritParseDefines and
+        \ref loadUserModuleFromSource), alongside
         \ref inheritParseImports, right after the module's own Program is
         constructed and before its own source is parsed.
 
@@ -7557,6 +7729,19 @@ public:
      */
     DLLLOCAL static void getEffectiveModulePathLists(const QoreProgram* pgm, std::vector<std::string>& prepended,
             std::vector<std::string>& appended);
+
+    //! Returns the directories that code that is not trusted added to the module search-path lists of \a pgm in this
+    //! thread
+    /** These are the Program's tenant_module_paths, with the directories of the scopes of AOT modules that code that
+        is not trusted chose (see QoreModulePathScope) whose dependencies this thread is resolving for \a pgm
+
+        @param pgm the Program, or nullptr for none
+     */
+    DLLLOCAL static std::set<std::string> getEffectiveTenantModulePaths(const QoreProgram* pgm);
+
+    //! Returns true if \a dir is a directory that code that is not trusted added to the module search-path lists of
+    //! \a pgm in this thread (see getEffectiveTenantModulePaths())
+    DLLLOCAL static bool isEffectiveTenantModulePath(const QoreProgram* pgm, const std::string& dir);
 
     DLLLOCAL static void runTimeDefine(QoreProgram* pgm, const char* str, QoreValue val, ExceptionSink* xsink) {
         pgm->priv->runTimeDefine(str, val, xsink);
@@ -7687,7 +7872,7 @@ public:
         }
         // the options that a directive set and that the replacement keeps are still the code's own (issue #6382)
         pgm.priv->directive_compat &= po;
-        pgm.priv->pwo.parse_options = withImplications(po | keep);
+        pgm.priv->storeOwnParseOptions(withImplications(po | keep));
         pgm.priv->noteOwnOptionsChanged();
         pgm.priv->syncExecModeWithParseOptions();
         return rv;
@@ -9063,19 +9248,42 @@ DLLLOCAL QoreProgram* q_get_runtime_call_program(RuntimeConfig& runtime_cfg);
     source, would find, this scope adds the directories, which qcc writes in the module's metadata, to the lists of
     the loading Program for this thread (see qore_program_private::getEffectiveModulePathLists()), also for the
     Programs of the source modules loaded in it, which inherit them.  Scopes nest for a dependency's dependencies.
+
+    The directories of an AOT module that code that is not trusted chose are that code's choice, as its Program
+    records them once it exists (inheritAOTModulePathLists()): such a scope reports them as directories that the code
+    added (qore_program_private::getEffectiveTenantModulePaths()) from the start, so that a dependency found there is
+    never library code and cannot take the name of a library module before the module is mapped either (qore#7908)
 */
 class QoreModulePathScope {
 public:
     //! Adds \a prepended and \a appended to the lists of \a pgm for this thread until destroyed
     /** the lists must outlive the scope
     */
+    /** @param pgm the loading Program, or nullptr for none
+        @param prepended the module's own prepended directories
+        @param appended the module's own appended directories
+        @param tenant true if code that is not trusted chose the module: its directories are that code's choice
+    */
     DLLLOCAL QoreModulePathScope(const QoreProgram* pgm, const std::vector<std::string>& prepended,
-            const std::vector<std::string>& appended);
+            const std::vector<std::string>& appended, bool tenant = false);
 
     DLLLOCAL ~QoreModulePathScope();
 
+    //! returns the Program whose lists the scope adds to
+    /** The module search takes the directories of a scope, and whether they are directories that code that is not
+        trusted added, by this Program (the \c ctx_pgm of QoreModuleManager::loadModuleIntern()), both in the same way:
+        a search for another Program gets neither, so the directories of a tenant scope are never searched unmarked.
+        The dependencies of the scope's module are searched with this Program
+    */
+    DLLLOCAL const QoreProgram* program() const {
+        return pgm;
+    }
+
     QoreModulePathScope(const QoreModulePathScope&) = delete;
     QoreModulePathScope& operator=(const QoreModulePathScope&) = delete;
+
+private:
+    const QoreProgram* pgm;
 };
 
 //! sets the execution mode requested for the process (the qore binary's --exec-mode): the mode of the Programs that

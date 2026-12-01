@@ -45,6 +45,8 @@ class Plain inherits DebugProgram {
 }
 
 sub note(string label) {
+    # debug-builtin-guard: only the scenarios of modesTest() in debugger-warning.qtest call it, which skips without
+    # library debugging (the "executable" scenario of executableTest() does not)
     call_function("dbg_note_aot_code_without_debugging", label);
 }
 

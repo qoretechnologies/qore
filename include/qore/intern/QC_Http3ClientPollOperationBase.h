@@ -71,6 +71,7 @@ class Http3ClientConnection;
 class DLLLOCAL Http3ClientPollOperationPriv : public SocketPollOperationBase {
 #ifdef DEBUG
     friend class Http3ClientResponseRegistrationTest;
+    friend class Http3ClientClosedRegistrationTest;
 #endif
 public:
     //! HTTP/3 client connection states
@@ -152,6 +153,10 @@ public:
     DLLLOCAL QoreListNode* registerStream(int64_t stream_id, AbstractAsyncAction* action,
         bool& need_cancel, ExceptionSink* xsink);
 
+    //! Returns true if the end of the response of the stream is buffered (its whole response arrived before the
+    //! stream's action was registered); stream_lock must be held
+    DLLLOCAL bool hasBufferedResponseEndLocked(const std::string& sid) const;
+
     //! Dispatches responses that arrived before the completion action was registered
     DLLLOCAL void dispatchBufferedResponses(int64_t stream_id, AbstractAsyncAction* action,
         QoreListNode* buffered, ExceptionSink* xsink);
@@ -191,7 +196,7 @@ public:
         @since %Qore 3.0
     */
     DLLLOCAL void installFrameState(int64_t stream_id, Queue* msg_queue,
-        QoreValue initial, ExceptionSink* xsink);
+        QoreValue initial, int64_t max_message_size, ExceptionSink* xsink);
 
     //! Installs an SSE parser on an active ChannelAction stream
     DLLLOCAL void installSseState(int64_t stream_id, Queue* queue,

@@ -318,6 +318,13 @@ class WeakObjectSoftListTest inherits QUnit::Test {
             # the executable runs in its default environment; a warning of the module loader on stderr is not output
             checkWorkerOutput(label, ExecModeHarness::run_command(sprintf("%s %s", getEnv(), exe), NOTHING,
                 "QORE_JIT_TIMING=1").out);
+            # a libqore that does not know the layout of the values that the code checks inline: the code takes the
+            # runtime helpers, which refuse the same values at the same points (qore#7850, qore#7946)
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                checkWorkerOutput(label + " (layout unknown)", ExecModeHarness::run_command(
+                    sprintf("%s QORE_DEBUG_VALUE_LAYOUT_UNKNOWN=1 %s", getEnv(), exe), NOTHING,
+                    "QORE_JIT_TIMING=1").out);
+            }
         }
     }
 

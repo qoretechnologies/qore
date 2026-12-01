@@ -1,0 +1,169 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires ml
+
+%exec-class MlInputValuesStatisticalTest
+
+#! The NaiveBayes, GMM, KMeans and HoltWinters models handle every input value and size (qore#7852)
+/** Each model either handles a value that is not a number, a value out of range or a size that does not match the
+    model as documented, or raises its own exception.
+*/
+class MlInputValuesStatisticalTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ml input values: statistical models", "1.0", \ARGV) {
+        addTestCase("NaiveBayes refuses an update whose columns differ from its features", \naiveBayesColumnsTest());
+        addTestCase("NaiveBayes refuses an update whose rows differ from its targets", \naiveBayesRowsTest());
+        addTestCase("NaiveBayes refuses a class label that is not a number in the range of an integer",
+            \naiveBayesLabelTest());
+        addTestCase("NaiveBayes updates large batches of a class", \naiveBayesLargeUpdateTest());
+        addTestCase("NaiveBayes keeps its field names when a refit is refused", \naiveBayesRefitNamesTest());
+
+        addTestCase("GMM fits data with values that are not numbers", \gmmNanTest());
+        addTestCase("GMM fits data with values whose distances have no finite sum", \gmmHugeTest());
+
+        addTestCase("KMeans fits data with values that are not numbers", \kmeansNanTest());
+        addTestCase("KMeans fits data with values whose distances have no finite sum", \kmeansHugeTest());
+
+        addTestCase("PCA keeps its model when a refit on data with values that are not numbers fails",
+            \pcaRefitTest());
+
+        addTestCase("HoltWinters forecasts many damped steps", \holtWintersDampedStepsTest());
+        addTestCase("HoltWinters refuses a step count beyond the integer range", \holtWintersStepRangeTest());
+        set_return_value(main());
+    }
+
+    #! a fitted NaiveBayes model of two classes over two features
+    static ML::NaiveBayes naiveBayes() {
+        ML::NaiveBayes nb();
+        nb.fitMatrix(((0.0, 0.0), (0.5, 0.5), (5.0, 5.0), (5.5, 5.5)), (0, 0, 1, 1));
+        return nb;
+    }
+
+    naiveBayesColumnsTest() {
+        ML::NaiveBayes nb = naiveBayes();
+        assertThrows("ML-NAIVE-BAYES-ERROR", \nb.updateMatrix(), (((0.0,), (5.0,)), (0, 1)), "fewer columns");
+        assertThrows("ML-NAIVE-BAYES-ERROR", \nb.updateMatrix(), (((0.0, 0.0, 0.0), (5.0, 5.0, 5.0)), (0, 1)),
+            "more columns");
+        # the model is unchanged
+        assertEq(1, nb.predictMatrix(((5.0, 5.0),))[0].predicted_class);
+    }
+
+    naiveBayesRowsTest() {
+        ML::NaiveBayes nb = naiveBayes();
+        assertThrows("ML-NAIVE-BAYES-ERROR", \nb.updateMatrix(), (((0.0, 0.0),), (0, 0, 1)), "more targets");
+        assertThrows("ML-NAIVE-BAYES-ERROR", \nb.updateMatrix(), (((0.0, 0.0), (5.0, 5.0)), (0,)), "fewer targets");
+        nb.updateMatrix(((0.0, 0.0), (5.0, 5.0)), (0, 1));
+        assertEq(0, nb.predictMatrix(((0.0, 0.0),))[0].predicted_class);
+    }
+
+    naiveBayesLabelTest() {
+        list<list<float>> x = ((0.0, 0.0), (1.0, 1.0), (5.0, 5.0));
+        foreach float label in (@nan@, @inf@, -@inf@, 1e300) {
+            ML::NaiveBayes nb();
+            assertThrows("ML-NAIVE-BAYES-ERROR", \nb.fitMatrix(), (x, (label, 0, 1)), sprintf("label %y", label));
+            assertFalse(nb.isFitted());
+        }
+        # labels of hash records are checked the same way
+        ML::NaiveBayes nb();
+        assertThrows("ML-NAIVE-BAYES-ERROR", \nb.fit(), (({"a": 0.0, "y": @nan@}, {"a": 1.0, "y": 1.0}), "y"));
+    }
+
+    naiveBayesLargeUpdateTest() {
+        # a class of 50000 rows that is updated with 50000 more rows
+        list<auto> x = map (0.0, 0.0), xrange(50000);
+        push x, (10.0, 10.0);
+        list<auto> y = map 0, xrange(50000);
+        push y, 1;
+        ML::NaiveBayes nb();
+        nb.fitMatrix(x, y);
+        list<auto> ux = map (2.0, 2.0), xrange(50000);
+        list<auto> uy = map 0, xrange(50000);
+        nb.updateMatrix(ux, uy);
+        # class 0 now has a mean of 1 and a variance of about 1
+        hash<auto> r = nb.predictMatrix(((1.0, 1.0),))[0];
+        assertEq(0, r.predicted_class);
+        assertGt(0.99, r.max_probability);
+    }
+
+    gmmNanTest() {
+        ML::GMM gmm({"n_components": 2, "max_iterations": 5, "seed": 1});
+        gmm.fitMatrix(((1.0, @nan@), (2.0, 3.0), (5.0, 6.0), (6.0, 7.0)));
+        assertTrue(gmm.isFitted());
+        assertEq(1, gmm.predictMatrix(((2.0, 3.0),)).size());
+    }
+
+    gmmHugeTest() {
+        ML::GMM gmm({"n_components": 2, "max_iterations": 5, "seed": 1});
+        gmm.fitMatrix(((0.0, 0.0), (1e300, 1e300), (-1e300, 1e300), (1.0, 1.0)));
+        assertTrue(gmm.isFitted());
+        assertEq(1, gmm.predictMatrix(((0.0, 0.0),)).size());
+    }
+
+    kmeansNanTest() {
+        ML::KMeans km({"k": 2, "seed": 1});
+        km.fitMatrix(((1.0, @nan@), (2.0, 3.0), (5.0, 6.0), (6.0, 7.0)));
+        assertTrue(km.isFitted());
+        assertEq(1, km.predictMatrix(((2.0, 3.0),)).size());
+    }
+
+    kmeansHugeTest() {
+        ML::KMeans km({"k": 3, "seed": 1});
+        km.fitMatrix(((0.0, 0.0), (1e300, 1e300), (-1e300, 1e300), (1.0, 1.0)));
+        assertTrue(km.isFitted());
+        assertEq(1, km.predictMatrix(((0.0, 0.0),)).size());
+    }
+
+    holtWintersDampedStepsTest() {
+        ML::HoltWinters hw({"period": 2, "damped": True, "phi": 0.9});
+        hw.fit((1.0, 2.0, 3.0, 4.0, 5.0, 6.0));
+        list<float> fc = hw.forecast(1000000);
+        assertEq(1000000, fc.size());
+        list<float> first = hw.forecast(5);
+        for (int i = 0; i < 5; ++i) {
+            assertEq(first[i], fc[i], sprintf("step %d", i + 1));
+        }
+        # the damped trend factor converges
+        assertEq(fc[999998], fc[999996]);
+    }
+
+    holtWintersStepRangeTest() {
+        ML::HoltWinters hw({"period": 2});
+        hw.fit((1.0, 2.0, 3.0, 4.0));
+        assertThrows("ML-HOLTWINTERS-ERROR", \hw.forecast(), (0x100000002,), "steps beyond the integer range");
+        assertThrows("ML-HOLTWINTERS-ERROR", \hw.forecast(), (0x80000000,), "steps of 2^31");
+        assertThrows("ML-HOLTWINTERS-ERROR", \hw.forecast(), (0,), "no steps");
+        assertEq(2, hw.forecast(2).size());
+    }
+
+    naiveBayesRefitNamesTest() {
+        ML::NaiveBayes nb();
+        nb.fit(({"a": 0.0, "b": 0.0, "y": 0}, {"a": 0.5, "b": 0.5, "y": 0}, {"a": 5.0, "b": 5.0, "y": 1},
+            {"a": 5.5, "b": 5.5, "y": 1}), "y");
+        assertThrows("ML-NAIVE-BAYES-ERROR", \nb.fit(), (({"c": 0.0, "d": 0.0, "e": 0.0, "y": @nan@},
+            {"c": 1.0, "d": 1.0, "e": 1.0, "y": 1.0}), "y"));
+        # the model keeps the field names of its fit
+        assertEq(1, nb.predict({"a": 5.0, "b": 5.0}).predicted_class);
+    }
+
+    pcaRefitTest() {
+        ML::PCA pca({"n_components": 2});
+        pca.fitMatrix(((1.0, 2.0, 0.0, 4.0, 1.0), (2.0, 1.0, 3.0, 0.0, 2.0), (4.0, 3.0, 1.0, 2.0, 0.0),
+            (0.0, 4.0, 2.0, 1.0, 3.0)));
+        list<float> row = (1.0, 1.0, 1.0, 1.0, 1.0);
+        list<float> before = pca.transformMatrix((row,))[0].components;
+        assertThrows("ML-PCA-ERROR", \pca.fitMatrix(), (((1.0, @nan@), (2.0, 3.0), (4.0, 1.0)),));
+        # the model is the one of its last successful fit
+        list<float> after = pca.transformMatrix((row,))[0].components;
+        assertEq(before.size(), after.size());
+        for (int i = 0; i < before.size(); ++i) {
+            assertEq(before[i], after[i], sprintf("component %d", i));
+        }
+        assertThrows("ML-PCA-ERROR", \pca.transformMatrix(), (((1.0, 1.0),),));
+    }
+}

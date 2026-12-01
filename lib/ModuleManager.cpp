@@ -38,6 +38,7 @@
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreClassIntern.h"
 #include "qore/intern/qore_aot_deps.h"
+#include "qore/intern/qore_dl_error.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/ModuleInfo.h"
 #include "qore/intern/QoreNamespaceIntern.h"
@@ -388,7 +389,7 @@ private:
     (see design/qore-module-structure.md)
 */
 static int qore_module_load_check_stack(ExceptionSink& xsink) {
-    if (!q_thread_stack_reserve_exceeded(QORE_PARSE_STACK_RESERVE)) {
+    if (!q_thread_parse_stack_reserve_exceeded()) {
         return 0;
     }
     // the error is located at the directive of the nearest module load in progress made by a parse directive with a
@@ -3661,9 +3662,13 @@ int QoreModuleManager::registerAOTStaticModuleIntern(ExceptionSink& xsink, QoreP
         // then the lists of tpgm, which include them now (inheritAOTModulePathLists() skips a directory it already
         // has), so its Program gets the same lists in the same order as without the scope; and a module that the
         // initialization loads uses that Program, not tpgm, so the scope does not apply to it
+        // a statically linked module is not library code: its directories are the choice of code that is not trusted
+        // that registers it, or of a restricted target Program, as for a file load (qore#7908)
         if (!aot_info.prepended_module_paths.empty() || !aot_info.appended_module_paths.empty()) {
+            const bool tenant_dirs = qore_caller_or_switch_target_is_untrusted_module_loader()
+                || qore_program_code_is_untrusted(tpgm);
             path_scope = std::make_unique<QoreModulePathScope>(tpgm, aot_info.prepended_module_paths,
-                aot_info.appended_module_paths);
+                aot_info.appended_module_paths, tenant_dirs);
         }
         std::string available;
         if (!aot_info.unavailable_optional_modules.empty()
@@ -3685,6 +3690,9 @@ int QoreModuleManager::registerAOTStaticModuleIntern(ExceptionSink& xsink, QoreP
         }
         // restore info hash for the descriptor handoff
         mod_info.info = info_holder.release();
+        // the dependencies are searched with the Program of the scope, whose directories, and whether they are the
+        // choice of code that is not trusted, the search takes by that Program (qore#7908)
+        assert(!path_scope || path_scope->program() == tpgm);
         // the dependencies are loaded with the restrictions that the module's code gives them (qore#6406)
         mi = loadBinaryModuleFromDesc(xsink, nullptr, mod_info, path, feature, false,
             nullptr, tpgm, QMLO_NONE, nullptr, &aot_info.dependency_restrictions);
@@ -4445,10 +4453,32 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
     };
     // true for a directory that code that is not trusted added to the module path of the Program searched (see
     // QoreModuleFoundIn::tenant_path; qore#7908)
-    const std::set<std::string>* tenant_dirs = ctx_pgm
-        ? &qore_program_private::get(*ctx_pgm)->tenant_module_paths : nullptr;
-    auto is_tenant_module_dir = [tenant_dirs] (const std::string& dir) -> bool {
-        return tenant_dirs && tenant_dirs->find(dir) != tenant_dirs->end();
+    // (read under the Program's lock: a parse in it can add to them meanwhile)
+    // (also a directory of the scope of an AOT module that such code chose, whose dependencies this thread loads)
+    auto is_tenant_module_dir = [ctx_pgm] (const std::string& dir) -> bool {
+        return qore_program_private::isEffectiveTenantModulePath(ctx_pgm, dir);
+    };
+    // true for a module found in such a directory (QoreModuleFoundIn::tenant_path), except in a directory that is also
+    // a directory of the process-wide module path by the same spelling and that is the directory of library code in
+    // which the name is found first (findTrustedModule()): the module found there is then the library module of the
+    // name, the one that every other user gets, so adding that directory to its own module path changes neither which
+    // module the name loads nor whether it is library code (a dependency of the code's own module from the
+    // process-wide module path, for example); a library directory that the code adds by another spelling, and any
+    // other library directory, stay its choice (qore#7908)
+    auto is_tenant_found = [&] (const std::string& dir) -> bool {
+        if (!is_tenant_module_dir(dir)) {
+            return false;
+        }
+        if (!is_process_module_dir(dir)) {
+            return true;
+        }
+        std::string library_dir;
+        if (findTrustedModule(name, &library_dir, true).empty()) {
+            return true;
+        }
+        std::unique_ptr<char, decltype(&free)> real_dir(realpath(dir.c_str(), nullptr), &free);
+        std::unique_ptr<char, decltype(&free)> real_library_dir(realpath(library_dir.c_str(), nullptr), &free);
+        return !real_dir || !real_library_dir || strcmp(real_dir.get(), real_library_dir.get());
     };
 
     // Installed AOT artifacts and sources can occupy different module directories
@@ -4483,7 +4513,7 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
         // where it was found: whether it is library code does not depend on the form of the directory's path
         // (qore#7319)
         QoreModuleFoundIn found_in{dir.c_str(), separated ? std::string(name) : std::string(name) + ".qm",
-            is_process_module_dir(dir), is_tenant_module_dir(dir)};
+            is_process_module_dir(dir), is_tenant_found(dir)};
 
         if (!q_absolute_path(source_path.c_str())) {
             q_normalize_path(source_path);
@@ -4629,7 +4659,7 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
                 // where it was found: whether it is library code does not depend on the form of the directory's
                 // path (qore#7319)
                 QoreModuleFoundIn found_in{dir.c_str(), found_rel, is_process_module_dir(dir),
-                    is_tenant_module_dir(dir)};
+                    is_tenant_found(dir)};
                 mi = loadBinaryModuleFromPath(binary_xsink, str.c_str(), name, reexport, pholder.release(),
                     ctx_pgm, load_opt, mod_desc_func, source_available,
                     &wsink == &xsink ? nullptr : &wsink, warning_mask,
@@ -4711,7 +4741,7 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
                 // where it was found: whether it is library code does not depend on the form of the directory's
                 // path (qore#7319)
                 QoreModuleFoundIn found_in{dir.c_str(), found_rel, is_process_module_dir(dir),
-                    is_tenant_module_dir(dir)};
+                    is_tenant_found(dir)};
                 mi = loadBinaryModuleFromPath(binary_xsink, str.c_str(), name, reexport, pholder.release(),
                     ctx_pgm, load_opt, mod_desc_func, source_available,
                     &wsink == &xsink ? nullptr : &wsink, warning_mask,
@@ -4756,7 +4786,7 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
             // where it was found: whether it is library code does not depend on the form of the directory's path
             // (qore#7319)
             QoreModuleFoundIn found_in{dir.c_str(), std::string(name) + ".qm", is_process_module_dir(dir),
-                is_tenant_module_dir(dir)};
+                is_tenant_found(dir)};
             mi = loadUserModuleFromPath(xsink, wsink, str.c_str(), name, pgm, reexport, pholder.release(),
                 load_opt & QMLO_REINJECT ? mpgm : path_pgm, load_opt, warning_mask, &found_in);
             return qore_check_load_module_intern(mi, op, version, pgm, xsink, wsink, warning_mask, unlock_lock) ? nullptr : mi;
@@ -4780,7 +4810,7 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
             //printd(5, "ModuleManager::loadModule(%s) found separated module: %s\n", name, modulePath.c_str());
             // as above (qore#7319)
             QoreModuleFoundIn found_in{dir.c_str(), std::string(name), is_process_module_dir(dir),
-                is_tenant_module_dir(dir)};
+                is_tenant_found(dir)};
             mi = loadSeparatedModule(xsink, wsink, modulePath.c_str(), name, pgm, reexport, pholder.release(),
                 load_opt & QMLO_REINJECT ? mpgm : path_pgm, load_opt, warning_mask, &found_in);
             return qore_check_load_module_intern(mi, op, version, pgm, xsink, wsink, warning_mask, unlock_lock) ? nullptr : mi;
@@ -4925,7 +4955,9 @@ bool QoreModuleManager::isTrustedModulePath(const char* path, std::string* load_
     if (found_in) {
         // a directory that code that is not trusted added to the module path is never one of library code, wherever
         // it points (a subdirectory or another spelling of a library directory, for example): that code chose it
-        // (qore#7908)
+        // (qore#7908); the search does not mark the library module of a name that it finds in such a directory that
+        // is the same-spelled directory of the process-wide module path where the name is found first (see
+        // QoreModuleFoundIn::tenant_path)
         if (found_in->tenant_path) {
             return false;
         }
@@ -4997,8 +5029,16 @@ bool QoreModuleManager::isTrustedModulePath(const char* path, std::string* load_
     module for each active API version and an AOT module, flat (\c dir/name...) and then split
     (\c dir/name/name...), the source module \c dir/name.qm, and a separated module directory \c dir/name with
     \c name.qm in it.  The name is used as is: no pattern matching takes place.
+
+    @param dir the module directory
+    @param name the module's name
+    @param as_search true to find an AOT module exactly as the search does (qore_find_build_qmod(): in a build tree, a
+    link into another build of the source tree is skipped when this build has no such module, and a link whose target
+    is gone is found when it has), so that the result is the module that the search loads from the directory; false to
+    find also an AOT module that the search skips (one that stat() finds), so that a check of a library module's name
+    finds every file that could be one (fails closed)
 */
-static std::string qore_find_module_in_dir(const std::string& dir, const char* name) {
+static std::string qore_find_module_in_dir(const std::string& dir, const char* name, bool as_search) {
     struct stat sb;
     for (bool split : {false, true}) {
         QoreString base(dir.c_str());
@@ -5013,7 +5053,11 @@ static std::string qore_find_module_in_dir(const std::string& dir, const char* n
             } else {
                 path.concat(".qmod");
             }
-            if (!stat(path.c_str(), &sb)) {
+            // qore_find_build_qmod() can replace the path with this build's module: the path found is the one in the
+            // directory, as the search records it
+            QoreString used(path);
+            QoreString found_link;
+            if (qore_find_build_qmod(used, found_link, sb) || (!as_search && !stat(path.c_str(), &sb))) {
                 return path.c_str();
             }
         }
@@ -5031,7 +5075,7 @@ static std::string qore_find_module_in_dir(const std::string& dir, const char* n
     return std::string();
 }
 
-std::string QoreModuleManager::findTrustedModule(const char* name) const {
+std::string QoreModuleManager::findTrustedModule(const char* name, std::string* found_dir, bool as_search) const {
     // a feature name has no directory separator; one that has one names no module in a module directory
     if (!name || !*name || strchr(name, '/') || strchr(name, '\\')) {
         return std::string();
@@ -5041,8 +5085,11 @@ std::string QoreModuleManager::findTrustedModule(const char* name) const {
             if (dir->empty() || (dir == &td.real && td.real == td.named)) {
                 continue;
             }
-            std::string found = qore_find_module_in_dir(*dir, name);
+            std::string found = qore_find_module_in_dir(*dir, name, as_search);
             if (!found.empty()) {
+                if (found_dir) {
+                    *found_dir = *dir;
+                }
                 return found;
             }
         }
@@ -5087,10 +5134,19 @@ int QoreModuleManager::checkShadowingLoad(ExceptionSink& xsink, const char* path
         return -1;
     }
     if (!library.empty()) {
+        // where the module comes from, as the module is judged not library code (see isTrustedModulePath()): a
+        // directory that the code added to its own module path and a path that a parse directive of a restricted
+        // target gives are its choice wherever they point, also when that is a directory of the module path or
+        // another spelling of one (qore#7908); any other path that is not library code is outside the module path
+        const char* where = (found_in && found_in->tenant_path)
+            ? "from a module directory that it added to its module path itself"
+            : ((!found_in && qore_module_path_is_target_directive_choice())
+                ? "by a path that a parse directive of its own gives"
+                : "outside the module path");
         xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(feature), "cannot load module '%s' from "
             "path '%s': code that a sandbox governs or whose functional domains are restricted cannot load a module "
-            "outside the module path under the name of module '%s' in the module path, which it would replace for "
-            "every later user", feature, qore_msg_path(path).c_str(), qore_msg_path(library.c_str()).c_str());
+            "%s under the name of module '%s' in the module path, which it would replace for every later user",
+            feature, qore_msg_path(path).c_str(), where, qore_msg_path(library.c_str()).c_str());
         return -1;
     }
     tenant_chosen = true;
@@ -5384,17 +5440,21 @@ static QoreParseOptions get_masked_module_parse_options(QoreProgram* p, const Qo
 
     @param trusted true for library code, which takes none
     @param restrictions set to the restrictions
+    @param positive set to the positive options that every Program whose restrictions count has (see
+    q_module_strip_caller_capabilities())
     @param xsink the exception if the calling code cannot be resolved (fails closed)
 
     @return 0 for success, -1 if an exception was raised
 */
-static int q_module_caller_restrictions(bool trusted, QoreParseOptions& restrictions, ExceptionSink& xsink) {
+static int q_module_caller_restrictions(bool trusted, QoreParseOptions& restrictions, QoreParseOptions& positive,
+        ExceptionSink& xsink) {
     restrictions = QoreParseOptions();
+    positive = QoreParseOptions();
     if (trusted) {
         return 0;
     }
     bool lock;
-    if (qore_caller_program_creation_restrictions(restrictions, lock)) {
+    if (qore_caller_program_creation_restrictions(restrictions, lock, positive)) {
         xsink.raiseException("PROGRAM-ERROR", "the restrictions of the code that loads a module could not be "
             "resolved, so the module cannot be loaded");
         return -1;
@@ -5409,6 +5469,27 @@ static int q_module_caller_restrictions(bool trusted, QoreParseOptions& restrict
 static void q_module_lock_caller_restrictions(QoreProgram& mpgm, const QoreParseOptions& restrictions,
         bool was_locked) {
     qore_program_private::lockModuleCallerRestrictions(mpgm, restrictions, was_locked);
+}
+
+//! removes the positive options that give capabilities that the restricted code on the call stack does not have
+//! from \a po, the options of the Program of a module that is not library code (qore#8119, qore#7860)
+/** The module's Program does not get a capability from the Program that it takes its options from (library code
+    that restricted code calls, or a container) that the restricted code lacks, as a Program that restricted code
+    creates does not get the positive options that its creator lacks (see
+    qore_program_private_base::restrictForCreator()): of the positive options that the lock of the module's Program
+    refuses its own code (all but those in moduleLockMaySet(), which change only syntax), only those that every
+    Program whose restrictions count has (\a positive) are kept; a restriction that comes from code that is not one
+    Program keeps none (see qore_caller_program_creation_restrictions())
+
+    @param po the options of the module's Program
+    @param restrictions the restrictions of the code on the call stack; nothing is removed if there are none
+    @param positive the positive options that every Program whose restrictions count has
+*/
+static void q_module_strip_caller_capabilities(QoreParseOptions& po, const QoreParseOptions& restrictions,
+        const QoreParseOptions& positive) {
+    if (restrictions) {
+        po &= ~(QoreParseOptions::POSITIVE_OPTIONS & ~qore_program_private::moduleLockMaySet() & ~positive);
+    }
 }
 
 class QoreModuleMaskAddedClearHelper {
@@ -5536,10 +5617,13 @@ QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink,
 
     // a module that is not library code has the restrictions of the code on the call stack, locked (qore#7860)
     QoreParseOptions caller_restrictions;
-    if (q_module_caller_restrictions(trusted, caller_restrictions, xsink)) {
+    QoreParseOptions caller_positive;
+    if (q_module_caller_restrictions(trusted, caller_restrictions, caller_positive, xsink)) {
         return nullptr;
     }
     parseOptions |= caller_restrictions;
+    // and none of the capabilities of the Program that it takes its options from that that code lacks (qore#8119)
+    q_module_strip_caller_capabilities(parseOptions, caller_restrictions, caller_positive);
 
     if (mpgm) {
         // a container Program that was locked before keeps its lock of all options
@@ -5558,25 +5642,21 @@ QoreAbstractModule* QoreModuleManager::loadSeparatedModule(ExceptionSink& xsink,
         // the module's Program from now on, also while it is initialized (qore#7077)
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);
         mpgm->setScriptPath(modulePath.c_str());
-        // Inherit user-set parse defines from the parent so module-source
-        // %ifdef/%ifndef directives evaluate against the caller's view (see
-        // qore_program_private::inheritParseDefines for rationale).  Also
-        // inherit reexport-marked symbol imports and the parent's
-        // %prepend-module-path / %append-module-path lists (see
-        // qore_program_private::inheritModulePathLists), so the module's own
-        // nested %requires(reexport) dependencies resolve against the same
-        // module search surface the importer established.
+        // The module's Program has its own defines only (Qore's builtin defines and those that the module sets): not
+        // those of the requiring Program, as when the module is loaded from its AOT .qmod (qore#5810).  It inherits
+        // the reexport-marked symbol imports and the parent's %prepend-module-path / %append-module-path lists (see
+        // qore_program_private::inheritModulePathLists), so the module's own nested %requires(reexport) dependencies
+        // resolve against the same module search surface the importer established.
         if (trusted) {
             qore_program_private::get(*mpgm)->library_module = true;
             // the closures that its initialization creates can run as deferred module initialization (qore#6337)
             qore_module_init_set_program(mpgm);
         }
         if (p) {
-            // library code loaded by code that is not trusted takes only the defines that that code's host set, and
-            // does not resolve its own dependencies, optional dependencies and child modules through that code's
-            // own module directories; a library module's own Program has only library code's own
+            // library code loaded by code that is not trusted does not resolve its own dependencies, optional
+            // dependencies and child modules through that code's module paths; a library module's own Program has only
+            // library code's own
             const bool from_untrusted = untrusted_loader && !qore_program_private::get(*p)->library_module;
-            qore_program_private::inheritParseDefines(*mpgm, *p, from_untrusted);
             // only trusted code can mark imports for re-export (see Program::importClass())
             qore_program_private::inheritParseImports(*mpgm, *p, &xsink);
             // library code that code that is not trusted loads takes only the directories that the host added, not
@@ -6912,10 +6992,13 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
 
     // a module that is not library code has the restrictions of the code on the call stack, locked (qore#7860)
     QoreParseOptions caller_restrictions;
-    if (q_module_caller_restrictions(trusted, caller_restrictions, xsink)) {
+    QoreParseOptions caller_positive;
+    if (q_module_caller_restrictions(trusted, caller_restrictions, caller_positive, xsink)) {
         return nullptr;
     }
     po |= caller_restrictions;
+    // and none of the capabilities of the Program that it takes its options from that that code lacks (qore#8119)
+    q_module_strip_caller_capabilities(po, caller_restrictions, caller_positive);
 
     if (mpgm) {
         // a container Program that was locked before keeps its lock of all options
@@ -6934,25 +7017,21 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromPath(ExceptionSink& xsi
         // the module's Program from now on, also while it is initialized (qore#7077)
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);
         mpgm->setScriptPath(path);
-        // Inherit user-set parse defines from the parent so module-source
-        // %ifdef/%ifndef directives evaluate against the caller's view (see
-        // qore_program_private::inheritParseDefines for rationale).  Also
-        // inherit reexport-marked symbol imports and the parent's
-        // %prepend-module-path / %append-module-path lists (see
-        // qore_program_private::inheritModulePathLists), so the module's own
-        // nested %requires(reexport) dependencies resolve against the same
-        // module search surface the importer established.
+        // The module's Program has its own defines only (Qore's builtin defines and those that the module sets): not
+        // those of the requiring Program, as when the module is loaded from its AOT .qmod (qore#5810).  It inherits
+        // the reexport-marked symbol imports and the parent's %prepend-module-path / %append-module-path lists (see
+        // qore_program_private::inheritModulePathLists), so the module's own nested %requires(reexport) dependencies
+        // resolve against the same module search surface the importer established.
         if (trusted) {
             qore_program_private::get(*mpgm)->library_module = true;
             // the closures that its initialization creates can run as deferred module initialization (qore#6337)
             qore_module_init_set_program(mpgm);
         }
         if (p) {
-            // library code loaded by code that is not trusted takes only the defines that that code's host set, and
-            // does not resolve its own dependencies, optional dependencies and child modules through that code's
-            // own module directories; a library module's own Program has only library code's own
+            // library code loaded by code that is not trusted does not resolve its own dependencies, optional
+            // dependencies and child modules through that code's module paths; a library module's own Program has only
+            // library code's own
             const bool from_untrusted = untrusted_loader && !qore_program_private::get(*p)->library_module;
-            qore_program_private::inheritParseDefines(*mpgm, *p, from_untrusted);
             // only trusted code can mark imports for re-export (see Program::importClass())
             qore_program_private::inheritParseImports(*mpgm, *p, &xsink);
             // library code that code that is not trusted loads takes only the directories that the host added, not
@@ -7089,10 +7168,13 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromSource(ExceptionSink& x
 
     // a module that is not library code has the restrictions of the code on the call stack, locked (qore#7860)
     QoreParseOptions caller_restrictions;
-    if (q_module_caller_restrictions(false, caller_restrictions, xsink)) {
+    QoreParseOptions caller_positive;
+    if (q_module_caller_restrictions(false, caller_restrictions, caller_positive, xsink)) {
         return nullptr;
     }
     po |= caller_restrictions;
+    // and none of the capabilities of the Program that it takes its options from that that code lacks (qore#8119)
+    q_module_strip_caller_capabilities(po, caller_restrictions, caller_positive);
 
     if (mpgm) {
         // a container Program that was locked before keeps its lock of all options
@@ -7111,16 +7193,12 @@ QoreAbstractModule* QoreModuleManager::loadUserModuleFromSource(ExceptionSink& x
         // the module's Program from now on, also while it is initialized (qore#7077)
         qore_program_private::get(*mpgm)->module_program.store(true, std::memory_order_release);
         mpgm->setScriptPath(path);
-        // Inherit user-set parse defines from the parent so module-source
-        // %ifdef/%ifndef directives evaluate against the caller's view (see
-        // qore_program_private::inheritParseDefines for rationale).  Also
-        // inherit reexport-marked symbol imports and the parent's
-        // %prepend-module-path / %append-module-path lists (see
-        // qore_program_private::inheritModulePathLists), so the module's own
-        // nested %requires(reexport) dependencies resolve against the same
-        // module search surface the importer established.
+        // The module's Program has its own defines only (Qore's builtin defines and those that the module sets): not
+        // those of the requiring Program, as when the module is loaded from its AOT .qmod (qore#5810).  It inherits
+        // the reexport-marked symbol imports and the parent's %prepend-module-path / %append-module-path lists (see
+        // qore_program_private::inheritModulePathLists), so the module's own nested %requires(reexport) dependencies
+        // resolve against the same module search surface the importer established.
         if (p) {
-            qore_program_private::inheritParseDefines(*mpgm, *p);
             qore_program_private::inheritParseImports(*mpgm, *p, &xsink);
             qore_program_private::inheritModulePathLists(*mpgm, *p);
         }
@@ -7672,10 +7750,15 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& x
     // its metadata) around the lists of the Program loading it; a dependency found without them is another module
     // than the one it was compiled against, which the check below reports as out of date, and the source module
     // is loaded instead
+    // the directories of a module that is not library code that code that is not trusted loads, or that is loaded for
+    // such code (a restricted target Program), are that code's choice, as its Program records them once it exists
+    // (inheritAOTModulePathLists()): a dependency found there is not library code either (qore#7908)
     std::unique_ptr<QoreModulePathScope> path_scope;
     if (have_aot_info && (!aot_info.prepended_module_paths.empty() || !aot_info.appended_module_paths.empty())) {
+        const bool tenant_dirs = !trusted && (qore_caller_or_switch_target_is_untrusted_module_loader()
+            || (path_pgm && qore_program_code_is_untrusted(path_pgm)));
         path_scope = std::make_unique<QoreModulePathScope>(path_pgm, aot_info.prepended_module_paths,
-            aot_info.appended_module_paths);
+            aot_info.appended_module_paths, tenant_dirs);
     }
 
     // an AOT module compiled when a module requested with %try-module was unavailable takes the branch for the
@@ -7717,7 +7800,10 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& x
         // the dependencies are loaded with the restrictions that the module's code gives them (qore#6406); those of a
         // module loaded as library code that its source requires after its header inherit the restrictions of the
         // Program loading it without the domains that it declares in its header, as those of its source do, which its
-        // Program loads after the header has removed them (qore#6351)
+        // Program loads after the header has removed them (qore#6351); they are searched with the Program of the
+        // scope, whose directories, and whether they are the choice of code that is not trusted, the search takes by
+        // that Program (qore#7908)
+        assert(!path_scope || path_scope->program() == path_pgm);
         if (loadAOTBinaryModuleDependencies(xsink, aot_info.dependencies, path_pgm,
                 &aot_info.dependency_restrictions, trusted ? aot_info.declared_domains : 0,
                 &aot_info.post_header_dependencies, aot_info.restricted_domains)) {
@@ -7753,10 +7839,13 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromPath(ExceptionSink& x
     int dlopen_flags = have_aot_info ? QORE_DLOPEN_NOW_FLAGS : QORE_DLOPEN_FLAGS;
     void* ptr = dlopen(open_path, dlopen_flags);
     if (!ptr) {
+        // on one line: dyld continues its message on indented lines, which made the error, and the
+        // BINARY-MODULE-SOURCE-FALLBACK warning made from it, a message of several lines (qore#8039)
+        std::string dl_error = qore_dl_error_one_line(dlerror());
         xsink.raiseExceptionArg("LOAD-MODULE-ERROR", qore_msg_path_node(path),
             have_aot_info ? "error resolving symbols in qore AOT module '%s': %s"
                 : "error loading qore module '%s': %s",
-            qore_msg_path(path).c_str(), qore_msg_detail(dlerror()));
+            qore_msg_path(path).c_str(), qore_msg_detail(dl_error.c_str()));
         return nullptr;
     }
 
@@ -9272,7 +9361,9 @@ QoreHashNode* ModuleManager::getModuleHash() {
 }
 
 QoreHashNode* QoreModuleManager::getModuleHash() {
-    bool with_filename = !(runtime_get_parse_options() & PO_NO_EXTERNAL_INFO);
+    // the paths of the modules are external information, also for the code of a host Program called for a borrower
+    // restricted from it (qore#7693)
+    bool with_filename = !(runtime_get_parse_options() & PO_NO_EXTERNAL_INFO) && !runtime_no_external_info();
     QoreHashNode* h = new QoreHashNode(hashTypeInfo);
     qore_hash_private* ph = qore_hash_private::get(*h);
     AutoLocker al(mutex);
@@ -9288,7 +9379,9 @@ QoreListNode* ModuleManager::getModuleList() {
 }
 
 QoreListNode* QoreModuleManager::getModuleList() {
-    bool with_filename = !(runtime_get_parse_options() & PO_NO_EXTERNAL_INFO);
+    // the paths of the modules are external information, also for the code of a host Program called for a borrower
+    // restricted from it (qore#7693)
+    bool with_filename = !(runtime_get_parse_options() & PO_NO_EXTERNAL_INFO) && !runtime_no_external_info();
     QoreListNode* l = new QoreListNode(hashTypeInfo);
     AutoLocker al(mutex);
     for (module_map_t::const_iterator i = map.begin(); i != map.end(); ++i) {

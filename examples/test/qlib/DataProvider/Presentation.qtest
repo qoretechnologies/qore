@@ -388,7 +388,7 @@ class DataProviderPresentationTest inherits QUnit::Test {
             {"search_path": (root,)});
         hash<auto> localized_app = catalog.projectApp(app());
         hash<auto> formats = {"default": {"plain": {"content": "body", "selector": "format",
-            "selector_value": "Text"}}};
+            "selector_value": "Text", "eligible_when": {"option": "save", "equals": True}}}};
         hash<auto> localized_action = catalog.projectAction(app(), action() + {"message_formats": formats});
         assertEq(formats, localized_action.message_formats);
         hash<auto> localized_option = catalog.projectOption(app(), action(),

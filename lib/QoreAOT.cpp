@@ -1662,7 +1662,8 @@ struct AOTCompiledFunc {
     //! Owned full function IR for source-stripped debugging and handler IR lifetime.
     std::unique_ptr<QoreIRFunction> debug_ir;
     //! The IR that the native code was lowered from, when it is not debug_ir (see aotLowerUnrewrittenDebugIR())
-    /** The slot map refers to its instructions (QoreIRLValuePathInstruction slots), so it is kept with the function.
+    /** The slot map refers to its instructions and to the local variables owned by its background helpers.
+        Keep the graph alive through serialization.
     */
     std::unique_ptr<QoreIRFunction> native_ir;
     //! the source file of the function's code (the file of its first location; see aotIRFunctionSourceFile())
@@ -2354,8 +2355,12 @@ static bool appendModulePathListSections(QoreAOTBinaryWriter& writer,
     if (!pp) {
         return true;
     }
-    serializeModulePathLists(writer, pp->prepended_module_paths,
-        pp->appended_module_paths, feature_flags);
+    {
+        // read under the Program's lock, as everywhere after the Program is created
+        AutoLocker al(pp->module_path_lock);
+        serializeModulePathLists(writer, pp->prepended_module_paths,
+            pp->appended_module_paths, feature_flags);
+    }
     // the time zone that the code sets with %set-time-zone (qore#6270)
     // a directive for a load as library code only is not recorded if a conditional on a parse option can restrict
     // locale control again where the module is loaded (it fails closed; qore#6351)
@@ -3210,6 +3215,12 @@ static int tryLowerFunction(UserVariantBase* uvb, const char* name, QoreProgram*
     }
     // Classify locals as IR-only vs AST-visible for optimization
     ir_func->computeIROnlyLocals(sig && sig->selfid && private_locals);
+    // in a Program that allows the debugger, the code that the function calls (a callee, or a destructor that a
+    // release runs) can replace its locals and parameters by name with set_local_var_value(): the native code reads
+    // the variables that it keeps on the stack again after such code, as the JIT does (qore#7646, qore#8030); the
+    // variables that it keeps in native code are recorded for set_local_var_value() to refuse
+    // (recordAOTNativeLocals())
+    ir_func->reflective_frame = !private_locals;
     // a read of a plain local that the statement writes later is released after its last use (qore#5712)
     ir_func->releasePlainLocalReadsBeforeWrites();
     if (sig) {
@@ -3693,6 +3704,8 @@ static bool outlineInitExpression(QoreIRFunction* outer,
         h.ir_func = std::make_unique<QoreIRFunction>(helper_name);
         // the helper uses the outer function's slot map, and its slot symbols are named after the outer function
         h.ir_func->aot_symbol_owner = outer->getAOTSymbolOwner();
+        // the moved code runs in the outer function's frame, whose locals reflection can replace (qore#8030)
+        h.ir_func->reflective_frame = outer->reflective_frame;
         auto* h_block = h.ir_func->createBlock("entry");
         // Transfer ownership of each subgraph instruction to the helper.
         uint32_t helper_max_val_id = 0;
@@ -6120,6 +6133,8 @@ private:
         // unboxed where it is read, as the IR forwards it (qore#7372); the helper had none, and its native code
         // borrowed such a value from a boxed local that a later write released before its use (qore#6379)
         helper->value_facts_owner = fn;
+        // the code of the region runs in the coordinator's frame, whose locals reflection can replace (qore#8030)
+        helper->reflective_frame = fn->reflective_frame;
         helper->return_type_info = nullptr;  // helpers return NOTHING
         helper->specialization_receiver_type_info = fn->specialization_receiver_type_info;
         helper->specialization_type_param_instantiation =
@@ -6443,16 +6458,30 @@ bool qore_jit_split_function(QoreIRFunction& fn, std::string& why) {
     fn.resetSizeCaches();
 
     // the locals that a helper shares with its coordinator are on the runtime stack in both (transformRegion() takes
-    // them out of the sets of the locals with IR storage); the wrapper of the native code instantiates only those that
-    // the published IR keeps there, so the coordinator instantiates the shared locals that had IR storage itself
-    // (QoreIRFunction::jit_entry_runtime_locals), and the native code of the coordinator and of its helpers reads them
-    // as pre-instantiated locals, as the locals of a function of a program with a debugger, which are all there
+    // them out of the sets of the locals with IR storage); the wrapper of the native code instantiates only the body
+    // locals of the published IR's list (QoreIRFunction::jit_wrapper_body_locals), so the coordinator instantiates
+    // every other body local that the split code reads on the runtime stack itself (QoreIRFunction::
+    // jit_entry_runtime_locals): the shared locals that had IR storage, and any pre-instantiated local that the
+    // private copy keeps there and the published IR does not (qore#7994); the native code of the coordinator and of
+    // its helpers reads them as pre-instantiated locals, as the locals of a function of a program with a debugger,
+    // which are all there.  Closure-use locals are never pre-instantiated: they are instantiated where they are
+    // declared
+    std::unordered_set<const LocalVar*> wrapper_locals(fn.jit_wrapper_body_locals.begin(),
+        fn.jit_wrapper_body_locals.end());
     for (LocalVar* lv : body_locals) {
         const void* key = reinterpret_cast<const void*>(lv);
-        if (lv->closureUse() || !ir_storage_before.count(key) || fn.hasIRStorage(key)) {
+        if (lv->closureUse() || wrapper_locals.count(lv)) {
             continue;
         }
-        // demoted by a region that shares it
+        // demoted by a region that shares it, or on the runtime stack in the private copy only (a pre-instantiated
+        // local that keeps IR storage, such as a reference or remove slot, is not read there)
+        if (fn.hasIRStorage(key)) {
+            continue;
+        }
+        bool demoted = ir_storage_before.count(key);
+        if (!demoted && !fn.pre_instantiated_locals.count(key)) {
+            continue;
+        }
         fn.jit_entry_runtime_locals.push_back(lv);
         fn.pre_instantiated_locals.insert(key);
         fn.pre_instantiated_cache.insert(lv);
@@ -6492,6 +6521,32 @@ bool qore_jit_split_function(QoreIRFunction& fn, std::string& why) {
         fn.jit_split_helpers.push_back(std::move(h.ir_func));
     }
     outliner.helpers.clear();
+#ifdef DEBUG
+    // every body local that the split code reads as pre-instantiated is instantiated by the wrapper or by the
+    // coordinator, and by only one of them
+    {
+        std::unordered_set<const LocalVar*> entry_locals(fn.jit_entry_runtime_locals.begin(),
+            fn.jit_entry_runtime_locals.end());
+        assert(entry_locals.size() == fn.jit_entry_runtime_locals.size());
+        auto check = [&](const QoreIRFunction& f) {
+            for (LocalVar* lv : f.all_body_locals) {
+                const void* key = reinterpret_cast<const void*>(lv);
+                if (lv->closureUse() || !f.pre_instantiated_locals.count(key) || f.hasIRStorage(key)) {
+                    continue;
+                }
+                assert(wrapper_locals.count(lv) != entry_locals.count(lv));
+            }
+            // and the coordinator instantiates none that the wrapper instantiates
+            for (LocalVar* lv : fn.jit_entry_runtime_locals) {
+                assert(!wrapper_locals.count(lv));
+            }
+        };
+        check(fn);
+        for (const std::unique_ptr<QoreIRFunction>& helper : fn.jit_split_helpers) {
+            check(*helper);
+        }
+    }
+#endif
     return true;
 }
 
@@ -20896,10 +20951,13 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
                 const LVarSet* vlist = const_cast<UserClosureFunction*>(ucf)->getVList();
                 if (qoreAOTPrepareClosureIRLocalSlots(serialized_ir.get(), sig, vlist)) {
                     qoreAOTPruneClosureIRBodyLocals(serialized_ir.get(), sig, vlist);
-                    // pair the background helper parameters of both lowerings by position
+                    // The serialized IR starts with the terminating body's slots. Debugger-only paths can
+                    // append more locals, including their own background helper parameters.
+                    const QoreIRFunction& serialized_native = serialized_ir->nativeBody();
+                    // pair the background helper parameters of both native lowerings by position
                     std::vector<const LocalVar*> native_params, serialized_params;
                     qoreAOTCollectBackgroundHelperParams(*ir_func, native_params);
-                    qoreAOTCollectBackgroundHelperParams(*serialized_ir, serialized_params);
+                    qoreAOTCollectBackgroundHelperParams(serialized_native, serialized_params);
                     assert(native_params.size() == serialized_params.size()
                         && "the native closure body and its serialized IR have different background helper parameters");
                     // native variable -> serialized variable: the helper parameters by position, any other variable
@@ -20915,7 +20973,7 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
                                 "differ");
                         translation.emplace(nlv, slv);
                     }
-                    assert(ir_func->local_var_slots.size() == serialized_ir->local_var_slots.size()
+                    assert(ir_func->local_var_slots.size() == serialized_native.local_var_slots.size()
                         && "the native closure body and its serialized IR have different local slot tables");
                     for (const auto& [lv, slot_id] : ir_func->local_var_slots) {
                         auto t = translation.find(lv);
@@ -25805,7 +25863,12 @@ static bool codegenModuleSplit(llvm::Module& module, int jobs, const std::string
                         if (!s.empty() && keep_macho_global.count(s)) {
                             macho_globals.push_back(std::move(s));
                         }
-                    } else if (!s.empty() && !keep_global.count(s)) {
+                    } else if (!s.empty() && !keep_global.count(s)
+                            && !(*fl & llvm::object::SymbolRef::SF_Weak)) {
+                        // a weak symbol that is not in the module is one that the code generator adds in a
+                        // COMDAT group, such as the DW.ref.__gxx_personality_v0 of the landing pads of C++
+                        // unwinding; SplitModule promotes none to weak, and another object that defines the
+                        // group references the definition kept from it, so it stays global (qore#8077)
                         to_localize.push_back(std::move(s));
                     }
                 }
@@ -27012,7 +27075,9 @@ bool QoreAOT::compile(QoreProgram* pgm,
             if (QoreIRVerifier::verify(*ir_func, verify_error)) {
                 // The top-level debug graph must still reach the statements after a dismissed throw.
                 // Generate the LLVM body from the same terminating throw as ordinary native code.
-                std::unique_ptr<QoreIRFunction> separate_native;
+                // Slot identities can refer to locals owned by either graph's background helpers.
+                // Keep the two graphs under one owner through slot-map serialization.
+                auto& separate_native = ir_func->native_throw_body;
                 if (ir_func->has_throw_dismissal) {
                     separate_native = std::make_unique<QoreIRFunction>("_toplevel");
                     separate_native->emit_debug_statements = ir_func->emit_debug_statements;
@@ -27138,6 +27203,9 @@ bool QoreAOT::compile(QoreProgram* pgm,
                             ir_func = nullptr;
                         }
                     }
+                    // If there is no serializable debug IR, keep the graph for its slot identities alone.
+                    cf.native_ir.reset(ir_func);
+                    ir_func = nullptr;
                     const size_t owner_index = compiled_funcs.size();
                     compiled_funcs.push_back(std::move(cf));
                     ++compiled_count;
@@ -27517,20 +27585,23 @@ static void aotAppendModuleDirList(std::vector<std::string>& paths,
 static void aotCollectEffectiveModuleDirs(std::vector<std::string>& paths,
         const qore_program_private* pp) {
     std::unordered_set<std::string> seen;
+    // copies taken under the Program's lock, as everywhere after the Program is created
+    std::vector<std::string> prepended, appended;
     if (pp) {
-        for (const std::string& p : pp->prepended_module_paths) {
-            aotAppendUniquePath(paths, seen, p);
-        }
+        AutoLocker al(pp->module_path_lock);
+        prepended = pp->prepended_module_paths;
+        appended = pp->appended_module_paths;
+    }
+    for (const std::string& p : prepended) {
+        aotAppendUniquePath(paths, seen, p);
     }
     aotAppendModuleDirList(paths, seen, QoreEnvironmentValue("QORE_MODULE_DIR").c_str());
     aotAppendUniquePath(paths, seen, qore_user_module_ver_dir);
     aotAppendUniquePath(paths, seen, qore_module_ver_dir);
     aotAppendUniquePath(paths, seen, qore_user_module_dir);
     aotAppendUniquePath(paths, seen, qore_module_dir);
-    if (pp) {
-        for (const std::string& p : pp->appended_module_paths) {
-            aotAppendUniquePath(paths, seen, p);
-        }
+    for (const std::string& p : appended) {
+        aotAppendUniquePath(paths, seen, p);
     }
 }
 
@@ -28986,8 +29057,12 @@ static bool buildAOTModuleInfoRecord(const QoreAOTModuleInfo& mod_info, QoreProg
     }
     // the module's own module path directives, which its initialization searches as well (the module path lists that
     // appendModulePathListSections() stores for it): the loader finds the modules it checks with them
-    info.prepended_module_paths = pp->prepended_module_paths;
-    info.appended_module_paths = pp->appended_module_paths;
+    {
+        // read under the Program's lock, as everywhere after the Program is created
+        AutoLocker al(pp->module_path_lock);
+        info.prepended_module_paths = pp->prepended_module_paths;
+        info.appended_module_paths = pp->appended_module_paths;
+    }
     // the options that the module's directives gave the modules that they loaded, in directive order, for its
     // dependencies: the loader loads them in that order with these options, as the source does (qore#6406)
     // a module that declares functional domains also records the modules that it requested before its header, in

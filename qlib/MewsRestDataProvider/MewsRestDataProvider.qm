@@ -563,6 +563,9 @@ module MewsRestDataProvider {
     @section mewsrestdataprovider_relnotes Release Notes
 
     @subsection mewsrestdataprovider_v1_1 MewsRestDataProvider v1.1
+    - fixed bulk reads of tables: a record without a field no longer leaves its column short, which made the block
+      invalid, and the read ends after a full last page instead of requesting that page again, without end when it
+      had no cursor (<a href="https://github.com/qoretechnologies/qore/issues/7934">issue 7934</a>)
     - order-item and payment search examples now use stable, nonempty UTC date ranges instead of the load time
     - migrated from @ref MewsRestClient::MewsRestClient "MewsRestClient" (synchronous HTTP/1.x) to
       @ref MewsRestClient::MewsRestClientIo "MewsRestClientIo" (async HTTP/1.x, HTTP/2, and HTTP/3,

@@ -787,11 +787,61 @@ void qore_ir_build_exception_release_groups(const QoreIRFunction& func, std::vec
     // operand of: the AST interpreter's operator holds the element (ValueOptionalRefHolder) and releases it when the
     // exception unwinds the operator, after the temporaries of the expression that raised (qore#5670)
     std::vector<uint8_t> loop_elements(groups.size(), 0);
+    // the elements of functional operators that their code gets as the implicit argument at run time (an operator
+    // over a list reads them from it, PushImplicitArg), which the operator holds as it holds an iterator's
+    std::vector<uint8_t> elements(groups.size(), 0);
+    // the values of the implicit arguments, which the code borrows from the argument list
+    std::vector<uint8_t> implicit_args(groups.size(), 0);
+    bool phis = false;
     for (const auto& block : func.blocks) {
         for (const auto& inst : block->instructions) {
             if (inst->opcode == QoreIROpcode::IteratorNext && inst->result.isValid()
                     && inst->result.id < loop_elements.size()) {
                 loop_elements[inst->result.id] = 1;
+                elements[inst->result.id] = 1;
+            } else if (inst->opcode == QoreIROpcode::PushImplicitArg && !inst->operands.empty()
+                    && inst->operands[0].isValid() && inst->operands[0].id < elements.size()) {
+                elements[inst->operands[0].id] = 1;
+            } else if (inst->opcode == QoreIROpcode::LoadImplicitArg && inst->result.isValid()
+                    && inst->result.id < implicit_args.size()) {
+                implicit_args[inst->result.id] = 1;
+            } else if (inst->opcode == QoreIROpcode::Phi) {
+                phis = true;
+            }
+        }
+    }
+    // a Phi that gives an element or an implicit argument, and at least one element (($2 ?? $1).n), is the element
+    // too: the AST interpreter's ?? and ?: operators give the value that they choose as their operand gives it, which
+    // the operator and the argument list hold, so a member read holds no receiver of its own, and the element is
+    // released when the exception unwinds the operator, before its partial result and its source, as a loop element
+    // is; given the class of a receiver, the frame released it after them (qore#8006)
+    for (bool changed = phis; changed;) {
+        changed = false;
+        for (const auto& block : func.blocks) {
+            for (const auto& inst : block->instructions) {
+                if (inst->opcode != QoreIROpcode::Phi || !inst->result.isValid()
+                        || inst->result.id >= elements.size() || elements[inst->result.id]) {
+                    continue;
+                }
+                bool element = false;
+                bool borrowed = true;
+                for (const auto& inc : static_cast<const QoreIRPhiInstruction*>(inst.get())->incoming) {
+                    if (!inc.value.isValid() || inc.value.id >= elements.size()) {
+                        borrowed = false;
+                        break;
+                    }
+                    if (elements[inc.value.id]) {
+                        element = true;
+                    } else if (!implicit_args[inc.value.id]) {
+                        borrowed = false;
+                        break;
+                    }
+                }
+                if (element && borrowed) {
+                    elements[inst->result.id] = 1;
+                    loop_elements[inst->result.id] = 1;
+                    changed = true;
+                }
             }
         }
     }
@@ -3797,8 +3847,33 @@ static bool qore_ir_rewrite_value_operands(QoreIRInstruction& inst,
         case QoreIROpcode::IteratorCreateIterate:
         case QoreIROpcode::IteratorCreateSelectors:
         case QoreIROpcode::IteratorCreateSource:
-            qore_ir_rewrite_value(static_cast<QoreIRIteratorCreateInstruction&>(inst).iterable, replacements);
+        // the iterable of a foldr's iterator is its operand (qore#8076)
+        case QoreIROpcode::IteratorCreateReverse: {
+            auto& create = static_cast<QoreIRIteratorCreateInstruction&>(inst);
+            if (inst.opcode != QoreIROpcode::IteratorCreateReverse) {
+                qore_ir_rewrite_value(create.iterable, replacements);
+            }
+            // the values that the frame's exit releases before the iterator follow their replacements
+            // (QoreIRIteratorCreateInstruction::exit_release_values); a value replaced by another of them is released
+            // once; compacted in place, so that the rewrite allocates nothing (see IteratorNext below)
+            // the temporaries of a fold's expression, released before them, likewise (qore#7976)
+            for (std::vector<QoreIRValue>* list : {&create.exit_release_values, &create.exit_release_temps}) {
+                std::vector<QoreIRValue>& values = *list;
+                size_t kept = 0;
+                for (size_t i = 0; i < values.size(); ++i) {
+                    QoreIRValue rv = values[i];
+                    qore_ir_rewrite_value(rv, replacements);
+                    // an invalid value separates the temp scopes of the temporaries (qore#7976)
+                    if (rv.isValid() && std::any_of(values.begin(), values.begin() + kept,
+                            [&rv](const QoreIRValue& k) { return k.id == rv.id; })) {
+                        continue;
+                    }
+                    values[kept++] = rv;
+                }
+                values.erase(values.begin() + kept, values.end());
+            }
             break;
+        }
         case QoreIROpcode::IteratorNext:
         case QoreIROpcode::IteratorNextSelectors: {
             auto& next = static_cast<QoreIRIteratorNextInstruction&>(inst);
@@ -7569,6 +7644,16 @@ static size_t qore_ir_eliminate_redundant_phis(QoreIRFunction& func,
                     it = instructions.erase(it);
                     continue;
                 }
+                // the release of a removed phi's own reference is dropped, not rewritten into a release of the
+                // value that replaces it: a removed phi holds no reference of its own, so its release has nothing to
+                // release; rewritten, a release placed where the value is still used (the release of a fold's phis
+                // before its next element, after the accumulator's phi has taken the next accumulator, qore#8075)
+                // would release a live value
+                if ((*it)->opcode == QoreIROpcode::ReleaseOwnedTemp && (*it)->operands.size() == 1
+                        && replacements.count((*it)->operands.front().id)) {
+                    it = instructions.erase(it);
+                    continue;
+                }
                 (void)qore_ir_rewrite_value_operands(**it, replacements, check_count, false);
                 ++it;
             }
@@ -8210,6 +8295,20 @@ static size_t qore_ir_prune_unreachable_blocks(QoreIRFunction& func) {
                         || inst.opcode == QoreIROpcode::IteratorNextSelectors) {
                     auto& values = static_cast<QoreIRIteratorNextInstruction&>(inst).release_values;
                     values.erase(std::remove_if(values.begin(), values.end(), is_removed_value), values.end());
+                } else if (inst.opcode == QoreIROpcode::IteratorCreate
+                        || inst.opcode == QoreIROpcode::IteratorCreateIterate
+                        || inst.opcode == QoreIROpcode::IteratorCreateSelectors
+                        || inst.opcode == QoreIROpcode::IteratorCreateSource
+                        || inst.opcode == QoreIROpcode::IteratorCreateReverse) {
+                    // the values that the frame's exit releases before the iterator (qore#7930), and the temporaries
+                    // of a fold's expression, released before them (qore#7976), also of a fold over a fused pipeline,
+                    // whose iterator can be created by any of them and whose expression a constant predicate can make
+                    // unreachable (qore#7974)
+                    auto& create = static_cast<QoreIRIteratorCreateInstruction&>(inst);
+                    for (std::vector<QoreIRValue>* values : {&create.exit_release_values, &create.exit_release_temps}) {
+                        values->erase(std::remove_if(values->begin(), values->end(), is_removed_value),
+                            values->end());
+                    }
                 }
                 ++it;
             }
@@ -21137,6 +21236,39 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites() {
     if (detectCreatesReference()) {
         return;
     }
+    // the release of a map-select's predicate that is a plain read of a local, which the statement does not write
+    // after the read, cannot be observed (see elidable_predicate_reads, qore#8093)
+    if (!elidable_predicate_reads.empty()) {
+        std::unordered_set<uint32_t> elided;
+        for (const auto& block : blocks) {
+            const auto& insts = block->instructions;
+            for (size_t i = 0; i < insts.size(); ++i) {
+                const QoreIRInstruction* inst = insts[i].get();
+                if (inst->opcode != QoreIROpcode::LoadLocal || !inst->result.isValid()
+                        || !elidable_predicate_reads.count(inst->result.id)) {
+                    continue;
+                }
+                const auto* load = static_cast<const QoreIRLocalInstruction*>(inst);
+                const uint32_t scope = inst->temp_scope_id;
+                if (qore_ir_is_plain_local_read(*load) && scope
+                        && !statementWritesLocalAfter(block.get(), i + 1, load->local, scope)) {
+                    elided.insert(inst->result.id);
+                }
+            }
+        }
+        if (!elided.empty()) {
+            for (const auto& block : blocks) {
+                auto& insts = block->instructions;
+                insts.erase(std::remove_if(insts.begin(), insts.end(),
+                    [&elided](const std::unique_ptr<QoreIRInstruction>& inst) {
+                        return inst->opcode == QoreIROpcode::ReleaseOwnedTemp && !inst->exception_cleanup_release
+                            && inst->operands.size() == 1 && elided.count(inst->operands[0].id);
+                    }), insts.end());
+            }
+        }
+        // the pass can run again: a read is decided on once
+        elidable_predicate_reads.clear();
+    }
     // the uses of each value, by the instruction that uses it
     std::unordered_map<uint32_t, std::vector<const QoreIRInstruction*>> uses;
     for (const auto& block : blocks) {
@@ -21165,6 +21297,66 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites() {
                 return false;
         }
     };
+    // the receiver of a method call: the call uses the object while it runs and keeps no reference of the read's own,
+    // so the read is released after the call, as the AST interpreter, which borrows the value from the variable,
+    // releases it at the write (qore#8126); only when the value is nothing else of the call (not also an argument,
+    // which a call can take over: \a occurrences is the number of uses of the value by the call) and the call ends
+    // no block (an Invoke, whose normal path is another block, is not one of these opcodes)
+    auto receives = [](const QoreIRInstruction* use, QoreIRValue value, size_t occurrences) -> bool {
+        switch (use->opcode) {
+            case QoreIROpcode::DotEvalAny:
+            case QoreIROpcode::DotEvalInt:
+            case QoreIROpcode::DotEvalFloat:
+            case QoreIROpcode::DotEvalString:
+            case QoreIROpcode::DotEvalDate:
+            case QoreIROpcode::DotEvalList:
+            case QoreIROpcode::DotEvalHash:
+            case QoreIROpcode::DotEvalObject:
+            case QoreIROpcode::DotEvalMethodDirect:
+                break;
+            default:
+                return false;
+        }
+        return occurrences == 1 && !use->operands.empty() && use->operands[0].id == value.id;
+    };
+    // the block that the statement continues in after a method call made as an Invoke (in a try block, the call ends
+    // its block) whose receiver the value is and nothing else, or nullptr; the read is released at its start
+    auto invoke_continuation = [](const QoreIRInstruction* use, QoreIRValue value,
+            size_t occurrences) -> QoreIRBasicBlock* {
+        if (occurrences != 1 || use->operands.empty() || use->operands[0].id != value.id) {
+            return nullptr;
+        }
+        if (use->opcode == QoreIROpcode::InvokeDotEvalMethodDirect) {
+            return static_cast<const QoreIRInvokeDotEvalMethodDirectInstruction*>(use)->normal_target;
+        }
+        if (use->opcode == QoreIROpcode::Invoke) {
+            const auto* invoke = static_cast<const QoreIRInvokeInstruction*>(use);
+            if (isDotEvalInvokeOpcode(invoke->invoke_opcode)) {
+                return invoke->normal_target;
+            }
+        }
+        return nullptr;
+    };
+    // the number of predecessors of each block, computed when a continuation block is first needed: the read is
+    // released at the start of a continuation block only if the call's block is its only predecessor
+    std::unordered_map<const QoreIRBasicBlock*, size_t> predecessors;
+    auto single_predecessor = [this, &predecessors](const QoreIRBasicBlock* b) -> bool {
+        if (predecessors.empty()) {
+            for (const auto& pb : blocks) {
+                if (pb->instructions.empty()) {
+                    continue;
+                }
+                std::unordered_set<const QoreIRBasicBlock*> seen;
+                qore_ir_visit_successors(*pb->instructions.back(), [&](QoreIRBasicBlock* succ) {
+                    if (succ && seen.insert(succ).second) {
+                        ++predecessors[succ];
+                    }
+                });
+            }
+        }
+        auto it = predecessors.find(b);
+        return it != predecessors.end() && it->second == 1;
+    };
     size_t check_count = 0;
     for (const auto& block : blocks) {
         auto& insts = block->instructions;
@@ -21185,13 +21377,22 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites() {
             if (uses_it == uses.end() || uses_it->second.empty()) {
                 continue;
             }
-            // every use is a later instruction of this block that takes values from the read
+            // every use is a later instruction of this block that takes values from the read, or a method call whose
+            // receiver it is (qore#8126)
             size_t last_use = 0;
             bool eligible = true;
+            // the continuation block of a call made as an Invoke that is the read's last use, if any
+            QoreIRBasicBlock* continuation = nullptr;
             for (const QoreIRInstruction* use : uses_it->second) {
-                if (!takes_value(use)) {
-                    eligible = false;
-                    break;
+                size_t occurrences = std::count(uses_it->second.begin(), uses_it->second.end(), use);
+                if (!takes_value(use) && !receives(use, load->result, occurrences)) {
+                    QoreIRBasicBlock* next = invoke_continuation(use, load->result, occurrences);
+                    // the call ends the block: the read's last use, also when it is not the last of the uses listed
+                    if (!next || insts.back().get() != use || !single_predecessor(next)) {
+                        eligible = false;
+                        break;
+                    }
+                    continuation = next;
                 }
                 size_t pos = i + 1;
                 while (pos < insts.size() && insts[pos].get() != use) {
@@ -21209,10 +21410,14 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites() {
                 continue;
             }
             // already released by an earlier run of the pass: the releases inserted after the last use of reads
-            // with the same last use follow it
+            // with the same last use follow it (or start the continuation block of a call made as an Invoke)
+            std::vector<std::unique_ptr<QoreIRInstruction>>& release_insts = continuation
+                ? continuation->instructions : insts;
+            const size_t release_pos = continuation ? 0 : last_use + 1;
             bool released = false;
-            for (size_t j = last_use + 1; j < insts.size() && insts[j]->opcode == QoreIROpcode::ReleaseOwnedTemp; ++j) {
-                if (!insts[j]->operands.empty() && insts[j]->operands[0].id == load->result.id) {
+            for (size_t j = release_pos; j < release_insts.size()
+                    && release_insts[j]->opcode == QoreIROpcode::ReleaseOwnedTemp; ++j) {
+                if (!release_insts[j]->operands.empty() && release_insts[j]->operands[0].id == load->result.id) {
                     released = true;
                     break;
                 }
@@ -21230,7 +21435,7 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites() {
             release->loc = insts[last_use]->loc;
             release->stmt_loc = insts[last_use]->stmt_loc;
             release->temp_scope_id = insts[last_use]->temp_scope_id;
-            insts.insert(insts.begin() + last_use + 1, std::move(release));
+            release_insts.insert(release_insts.begin() + release_pos, std::move(release));
         }
     }
 }

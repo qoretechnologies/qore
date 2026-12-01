@@ -109,6 +109,17 @@ class AbstractQoreNode;
 */
 DLLLOCAL bool qore_ir_local_may_hold_reference(const LocalVar* lv);
 
+//! returns true if a call of the method variant can run an override of it
+/** The declared return type of a method does not bind an override, which can return any value, so the result of such
+    a call has no type that the code can rely on (qore#8037); a static method, a final or \c private:internal one and
+    a method of a final class have no override
+
+    @param method the method, if known
+    @param variant the variant that the call resolved
+*/
+DLLLOCAL bool qore_ir_method_call_may_run_override(const QoreMethod* method,
+        const AbstractQoreFunctionVariant* variant);
+
 //! Returns true if \a lv is written anywhere in \a ir_func
 /** Combines the StoreLocal inventory with the lvalue-path, COW-container and weak-store
     inventories, which together cover every way IR can assign a local.
@@ -4214,6 +4225,9 @@ DLLLOCAL void qore_ir_dbg_inline_site_states(int64& eligible, int64& suspended);
 
 //! Creates a FunctionalOperatorInterface from a list or iterable expression
 //! result contains a pointer to the iterator (as int64_t)
+/** The reverse iterator of a foldr (QoreIROpcode::IteratorCreateReverse) is one too, so that it has the exit lists of
+    a fold (qore#8076): its iterable is its only operand, and its iterable member is invalid.
+*/
 class QoreIRIteratorCreateInstruction : public QoreIRInstruction {
 public:
     QORE_IR_INST_CLASS(IteratorCreate)
@@ -4224,10 +4238,40 @@ public:
               iterator_func(n_iterator_func) {
     }
 
-    QoreIRValue iterable;               //!< List value or iterable expression result
+    //! List value or iterable expression result; invalid for QoreIROpcode::IteratorCreateReverse, whose iterable is
+    //! its operand
+    QoreIRValue iterable;
     FunctionalOperator* iterator_func;  //!< Optional functional operator for lazy evaluation
     //! Interpreter-only: a plain source borrow ends here, at the adjacent ReleasePlainLocalRead.
     bool interpreter_ends_source_borrow = false;
+    //! Values that the frame's exit on an exception releases, in this order, before the iterator while it is active
+    //! (restore_on_exception_exit is QoreIRExceptionExitRestore::BeforeHandlers): the accumulator of a fold (its Phi
+    //! and the Phi's incoming values) and then its element, as the AST interpreter's fold releases its argument list
+    //! before its functional iterator when the exception unwinds it (qore#7930); the element of a fold over a fused
+    //! pipeline, the value of its last stage, is the last value (qore#7974)
+    /** They are not operands: the loop defines them after this instruction, so the exit releases the reference that
+        the frame holds in their slots, if any, as ReleaseOwnedTemp releases a temporary.  Only a fold with no
+        exception cleanup of its own has them: with a handler of the function around it, its cleanup releases them.
+    */
+    std::vector<QoreIRValue> exit_release_values;
+    //! The temporaries of a fold's expression, which the frame's exit on an exception releases before the
+    //! exit_release_values, while the iterator is active: the values that the instructions of the fold's body define,
+    //! in their order, when the expression has a temp scope of its own (QoreIRLowering::lowerElementExpression()), as
+    //! the AST interpreter's fold releases the temporaries of the element (the source of an inner fold, a temporary
+    //! that a method is called on) while the exception unwinds its expression, before its argument list (qore#7976)
+    /** The values of each temp scope of the body are given in their order, the scopes last opened first, separated
+        by an invalid value (id 0), as the AST interpreter releases the temporaries of an inner scope first.  They are
+        released as the exit_release_values are, the values of each scope in the order that
+        qore_ir_order_exception_release() gives for them in this order, as the frame's exit orders the temporaries of a
+        statement; a value whose slot holds no reference of the frame is left out.  Only a fold with no exception cleanup of its own has them, as the
+        exit_release_values.
+
+        A fold over a fused pipeline gives the inputs of its stages after the temporaries of its expression, each in a
+        scope of its own: the iterator's element and the values of the map stages that a later stage gets, as the
+        AST interpreter's functional iterator of a stage that raises an exception releases its input before the
+        fold's argument list (qore#7974).
+    */
+    std::vector<QoreIRValue> exit_release_temps;
 };
 
 //! Advances iterator and branches based on done status
@@ -5391,6 +5435,14 @@ public:
         them as pre-instantiated locals
     */
     std::vector<LocalVar*> jit_entry_runtime_locals;
+    //! the body locals that the wrapper of the native code of a function split before its JIT compilation
+    //! instantiates: the published IR's ast_visible_body_locals, copied to the private copy that the split transforms
+    //! (qore#7994)
+    /** qore_jit_split_function() takes the coordinator's entry locals from it, so that the locals that the split code
+        reads on the runtime stack are instantiated by exactly one of the two whatever the private copy's own
+        classification of its locals is (the private copy is optimized apart from the published IR)
+    */
+    std::vector<LocalVar*> jit_wrapper_body_locals;
     //! the count of the on_block_exit handlers lowered for this function; numbers their names deterministically
     uint32_t handler_name_seq = 0;
     //! Source QoreFunction this IR was lowered from.
@@ -5505,6 +5557,12 @@ public:
         assigned. Transient AOT shortcuts that omit NOTHING guards require this
         stronger proof. */
     std::unordered_set<uint32_t> exact_assigned_boxed_local_loads;
+    //! Plain local reads (LoadLocal values) whose values a map-select's or a hash map-select's predicate borrows
+    /** The read itself, or the operand of an object cast or an incoming value of a Phi that gives the predicate's value
+        (o, cast<*Obj>(o), o ?? o); the operator releases such a read right after the predicate's conversion to a bool,
+        and releasePlainLocalReadsBeforeWrites() removes that release when it cannot be observed (qore#8093,
+        qore#8125) */
+    std::unordered_set<uint32_t> elidable_predicate_reads;
     //! Enforced declared value type for each exact assigned boxed local load.
     std::unordered_map<uint32_t, const QoreTypeInfo*>
         exact_assigned_boxed_local_types;
@@ -5926,6 +5984,13 @@ public:
         block, &&, || and ?: split a statement into blocks); a read used as a call argument is
         released when the call returns instead (see the IR interpreter's buildValueUseCounts()).  The pass can run
         again on the same function (qore#5712).
+
+        In a function that creates no reference, the release that a map-select or a hash map-select makes of such a
+        read whose value its predicate borrows (the predicate itself, or under an object cast or a Phi) right after
+        the predicate's conversion to a bool (elidable_predicate_reads) is removed when the statement does not write
+        the local after the read: the frame's slot releases the read at the next element's read or at the end of the
+        statement, and the variable keeps the value until then, so the release cannot be observed and only costs an
+        instruction for each element (qore#8093, qore#8125).
 
         Must run after computeIROnlyLocals().
     */

@@ -106,7 +106,8 @@ typedef std::vector<std::pair<std::string, const QoreTypeInfo*>> qore_dbi_typed_
     The same record is kept for the code that chose the connection of a datasource (qore#6142): its creators and the
     setter of each connection value (the user name, password, database name, host name and port); a driver reads them
     with Datasource::getConnectChoosers() and Datasource::addOptionChooser().  For that, it also records whether the
-    code could use uncontrolled APIs (allowsUncontrolledApis()).
+    code could use uncontrolled APIs (allowsUncontrolledApis()), and the functional domains that the code that it acted
+    for was restricted from (getCallerDomainRestrictions(), qore#7910).
 
     The object is immutable after construction, so it is shared by the copies of a datasource and by the connections
     of a pool, also across threads.
@@ -121,12 +122,20 @@ public:
         policy manager
     */
     DLLLOCAL qore_ds_option_setter();
-
     DLLLOCAL ~qore_ds_option_setter();
 
     //! returns the restrictions of the code that set the option
     DLLLOCAL const QoreModuleCommandRestrictions& getRestrictions() const {
         return restrictions;
+    }
+
+    //! returns the functional domains that the code that the setter acted for was restricted from (qore#7910)
+    /** qore_get_caller_restricted_domains() when the record was made: unlike getRestrictions(), which gives library
+        module code no parse options, the restrictions of the code that library code acts for, so that a datasource
+        that a library module creates from a value that a restricted caller gives is judged by the caller's domains
+    */
+    DLLLOCAL const QoreParseOptions& getCallerDomainRestrictions() const {
+        return caller_domains;
     }
 
     //! returns a new reference to the filesystem policy manager of the code that set the option, or nullptr
@@ -152,7 +161,8 @@ public:
     DLLLOCAL bool isEquivalent(const qore_ds_option_setter& o) const {
         return this == &o || (policy == o.policy && allows_uncontrolled == o.allows_uncontrolled
             && restrictions.isSandboxed() == o.restrictions.isSandboxed()
-            && restrictions.getParseOptions() == o.restrictions.getParseOptions());
+            && restrictions.getParseOptions() == o.restrictions.getParseOptions()
+            && caller_domains == o.caller_domains);
     }
 
     //! returns a record of the code running on the current thread
@@ -166,6 +176,8 @@ public:
 private:
     //! the restrictions of the code that set the option
     const QoreModuleCommandRestrictions restrictions;
+    //! the functional domains that the code that the setter acted for was restricted from (qore#7910)
+    const QoreParseOptions caller_domains;
     //! qore_sandbox_allows_uncontrolled_apis() with the \c Policy purpose of the code when the record was made
     /** Declared before \c policy: \c policy is a raw reference that only the destructor releases, which does not run
         if a later member initializer throws, so no initializer that can fail follows it
@@ -173,6 +185,27 @@ private:
     const bool allows_uncontrolled;
     //! the policy manager (referenced) of the code that set the option, or nullptr if no sandbox policy governed it
     QoreSandboxManager* const policy;
+};
+
+//! The functional domains that the records made on this thread have while it is set (qore#7910)
+/** Set by DatasourceCreatorSnapshot::newDatasource() while it creates a datasource from its configuration: every record
+    of the code that chose the connection that the creation makes (the creator, the setters of the connection values
+    and of the options) has the domains of the snapshot, which are those of the code that created the snapshot, instead
+    of those of the running code; its restrictions, sandbox and policy manager are the running code's
+*/
+DLLLOCAL extern thread_local const QoreParseOptions* qore_ds_caller_domains_override;
+
+//! Sets qore_ds_caller_domains_override for its lifetime, restoring the previous value when destroyed
+class QoreDatasourceCallerDomainsHelper {
+public:
+    DLLLOCAL explicit QoreDatasourceCallerDomainsHelper(const QoreParseOptions& domains);
+    DLLLOCAL ~QoreDatasourceCallerDomainsHelper();
+
+    QoreDatasourceCallerDomainsHelper(const QoreDatasourceCallerDomainsHelper&) = delete;
+    QoreDatasourceCallerDomainsHelper& operator=(const QoreDatasourceCallerDomainsHelper&) = delete;
+
+private:
+    const QoreParseOptions* old;
 };
 
 //! a record of the code that chose a part of the connection of a datasource; see qore_ds_option_setter

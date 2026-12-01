@@ -615,6 +615,9 @@ QORE_INTERN_ALWAYS_INLINE QoreListNode* qore_list_private::newComplexListFromVal
 }
 
 #ifdef DEBUG
+std::atomic<int64> qore_dbg_live_lists{0};
+std::atomic<int64> qore_dbg_spare_lists{0};
+
 //! the number of lists that the current thread has created; see q_get_list_create_count()
 static thread_local int64 list_create_count = 0;
 
@@ -1133,6 +1136,11 @@ QoreListNode* qore_list_private::eval(ExceptionSink* xsink) {
         }
         return nl.release();
     }
+    // the storage of the result is allocated before any value is evaluated: a push that grew the list could fail with
+    // std::bad_alloc after the evaluated value had left its holder, which then lost it (qore#8009)
+    if (length) {
+        nl->priv->reserve(length);
+    }
     for (size_t i = 0; i < length; ++i) {
         QoreValue v = qore_list_eval_entry(entry[i], xsink);
         if (*xsink) {
@@ -1141,6 +1149,8 @@ QoreListNode* qore_list_private::eval(ExceptionSink* xsink) {
             return nullptr;
         }
         //printd(5, "qore_list_private::eval() %d: '%s'\n", i, v->getFullTypeName());
+        // the push does not grow the list
+        assert(i + 1 < nl->priv->allocated);
         nl->push(v, xsink);
         assert(!*xsink);
     }
@@ -1703,21 +1713,24 @@ int QoreListNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink) c
             str.concat('-');
             QoreValue v = li.getValue();
             qore_type_t vtype = v.getType();
-            if (vtype == NT_LIST || vtype == NT_OBJECT) {
-                // List or object value: newline then indented content
+            if ((vtype == NT_LIST && !v.get<const QoreListNode>()->empty()) || vtype == NT_OBJECT) {
+                // List or object value: newline then indented content; an empty list is a simple value ("- []"),
+                // formatted below, as it is elsewhere (qore#7997)
                 str.concat('\n');
                 if (v.getAsString(str, foff - 2, xsink))
                     return -1;
-            } else if (vtype == NT_HASH) {
-                // Check if this is a simple single-key hash with non-complex value
+            } else if (vtype == NT_HASH && !v.get<const QoreHashNode>()->empty()) {
+                // Check if this is a simple single-key hash with non-complex value; an empty hash is a simple value
+                // ("- {}"), formatted below (qore#7936)
                 const QoreHashNode* h = v.get<const QoreHashNode>();
                 if (h->size() == 1) {
                     ConstHashIterator hi(h);
                     hi.next();
                     QoreValue hv = hi.get();
                     qore_type_t hvtype = hv.getType();
-                    if (!q_yaml_block_value(hvtype)) {
-                        // Simple single-key hash: output inline "- key: value"
+                    if (!q_yaml_block_value(hvtype) || q_yaml_empty_container(hv)) {
+                        // Simple single-key hash: output inline "- key: value"; an empty container is inline too
+                        // ("- key: []"), as in a hash of several keys (qore#7997)
                         str.concat(' ');
                         str.sprintf("%s: ", hi.getKey());
                         if (hv.getAsString(str, FMT_YAML_SHORT, xsink))
@@ -1729,39 +1742,22 @@ int QoreListNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink) c
                             return -1;
                     }
                 } else {
-                    // Multi-key hash: first key inline, rest indented on new lines
+                    // Multi-key hash: first key inline, rest indented on new lines; a key is only read for a position that
+                    // the iterator has reached (qore#7936)
                     str.concat(' ');
                     ConstHashIterator hhi(h);
-                    hhi.next();  // Move to first key
-                    str.sprintf("%s:", hhi.getKey());
-                    QoreValue hv = hhi.get();
-                    qore_type_t hvtype = hv.getType();
-                    if (q_yaml_block_value(hvtype)) {
-                        // First value is complex: newline and indent
-                        str.concat('\n');
-                        if (hv.getAsString(str, foff - 4, xsink))
-                            return -1;
-                    } else {
-                        // First value is simple: space and inline
-                        str.concat(' ');
-                        if (hv.getAsString(str, FMT_YAML_SHORT, xsink))
-                            return -1;
-                    }
-                    // Output remaining key-value pairs
+                    bool first = true;
                     while (hhi.next()) {
-                        str.concat('\n');
-                        str.addch(' ', indent + 2);
-                        str.sprintf("%s:", hhi.getKey());
-                        hv = hhi.get();
-                        hvtype = hv.getType();
-                        if (q_yaml_block_value(hvtype)) {
+                        if (!first) {
                             str.concat('\n');
-                            if (hv.getAsString(str, foff - 4, xsink))
-                                return -1;
-                        } else {
-                            str.concat(' ');
-                            if (hv.getAsString(str, FMT_YAML_SHORT, xsink))
-                                return -1;
+                            str.addch(' ', indent + 2);
+                        }
+                        first = false;
+                        str.sprintf("%s:", hhi.getKey());
+                        // the value as in a hash that is not in a list: an empty container is inline ("a: {}"), a
+                        // container with entries on lines of its own (qore#7997)
+                        if (q_yaml_block_entry_value(str, hhi.get(), foff - 4, xsink)) {
+                            return -1;
                         }
                     }
                 }

@@ -330,7 +330,9 @@ struct AbstractMethodMap : amap_t {
     DLLLOCAL void parseDropResolvedInParents(const qore_class_private& qc, const BCList& scl);
 
     // runtime version of parseInit() for classes created dynamically (e.g., JNI classes)
-    DLLLOCAL void runtimeInit(qore_class_private& qc, BCList* scl);
+    //! returns the number of times that it incremented the generation of the class (qore#7993): once if it resolved a
+    //! variant (and possibly created a method), otherwise 0
+    DLLLOCAL unsigned runtimeInit(qore_class_private& qc, BCList* scl);
 
     DLLLOCAL QoreStringNode* checkAbstract(const char* cname) const;
 
@@ -1645,6 +1647,30 @@ typedef std::map<const qore_class_private*, const qore_class_private*> cls_conte
 // list of inherited member info data structures for initialization
 typedef std::deque<const QoreMemberInfo*> member_info_list_t;
 
+//! Refuses the builtin code of a class with functional domains that serves a member access (qore#8026)
+/** The accessors of a declared member held in external storage (QoreClass::addBuiltinMemberWithAccessors()), the
+    member write gate of a class (QoreClass::setMemberWriteGate()) and the accessors of a static variable
+    (QoreClass::addBuiltinStaticVarWithAccessors()) are builtin code of the class that registered them, which a member
+    access runs as a method call runs a builtin method of the class; the access is decided as such a call is, by the
+    functional domains of that class (\a domain): against the effective parse options of the Program that a method
+    call of the class enters (qore_get_method_pgm_context(), with the override of a call of module code for a module's
+    Program entered from another one) and, for a Program entered from another one, the restrictions of the
+    code that makes the access, as for such a call (qore#7543); else against the runtime parse options of that code;
+    and against the restriction from external information of a host Program called for a borrower, and a sandbox
+    that governs the code and refuses uncontrolled APIs (as check_sandbox_restricted_builtin() in Function.cpp
+    decides for a method)
+
+    @param domain the functional domains of the class; must not be QDOM_DEFAULT (the callers test it first, so that
+    the accesses of the classes without domains cost a test)
+    @param cls the class, for the error message
+    @param member the name of the member, or nullptr for a static variable
+    @param xsink for the INVALID-FUNCTION-ACCESS exception that a refused access raises
+
+    @return 0 if the access may proceed, -1 if it is refused (an exception was raised)
+*/
+DLLLOCAL int qore_check_builtin_member_code_domain(int64 domain, const QoreClass& cls, const char* member,
+        ExceptionSink* xsink);
+
 //! the accessors of a declared member whose value is held in external storage owned by a module
 /** shared by the declaring class's member and every copy inherited by a subclass; the module data is released when
     the last of them is destroyed
@@ -1760,6 +1786,20 @@ public:
 
     DLLLOCAL size_t getContextSize() const {
         return cls_context_map ? cls_context_map->size() : 0;
+    }
+
+    //! drops the context entries and the parent declarations that the imports of the class added to a member that it
+    //! declares, leaving its declaration (qore#7701)
+    /** The members of a class are built again from these and the imports of the members of its parent classes (see
+        qore_class_private::rebuildBuiltinMembers()), which add them again: context entries are mapped once, but the
+        parent declarations of a member would be listed twice (and initialized twice)
+    */
+    DLLLOCAL void dropImportedContexts() {
+        assert(is_local);
+        delete cls_context_map;
+        cls_context_map = nullptr;
+        delete member_info_list;
+        member_info_list = nullptr;
     }
 
     //! returns the type of the member that an access in a class context uses (issue #6670)
@@ -1915,7 +1955,8 @@ DLLLOCAL extern std::atomic<void (*)(const void*)> qore_static_var_copy_hook;
 //! the test hook that the first-run initialization of a static variable calls (qore#7876)
 /** Called with the variable and the phase: 0 after the initializer is evaluated, before its value is stored, with no
     lock of the variable held; 1 while the value is stored, with the write lock of the variable held; 2 when a first
-    access is about to wait for the initializer that another thread runs (qore#7880); 3 when the initializer starts,
+    access is about to wait for the initializer that another thread runs, once it failed to enter the initialization
+    gate without blocking (qore#7880, qore#8138); 3 when the initializer starts,
     with the variable's initialization gate held (qore#7880).  See qore_dbg_set_static_var_init_hook()
 */
 DLLLOCAL extern std::atomic<void (*)(const void*, int)> qore_static_var_init_hook;
@@ -2245,6 +2286,10 @@ public:
     //! reads the value from external storage; returns a new reference
     DLLLOCAL QoreValue getAccessorValue(ExceptionSink* xsink) const {
         assert(get_cb && cb_cls);
+        // the accessor is builtin code of the class: refused as a builtin static method of the class is (qore#8026)
+        if (checkAccessorDomain(xsink)) {
+            return QoreValue();
+        }
         ValueHolder rv(get_cb(*cb_cls, cb_data, xsink), xsink);
         if (*xsink) {
             return QoreValue();
@@ -2262,7 +2307,20 @@ public:
     //! writes the value to external storage, taking ownership of \a v
     DLLLOCAL void setAccessorValue(QoreValue v, ExceptionSink* xsink) const {
         assert(set_cb && cb_cls);
+        // the accessor takes ownership of the value, which a refused write releases (qore#8026)
+        if (checkAccessorDomain(xsink)) {
+            v.discard(xsink);
+            return;
+        }
         set_cb(*cb_cls, cb_data, v, xsink);
+    }
+
+    //! refuses the accessors to code that may not run the builtin code of the class (qore#8026)
+    /** see qore_check_builtin_member_code_domain(); @return 0 for OK, -1 if refused (an exception was raised)
+    */
+    DLLLOCAL int checkAccessorDomain(ExceptionSink* xsink) const {
+        int64 domain = cb_cls->getDomain();
+        return domain ? qore_check_builtin_member_code_domain(domain, *cb_cls, nullptr, xsink) : 0;
     }
 
     //! returns the value without raising exceptions: NOTHING if the calling Program cannot access the variable
@@ -2441,6 +2499,13 @@ public:
     change after the freeze (not expected; a module adding a member to a published class would make one) builds a
     new index and publishes it; the replaced index is kept until the map is destroyed, so that a reader that loaded it
     never reads freed memory.  See design/self-member-binding.md.
+
+    The members that readers use are those of a generation (MemberGen): the list of the map itself until the members
+    of a published class are built again (publishGeneration(), qore#7701: a builtin subclass created while its parent
+    class still got base classes gets the members of the later ancestors when the parent class is complete); the new
+    list is then a generation of its own, published with release stores of the generation and of its list (find()
+    and getList() read the list with one load), and the replaced ones are kept with their members until the map is
+    destroyed, so that a reader that holds one (an iterator, or a member found in it) never reads freed memory.
 */
 class QoreMemberMap : protected QoreMemberMapBase<QoreMemberInfo> {
 public:
@@ -2449,8 +2514,6 @@ public:
     using base_t::member_list_element_t;
     using base_t::iterator;
     using base_t::const_iterator;
-    using base_t::empty;
-    using base_t::size;
 
     //! the smallest number of members for which a frozen map builds an index; below it the linear search is cheaper
     static constexpr size_t IndexThreshold = 8;
@@ -2461,11 +2524,36 @@ public:
 
     DLLLOCAL ~QoreMemberMap() {
         delete index.load(std::memory_order_relaxed);
+        // the generations built again free their members (OwnedMemberGen), the base class frees those of the map's
+        // own list
     }
 
     //! Returns the members in their order; read-only
+    /** The list of the current generation: a reader that keeps it (or an iterator into it) can read it as long as the
+        map exists
+    */
     DLLLOCAL const member_list_t& getList() const {
-        return member_list;
+        return *cur_list.load(std::memory_order_acquire);
+    }
+
+    //! Returns the members that were not added at the start of the list, as a range of one generation
+    /** members imported from base classes are added at the start of the list, so the members declared in the class
+        are all after this position; in a deep hierarchy, a class has many more imported members than declared ones
+        (issue #6106)
+    */
+    DLLLOCAL std::pair<const_iterator, const_iterator> localRange() const {
+        const MemberGen* g = gen.load(std::memory_order_acquire);
+        return {endOfFront(*g), g->list->cend()};
+    }
+
+    //! returns true if the map has no members
+    DLLLOCAL bool empty() const {
+        return getList().empty();
+    }
+
+    //! returns the number of members
+    DLLLOCAL size_t size() const {
+        return getList().size();
     }
 
     //! Returns the member with the given name, or nullptr
@@ -2485,7 +2573,7 @@ public:
         if (const MemberIndex* idx = index.load(std::memory_order_acquire)) {
             return findIndexed(*idx, name, len);
         }
-        return base_t::find(name, len);
+        return findInList(getList(), name, len);
     }
 
     DLLLOCAL bool inList(const char* name) const {
@@ -2495,13 +2583,19 @@ public:
     //! Freezes the members: builds the index once the list is complete (#6272)
     /** Called when the class is committed (user classes), published (builtin classes) or copied; idempotent.
     */
-    DLLLOCAL void freeze() {
+    /** @param assume_internal true if the members can be built again with those of later ancestors once the map is
+        published (qore#7701): hasInternalEntries() is then true from the start, so that a reader that loads the flag
+        before it finds a member is never given a false one for a member of a later generation (the flag is never
+        cleared for a published map, see publishGeneration())
+    */
+    DLLLOCAL void freeze(bool assume_internal = false) {
         if (frozen) {
             return;
         }
         frozen = true;
         // the index of the parse (see afterChange()) had no other reader
         delete index.exchange(nullptr, std::memory_order_acq_rel);
+        internal_sticky = assume_internal;
         publishIndex();
     }
 
@@ -2523,20 +2617,24 @@ public:
         return has_internal_entries.load(std::memory_order_acquire);
     }
 
-    using base_t::moveAllTo;
+    //! moves the members of the map's own list to \a dest; only for a map whose members were never built again
+    DLLLOCAL void moveAllTo(base_t& dest) {
+        assert(owned_gens.empty());
+        base_t::moveAllTo(dest);
+    }
     DLLLOCAL void moveAllTo(QoreClass* qc, ClassAccess access);
 
     DLLLOCAL void addNoCheck(char* name, QoreMemberInfo* info) {
         assert(info->getClass());
         assertChangeAllowed();
-        base_t::addNoCheck(name, info);
+        addToList(name, info);
         afterChange(name, info);
     }
 
     //! adds a member of a declaration's pending map, whose info has no class yet (see MemberList in the parser)
     DLLLOCAL void addNoCheck(std::pair<char*, QoreMemberInfo*> pair) {
         assertChangeAllowed();
-        base_t::addNoCheck(pair.first, pair.second);
+        addToList(pair.first, pair.second);
         afterChange(pair.first, pair.second);
     }
 
@@ -2545,60 +2643,83 @@ public:
         assert(info);
         assert(!inList(name));
         assertChangeAllowed();
-        member_list.emplace(member_list.begin(), name, info);
-        if (num_front != (size_t)-1) {
-            ++num_front;
+        MemberGen& g = writerGen();
+        g.list->emplace(g.list->begin(), name, info);
+        if (g.num_front != (size_t)-1) {
+            ++g.num_front;
         }
         afterChange(name, info);
     }
 
     //! returns an iterator to the first member that was not added at the start of the list
-    /** members imported from base classes are added at the start of the list, so the members declared in the class
-        are all after this position; in a deep hierarchy, a class has many more imported members than declared ones
-        (issue #6106)
+    /** see localRange(), which returns it with the end of the same generation's list, as a reader of a published map
+        must use
     */
     DLLLOCAL const_iterator endOfFront() const {
-        if (num_front == (size_t)-1) {
-            return member_list.begin();
-        }
-        assert(num_front <= member_list.size());
-        const_iterator i = member_list.end();
-        for (size_t n = member_list.size() - num_front; n; --n) {
-            --i;
-        }
-        return i;
+        return endOfFront(*gen.load(std::memory_order_acquire));
     }
 
     //! removes the members of a declaration's pending map, whose members have been moved to a class
     DLLLOCAL void clearList() {
         assert(!frozen);
+        assert(owned_gens.empty());
         member_list.clear();
         delete index.exchange(nullptr, std::memory_order_acq_rel);
-        num_front = 0;
+        gen0.num_front = 0;
     }
 
     //! replaces the value of a member; the name, which the index refers to, is kept
     DLLLOCAL QoreMemberInfo* replace(const char* name, QoreMemberInfo* info) {
         assertChangeAllowed();
-        QoreMemberInfo* rv = base_t::replace(name, info);
-        afterChange();
+        member_list_t& l = *writerGen().list;
+        size_t len = strlen(name);
+        iterator i = std::find_if(l.begin(), l.end(), [name, len](const member_list_element_t& e) -> bool {
+            return qore_key_equal(e.first, e.len, name, len);
+        });
+        assert(i != l.end());
+        QoreMemberInfo* rv = i->second;
+        i->second = info;
+        // the map is left unchanged if the index cannot be updated: the caller keeps \a info
+        try {
+            afterChange();
+        } catch (...) {
+            i->second = rv;
+            throw;
+        }
         return rv;
     }
 
     //! frees the members and empties the map, when the class is retired (no reference to it is left)
     DLLLOCAL void clearAndFree() {
+        // no reader is left (see qore_class_private::retireTypeOwner()); the generations built again free their
+        // members
+        gen.store(&gen0, std::memory_order_relaxed);
+        cur_list.store(&member_list, std::memory_order_relaxed);
+        owned_gens.clear();
         for (auto& i : member_list) {
             free(i.first);
             delete i.second;
         }
         member_list.clear();
-        // no reader is left (see qore_class_private::retireTypeOwner()); the index referred to the freed names
+        // the index referred to the freed names
         delete index.exchange(nullptr, std::memory_order_acq_rel);
         retired_indexes.clear();
         frozen = false;
-        num_front = 0;
+        gen0.num_front = 0;
         has_internal_entries.store(false, std::memory_order_relaxed);
+        internal_sticky = false;
     }
+
+    //! Publishes the members of \a staging as the new generation of the map (qore#7701)
+    /** \a staging is an unfrozen map with the members built again (the copies of the class's own members and the
+        members imported from its parent classes, see qore_class_private::rebuildBuiltinMembers()); its members are
+        moved to the new generation, which is published with its index, and \a staging is left empty.  The current
+        generation and its index are kept, with their members, until the map is destroyed: readers can still hold
+        them.  The allocations are made first: if one fails, the map and \a staging are unchanged.
+
+        Only one thread changes the map (the caller serializes the completions of the members of classes).
+    */
+    DLLLOCAL void publishGeneration(QoreMemberMap& staging);
 
     DLLLOCAL int parseInit(LocalVar& selfid);
 
@@ -2609,9 +2730,14 @@ public:
     //! debug builds: adds a member after the freeze, to test that a new index is published (see afterChange()) while
     //! threads read the members; returns the number of indexes replaced so far
     DLLLOCAL size_t dbgLateAdd(char* name, QoreMemberInfo* info) {
-        base_t::addNoCheck(name, info);
+        addToList(name, info);
         afterChange();
         return retired_indexes.size();
+    }
+
+    //! debug builds: returns the number of generations built again (publishGeneration())
+    DLLLOCAL size_t dbgGenerations() const {
+        return owned_gens.size();
     }
 #endif
 
@@ -2625,9 +2751,72 @@ private:
     typedef std::unordered_map<std::string_view, QoreMemberInfo*, std::hash<std::string_view>, MemberIndexEq>
         MemberIndex;
 
+    //! A list of members and the number of members at its start that were imported from base classes
+    struct MemberGen {
+        //! the list
+        member_list_t* list;
+        //! the number of members added at the start of the list (imported from base classes), or -1 if not known
+        size_t num_front;
+    };
+
+    //! A generation of members built again: it owns its members (qore#7701)
+    struct OwnedMemberGen {
+        //! frees the members when the generation is destroyed
+        base_t members;
+        MemberGen gen{&members.member_list, 0};
+    };
+
     //! Returns the member with the name \a name of \a len bytes in the index, or nullptr
     DLLLOCAL static QoreMemberInfo* findIndexed(const MemberIndex& idx, const char* name, size_t len);
 
+    //! Returns the member with the name \a name of \a len bytes in the list \a l, or nullptr
+    DLLLOCAL static QoreMemberInfo* findInList(const member_list_t& l, const char* name, size_t len) {
+        assert(strlen(name) == len);
+        member_list_t::const_iterator i = std::find_if(l.begin(), l.end(),
+            [name, len](const member_list_element_t& e) -> bool {
+                QORE_CLASS_HIERARCHY_STEP();
+                return qore_key_equal(e.first, e.len, name, len);
+            });
+        return i == l.end() ? nullptr : i->second;
+    }
+
+    //! returns the first member of \a g that was not added at the start of its list
+    DLLLOCAL static const_iterator endOfFront(const MemberGen& g) {
+        if (g.num_front == (size_t)-1) {
+            return g.list->cbegin();
+        }
+        assert(g.num_front <= g.list->size());
+        const_iterator i = g.list->cend();
+        for (size_t n = g.list->size() - g.num_front; n; --n) {
+            --i;
+        }
+        return i;
+    }
+
+    //! returns the generation that the thread that changes the map changes
+    DLLLOCAL MemberGen& writerGen() {
+        return *gen.load(std::memory_order_relaxed);
+    }
+
+    //! adds a member at the end of the list of the current generation
+    DLLLOCAL void addToList(char* name, QoreMemberInfo* info) {
+        assert(name);
+        assert(info);
+        assert(!inList(name));
+        writerGen().list->emplace_back(name, info);
+    }
+
+    //! the map's own list (the list of the base class) and the number of members at its start imported from base
+    //! classes
+    MemberGen gen0{&member_list, 0};
+    //! the generation that readers use: gen0, or the newest generation built again (publishGeneration()); localRange()
+    //! reads the list and the number of imported members of one generation through it
+    std::atomic<MemberGen*> gen{&gen0};
+    //! the list of the generation that readers use (MemberGen::list of gen), published after the generation: getList()
+    //! and find() read it with one load (qore#7701)
+    std::atomic<const member_list_t*> cur_list{&member_list};
+    //! the generations built again, the newest last; kept with their members for readers that loaded them
+    std::vector<std::unique_ptr<OwnedMemberGen>> owned_gens;
     //! the index of a frozen map with at least IndexThreshold members, or nullptr
     std::atomic<const MemberIndex*> index{nullptr};
     //! indexes replaced by a change after the freeze; kept for readers that loaded them
@@ -2635,10 +2824,11 @@ private:
     bool init = false;
     //! true once the members are frozen (freeze())
     bool frozen = false;
-    //! the number of members added at the start of the list (imported from base classes), or -1 if not known
-    size_t num_front = 0;
     //! true if the frozen map has an entry of a private:internal member (hasInternalEntries()); read without a lock
     std::atomic<bool> has_internal_entries{false};
+    //! true if has_internal_entries stays set whatever the members are: for a map whose members can be built again
+    //! (freeze(true)) or were (publishGeneration()), whose older generations a reader can still use (qore#7701)
+    bool internal_sticky = false;
 
     //! A change of a frozen map: legal, as a module can add a builtin member to a class it has published
     /** module-jni adds the fields of a Java class to its QoreClass when the class is first used, after it is published
@@ -2648,6 +2838,30 @@ private:
         class before code that uses the new members can run, and serializes its own additions to one class.
     */
     DLLLOCAL void assertChangeAllowed() const {
+    }
+
+    //! returns true if the members of the list need the storage context of a class (see hasInternalEntries())
+    DLLLOCAL static bool hasInternal(const member_list_t& l) {
+        for (auto& i : l) {
+            if (i.second && (i.second->access == Internal || i.second->access == Inaccessible
+                    || i.second->getContextSize())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    //! returns a new index of the members of \a l, or nullptr if it has fewer than IndexThreshold members
+    DLLLOCAL static MemberIndex* makeIndex(const member_list_t& l) {
+        if (l.size() < IndexThreshold) {
+            return nullptr;
+        }
+        std::unique_ptr<MemberIndex> idx(new MemberIndex);
+        idx->reserve(l.size());
+        for (auto& i : l) {
+            idx->emplace(std::string_view(i.first, i.len), i.second);
+        }
+        return idx.release();
     }
 
     //! updates the index after a change; \a name and \a info are those of an added member, if any
@@ -2661,12 +2875,18 @@ private:
             publishIndex();
             return;
         }
-        if (member_list.size() < IndexThreshold) {
+        const member_list_t& l = *writerGen().list;
+        if (l.size() < IndexThreshold) {
             return;
         }
         MemberIndex* idx = const_cast<MemberIndex*>(index.load(std::memory_order_relaxed));
-        if (idx && name && idx->size() + 1 == member_list.size()) {
-            idx->emplace(std::string_view(name), info);
+        if (idx && name && idx->size() + 1 == l.size()) {
+            try {
+                idx->emplace(std::string_view(name), info);
+            } catch (...) {
+                delete index.exchange(nullptr, std::memory_order_acq_rel);
+                throw;
+            }
             return;
         }
         if (!idx) {
@@ -2675,33 +2895,25 @@ private:
         } else {
             idx->clear();
         }
-        idx->reserve(member_list.size() * 2);
-        for (auto& i : member_list) {
-            idx->emplace(std::string_view(i.first, i.len), i.second);
+        // an index that cannot be built is dropped: find() searches the list then (basic guarantee)
+        try {
+            idx->reserve(l.size() * 2);
+            for (auto& i : l) {
+                idx->emplace(std::string_view(i.first, i.len), i.second);
+            }
+        } catch (...) {
+            delete index.exchange(nullptr, std::memory_order_acq_rel);
+            throw;
         }
     }
 
     //! builds an index from the complete list and publishes it, keeping the replaced one
     DLLLOCAL void publishIndex() {
-        bool internal = false;
-        for (auto& i : member_list) {
-            if (i.second && (i.second->access == Internal || i.second->access == Inaccessible
-                    || i.second->getContextSize())) {
-                internal = true;
-                break;
-            }
-        }
+        const member_list_t& l = *writerGen().list;
         // published before the index that holds the new member, so that a reader that finds the member through the
         // index also sees the flag that it requires (a fold of the lookup is only made without internal entries)
-        has_internal_entries.store(internal, std::memory_order_release);
-        MemberIndex* idx = nullptr;
-        if (member_list.size() >= IndexThreshold) {
-            idx = new MemberIndex;
-            idx->reserve(member_list.size());
-            for (auto& i : member_list) {
-                idx->emplace(std::string_view(i.first, i.len), i.second);
-            }
-        }
+        has_internal_entries.store(internal_sticky || hasInternal(l), std::memory_order_release);
+        MemberIndex* idx = makeIndex(l);
         const MemberIndex* old = index.exchange(idx, std::memory_order_acq_rel);
         if (old) {
             retired_indexes.emplace_back(old);
@@ -2856,6 +3068,18 @@ struct member_init_entry_t {
 
 // list of members in initialization order
 typedef std::vector<member_init_entry_t> member_init_list_t;
+
+//! A member initialization list with the state computed from it (qore_class_private::getMemberInitState())
+/** A class has one of its own (qore_class_private::member_init); a builtin class whose members are built again once
+    its parent classes are complete gets a new one, which is published atomically (qore#7701): the list and the state
+    computed from it are read together by the code that initializes the members of an object
+*/
+struct MemberInitGen {
+    //! the members to initialize, in hierarchy initialization order
+    member_init_list_t list;
+    //! the cached result of getMemberInitState() for the list: -1 if not computed yet
+    mutable std::atomic<int8_t> code{-1};
+};
 
 //! An error found while the ancestors of a class are added with the lock of the registry of ancestries held
 /** Under that lock no parse error is raised and no class is marked invalid (see qore_class_private::linkBaseClass(),
@@ -3793,8 +4017,15 @@ public:
 
     // member list (map)
     QoreMemberMap members;
-    // member initialization list in hierarchy initialization order
-    member_init_list_t member_init_list;
+    //! the class's own member initialization list (in hierarchy initialization order), built before the class is
+    //! published
+    MemberInitGen member_init;
+    //! the member initialization list that objects use: member_init, or the newest one built again
+    //! (rebuildBuiltinMembers(), qore#7701); read with acquire
+    std::atomic<const MemberInitGen*> member_init_cur{&member_init};
+    //! the member initialization lists built again (the newest last); kept for the objects that are being initialized
+    //! with them
+    std::vector<std::unique_ptr<MemberInitGen>> member_init_gens;
 
     // static var list (map)
     QoreVarMap vars;
@@ -3812,9 +4043,11 @@ public:
 
     //! set when the class declares or inherits a member whose value is held in external storage
     /** see QoreClass::addBuiltinMemberWithAccessors(); set before the class is published, so that member access
-        only looks for the accessors of such classes
+        only looks for the accessors of such classes; also set after it is published, when its members are built again
+        with the members of later ancestors (qore#7701), before the new members are published and before the data of
+        the class are marked final: readers use mayHaveMemberAccessors(), which reads it after data_final
     */
-    bool has_member_accessors = false;
+    std::atomic<bool> has_member_accessors{false};
     //! Set when code in other threads can reach the class (issue #6422)
     /** A builtin class committed into a namespace (QoreNamespace::addSystemClass()) outside a module's
         initialization, a builtin class committed during a module's initialization once the initialization has
@@ -3839,9 +4072,39 @@ public:
     DLLLOCAL QoreValue evalMemberWriteGate(QoreObject* self, const char* member, QoreValue value,
         QoreMemberWriteOp operation, ExceptionSink* xsink) const;
 
+    //! returns true if the class can have a member whose value is held in external storage
+    /** False only if the class has none and its members are final (qore#7701): the members of a class whose data are
+        not final can be built again with members of later ancestors that have accessors, which are published after
+        the flag is set; data_final is read first (acquire), as it is set after the members are published, so that a
+        class whose data are final is seen with its final flag, and a class whose data are not final is checked member
+        by member
+    */
+    DLLLOCAL bool mayHaveMemberAccessors() const {
+        return !data_final.load(std::memory_order_acquire) || has_member_accessors.load(std::memory_order_relaxed);
+    }
+
+    //! returns the class that registered the member write gate of the class: the class or one of its base classes
+    /** @return the class, or nullptr if it is not found (never expected)
+    */
+    DLLLOCAL const qore_class_private* getMemberWriteGateClass() const;
+
+    //! refuses the builtin code of \a code_cls that serves a member access as a builtin method call is refused
+    /** The isolation of the tenants of a trusted build for the provenance of the object (applied by \a provenance)
+        and the functional domains of \a code_cls (see qore_check_builtin_member_code_domain(); qore#8026)
+
+        @param code_cls the class that declares the accessors or registered the write gate
+        @param provenance the object's provenance, applied for the access
+        @param mem the name of the member
+        @param xsink for the exception of a refused access
+
+        @return 0 if the access may proceed, -1 if it is refused (an exception was raised)
+    */
+    DLLLOCAL static int checkExternalMemberCode(const qore_class_private& code_cls,
+            const QoreSandboxProvenanceHelper& provenance, const char* mem, ExceptionSink* xsink);
+
     //! returns the declaration of a member whose value is held in external storage, or nullptr
     DLLLOCAL const QoreMemberInfo* findAccessorMember(const char* mem) const {
-        if (!has_member_accessors) {
+        if (!mayHaveMemberAccessors()) {
             return nullptr;
         }
         const QoreMemberInfo* mi = members.find(mem);
@@ -3850,7 +4113,7 @@ public:
 
     //! as findAccessorMember() for the member name \a mem of \a len bytes
     DLLLOCAL const QoreMemberInfo* findAccessorMember(const char* mem, size_t len) const {
-        if (!has_member_accessors) {
+        if (!mayHaveMemberAccessors()) {
             return nullptr;
         }
         const QoreMemberInfo* mi = members.find(mem, len);
@@ -3927,18 +4190,19 @@ public:
         methodID;                    // for subclasses of builtin classes that will not have their own private data,
                                      // instead they will get the private data from this class
 
+    // one memory location (adjacent bit-fields): a write of any of these bits races with a read of any other in
+    // another thread, so they are written only while no other thread can use the class (when it is created, parsed or
+    // built, before it is published); a flag written afterwards is an atomic of its own (see below, qore#7993)
     bool sys : 1,                         // system/builtin class?
         initialized : 1,                  // is initialized? (only performed once)
         static_init : 1,                  // has static initialization been called for the class?
         parse_init_called : 1,            // has parseInit() been called? (performed once for each parseCommit())
         parse_init_partial_called : 1,    // has parseInitPartial() been called? (performed once for each parseCommit())
         parse_init_constants_called : 1,  // has parseInitConstants() been called? (performed once for each parseCommit())
-        has_public_memdecl : 1,           // has a public member declaration somewhere in the hierarchy?
         pending_has_public_memdecl : 1,   // has a pending public member declaration in this class?
         owns_typeinfo : 1,                // do we own the typeInfo data or not?
         resolve_copy_done : 1,            // has the copy already been resolved
         has_new_user_changes : 1,         // does the class have new user code that needs to be processed?
-        has_sig_changes : 1,              // does the class have code affecting the signature to be processed?
         owns_ornothingtypeinfo : 1,       // do we own the "or nothing" type info
         pub : 1,                          // is a public class (modules only)
         final : 1,                        // is the class "final" (cannot be inherited)
@@ -3947,7 +4211,6 @@ public:
         committed : 1,                    // can only parse to a class once
         parse_resolve_hierarchy : 1,      // class hierarchy resolved
         parse_resolve_class_members : 1,  // class members resolved
-        parse_resolve_abstract : 1,       // abstract methods resolved
         has_transient_member : 1,         // has at least one transient member
         parseCommitRuntimeInitDone : 1 = 0,   // has parseCommitRuntimeInit() been called?
         // re-export marker for cross-program imports.  Set by Program::
@@ -3962,25 +4225,11 @@ public:
         reexport : 1,
         raw_accepts_parameterized : 1,
         raw_construction_defaults_to_auto : 1,
-        //! set when the parent namespace was destroyed while this class was still referenced
-        /** Distinguishes "the owning Program's namespace tree is gone" from "this class was
-            never assigned a namespace": both leave ns null, but only the former means the
-            class must no longer be executed.
-        */
-        ns_deleted : 1 = false,
         //! set when initializeHierarchy() has succeeded, so that it is not done again for each subclass
         /** The methods' inheritance lists are built there, and each subclass's hierarchy is initialized through its
             base classes (issue #6106)
         */
         hierarchy_initialized : 1 = false,
-        //! set when the class or one of its ancestors has created a method by resolving an abstract method
-        /** The inheritance lists of the methods of its subclasses are built again then (see
-            parseUpdateAbstractAncestors(); qore#7307).  It is kept when the class is committed, as a class created at
-            runtime checks it in its committed parent classes (runtimeUpdateAbstractAncestors()).  A variant installed in
-            an existing method does not set it: the method is in the subclasses' lists already.  See also
-            abstract_dispatch_changed.
-        */
-        abstract_method_created : 1 = false,
         //! set when abstract resolution installed concrete variants in this class or an uncommitted ancestor
         /** In an existing or a created method (AbstractMethodMap::parseInit()): the return types of the class's
             hierarchy are checked again then, as the installed variant is selected before the inherited ones checked
@@ -3997,6 +4246,41 @@ public:
         */
         not_module_decl : 1 = false
         ;
+
+    // the flags below were bits of the word above: they are written after the class can be in use by other threads, and
+    // any write of a bit of the word races with the reads of the others (adjacent bit-fields are one memory location),
+    // such as the lock-free read of initialized by the lookup of methods (qore#7993).  Each is a memory location of its
+    // own; the hot paths that read them use relaxed loads, which compile to plain loads
+
+    //! has a public member declaration somewhere in the hierarchy?
+    /** Also set when a module adds a public member to a published class (module-jni)
+    */
+    std::atomic<bool> has_public_memdecl{false};
+    //! does the class have code affecting the signature to be processed?
+    /** Also set when a module adds a member or a static variable to a published class (module-jni)
+    */
+    std::atomic<bool> has_sig_changes{false};
+    //! abstract methods resolved
+    /** Also set by QoreClass::runtimeResolveAbstractMethods() (with the lock of the registry of the data of classes
+        held), which can resolve a published class again (module-jni)
+    */
+    std::atomic<bool> parse_resolve_abstract{false};
+    //! set when the parent namespace was destroyed while this class was still referenced
+    /** Distinguishes "the owning Program's namespace tree is gone" from "this class was
+        never assigned a namespace": both leave ns null, but only the former means the
+        class must no longer be executed.  Written when the namespace that declared the class is destroyed, while
+        copies of the class in other Programs can be in use
+    */
+    std::atomic<bool> ns_deleted{false};
+    //! set when the class or one of its ancestors has created a method by resolving an abstract method
+    /** Also set by QoreClass::runtimeResolveAbstractMethods() (with the lock of the registry of the data of classes
+        held).  The inheritance lists of the methods of its subclasses are built again then (see
+        parseUpdateAbstractAncestors(); qore#7307).  It is kept when the class is committed, as a class created at
+        runtime checks it in its committed parent classes (runtimeUpdateAbstractAncestors()).  A variant installed in
+        an existing method does not set it: the method is in the subclasses' lists already.  See also
+        abstract_dispatch_changed.
+    */
+    std::atomic<bool> abstract_method_created{false};
     //! true for an original builtin declaration that a binary module added to a Program's namespace at run time
     //! (qore#7540)
     /** It is owned by that Program's namespace, not by a module or the static system namespace, so it is mortal: the
@@ -4133,9 +4417,6 @@ public:
     //! needs neither the lock nor a reference to it (see getSourceProgramForCall()); never cleared
     mutable std::atomic<bool> spgm_module_lifetime{false};
 
-    //! the cached result of getMemberInitState(): -1 if not computed for the current member initialization list
-    mutable std::atomic<int8_t> member_init_code{-1};
-
     // the state of the ancestry of the class (qore#7614): a builtin class is created by a module at run time with
     // QoreClass::addBaseClass(), which adds the ancestors of the parent class to the class's list of ancestors
     // (BCList::sml).  A module that creates classes lazily (the jni module) can create a subclass of a class while the
@@ -4155,6 +4436,60 @@ public:
     //! true for a builtin class whose base classes are added after it is created (QoreBuiltinClass); no base class may
     //! be added to it once it is closed; written when the class is created
     bool ancestry_opened = false;
+
+    // the state of the data that a builtin class derives from its parent classes (qore#7701): its members (the
+    // members imported from the parent classes and the member initialization list).  A builtin class created while one
+    // of its parent classes still gets base classes, methods and members (see the ancestry state above) takes what the
+    // parent class has when the subclass is registered (QoreNamespace::addSystemClass(), finalizeBuiltin()), and the
+    // rest once the data of the parent class are final: when the parent class is finalized (finalizeBuiltin(), from
+    // QoreNamespace::addSystemClass() or QoreClass::finalizeBuiltinWithoutRegistration()) and the data of all of its
+    // own parent classes are final.  The registry of the data in QoreClass.cpp holds the links between the classes under its lock, which is
+    // also held when these are written once the class is registered
+
+    //! true when the class is registered (or copied) and the data of all its parent classes are final; false for a
+    //! builtin class until then, and for a class that inherits a class whose data are not final
+    std::atomic<bool> data_final{true};
+    //! true while the class is registered as a subclass of a class whose data are not final
+    std::atomic<bool> data_linked{false};
+    //! true while subclasses are registered with the class
+    std::atomic<bool> data_parent{false};
+    //! true if the class imported the members of a parent class whose data were not final
+    //! (BCNode::initializeMembers()); written by the thread that builds the class before it is registered, then under
+    //! the lock of the registry
+    bool data_partial = false;
+    //! true once finalizeBuiltin() has run; written by the thread that builds the class
+    bool builtin_finalized = false;
+
+    // the state of the resolution of the abstract methods of a builtin class by
+    // QoreClass::runtimeResolveAbstractMethods() (qore#7993), which module-jni calls for a class before it publishes
+    // it and again for each copy of it that it adds to a Program (QoreClass(const QoreClass&), which shares this
+    // private data), from any thread.  The resolution of a class depends on the class and on all its ancestors (the
+    // concrete variants of their methods, the methods that their resolutions created): each class has a generation
+    // that every such change increments, and a resolution records the sum of the generations of the class and of its
+    // ancestors that it resolved with.  A call that finds the same sum (acquire loads) returns without a write; any
+    // other call takes the lock of the registry of the data of classes (DataRegistry::lck in QoreClass.cpp), checks
+    // again under it and resolves, so that two calls never write the data of the class at once
+
+    //! the generation of the abstract resolution input of the class: incremented (release) when a normal method or a
+    //! variant of one is added (addBuiltinMethod()), when a base class is added (linkBaseClass()), when the relaxed
+    //! matching of abstract variants is set, and by a resolution of the class that resolved a variant (and possibly
+    //! created a method, which its subclasses' resolutions use)
+    std::atomic<uint64_t> abstract_gen{0};
+    //! the sum of the generations of the class and of its ancestors (abstractGenerationSum()) that the last
+    //! resolution by QoreClass::runtimeResolveAbstractMethods() resolved with, or NotResolvedGeneration; stored
+    //! (release) under the lock of the registry of the data, after the resolution
+    std::atomic<uint64_t> abstract_resolved_gen{NotResolvedGeneration};
+    //! the value of abstract_resolved_gen of a class that was never resolved
+    static constexpr uint64_t NotResolvedGeneration = ~static_cast<uint64_t>(0);
+
+    //! increments the generation of the abstract resolution input of the class (qore#7993)
+    DLLLOCAL void bumpAbstractGeneration() {
+        abstract_gen.fetch_add(1, std::memory_order_acq_rel);
+    }
+
+    //! returns the sum of the generations of the abstract resolution input of the class and of its ancestors, from
+    //! the list of the ancestors as it is now (qore#7993)
+    DLLLOCAL uint64_t abstractGenerationSum() const;
 
     //! true if the class is reached through more than one path in the hierarchy of a class whose objects are created
     /** Set by markMultiPathAncestors() when the first object of such a class is created; the base classes of a class
@@ -4346,11 +4681,16 @@ public:
         ancestry_opened = true;
         ancestry_closed.store(false, std::memory_order_relaxed);
         ancestry_final.store(false, std::memory_order_relaxed);
+        // its data (members) are final once it is finalized (finalizeBuiltinData(), qore#7701)
+        data_final.store(false, std::memory_order_relaxed);
     }
 
-    //! Marks the base classes of the class as all added; see closeBuiltinAncestry()
+    //! Marks the base classes of a class that is never registered as all added; see closeBuiltinAncestry()
+    /** Used for the pseudo-classes, which are complete when they are closed: their data are final too (qore#7701)
+    */
     DLLLOCAL static void closeAncestry(QoreClass& qc) {
         qc.priv->closeBuiltinAncestry();
+        qc.priv->data_final.store(true, std::memory_order_release);
     }
 
 #ifdef DEBUG
@@ -4397,6 +4737,61 @@ public:
     DLLLOCAL bool ancestryFinal() const {
         return ancestry_final.load(std::memory_order_acquire);
     }
+
+    //! Returns true if the data that the class derives from its parent classes (its members) are final (qore#7701)
+    DLLLOCAL bool dataFinal() const {
+        return data_final.load(std::memory_order_acquire);
+    }
+
+    //! Registers a builtin class whose data are complete when it is published (qore#7701)
+    /** Called at the end of finalizeBuiltin(): the class is registered with each parent class whose data are not
+        final, to get the rest of the data that it derives from them when they are; if there is none, the data of the
+        class are final (completed first if it took data from a parent class whose data were not final then), and so
+        are those of its registered subclasses that are then complete in turn (completeBuiltinData()).
+
+        Basic exception guarantee (only std::bad_alloc can be thrown): if the registration fails, it is undone and the
+        class keeps the members that it has; if the completion of the class or of one of its subclasses fails, the
+        registry stays consistent: a class whose new members could not be built keeps its old ones (they are published
+        as a whole), stays registered with the parent class whose completion failed and is not final, and is never
+        completed; the subclasses not reached yet keep their registered subclasses and are not final either (the
+        class that was finalized is final; the exception propagates from finalizeBuiltin(), so that
+        QoreNamespace::addSystemClass() does not add the class).
+    */
+    DLLLOCAL void finalizeBuiltinData();
+
+    //! Builds the members that the class derives from its parent classes again, now that they are final (qore#7701)
+    /** Called with the lock of the registry of the data held, once the data of all the class's parent classes are
+        final: the members are built again (rebuildBuiltinMembers()) if the class imported the members of a parent
+        class whose data were not final.  They are published so that other threads can read them meanwhile
+        (QoreMemberMap::publishGeneration(), member_init_cur).
+
+        The abstract methods of the parent classes are not merged again (qore#7702): the merge and the resolution
+        would add methods to the class and rebuild the inheritance lists of its methods, which other threads can read.
+    */
+    DLLLOCAL void completeBuiltinData();
+
+    //! Builds the members of the class again from its own members and those of its parent classes, and publishes
+    //! them with a new member initialization list (qore#7701)
+    DLLLOCAL void rebuildBuiltinMembers();
+
+    //! Removes the class from the registry of the data; called when the class is destroyed (qore#7701)
+    DLLLOCAL void dropDataLinks();
+
+    //! Registers the copy of a class whose data were not final when its members were copied (qore#7701)
+    /** Called in the constructor of the import copy: the copy took the members that the class had, and is registered
+        with each of its parent classes whose data are not final, to be completed as the class is; if none is left (the
+        class was completed while it was copied, or it was not registered yet), it is completed at once.  If this
+        fails, the registration is undone.
+    */
+    DLLLOCAL void relinkCopiedData(const qore_class_private& old);
+
+#ifdef DEBUG
+    //! Returns the number of links of the registry of the data (for tests; qore#7701)
+    DLLLOCAL static size_t dataLinkCount();
+
+    //! Asserts that no class is registered in the registry of the data (after the static system namespace is set up)
+    DLLLOCAL static void assertNoDataLinks();
+#endif
 
     // This function must only be called from QoreObject
     DLLLOCAL QoreValue evalMemberGate(QoreObject* self, const char* nme, ExceptionSink* xsink) const;
@@ -4701,14 +5096,16 @@ public:
     */
     DLLLOCAL void namespaceDeleted(const qore_ns_private* n) {
         if (ns == n) {
-            ns = nullptr;
+            // set first, as the readers test (ns || !ns_deleted) and (!ns && ns_deleted); the order matters only once
+            // ns is atomic as well (qore#8155)
             ns_deleted = true;
+            ns = nullptr;
         }
     }
 
     //! Returns true if the namespace that declared this class has been destroyed
     DLLLOCAL bool namespaceIsDeleted() const {
-        return ns_deleted;
+        return ns_deleted.load(std::memory_order_relaxed);
     }
 
     //! resolves the copies of the base classes and of the classes in the method lists after all namespaces and classes
@@ -4955,7 +5352,13 @@ public:
     //! returns true if the members of the hierarchy of the class cannot change any more
     DLLLOCAL bool runtimeHierarchyMembersFinal() const;
 
-    DLLLOCAL void parseImportMembers(qore_class_private& qc, ClassAccess access);
+    DLLLOCAL void parseImportMembers(qore_class_private& qc, ClassAccess access) {
+        parseImportMembers(qc, access, members);
+    }
+
+    //! imports the members of the parent class \a qc into the member map \a target of this class (the class's own,
+    //! or the map in which its members are built again, see rebuildBuiltinMembers())
+    DLLLOCAL void parseImportMembers(qore_class_private& qc, ClassAccess access, QoreMemberMap& target);
 
     DLLLOCAL bool parseHasMemberGate() const {
         return memberGate || hm.find("memberGate") != hm.end() || ahm.find("memberGate") != ahm.end();
@@ -5866,8 +6269,14 @@ public:
     }
 
     DLLLOCAL int initMembers(QoreObject& o, bool& need_scan, ExceptionSink* xsink) const;
-    //! initializes the members of member_init_list; called by initMembers() with the object context set
-    DLLLOCAL int initMemberList(QoreObject& o, bool& need_scan, ExceptionSink* xsink) const;
+    //! initializes the members of the member initialization list \a mig; called by initMembers() with the object
+    //! context set
+    DLLLOCAL int initMemberList(const MemberInitGen& mig, QoreObject& o, bool& need_scan, ExceptionSink* xsink) const;
+
+    //! returns the member initialization list that objects of the class use (see member_init_cur)
+    DLLLOCAL const MemberInitGen& memberInit() const {
+        return *member_init_cur.load(std::memory_order_acquire);
+    }
 
     DLLLOCAL int initMember(QoreObject& o, bool& need_scan, const char* member_name, const QoreMemberInfo& info, const qore_class_private* member_class_ctx, ExceptionSink* xsink) const;
 
@@ -6321,7 +6730,7 @@ public:
         Computed once the list is complete (see addLocalMembersForInit())
     */
     DLLLOCAL int8_t getMemberInitCode() const {
-        return getMemberInitState() & QCMI_CODE_MASK;
+        return getMemberInitState(memberInit()) & QCMI_CODE_MASK;
     }
 
     //! returns true if no member in the member initialization list has an initializer (qore#7336)
@@ -6329,22 +6738,24 @@ public:
         object context (see initMembers())
     */
     DLLLOCAL bool memberInitIsPlain() const {
-        return !(getMemberInitState() & QCMI_HAS_INITIALIZER);
+        return !(getMemberInitState(memberInit()) & QCMI_HAS_INITIALIZER);
     }
 
-    //! the code level of getMemberInitCode() in the state cached in member_init_code
+    //! the code level of getMemberInitCode() in the state cached in MemberInitGen::code
     static constexpr int8_t QCMI_CODE_MASK = 3;
-    //! set in the state cached in member_init_code if any member in the member initialization list has an initializer
+    //! set in the state cached in MemberInitGen::code if any member in the member initialization list has an
+    //! initializer
     static constexpr int8_t QCMI_HAS_INITIALIZER = 4;
 
-    //! returns the cached state of the member initialization list: getMemberInitCode() and QCMI_HAS_INITIALIZER
-    DLLLOCAL int8_t getMemberInitState() const {
-        int8_t rv = member_init_code.load(std::memory_order_relaxed);
-        return rv < 0 ? computeMemberInitCode() : rv;
+    //! returns the cached state of the member initialization list \a mig: getMemberInitCode() and
+    //! QCMI_HAS_INITIALIZER
+    DLLLOCAL int8_t getMemberInitState(const MemberInitGen& mig) const {
+        int8_t rv = mig.code.load(std::memory_order_relaxed);
+        return rv < 0 ? computeMemberInitCode(mig) : rv;
     }
 
-    //! computes and caches the state returned by getMemberInitState()
-    DLLLOCAL int8_t computeMemberInitCode() const;
+    //! computes and caches the state returned by getMemberInitState() for \a mig
+    DLLLOCAL int8_t computeMemberInitCode(const MemberInitGen& mig) const;
 
     //! returns true if code of this class may call another method than a private method of one of its parent classes
     //! (qore#6798)
@@ -6395,8 +6806,8 @@ public:
     DLLLOCAL bool isOrHasBuiltinAncestor() const;
 
     //! initializes the members of an object with the source Programs of their classes entered; see initMembers()
-    DLLLOCAL int initMembersEntered(QoreObject& o, bool& need_scan, const QoreClassSourceProgramInfo& spgm_info,
-            ExceptionSink* xsink) const;
+    DLLLOCAL int initMembersEntered(const MemberInitGen& mig, QoreObject& o, bool& need_scan,
+            const QoreClassSourceProgramInfo& spgm_info, ExceptionSink* xsink) const;
 
     //! Keeps the source Programs of the classes that declare members initialized with code while they are evaluated
     /** See enterSourceProgramForInit()
@@ -6407,7 +6818,7 @@ public:
 
         @return 0 for OK, -1 if PROGRAM-ERROR was raised
     */
-    DLLLOCAL int enterMemberInitSourcePrograms(QoreDeclaringProgramHelper& h,
+    DLLLOCAL int enterMemberInitSourcePrograms(const MemberInitGen& mig, QoreDeclaringProgramHelper& h,
             const QoreClassSourceProgramInfo& spgm_info, ExceptionSink* xsink) const;
 
     //! Releases the source Program of the class, which has been taken from spgm
@@ -6491,6 +6902,35 @@ public:
 
     DLLLOCAL const QoreMethod* getMethodForEval(const char* nme, QoreProgram* pgm,
         const qore_class_private* class_ctx, ExceptionSink* xsink) const;
+
+    //! Returns true if a call of a method through an object of this class can be made without further checks
+    /** True for a class held by its source Program (one pointer test) and for a class with a namespace that no source
+        Program has released (two more); otherwise runtimeCheckObjectCallOwner() decides the call.  A source Program
+        that is being deleted in another thread is not checked here (a direct call checks it while it holds the Program
+        for the lookup).
+    */
+    DLLLOCAL bool runtimeObjectCallOwnerLive() const {
+        // as getMethodForEval(): a source Program first, then a released class before the namespace
+        return spgm.load(std::memory_order_acquire) || (ns && !released_spgm_id.load(std::memory_order_acquire));
+    }
+
+    //! Decides a call of method \a m through an object of this class, as getMethodForEval() decides a direct call
+    /** A direct call through the object is refused once the Program that owns the class has been deleted (qore#8098);
+        called when runtimeObjectCallOwnerLive() is false
+
+        @return 0 if the call can be made, -1 if not, with PROGRAM-ERROR raised
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE int runtimeCheckObjectCallOwner(const QoreMethod& m, ExceptionSink* xsink) const;
+
+    //! Decides a call of the method named \a nme through an object of this class, as getMethodForEval() decides a
+    //! direct call; called when runtimeObjectCallOwnerLive() is false
+    /** @return 0 if the call can be made, -1 if not, with PROGRAM-ERROR raised
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE int runtimeCheckObjectCallOwner(const char* nme, ExceptionSink* xsink) const;
+
+    //! raises the PROGRAM-ERROR of a call of method \a nme once the Program that owns the class has been deleted
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD void raiseDeletedOwnerMethodCall(const char* nme,
+            ExceptionSink* xsink) const;
 
     // allow_abstract = true if only for other languages that have inherited this class and have implemented
     // the abstract methods
@@ -7029,6 +7469,8 @@ public:
     */
     DLLLOCAL int addUserMethod(const char* mname, MethodVariantBase* f, bool n_static, int64_t decl_seq = -1);
     DLLLOCAL void addLocalMembersForInit();
+    //! adds the members of the class itself to the member initialization list \a l
+    DLLLOCAL void addLocalMembersForInit(member_init_list_t& l) const;
 
     DLLLOCAL QoreValue evalPseudoMethod(const QoreValue n, const char* name, const QoreListNode* args,
             RuntimeConfig& rc, ExceptionSink* xsink) const;
@@ -7902,6 +8344,10 @@ private:
     const uint64_t allocation_id = qore_class_next_allocation_id();
 };
 
+//! The tag of the constructor of QoreSourceProgramHolder that always inlines the lookup of the source Program
+struct QoreSourceProgramInlineTag {
+};
+
 //! Holds the Program that user code runs in while the calling thread runs it: the source Program of a class or the
 //! Program that defined a function
 /** User code belongs to the Program that defines it, and runs in that Program when another Program calls it: the
@@ -7923,6 +8369,16 @@ public:
         set(c);
     }
 
+    //! takes the source Program of the class with the lookup always inlined (see setInline())
+    /** For the method calls of the interpreter (executeInterpreterInlineIRMethodTarget() and
+        tryExecuteInterpreterInlineIRStaticMethod()), where an out-of-line call of set() costs every call; the other
+        callers use the constructor above, so that their code (qore_get_method_pgm_context(), for one) is not grown
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreSourceProgramHolder(const qore_class_private* c, ExceptionSink* xsink,
+            QoreSourceProgramInlineTag) : xsink(xsink) {
+        setInline(c);
+    }
+
     DLLLOCAL QORE_INTERN_ALWAYS_INLINE ~QoreSourceProgramHolder() {
         // a call within the Program, or into a module's Program, takes no reference
         if (referenced) {
@@ -7935,6 +8391,11 @@ public:
 
     //! takes the source Program of the class; may be called once
     DLLLOCAL void set(const qore_class_private* c) {
+        setInline(c);
+    }
+
+    //! takes the source Program of the class, always inlined; may be called once
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE void setInline(const qore_class_private* c) {
         assert(!pgm);
         pgm = c ? c->getSourceProgramForCall(referenced, &deleted) : nullptr;
     }
@@ -8017,6 +8478,42 @@ DLLLOCAL bool qore_direct_object_calls_disabled();
 
 DLLLOCAL QoreProgram* qore_get_method_pgm_context(const QoreClass& cls, QoreSourceProgramHolder& holder,
         QoreProgram* explicit_pgm = nullptr);
+
+//! Returns true if a method call of the class decides the Program that it runs in itself
+/** Its source Program or the Program of its namespace, which a call from code of another Program enters (see
+    qore_get_method_pgm_context()); for a class that its source Program has released, the Program of the calling code;
+    for a class whose owning Program has been deleted, none (the call is refused)
+*/
+DLLLOCAL bool qore_method_call_has_pgm_context(const QoreClass& cls);
+
+//! Refuses a call of a method, whose variant is selected for the arguments, of a class whose owning Program has been
+//! deleted if any of its variants has a functional domain (see qore_class_check_deleted_owner())
+/** @return 0 if the call is not refused, -1 if it is (\c PROGRAM-ERROR raised)
+*/
+DLLLOCAL int qore_check_method_deleted_owner(const QoreMethod& m, ExceptionSink* xsink);
+
+//! Returns the runtime parse options that a call from the code of \a caller_pgm runs with once it entered \a pgm
+/** As CodeEvaluationHelper::initImpl() sets them: the options of \a pgm with the runtime override of the thread
+    applied; when \a pgm is not a module's and the calling code runs in another Program, module code does not take the
+    options of its own Program for the call (see runtime_suspend_module_own_access_override())
+*/
+DLLLOCAL QoreParseOptions qore_get_entered_call_parse_options(const QoreProgram* pgm, const QoreProgram* caller_pgm);
+
+//! Checks a method variant that a call through the C++ API fixes before the call (qore#8086)
+/** The variant is decided as the run-time variant search of a direct call of the method from the calling code
+    decides it (see QoreFunction::runtimeFindVariant()): against the options of the Program that the method call
+    enters (qore_get_method_pgm_context()) and, for a builtin method, against those of the calling code if that is
+    another Program; for a class whose method call enters no other Program, against the options of the calling code.
+
+    @param func the method
+    @param cls the class of the method
+    @param variant the variant, which belongs to \a func
+    @param xsink for the exception
+
+    @return 0 if the call is allowed, -1 if not (\c INVALID-FUNCTION-ACCESS or \c PROGRAM-ERROR raised)
+*/
+DLLLOCAL int qore_check_external_fixed_method_variant(const QoreFunction* func, const QoreClass& cls,
+        const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink);
 
 //! Returns the Program that a call of a function runs in; \a holder keeps that Program for the call
 /** A user function runs in the Program that defined it, as a method runs in the source Program of its class (see
