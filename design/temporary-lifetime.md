@@ -358,27 +358,27 @@ of a hash map-select's key took the predicate's value and released it before the
 A predicate whose value borrows the values of plain locals - a plain read (`o`), an object cast of such a value
 (`cast<*Obj>(o)`) or a Phi whose incoming values are all such values or constants (`o ?? o`, `c ? o : cast<*Obj>(o)`,
 `o ?? NOTHING`, `o ?? 1.5n`; `qore_ir_predicate_borrows_locals()`), when the expression gives such values in the AST
-interpreter (`qore_ir_expr_borrow_kind()`: not an assignment, whose IR reads the local after writing it, while its value is the
-assignment's own reference) - is the exception: the AST interpreter borrows it from the variable, so a write
-of the local in the operator's expressions or in the rest of the statement destroys the value, while the compiled code
-holds references of its own (a plain read in its frame slot until the next element's read or the end of the
-statement, a cast and the IR interpreter's Phi in theirs).  A map-select and a hash map-select release such a value and
-the reads of the locals right after the conversion to a bool, with nothing in the exception cleanup
+interpreter (`qore_ir_expr_borrow_kind()`: not an assignment, whose IR reads the local after writing it, while its value
+is the assignment's own reference) - is the exception: the AST interpreter borrows it from the variable, so a write of
+the local in the operator's expressions or in the rest of the statement destroys the value, while the compiled code
+holds references of its own (a plain read in its frame slot until the next element's read or the end of the statement, a
+cast and the IR interpreter's Phi in theirs).  A map-select and a hash map-select release such a value and the reads of
+the locals right after the conversion to a bool, with nothing in the exception cleanup
 (`qore_ir_lower_predicate_bool()`), and `QoreIRFunction::releasePlainLocalReadsBeforeWrites()` removes the releases of
-the reads in a function that creates no reference when the statement does not write the local after the read, where
-they cannot be observed (`elidable_predicate_reads`; qore#8093, qore#8125).  A select (the operator and a select stage
-of a fused pipeline) releases its predicate's value right after the conversion in any case, and the reads of the
-locals with it (qore#8156).  A null or a value coalescing operator whose left operand borrows from locals and whose
-right operand gives a value of its own or the element (`o ?? new Obj()`, `o ?? $1`) borrows on the left operand's path
-only, when the left operand leaves the locals that it reads NOTHING or false whenever the right operand is chosen
+the reads in a function that creates no reference when the statement does not write the local after the read, where they
+cannot be observed (`elidable_predicate_reads`; qore#8093, qore#8125).  A select (the operator and a select stage of a
+fused pipeline) releases its predicate's value right after the conversion in any case, and the reads of the locals with
+it (qore#8156).  A null or a value coalescing operator whose left operand borrows from locals and whose right operand
+gives a value of its own or the element (`o ?? new Obj()`, `o ?? $1`) borrows on the left operand's path only, when the
+left operand leaves the locals that it reads NOTHING or false whenever the right operand is chosen
 (`qore_ir_expr_locals_unset_when()`: a local, a cast, the same operator of such operands; not a ternary, nor `??` under
 `?*`): the reads of those locals (`qore_ir_expr_mixed_left_locals()`) are released after the conversion, and the value
-is released there too when the code took the path of a value that borrows from them, which a flag tells: a
-`NativeBool` Phi beside the value's Phi, with a constant true from the predecessors whose values borrow, false from
-the others and the flag of a nested Phi (`qore_ir_borrow_path_flag()`); the predicate's code must not write those
-locals; otherwise the value is released when the element has been decided on, as any other value; the reads of other
-locals and the values of their own are left as they are (qore#8156).  A ternary of a local and a value of its own is not split by path,
-as its other branch can give the local's object with a reference of its own.
+is released there too when the code took the path of a value that borrows from them, which a flag tells: a `NativeBool`
+Phi beside the value's Phi, with a constant true from the predecessors whose values borrow, false from the others and
+the flag of a nested Phi (`qore_ir_borrow_path_flag()`); the predicate's code must not write those locals; otherwise the
+value is released when the element has been decided on, as any other value; the reads of other locals and the values of
+their own are left as they are (qore#8156).  A ternary of a local and a value of its own is not split by path, as its
+other branch can give the local's object with a reference of its own.
 
 An exception that leaves the operator releases, in the AST interpreter's order, the element, the values that map
 expressions gave last (only those that can hold an object: native code keeps a released value in a cleanup slot on
