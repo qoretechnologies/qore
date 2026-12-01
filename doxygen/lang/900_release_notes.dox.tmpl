@@ -3254,6 +3254,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - the copies of a class in other @ref Qore::Program "Programs" no longer read the namespace that declared the class
+      without synchronization, nor use it once destroyed, when the Program that owns the namespace is destroyed while
+      the copies are in use: in method calls and in the C++ API's \c QoreClass::getProgram() and \c getNamespace()
+      (<a href="https://github.com/qoretechnologies/qore/issues/8155">issue 8155</a>)
     - the type in the declaration of a global variable is resolved in the namespace of the variable, before the code
       that uses the variable, not in the namespace of the code that used it first; a use with the namespace path
       aborted a debug build (see @ref global_variable_type_resolution;

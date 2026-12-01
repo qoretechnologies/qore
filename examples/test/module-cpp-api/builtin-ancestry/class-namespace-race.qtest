@@ -1,0 +1,85 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - threads reading the namespace of a class while another thread destroys its Program (mutex, atomics, Program thread counts)
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+# the "ancestryprobe" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is
+# not installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires ancestryprobe
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ClassNamespaceRaceTest
+
+#! Tests that the namespace that declared a class is not used by a reader in another thread once it is destroyed
+#! (qore#8155)
+/** The copies of a class share its private data, which holds the namespace that declared it: the namespace of the
+    Program that declared the class, or of a Program that a binary module added the class to at run time.  When that
+    Program is destroyed, its namespaces are destroyed with it while copies of the class in other Programs are still
+    in use.  Before qore#8155 was fixed, QoreClass::getProgram(), getNamespace() and getNamespacePath() read the
+    pointer without synchronization and used the namespace after it had been destroyed.
+*/
+class ClassNamespaceRaceTest inherits QUnit::Test {
+    #! the number of threads of the concurrent test
+    const Threads = 4;
+    #! the number of rounds of the concurrent test
+    const Rounds = 20;
+    #! the number of reads of each thread in a round of the concurrent test
+    const Reads = 200;
+
+    constructor() : QUnit::Test("class namespace race", "1.0", \ARGV) {
+        addTestCase("getProgram() of a copy while the declaring Program is destroyed", sub () { pausedTest(1); });
+        addTestCase("getNamespace() of a copy while the declaring Program is destroyed", sub () { pausedTest(2); });
+        addTestCase("getNamespacePath() of a copy while the declaring Program is destroyed",
+            sub () { pausedTest(3); });
+        addTestCase("the teardown of the declaring Program waits for a reader of a copy", \enteredTest());
+        addTestCase("copies added and read while the declaring Program is destroyed", \concurrentTest());
+        set_return_value(main());
+    }
+
+    pausedTest(int point) {
+        *hash<auto> h = AncestryProbe::classNamespaceRace(point);
+        if (!h) {
+            testSkip("the libqore test hook is only available in debug builds");
+        }
+        # before the declaring Program is destroyed, the copy reports its namespace and Program
+        assertTrue(h.program_before);
+        assertTrue(h.namespace_before);
+        assertEq("NsRace::NsRaceClass", h.path_before);
+        # the reader had read the namespace when the declaring Program destroyed it
+        assertTrue(h.paused);
+        # and then found that it is gone, without using it
+        assertTrue(h.result_null);
+        assertTrue(h.program_after_null);
+        assertTrue(h.namespace_after_null);
+        assertEq("", h.path_after);
+    }
+
+    enteredTest() {
+        *hash<auto> h = AncestryProbe::classNamespaceEntered();
+        if (!h) {
+            testSkip("the libqore test hooks are only available in debug builds");
+        }
+        # the reader entered the Program that owns the namespace of the class
+        assertTrue(h.paused);
+        # the teardown of the Program waited for the reader before it destroyed its namespaces
+        assertEq(1, h.teardown_waited);
+        # the reader used the namespace before the teardown ended
+        assertTrue(h.used_before_teardown_end);
+        assertEq("NsRace::NsRaceClass", h.path_read);
+        assertEq("", h.path_after);
+    }
+
+    concurrentTest() {
+        hash<auto> h = AncestryProbe::classNamespaceConcurrent(Threads, Rounds, Reads);
+        assertEq(0, h.failures);
+        # every copy finds no namespace once the declaring Program has been destroyed
+        assertTrue(h.all_null_after);
+        # no read finds more than the namespace and its Program (getProgram(), getNamespace() and getNamespacePath()
+        # each time)
+        assertLe(Threads * Rounds * Reads * 3, h.found);
+    }
+}

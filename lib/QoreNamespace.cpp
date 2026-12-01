@@ -44,6 +44,7 @@
 #include "qore/intern/StaticClassVarRefNode.h"
 #include "qore/intern/ModuleInfo.h"
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/typed_hash_decl_private.h"
 #include "qore/intern/qore_enum_decl_private.h"
 #include "qore/intern/QoreRegex.h"
@@ -1243,6 +1244,22 @@ static void visit_namespace_tree(qore_ns_private& tree, F visit) {
     }
 }
 
+//! Clears the namespace of the classes declared in the namespace tree \a ns, including the namespaces that it retains;
+//! allocates nothing, as it is called by a destructor (see qore_root_ns_private::clearClassNamespaces())
+static void clear_class_namespaces(qore_ns_private& ns) {
+    ns.classList.namespaceDeleted(&ns);
+    for (QoreNamespace* rns : ns.retained_ns) {
+        clear_class_namespaces(*qore_ns_private::get(*rns));
+    }
+    for (auto& i : ns.nsl.nsmap) {
+        clear_class_namespaces(*qore_ns_private::get(*i.second));
+    }
+}
+
+void qore_root_ns_private::clearClassNamespaces() {
+    clear_class_namespaces(*this);
+}
+
 //! Adds the builtin variants of the functions of a namespace that were not added to a namespace that no Program owns
 //! to the runtime variants of the root namespace (qore_root_ns_private::runtime_variants; qore#7540)
 static void add_runtime_function_variants(qore_ns_private& ns, qore_root_ns_private& rns) {
@@ -1275,6 +1292,17 @@ bool qore_ns_private::ownedByProgram() const {
 }
 
 void qore_ns_private::markProgramLocal(qore_ns_private& tree) const {
+    // the classes declared in the tree look up the Program that owns their namespace again, whoever owns it now
+    // (qore#8155)
+    visit_namespace_tree(tree, [](qore_ns_private& ns) {
+        ClassListIterator cli(ns.classList);
+        while (cli.next()) {
+            qore_class_private* cp = qore_class_private::get(*cli.get());
+            if (cp->getDeclaringNamespace() == &ns) {
+                cp->namespaceOwnerChanged();
+            }
+        }
+    });
     if (tree.module_owned || !ownedByProgram()) {
         return;
     }
@@ -1292,7 +1320,7 @@ void qore_ns_private::markProgramLocal(qore_ns_private& tree) const {
             while (cli.next()) {
                 qore_class_private* cp = qore_class_private::get(*cli.get());
                 // a copy of the class of a module shares its private data, whose namespace is the module's
-                if (cp->ns == &ns) {
+                if (cp->getDeclaringNamespace() == &ns) {
                     cp->setProgramLocal(marked_types, marked_owners);
                 }
             }
@@ -1875,7 +1903,22 @@ QoreClass* qore_ns_private::runtimeImportClass(ExceptionSink* xsink, const QoreC
     {
         const qore_class_private* opriv = qore_class_private::get(*c);
         qore_root_ns_private* rns = getRoot();
-        npriv->refMortalImportSource(*opriv, !opriv->ns || !rns || opriv->ns->getRoot() != rns);
+        // the namespace of the source class is not dereferenced, as the Program that owns it can destroy it in another
+        // thread: one root namespace is that of one Program (qore#8155)
+        bool other_root;
+        if (!rns || !opriv->hasNamespace()) {
+            other_root = true;
+        } else if (rns->pgm) {
+            other_root = opriv->getNamespaceProgram() != rns->pgm;
+        } else {
+            // the root namespace of no Program: a namespace that a Program owns is not in its tree, and one that no
+            // Program owns is not destroyed by the teardown of a Program
+            QoreProgram* op;
+            qore_program_id_t oid;
+            const qore_ns_private* ons = opriv->getDeclaringNamespace();
+            other_root = !ons || opriv->getNamespaceOwner(op, oid) || ons->getRoot() != rns;
+        }
+        npriv->refMortalImportSource(*opriv, other_root);
     }
     // checkImportClass() above found no class with the name, and the namespace cannot change meanwhile
     classList.addReserved(std::move(entry), nc);
@@ -3976,7 +4019,8 @@ void qore_root_ns_private::parseCheckClassShadowedByQore(const QoreProgramLocati
     }
     const QoreClass* qc = parseFindQoreClassIntern(oc->getName());
     if (qc && qc != oc) {
-        parseWarnShadowedByQoreSymbol(loc, "class", oc->getName(), declaring_ns, qore_class_private::get(*qc)->ns);
+        parseWarnShadowedByQoreSymbol(loc, "class", oc->getName(), declaring_ns,
+            qore_class_private::get(*qc)->getDeclaringNamespace());
     }
 }
 

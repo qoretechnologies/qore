@@ -774,7 +774,7 @@ int qore_class_check_deleted_owner(const QoreClass& cls, int64 domain, Exception
     const qore_class_private* qc = qore_class_private::get(cls);
     // as qore_class_private::getMethodForEval(): no source Program, not released by one, and the namespace that
     // declared the class destroyed with the namespace tree of the Program that owned it
-    if (qc->spgm.load() || qc->released_spgm_id.load() || qc->ns || !qc->namespaceIsDeleted()) {
+    if (qc->spgm.load() || qc->released_spgm_id.load() || qc->hasNamespace() || !qc->namespaceIsDeleted()) {
         return 0;
     }
     xsink->raiseException("PROGRAM-ERROR", "cannot call code of class '%s'; the Program object that owns the class "
@@ -882,8 +882,17 @@ bool QoreReflectionCaller::allowsClassDomain(int64 domain, const QoreClass* cls,
         }
         return false;
     }
-    if (!owner && !qc->ns_copy && !qc->released_spgm_id.load() && qc->ns) {
-        owner = qc->ns->getProgram();
+    if (!owner && !qc->ns_copy && !qc->released_spgm_id.load() && qc->hasNamespace()) {
+        // the Program that owns the namespace, which the holder references unless it is the current one: the namespace
+        // is not dereferenced, as that Program can destroy it in another thread (qore#8155)
+        if (!holder.setNamespaceProgram(qc)) {
+            // that Program has been deleted: the check fails closed, as above
+            if (caller_refused) {
+                *caller_refused = false;
+            }
+            return false;
+        }
+        owner = holder.get();
     }
     if (!owner || owner == target || qore_parse_options_allow_domain(owner->getParseOptions(), domain)) {
         return true;

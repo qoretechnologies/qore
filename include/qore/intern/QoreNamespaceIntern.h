@@ -2837,8 +2837,19 @@ public:
     DLLLOCAL void refLeftOutDecls(const qore_root_ns_private& src);
 
     DLLLOCAL ~qore_root_ns_private() {
+        // first, while the data of the root namespace is intact: a reader in another thread looks up the Program that
+        // owns the namespace of a class through it (qore#8155)
+        clearClassNamespaces();
         releaseRuntimeVariants();
     }
+
+    //! Clears the namespace of the classes declared in the namespace tree (qore_class_private::namespaceDeleted()),
+    //! before the root namespace is destroyed (qore#8155)
+    /** The namespaces of the tree are destroyed after the data of the root namespace, whose Program
+        (qore_ns_private::getProgram()) the readers of the namespace of a class look up under the lock under which the
+        namespace is cleared (qore_class_private::getNamespaceOwner())
+    */
+    DLLLOCAL void clearClassNamespaces();
 
     //! Adds a builtin variant of a namespace function that the Program owns to runtime_variants, with a reference
     //! (qore#7540)

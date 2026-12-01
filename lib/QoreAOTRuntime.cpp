@@ -2525,9 +2525,11 @@ const FunctionEntry* qore_aot_resolve_function_entry_for_static_call_fallback(
 
     if (qc) {
         qore_class_private* qcp = qore_class_private::get(*const_cast<QoreClass*>(qc));
-        if (qcp && qcp->ns) {
+        // the namespace is used while the thread is in the Program that owns it (qore#8155)
+        QoreDeclaringProgramHelper ns_pgm_helper;
+        if (const qore_ns_private* cns = qcp ? qcp->enterNamespace(ns_pgm_helper) : nullptr) {
             std::string ns_path;
-            qcp->ns->getPath(ns_path);
+            cns->getPath(ns_path);
             addAOTFunctionCandidate(candidates, std::move(ns_path), method_name);
         }
     }
@@ -2615,8 +2617,13 @@ static const QoreClass* findAOTClassByPathInContext(QoreProgram* pgm, const char
     }
 
     AOTClassRef ref = decodeAOTClassRef(class_path);
-    if (class_ctx && class_ctx->ns && isAOTUnqualifiedRelativeClassRef(ref)) {
-        for (const qore_ns_private* ns = class_ctx->ns; ns; ns = ns->parent) {
+    // the namespace of the class context and its parents are used while the thread is in the Program that owns them
+    // (qore#8155)
+    QoreDeclaringProgramHelper ns_pgm_helper;
+    const qore_ns_private* ctx_ns = class_ctx && isAOTUnqualifiedRelativeClassRef(ref)
+        ? class_ctx->enterNamespace(ns_pgm_helper) : nullptr;
+    if (ctx_ns) {
+        for (const qore_ns_private* ns = ctx_ns; ns; ns = ns->parent) {
             if (qore_check_cancel(nullptr, "AOT contextual class lookup")) {
                 return nullptr;
             }
@@ -4926,8 +4933,11 @@ static QoreAOTContext* buildContextFromSlotMap(
                 if (ref1 && method_name) {
                     if (trace_slot_reg) {
                         std::string ctx_ns_path;
-                        if (call_class_ctx && call_class_ctx->ns) {
-                            call_class_ctx->ns->getPath(ctx_ns_path, true);
+                        // the namespace is used while the thread is in the Program that owns it (qore#8155)
+                        QoreDeclaringProgramHelper ns_pgm_helper;
+                        if (const qore_ns_private* ctx_ns = call_class_ctx
+                                ? call_class_ctx->enterNamespace(ns_pgm_helper) : nullptr) {
+                            ctx_ns->getPath(ctx_ns_path, true);
                         }
                         fprintf(stderr, "[aot-slot-reg] '%s': expr[%d] STATIC_METHOD_CALL context class='%s' "
                             "ns='%s' receiver='%s'\n", name, i,

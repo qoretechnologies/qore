@@ -3975,13 +3975,18 @@ public:
     std::string name;               // the name of the class
     std::string path;               // the full namespace path for the class
     QoreClass* cls = nullptr;       // parent class
-    //! parent namespace; cleared by namespaceDeleted() when that namespace is destroyed
+    //! parent namespace: the namespace that declared the class; cleared by namespaceDeleted() when that namespace is
+    //! destroyed
     /** A class can outlive its namespace: the namespace tree is destroyed with the owning
         Program's data (qore_program_private::del()), while an object of the class keeps only a
-        dependency reference to the Program, so the class itself stays alive afterwards.  This
-        pointer must therefore never be dereferenced without a null check.
+        dependency reference to the Program, so the class itself stays alive afterwards.  The copies of the class share
+        this private data, so threads in other Programs read the pointer while the namespace is destroyed: it is
+        written under dataLock() (setNamespace(), namespaceDeleted()) and read with one acquire load.  At run time it
+        is dereferenced only through enterNamespace(), which keeps the namespace from being destroyed while it is used,
+        and getNamespaceProgram() returns the Program that owns it without dereferencing it; getDeclaringNamespace()
+        is for the code that keeps the namespace alive itself, such as the parser (qore#8155)
     */
-    qore_ns_private* ns = nullptr;
+    std::atomic<qore_ns_private*> ns{nullptr};
     BCList* scl = nullptr;          // base class list
     //! whether a base class of the class, at any level, is a builtin class: -1 not known yet, 0 no, 1 yes; known once
     //! the class is committed, when its hierarchy no longer changes (see hasBuiltinAncestor(); qore#7039)
@@ -5063,25 +5068,113 @@ public:
     DLLLOCAL void parseDoCheckAbstractNew(const QoreProgramLocation* loc) const;
 
     DLLLOCAL void setNamespace(qore_ns_private* n) {
-        assert(!ns);
-        ns = n;
+        std::lock_guard<std::mutex> al(dataLock());
+        assert(!ns.load(std::memory_order_relaxed));
+        setNamespaceIntern(n);
     }
 
     // returns true if the namespace was assigned
     DLLLOCAL bool setNamespaceConditional(qore_ns_private* n) {
-        // only assign the namespace if it hasn't already been assiogned
-        if (!ns) {
-            ns = n;
-            return true;
+        std::lock_guard<std::mutex> al(dataLock());
+        // only assign the namespace if it hasn't already been assigned
+        if (ns.load(std::memory_order_relaxed)) {
+            return false;
         }
-        return false;
+        setNamespaceIntern(n);
+        return true;
     }
 
     // used when assimilating a namespace at parse time
     DLLLOCAL void updateNamespace(qore_ns_private* n) {
-        assert(ns);
-        assert(ns != n);
-        ns = n;
+        std::lock_guard<std::mutex> al(dataLock());
+        assert(ns.load(std::memory_order_relaxed));
+        assert(ns.load(std::memory_order_relaxed) != n);
+        setNamespaceIntern(n);
+    }
+
+    //! Called when the namespace of the class has come to be owned by a Program (qore_ns_private::markProgramLocal()),
+    //! before the class is published: the Program that owns it is looked up again (qore#8155)
+    DLLLOCAL void namespaceOwnerChanged() {
+        std::lock_guard<std::mutex> al(dataLock());
+        ns_owner_state.store(NSO_UNKNOWN, std::memory_order_release);
+    }
+
+    //! Returns the namespace that declared the class, or nullptr, for code that keeps it alive
+    /** The parser, which holds the parse lock of the Program that owns the namespace, or code that runs in that
+        Program; any other code uses enterNamespace() (qore#8155)
+    */
+    DLLLOCAL qore_ns_private* getDeclaringNamespace() const {
+        return ns.load(std::memory_order_acquire);
+    }
+
+    //! Returns true if the class has a namespace; the namespace is not dereferenced
+    DLLLOCAL bool hasNamespace() const {
+        return ns.load(std::memory_order_acquire);
+    }
+
+    //! Returns true and the Program that owns the namespace of the class, with its ID, if a Program owns it
+    /** The namespace is not dereferenced: the Program is looked up once, under dataLock(), and cached for the class
+        (qore#8155).  Returns false if the class has no namespace or one that no Program owns: the static system
+        namespace, a module's namespace, or one that is not attached to a root namespace.
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool getNamespaceOwner(QoreProgram*& p, qore_program_id_t& id) const {
+        unsigned char st = ns_owner_state.load(std::memory_order_acquire);
+        if (st == NSO_PROGRAM) {
+            p = ns_pgm.load(std::memory_order_relaxed);
+            id = ns_pgm_id.load(std::memory_order_relaxed);
+            return true;
+        }
+        if (st == NSO_UNOWNED || !ns.load(std::memory_order_acquire)) {
+            return false;
+        }
+        return getNamespaceOwnerSlow(p, id);
+    }
+
+    //! Returns the Program that owns the namespace of the class, or nullptr if it has none or if no Program owns it
+    /** The namespace is not dereferenced, as it can be destroyed in another thread meanwhile (see getNamespaceOwner());
+        the Program is not referenced
+    */
+    DLLLOCAL QoreProgram* getNamespaceProgram() const {
+        QoreProgram* p;
+        qore_program_id_t id;
+        return ns.load(std::memory_order_acquire) && getNamespaceOwner(p, id) ? p : nullptr;
+    }
+
+    //! Returns the namespace that declared the class, which the caller can dereference while \a h is in scope, or
+    //! nullptr if it has none or if the Program that owns it has been deleted
+    /** The namespaces of a Program are destroyed only once no thread is in the Program (qore_program_private::del()):
+        if the thread is not in the Program that owns the namespace, \a h enters it without switching to it.  The
+        Program is not entered if it is \a entered, which the caller is in already, or the current Program, or if it
+        has module lifetime; a namespace that no Program owns is not destroyed by the teardown of a Program (qore#8155)
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE qore_ns_private* enterNamespace(QoreDeclaringProgramHelper& h,
+            const QoreProgram* entered = nullptr) const {
+        qore_ns_private* n = ns.load(std::memory_order_acquire);
+        if (!n) {
+            return nullptr;
+        }
+        // the state is read after the namespace: it is the state of that namespace or of a later one, as the state is
+        // reset before the namespace is changed; the namespace is read again to tell which
+        unsigned char st = ns_owner_state.load(std::memory_order_acquire);
+        if ((st == NSO_UNOWNED || (st == NSO_PROGRAM && entered && ns_pgm.load(std::memory_order_relaxed) == entered))
+                && ns.load(std::memory_order_acquire) == n) {
+            // a namespace that no Program owns is not destroyed by the teardown of a Program, and a Program that the
+            // caller is in does not destroy its namespaces
+            return n;
+        }
+        return enterNamespaceSlow(h, n);
+    }
+
+    //! Calls \a f with the namespace that declared the class, if any, under dataLock(), which namespaceDeleted() takes
+    //! before the namespace is destroyed; for a thread that cannot enter the Program that owns it (qore#8155)
+    /** \a f takes no lock
+    */
+    template <typename F>
+    DLLLOCAL void withNamespaceLocked(F f) const {
+        std::lock_guard<std::mutex> al(dataLock());
+        if (const qore_ns_private* n = ns.load(std::memory_order_relaxed)) {
+            f(*n);
+        }
     }
 
     //! Invalidates the parent-namespace back-pointer when that namespace is destroyed
@@ -5094,11 +5187,14 @@ public:
         since a class copied into another namespace keeps pointing at the namespace that declared it
     */
     DLLLOCAL void namespaceDeleted(const qore_ns_private* n) {
-        if (ns == n) {
-            // set first, as the readers test (ns || !ns_deleted) and (!ns && ns_deleted); the order matters only once
-            // ns is atomic as well (qore#8155)
+        // under the lock under which the readers look up the Program that owns the namespace, which they cache (see
+        // getNamespaceOwnerSlow()): the namespace is not destroyed until it is released
+        std::lock_guard<std::mutex> al(dataLock());
+        if (ns.load(std::memory_order_relaxed) == n) {
+            // set first, as the readers test (ns || !ns_deleted) and (!ns && ns_deleted) (qore#8155)
             ns_deleted = true;
-            ns = nullptr;
+            ns_owner_state.store(NSO_UNKNOWN, std::memory_order_release);
+            ns.store(nullptr, std::memory_order_release);
         }
     }
 
@@ -8272,7 +8368,7 @@ protected:
 
     //! The namespace of the declaration (QoreTypeOwner::getTypeOwnerNamespace(), qore#7680)
     DLLLOCAL const qore_ns_private* getTypeOwnerNamespace() const {
-        return ns;
+        return ns.load(std::memory_order_acquire);
     }
 
     //! The base classes (the special method list of the class holds a reference to each) and the source of an imported
@@ -8312,6 +8408,50 @@ private:
     //! the unique number of this allocation of the class (see getAllocationId()); the last member, so that adding it
     //! does not move the others
     const uint64_t allocation_id = qore_class_next_allocation_id();
+
+    //! the states of ns_owner_state
+    enum : unsigned char {
+        //! not looked up yet, or looked up again (the namespace or its owner has changed)
+        NSO_UNKNOWN = 0,
+        //! no Program owns the namespace (a builtin class only)
+        NSO_UNOWNED = 1,
+        //! the Program ns_pgm, with the ID ns_pgm_id, owns the namespace
+        NSO_PROGRAM = 2,
+    };
+
+    //! the state of the Program that owns the namespace of the class (ns), cached for the readers that do not
+    //! dereference the namespace (see getNamespaceOwner(), qore#8155)
+    /** Written under dataLock(), after ns_pgm and ns_pgm_id, and reset there when the namespace or its owner changes;
+        after the other members, so that adding them does not move the others
+    */
+    mutable std::atomic<unsigned char> ns_owner_state{NSO_UNKNOWN};
+    //! the Program that owns the namespace of the class, if ns_owner_state is NSO_PROGRAM; not referenced
+    mutable std::atomic<QoreProgram*> ns_pgm{nullptr};
+    //! the ID of ns_pgm, which tells it from a later Program at the same address
+    mutable std::atomic<qore_program_id_t> ns_pgm_id{0};
+    //! true once ns_pgm is found to have module lifetime (see QoreDeclaringProgramHelper::enter()); never cleared
+    mutable std::atomic<bool> ns_pgm_module_lifetime{false};
+
+    //! sets the namespace; called with dataLock() held
+    DLLLOCAL void setNamespaceIntern(qore_ns_private* n) {
+        ns_owner_state.store(NSO_UNKNOWN, std::memory_order_release);
+        ns.store(n, std::memory_order_release);
+    }
+
+    //! looks up the Program that owns the namespace of the class under dataLock() and caches it; see
+    //! getNamespaceOwner()
+    DLLLOCAL QORE_INTERN_NOINLINE bool getNamespaceOwnerSlow(QoreProgram*& p, qore_program_id_t& id) const;
+
+    //! returns the namespace of the class in \a n and true with the Program that owns it and its ID, if a Program owns
+    //! it; called with dataLock() held, it caches the Program
+    DLLLOCAL bool lookupNamespaceOwnerLocked(qore_ns_private*& n, QoreProgram*& p, qore_program_id_t& id) const;
+
+    //! the part of enterNamespace() that enters the Program that owns the namespace \a n0 read by the caller, if
+    //! needed
+    DLLLOCAL QORE_INTERN_NOINLINE qore_ns_private* enterNamespaceSlow(QoreDeclaringProgramHelper& h,
+            qore_ns_private* n0) const;
+
+    friend class QoreSourceProgramHolder;
 };
 
 //! Holds the Program that user code runs in while the calling thread runs it: the source Program of a class or the
@@ -8385,6 +8525,31 @@ public:
         setVariant(uvb, ::getProgram());
     }
 
+    //! takes the Program that owns the namespace of the class, if a Program owns it, for a class that has no source
+    //! Program; may be called once, when set() found no Program (qore#8155)
+    /** The namespace is not dereferenced (qore_class_private::getNamespaceOwner()), and the Program is identified by
+        its address and ID, as it can be deleted in another thread: a reference is taken unless it is the thread's
+        current Program, which is read only then, or has module lifetime.
+
+        @return false if the Program that owns the namespace has been deleted, or its last reference released, in
+        which case get() returns nullptr; true otherwise, with get() returning nullptr if the class has no namespace or
+        one that no Program owns
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool setNamespaceProgram(const qore_class_private* c) {
+        assert(!pgm);
+        QoreProgram* p;
+        qore_program_id_t id;
+        if (!c->getNamespaceOwner(p, id)) {
+            return true;
+        }
+        // the ID tells the Program from a later one at the same address
+        if (p == ::getProgram() && p->getProgramId() == id) {
+            pgm = p;
+            return true;
+        }
+        return setNamespaceProgramSlow(c, p, id);
+    }
+
     //! the Program, or nullptr if the class has no source Program (it has released the class, or it is deleted)
     DLLLOCAL QoreProgram* get() const {
         return pgm;
@@ -8408,6 +8573,11 @@ private:
 
     //! takes the Program of a variant that is neither current nor held by the caller nor has module lifetime
     DLLLOCAL QORE_INTERN_NOINLINE void setVariantSlow(const UserVariantBase* uvb);
+
+    //! takes the Program \a p with the ID \a id that owns the namespace of the class, which is not current; see
+    //! setNamespaceProgram()
+    DLLLOCAL QORE_INTERN_NOINLINE bool setNamespaceProgramSlow(const qore_class_private* c, QoreProgram* p,
+            qore_program_id_t id);
 
     //! releases the reference taken to the Program
     DLLLOCAL QORE_INTERN_NOINLINE void release();
