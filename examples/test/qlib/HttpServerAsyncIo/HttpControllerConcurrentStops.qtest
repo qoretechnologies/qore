@@ -32,7 +32,9 @@
       the stop in progress waits for the callback.
     - The deletion of the controller in a task of its pool while another thread was in its stop freed the controller
       under that stop, which waited for the task: the destructor now waits for the stop in progress, which no longer
-      waits for the task.
+      waits for the task.  The same holds in a callback of the async I/O controller: the destructor waits for the
+      stop in progress (a stop in progress that still has a flush of the callbacks to make would wait for the
+      callback; see the follow-up issue for waiting outside a callback flush).
     - A stop in a cancelled thread raised the cancellation at its first lock and did nothing; it now runs with the
       cancellation deferred.
 
@@ -119,6 +121,8 @@ class HttpControllerConcurrentStopsTest inherits QUnit::Test {
         addTestCase("a deletion in a handler-pool task waits for a stop in progress in another thread",
             \deleteInTaskDuringStopTest());
         addTestCase("a stop in a cancelled thread stops the controller", \cancelledStopTest());
+        addTestCase("a deletion in a callback waits for a stop in progress in another thread",
+            \deleteInCallbackDuringStopTest());
         set_return_value(main());
     }
 
@@ -317,11 +321,15 @@ class HttpControllerConcurrentStopsTest inherits QUnit::Test {
         Queue task_done();
         # receives "stop returned" when the stop in the other thread has returned
         Queue stop_done();
-        # what the task saw when the deletion returned: the stop in progress had ended
+        # receives the phase "ended" when the stop in the other thread has made its last flush, before it ends
+        Queue ended();
+        # what the task saw when the deletion returned: the stop in progress had reached its end
         Queue seen();
+        setStopPhaseHook(ctl, ended, new Queue());
+        on_exit setStopPhaseHook();
         submitHeldTask(ctl, task_entered, task_release, sub () {
             delete ctl;
-            seen.push(stop_done.size());
+            seen.push(ended.size());
         }, task_done);
         getOrExit(task_entered, "the start of the task");
 
@@ -338,10 +346,114 @@ class HttpControllerConcurrentStopsTest inherits QUnit::Test {
         # the task deletes the controller during the stop
         task_release.push(True);
         assertEq("done", getOrExit(task_done, "the end of the deletion in the task"));
-        assertEq(1, getOrExit(seen, "the result of the deletion"),
-            "the deletion returns when the stop in progress has returned");
+        int seen_ended = getOrExit(seen, "the result of the deletion");
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertEq(1, seen_ended, "the deletion returns when the stop in progress has ended");
+        }
         assertEq("stop returned", getOrExit(stop_done, "the end of the stop in the thread"));
         assertEq((), (select log.getMessages(), $1 =~ /shutdown .* failed/),
+            "no step of the stop in progress failed");
+    }
+
+    #! Sets the test hook of the phases of the stops (a debug build of the library only), or removes it
+    /** @param ctl the controller whose phases are reported
+        @param ended receives "ended" when a stop of the controller has made its last flush (after \a hold)
+        @param joined receives "join-wait" when a stop of the controller that joins the stop that runs waits for it
+        @param hold if set, a stop at its phase "ended" waits until a value is pushed here
+        @param reached if set, receives "ended" when a stop reaches its phase "ended", before it waits for \a hold
+    */
+    private static setStopPhaseHook(*HttpAsyncSocketIoController ctl, *Queue ended, *Queue joined, *Queue hold,
+            *Queue reached) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            return;
+        }
+        # called by name: the method exists only in a debug build of the library
+        if (!ctl) {
+            call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopPhaseHook");
+            return;
+        }
+        string ctl_hash = ctl.uniqueHash();
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopPhaseHook",
+            sub (HttpAsyncSocketIoController c, string phase) {
+                if (c.uniqueHash() != ctl_hash) {
+                    return;
+                }
+                if (phase == "ended") {
+                    if (reached) {
+                        reached.push(phase);
+                    }
+                    if (hold) {
+                        hold.get(HangTimeout);
+                    }
+                    ended.push(phase);
+                } else {
+                    joined.push(phase);
+                }
+            });
+    }
+
+    #! A callback deletes the controller while another thread is in its stop (qore#8109)
+    /** The destructor must not return before the stop in progress has ended, as the controller's members are freed
+        then: it waits, also in a callback.  A stop in progress that has a flush of the callbacks left to make waits
+        for the callback, so the two wait for each other; this is not tested, as only the deadlock would show it (see
+        the follow-up issue for waiting outside a callback flush).  Here the stop is held after its last flush, then
+        the callback deletes the controller, whose destructor is checked to wait for the stop, which is released
+        then.
+    */
+    deleteInCallbackDuringStopTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for HttpAsyncSocketIoController::dbgSetStopPhaseHook()");
+        }
+        AsyncSocketIoController io_ctrl(False);
+        on_exit io_ctrl.stop();
+        StopLog log();
+        HttpAsyncSocketIoController ctl = createController(io_ctrl, log);
+
+        Queue ended();
+        Queue joined();
+        Queue hold();
+        Queue reached();
+        on_exit hold.push(True);
+        setStopPhaseHook(ctl, ended, joined, hold, reached);
+        on_exit setStopPhaseHook();
+
+        Queue stop_done();
+        background sub () {
+            try {
+                ctl.stop();
+                stop_done.push("stop returned");
+            } catch (hash<ExceptionInfo> ex) {
+                stop_done.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        # the stop is held after its last flush of the callbacks: a callback that runs before would be waited for by
+        # the flush, which the destructor in the callback would wait for (see above)
+        assertEq("ended", getOrExit(reached, "the end of the flushes of the stop in the thread"));
+
+        # the callback deletes the controller while the stop is held after its last flush; the hook reports a phase
+        # once the hold returns, so "ended" is reported only when the stop has been released
+        Queue cb_done();
+        # receives the phases reported when the deletion returned
+        Queue seen();
+        AsyncIoController::addTimerDelay(0s, sub () {
+            try {
+                delete ctl;
+                seen.push(ended.size());
+                cb_done.push("done");
+            } catch (hash<ExceptionInfo> ex) {
+                cb_done.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        });
+        assertEq("join-wait", getOrExit(joined, "the wait of the destructor for the stop in progress"));
+        # the destructor waits for the stop, which is held: it has not returned
+        assertEq(0, seen.size(), "the deletion has not returned while the stop in progress runs");
+        hold.push(True);
+        assertEq("done", getOrExit(cb_done, "the end of the deletion in the callback"));
+        assertEq(1, getOrExit(seen, "the result of the deletion"),
+            "the deletion returns when the stop in progress has ended");
+        assertEq("ended", getOrExit(ended, "the end of the stop in the thread"));
+        assertEq("stop returned", getOrExit(stop_done, "the end of the stop in the thread"));
+        assertEq((), (select log.getMessages(), $1 =~ /shutdown .* failed|OBJECT-ALREADY-DELETED|LOCK-ERROR/),
             "no step of the stop in progress failed");
     }
 

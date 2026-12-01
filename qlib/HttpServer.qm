@@ -1880,7 +1880,11 @@ if (!server.acceptsHttpMethod("PROPFIND")) {
     }
 
     #! calls stop() and destroys the object
-    /** If a stop is in progress (for example one started with stopNoWait()), waits for it to end first
+    /** If a stop is in progress (for example one started with stopNoWait()), waits for it to end first; in a request
+        that the handler pool runs, the stop in progress does not wait for that request (qore#8109).  In a callback of
+        the async I/O controller (an inline request, for example), the stop in progress waits for the callback when it
+        flushes the callbacks, so a server must not be deleted (or released for the last time) in such a callback
+        while another thread stops it: the two would wait for each other
 
         A request holds its server until its response has been handed to the server's I/O, so a server whose last
         reference the program releases while requests run is destroyed after the last of them, in its thread (see
@@ -3043,6 +3047,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 stop_cond.wait(stop_m);
             }
         };
+        # in a callback of the async I/O controller (an inline request), the destructor waits as well, and the stop in
+        # progress waits for the callback in its flushes of the callbacks: the destructor must not return before the
+        # stop has ended, as the server's members are freed then; see the follow-up issue for waiting outside a
+        # callback flush
         if (asyncIo) {
             asyncIo.waitForStopInProgress(wait);
         } else {
