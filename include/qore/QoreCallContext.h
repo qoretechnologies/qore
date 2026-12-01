@@ -66,16 +66,17 @@ class QoreCallContextScope;
 
     <b>Lifetime and threads:</b> the object holds references to everything that it captured, so it can be kept as
     long as needed, also after the call has returned.  It is immutable: copies share the same capture (a reference
-    count), and copies can be made, applied and released concurrently on any threads.  A moved-from object is empty
-    (isValid() returns false), as is one created with QoreCallContext(std::nullptr_t): an empty context cannot be
-    applied (fails closed).  The capture holds the application by its ID and the %Program that it was captured in by
-    a dependency reference only: neither is kept from being deleted by it, and applying the context after either was
-    deleted fails.
+    count), and copies can be made, applied and released concurrently on any threads that %Qore knows.  A
+    moved-from object is empty (isValid() returns false), as is one created with QoreCallContext(std::nullptr_t): an
+    empty context cannot be applied (fails closed).  The capture holds the application by its ID and the %Program
+    that it was captured in by a dependency reference only: neither is kept from being deleted by it, and applying
+    the context after either was deleted fails.
 
     The thread that captures a context or applies it must be a %Qore thread or a foreign thread registered with
     %Qore (QoreForeignThreadHelper): on any other thread the capture is empty, and a context is not applied, without an
     exception, as an exception cannot be raised there (QoreCallContextHelper::operator bool() returns false, and run()
-    runs nothing and returns no value).  A capture can be copied and released on any thread.
+    runs nothing and returns no value).  The last copy of a capture must be released on a thread that %Qore knows, as
+    releasing it can release the last references to Programs.
 
     Capturing grants nothing; it can be done in any call, also in a call of restricted code.
 
@@ -210,13 +211,15 @@ private:
     - on a thread that is not known to %Qore, nothing is applied, without an exception (none can be raised there);
     - an empty context is refused with \c CALL-CONTEXT-ERROR;
     - the %Program that the context was captured in: if the current thread runs in that %Program, the context is
-      applied there, as by @ref Qore::with_call_context() "with_call_context()".  Otherwise (a worker thread of the
-      module, which runs in another %Program or, as a foreign thread, in none) the helper enters that %Program for
-      the time that the context is applied, as a thread pool task enters the %Program of its submitter; if that
-      %Program no longer exists or is being deleted, the context is refused with \c CALL-CONTEXT-ERROR.  This is the
-      one difference from @ref Qore::with_call_context() "with_call_context()", which refuses a context captured in
-      another %Program: a binary module has no %Program of its own, so its worker never runs in the %Program of the
-      call, and a C++ capture is not an object that %Qore code can pass to another %Program;
+      applied there, as by @ref Qore::with_call_context() "with_call_context()".  If the thread runs in another
+      %Program, or, as a foreign thread, in none, code that has restrictions, a sandbox or an application of its own
+      is refused with \c CALL-CONTEXT-ERROR, as by @ref Qore::with_call_context() "with_call_context()"; a trusted
+      worker thread (one without them) enters that %Program instead for the time that the context is applied, as a
+      thread pool task enters the %Program of its submitter, and the context is refused with \c CALL-CONTEXT-ERROR
+      if that %Program no longer exists or is being deleted (or if the context was captured in no %Program).  This is
+      the one difference from @ref Qore::with_call_context() "with_call_context()", which refuses a context of another
+      %Program to any code: a binary module has no %Program of its own, so its worker thread never runs in the
+      %Program of the call;
     - if the running code has restrictions, a sandbox or an application of its own, the context must have the same
       sandbox and application and all of its restrictions, else \c PERMISSION-DENIED: a context never removes a
       restriction, or replaces a sandbox or an application of the running code.  A thread without them (the trusted

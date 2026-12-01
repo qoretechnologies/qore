@@ -129,17 +129,28 @@ QoreCallContextScope::~QoreCallContextScope() {
 int QoreCallContextScope::apply(Mode mode, ExceptionSink* xsink) {
     const qore_call_context_private& c = **ctx;
 
+    // the state of the running code: whether it has restrictions, a sandbox or an application of its own
+    QoreSandboxCapture cur_sandbox;
+    QoreThreadRuntimeParseOptions cur = QoreThreadRuntimeParseOptions::capture();
+    bool cur_restricted = qore_call_context_private::hasRestrictions(cur) || cur_sandbox.isSandboxed()
+        || cur.override.app_pgm_id;
+
     // the Program that the context was captured in
     bool enter = false;
     {
         QoreProgram* cur_pgm = getProgram();
-        if (cur_pgm != c.pgm || (mode == EnterProgram && c.pgm && qore_program_thread_entry_pending(c.pgm))) {
-            // a context is not a capability of another Program (one module's context is not another's)
-            if (mode == SameProgram) {
+        if (cur_pgm != c.pgm) {
+            // a context is not a capability of another Program (one module's context is not another's); in
+            // EnterProgram mode, only a trusted worker (code without restrictions, a sandbox or an application, the
+            // worker thread of a binary module) enters the Program of the context instead
+            if (mode == SameProgram || cur_restricted) {
                 xsink->raiseException("CALL-CONTEXT-ERROR", "the call context was captured in another Program; it "
                     "can only be used in the Program that captured it");
                 return -1;
             }
+            enter = true;
+        } else if (mode == EnterProgram && c.pgm && qore_program_thread_entry_pending(c.pgm)) {
+            // the Program is current, but the thread has not entered it
             enter = true;
         }
     }
@@ -148,25 +159,21 @@ int QoreCallContextScope::apply(Mode mode, ExceptionSink* xsink) {
     // context that adds to them: the same sandbox and application, with all of its restrictions; a context never
     // removes a restriction or replaces a sandbox or an application of the running code (code without them, a trusted
     // worker, can run work in any context: the context only adds restrictions and an application to it)
-    {
-        QoreSandboxCapture cur_sandbox;
-        QoreThreadRuntimeParseOptions cur = QoreThreadRuntimeParseOptions::capture();
-        if (qore_call_context_private::hasRestrictions(cur) || cur_sandbox.isSandboxed() || cur.override.app_pgm_id) {
-            if (!cur_sandbox.sameSandbox(c.sandbox)) {
-                xsink->raiseException("PERMISSION-DENIED", "the call context was captured under another sandbox "
-                    "than the one that governs the running code, which cannot run work in it");
-                return -1;
-            }
-            if (cur.override.app_pgm_id != c.runtime_po.override.app_pgm_id) {
-                xsink->raiseException("PERMISSION-DENIED", "the call context runs for another application than the "
-                    "running code, which has restrictions and cannot run work for another application");
-                return -1;
-            }
-            if (!c.coversRestrictionsOf(cur)) {
-                xsink->raiseException("PERMISSION-DENIED", "the call context does not have all the restrictions of "
-                    "the running code, which cannot run work in it");
-                return -1;
-            }
+    if (cur_restricted) {
+        if (!cur_sandbox.sameSandbox(c.sandbox)) {
+            xsink->raiseException("PERMISSION-DENIED", "the call context was captured under another sandbox than the "
+                "one that governs the running code, which cannot run work in it");
+            return -1;
+        }
+        if (cur.override.app_pgm_id != c.runtime_po.override.app_pgm_id) {
+            xsink->raiseException("PERMISSION-DENIED", "the call context runs for another application than the "
+                "running code, which has restrictions and cannot run work for another application");
+            return -1;
+        }
+        if (!c.coversRestrictionsOf(cur)) {
+            xsink->raiseException("PERMISSION-DENIED", "the call context does not have all the restrictions of the "
+                "running code, which cannot run work in it");
+            return -1;
         }
     }
 
@@ -203,9 +210,10 @@ int QoreCallContextScope::apply(Mode mode, ExceptionSink* xsink) {
     // restored in the reverse order by the destructor
     po_helper.emplace(&c.runtime_po);
     if (enter) {
-        // an internal entry: a C++ exception of the entry is raised in xsink
+        // an internal entry: a C++ exception of the entry is raised in xsink; decided by the entry, not by the sink,
+        // which can hold exceptions of the caller already
         pch.set(xsink, *ctx_pgm, true);
-        if (*xsink) {
+        if (!pch.entered()) {
             return -1;
         }
     }

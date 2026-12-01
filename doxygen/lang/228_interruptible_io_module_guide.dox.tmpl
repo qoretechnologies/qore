@@ -287,8 +287,11 @@ while (true) {
       \c CALL-CONTEXT-ERROR (the context is empty, or its application or the %Program it was captured in no longer
       exists) or \c PERMISSION-DENIED (the worker has restrictions, a sandbox or an application of its own that the
       context does not have) and applies nothing;
-    - do not enter the caller's \c QoreProgram first: the helper enters the %Program that the context was captured in
-      if the thread does not run in it, after checking the context against the worker's own state;
+    - do not enter the caller's \c QoreProgram first: on a worker thread without restrictions, a sandbox or an
+      application of its own, the helper enters the %Program that the context was captured in if the thread does not
+      run in it, after checking the context against the worker's own state (a restricted thread can only apply a
+      context of the %Program it runs in);
+    - release the last copy of a context on a thread that %Qore knows;
     - run a callback that the caller submitted with \c QoreCallContext::run(), which also checks the callback as
       @ref Qore::with_call_context() "with_call_context()" does.
 

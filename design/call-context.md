@@ -37,10 +37,10 @@ Checked in this order; every refusal raises an exception and runs nothing:
 
 1. The context is used in the Program that captured it, else `CALL-CONTEXT-ERROR`: one module's context is not a
    capability of another.
-2. If the running code has restrictions (`qore_call_context_private::hasRestrictions()`: a restricted functional domain in the
-   options, the caller restrictions, the lent-to restrictions, the override's caller restrictions or domain values, or
-   the override's `sandboxed` flag), a sandbox (`QoreSandboxCapture::isSandboxed()`), or runs for an application, the
-   context must have:
+2. If the running code has restrictions (`qore_call_context_private::hasRestrictions()`: a restricted functional
+   domain in the options, the caller restrictions, the lent-to restrictions, the override's caller restrictions or
+   domain values, or the override's `sandboxed` flag), a sandbox (`QoreSandboxCapture::isSandboxed()`), or runs for an
+   application, the context must have:
    - the same sandbox (`QoreSandboxCapture::sameSandbox()`), else `PERMISSION-DENIED`;
    - the same application, else `PERMISSION-DENIED`;
    - all of its restrictions and no positive option that it lacks, and the same override, lent call and code Program
@@ -111,16 +111,22 @@ implementation each) and exported:
   it, which restores the thread.  Rule 5 does not apply: the helper runs the module's own C++ code, not code of the
   submitter.
 
-Both refuse an empty context and a thread that is not known to Qore with `CALL-CONTEXT-ERROR`, before the rules.
+Both refuse an empty context with `CALL-CONTEXT-ERROR` before the rules; on a thread that is not known to Qore they
+apply nothing and raise nothing (an exception needs the thread's data): the helper's `operator bool` is false, and
+`run()` returns no value.  The last copy of a capture is released on a thread that Qore knows (it can release the last
+references to Programs).
 
-`EnterProgram` replaces rule 1: a binary module has no Program of its own, so its worker thread never runs in the
-Program of the call (a foreign thread runs in none), and a C++ capture is not an object that Qore code can hand to
-another Program.  If the thread does not run in the Program of the context (or has not entered it,
-`qore_program_thread_entry_pending()`), the Program is looked up in the registry by its pointer and ID
+`EnterProgram` relaxes rule 1 for a trusted worker only: a binary module has no Program of its own, so its worker
+thread never runs in the Program of the call (a foreign thread runs in none).  If the thread runs in another Program
+(or in none) and the running code has restrictions, a sandbox or an application, the context is refused with
+`CALL-CONTEXT-ERROR` as in `SameProgram` mode; otherwise, or if the thread runs in the Program of the context but has
+not entered it (`qore_program_thread_entry_pending()`), the Program is looked up in the registry by its pointer and ID
 (`qore_program_private::getReferencedProgram(p, id)`), checked after rule 3 (`CALL-CONTEXT-ERROR` if it is not
 registered or its data destruction has started, or if the context was captured in no Program), and entered after the
 run-time parse options are installed, as `ThreadTask::run()` enters the Program of a task (a failed entry raises its
-exception, and nothing more is installed).  Rule 2 is checked against the state of the thread before the entry.  In
+exception, and nothing more is installed; the entry is judged by `ProgramThreadCountContextHelper::entered()`, not by
+the sink, which can hold exceptions of the caller).  Rule 2 is checked against the state of the thread before the
+entry.  In
 the Program of the context, the scope does exactly what `with_call_context()` does.
 
 The scope is created and destroyed on the same thread (asserted in debug builds); scopes nest in LIFO order.  The
@@ -133,9 +139,10 @@ Tests: `examples/test/module-cpp-api/call-context/cpp-call-context.qtest`, with 
 the native drivers in `examples/test/module-cpp-api/ql_cppapiuser_callctx.qpp` (the `cppapiuser` test module): the
 object's semantics (copies, moves, assignments, empty objects, unregistered threads); a restricted call's context on a
 foreign worker thread; each part of the context; parity of the probes of both APIs (also on the foreign thread, which
-enters the Program); code run on the worker (timer attribution); nested helpers; restore after C++ and Qore
-exceptions; the refusals of rules 1', 2, 3 and 5 with the codes of `with_call_context()`; capturing without a functional
-domain and the restricted domains of rule 2 (positive options and `PO_IN_MODULE` are no restrictions); concurrent
-copies.
+enters the Program); code run on the worker (timer attribution); nested helpers; restore after C++ and Qore exceptions;
+the refusals of rules 1' (also of a restricted caller with the same sandbox in another Program), 2, 3 and 5 with the
+codes of `with_call_context()`; a context captured in no Program; a failed Program entry (entry handler); capturing
+without a functional domain and the restricted domains of rule 2 (positive options and `PO_IN_MODULE` are no
+restrictions); concurrent copies.
 
 Follow-ups: the adoption by `QoreLlmTypes` (#8157).
