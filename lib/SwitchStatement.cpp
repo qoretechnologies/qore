@@ -373,8 +373,11 @@ int SwitchStatement::parseInitImpl(QoreParseContext& parse_context) {
             continue;
         }
 
-        // evaluate case expression if necessary and no parse expressions have been raised
-        if (!w->val.isValue()) {
+        // evaluate case expression if necessary and no parse expressions have been raised; in qcc, a case expression
+        // with no effect that is still no value has a date literal without a zone, which qcc keeps for the zone of
+        // the process that runs the code (QoreAmbientDateLiteral): it is evaluated when the case is matched, as an
+        // evaluation here would use the zone of the compiler (qore#8045)
+        if (!w->val.isValue() && !(qore_aot_is_compiler_process() && !w->val.hasEffect())) {
             if (err || qore_program_ops(parse_context.pgm).parseExceptionRaised()) {
                 w = w->next;
                 continue;
