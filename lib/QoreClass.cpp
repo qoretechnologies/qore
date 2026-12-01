@@ -6809,6 +6809,88 @@ qore_classid_t QoreClass::getID() const {
    return priv->classID;
 }
 
+//! Returns true if a base class of \a top, at any level, is a builtin class: the walk of
+//! qore_class_private::isOrHasBuiltinAncestor() when \a top is not builtin and its state is not known yet
+/** A walk of the hierarchy with a stack of its own, not a recursion, which the depth of a hierarchy could make exhaust
+    the thread's stack (qore#8192, as for the walks of qore#7539); it searches the parents of each class in their order,
+    as the recursion that it replaces, and each committed class that it decides keeps its state, so each is decided
+    once.  The classes on the path are tracked only once the walk goes past the parents of \a top, so that the common
+    hierarchy, whose parents are builtin classes or are decided, allocates nothing.
+*/
+static QORE_INTERN_NOINLINE bool qore_class_find_builtin_ancestor(const qore_class_private* top) {
+    assert(!top->sys);
+    struct Frame {
+        const qore_class_private* cls;
+        //! the index of the next parent of the class to search
+        size_t next;
+    };
+    HierarchyWalkStack<Frame> stack;
+    //! the classes on the path: a class on the path is its own ancestor (a hierarchy that its parse rejected)
+    std::unordered_set<const qore_class_private*> on_stack;
+    stack.push({top, 0});
+    while (true) {
+        Frame& f = stack.back();
+        const qore_class_private* cls = f.cls;
+        bool found = false;
+        const qore_class_private* undecided = nullptr;
+        if (cls->scl) {
+            while (f.next < cls->scl->size()) {
+                const BCNode* n = (*cls->scl)[f.next++];
+                if (!n->sclass) {
+                    continue;
+                }
+                const qore_class_private* parent = qore_class_private::get(*n->sclass);
+                if (parent->sys) {
+                    found = true;
+                    break;
+                }
+                signed char state = parent->builtin_ancestor_state.load(std::memory_order_relaxed);
+                if (state >= 0) {
+                    if (state) {
+                        found = true;
+                        break;
+                    }
+                    continue;
+                }
+                if (on_stack.empty()) {
+                    on_stack.insert(top);
+                }
+                if (!on_stack.insert(parent).second) {
+                    continue;
+                }
+                undecided = parent;
+                break;
+            }
+        }
+        if (undecided) {
+            // f is not valid after the push
+            stack.push({undecided, 0});
+            continue;
+        }
+        if (found) {
+            // each class on the path has the builtin class as an ancestor; a committed class's hierarchy no longer
+            // changes
+            while (!stack.empty()) {
+                const qore_class_private* c = stack.back().cls;
+                if (c->committed) {
+                    c->builtin_ancestor_state.store(1, std::memory_order_relaxed);
+                }
+                stack.pop();
+            }
+            return true;
+        }
+        // the class has no builtin ancestor
+        if (cls->committed) {
+            cls->builtin_ancestor_state.store(0, std::memory_order_relaxed);
+        }
+        stack.pop();
+        if (stack.empty()) {
+            return false;
+        }
+        on_stack.erase(cls);
+    }
+}
+
 bool qore_class_private::isOrHasBuiltinAncestor() const {
     if (sys) {
         return true;
@@ -6817,20 +6899,7 @@ bool qore_class_private::isOrHasBuiltinAncestor() const {
     if (state >= 0) {
         return state;
     }
-    bool rv = false;
-    if (scl) {
-        for (const BCNode* node : *scl) {
-            if (node->sclass && qore_class_private::get(*node->sclass)->isOrHasBuiltinAncestor()) {
-                rv = true;
-                break;
-            }
-        }
-    }
-    // a committed class's hierarchy no longer changes
-    if (committed) {
-        builtin_ancestor_state.store(rv ? 1 : 0, std::memory_order_relaxed);
-    }
-    return rv;
+    return qore_class_find_builtin_ancestor(this);
 }
 
 bool QoreClass::isSystem() const {
@@ -11216,24 +11285,37 @@ const AbstractQoreFunctionVariant* qore_class_private::parseGetSandboxSuperVaria
 }
 
 int qore_class_private::sandboxPathAccess(const qore_class_private& target, bool restricted) const {
-    if (target.isClassContext(this)) {
-        return restricted ? 1 : 2;
-    }
-    if (!scl) {
-        return 0;
-    }
+    // a walk of the paths with a stack of its own, not a recursion, which the depth of a hierarchy could make exhaust
+    // the thread's stack (qore#8192, as for the walks of qore#7539); the parents of each class are pushed in reverse,
+    // so that the paths are searched in the order of the recursion that the walk replaces
+    struct Frame {
+        const qore_class_private* cls;
+        //! whether an edge of the path to the class is the private inheritance of a class that trusted code declared
+        bool restricted;
+    };
+    HierarchyWalkStack<Frame> stack;
+    stack.push({this, restricted});
     int rv = 0;
-    for (auto& i : *scl) {
-        if (!(*i).sclass) {
+    while (!stack.empty()) {
+        Frame f = stack.back();
+        stack.pop();
+        if (target.isClassContext(f.cls)) {
+            if (!f.restricted) {
+                return 2;
+            }
+            rv = 1;
             continue;
         }
-        int r = get(*(*i).sclass)->sandboxPathAccess(target, restricted
-            || ((*i).getAccess() > Public && !isSandboxDeclared(false)));
-        if (r == 2) {
-            return 2;
+        if (!f.cls->scl) {
+            continue;
         }
-        if (r) {
-            rv = 1;
+        for (size_t i = f.cls->scl->size(); i; --i) {
+            const BCNode* n = (*f.cls->scl)[i - 1];
+            if (!n->sclass) {
+                continue;
+            }
+            stack.push({get(*n->sclass),
+                f.restricted || (n->getAccess() > Public && !f.cls->isSandboxDeclared(false))});
         }
     }
     return rv;
