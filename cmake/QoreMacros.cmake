@@ -1415,6 +1415,19 @@ function(QORE_QCC_COMPILE_OBJECTS _out_var)
                         ${_qore_qcc_direct_dep_source_content_digest})
                 endif ()
             endforeach()
+            # Ninja decides which edges are dirty when the build starts, so the aggregate contract, which the build
+            # rewrites (qcc writes it with the object, and the coordinator, which runs before this recipe, when it
+            # compiles a stale component), is this recipe's byproduct there: Ninja checks it again when the recipe
+            # has run (restat), and a script aggregate that depends on it runs when it changed and only then.  A
+            # Makefile generator checks a prerequisite when it reaches it, after this recipe, and gets the rule
+            # without a prerequisite below instead.  Only the script aggregates read this contract; the compile and
+            # declaration contracts, which the members of the group read, keep their rules with each generator: the
+            # coordinator compiles the consumers of a changed contract itself, and as byproducts they would make the
+            # recipes of a cyclic component depend on each other (qore#8175).
+            set(_qore_qcc_aggregate_contract_byproduct)
+            if (CMAKE_GENERATOR MATCHES "Ninja")
+                set(_qore_qcc_aggregate_contract_byproduct ${_qore_qcc_output}.aggregate-contract.stamp)
+            endif ()
             add_custom_command(OUTPUT ${_qore_qcc_stamp}
                 BYPRODUCTS
                     ${_qore_qcc_output}
@@ -1424,6 +1437,7 @@ function(QORE_QCC_COMPILE_OBJECTS _out_var)
                     ${_qore_qcc_output}.content.stamp
                     ${_qore_qcc_output}.source.manifest.json
                     ${_qore_qcc_output}.source-parse-defines
+                    ${_qore_qcc_aggregate_contract_byproduct}
                 COMMAND ${CMAKE_COMMAND} -E make_directory ${_QORE_QCO_OUTPUT_DIR}
                 COMMAND ${CMAKE_COMMAND} -E env
                     "QORE_QCC_BATCH_BOOTSTRAP_STAMP=${_qore_qcc_bootstrap_stamp}"
@@ -1475,10 +1489,12 @@ function(QORE_QCC_COMPILE_OBJECTS _out_var)
             # This content-preserving contract is the aggregate's semantic
             # dependency. Like the compile contract above, it must not inherit
             # the always-touched object success stamp as a timestamp input.
-            add_custom_command(
-                OUTPUT ${_qore_qcc_output}.aggregate-contract.stamp
-                COMMAND ${CMAKE_COMMAND} -E true
-                VERBATIM)
+            if (NOT _qore_qcc_aggregate_contract_byproduct)
+                add_custom_command(
+                    OUTPUT ${_qore_qcc_output}.aggregate-contract.stamp
+                    COMMAND ${CMAKE_COMMAND} -E true
+                    VERBATIM)
+            endif ()
             # The declaration contract consumers depend on, the same way.
             add_custom_command(
                 OUTPUT ${_qore_qcc_output}.declaration-contract.stamp

@@ -30,8 +30,8 @@ class CMakeGenericContextTest inherits CMakeBuildHelpersTestBase::GenericQccObje
 
         Steps, each on the tree the step before it left:
         - the qcc context touched: one shared parse compiles every source once
-        - the published stamps rolled back into the second of the context the previous step touched, which is what
-          gives the context a time inside that second: the transition is still seen
+        - the qcc context touched again and the published stamps rolled back into its second, which gives the
+          context a time inside that second: the transition is still seen
         - the graph the previous build froze, and the publication it names; the batch bootstrap helper run behind
           the current tree advances the ordering token only
         - a build after that ordering touch compiles nothing
@@ -67,8 +67,14 @@ class CMakeGenericContextTest inherits CMakeBuildHelpersTestBase::GenericQccObje
         # comparison -- what POSIX test(1) does, and what the bootstrap helper
         # used to ask it for -- cannot see this shape at all.  Rolling every
         # published stamp back to the context's own second reproduces it without
-        # depending on how fast the machine runs the preceding build.
+        # depending on how fast the machine runs the preceding build.  The context
+        # is touched again first: Ninja compares the inputs of an edge with the
+        # time its log recorded for the outputs, not with their files, so stamps
+        # rolled back behind the context of the previous step do not make the
+        # bootstrap run there, while a context newer than that run does, and a
+        # Makefile generator sees both (qore#8175).
         string context_path = build_dir + "/qo-scripts/.qcc-context";
+        run(sprintf("cmake -E touch %s", context_path));
         date context_time = mtime(context_path);
         list<string> published_stamps = (bootstrap_stamp,);
         foreach string object_path in (object_paths) {
@@ -180,6 +186,19 @@ class CMakeGenericContextTest inherits CMakeBuildHelpersTestBase::GenericQccObje
         unlink(standing_snapshot);
         unlink(superseded_snapshot);
 
+        if (isNinjaBuild(build_dir)) {
+            # Ninja runs each recipe once, so the race above is a Makefile generator's; there the helper's touch is a
+            # change of an output outside the build, and Ninja, which stores the depfile dependencies of the bootstrap
+            # with the time of its output, runs the bootstrap again: it publishes nothing, and nothing is compiled
+            # (qore#8175)
+            string after_touch = run(buildCommand(build_dir));
+            assertEq(-1, after_touch.find("compiling the group in one shared parse"),
+                "the bootstrap that Ninja runs after the ordering touch publishes nothing: " + after_touch);
+            assertTrue(after_touch.find("qcc: script-context .qo") == -1
+                    && after_touch.find("qcc --link-qo:") == -1
+                    && after_touch.find("qcc --script-aggregate:") == -1,
+                "the build that Ninja runs after the ordering touch compiles nothing: " + after_touch);
+        }
         string no_op = run(buildCommand(build_dir));
         assertTrue(no_op.find("qcc -c:") == -1
                 && no_op.find("qcc: scanning") == -1
