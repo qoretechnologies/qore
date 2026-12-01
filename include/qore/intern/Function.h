@@ -1801,6 +1801,10 @@ public:
     //! fast_call_blocks: a closure of the variant was created that runs in another Program than \a pgm: the call path
     //! holds \a pgm before anything of the variant (its parameter types) is read (qore#7202); never cleared
     static constexpr uint8_t FAST_CALL_BLOCK_RUNS_FOREIGN = 2;
+    //! fast_call_blocks: the variant is synchronized (\a gate != nullptr): the call path acquires \a gate
+    //! (UserVariantBase::evalTiered() / evalIntern()), so fast paths that bypass it (such as execClosureDirect())
+    //! fall through with no extra check for non-synchronized variants (qore#8235); never cleared
+    static constexpr uint8_t FAST_CALL_BLOCK_SYNCHRONIZED = 4;
 
     //! returns true once the deletion of \a pgm has started (see FAST_CALL_BLOCK_PGM_DELETED)
     DLLLOCAL bool pgmDeleted() const {

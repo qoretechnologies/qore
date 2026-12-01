@@ -11366,8 +11366,9 @@ extern "C" DLLEXPORT uint64_t qore_rt_call_closure_0(uint64_t ref_bits, Exceptio
         const AbstractQoreFunctionVariant* variant = uf->first();
         const UserVariantBase* uvb = variant->getUserVariantBase();
         // a closure of a Program being deleted takes the call path, which refuses the call, before its signature,
-        // whose types can be those of the Program's classes, is read (qore#5822), and so does a closure that runs in
-        // another Program than the one that compiled it, which holds that Program first (qore#7202)
+        // whose types can be those of the Program's classes, is read (qore#5822), and so do a closure that runs in
+        // another Program than the one that compiled it (qore#7202) and a synchronized closure whose call path
+        // acquires uvb->gate (qore#8235)
         if (uvb && !uvb->fastCallBlocked() && !uvb->hasLazyAOTClosureIR()
                 && (uvb->hasCachedFunction() || uvb->getCachedIR())
                 && !qore_rt_debugger_attached(uvb)
@@ -11428,8 +11429,9 @@ extern "C" DLLEXPORT uint64_t qore_rt_call_closure_1(uint64_t ref_bits, uint64_t
         const AbstractQoreFunctionVariant* variant = uf->first();
         const UserVariantBase* uvb = variant->getUserVariantBase();
         // a closure of a Program being deleted takes the call path, which refuses the call, before its signature,
-        // whose types can be those of the Program's classes, is read (qore#5822), and so does a closure that runs in
-        // another Program than the one that compiled it, which holds that Program first (qore#7202)
+        // whose types can be those of the Program's classes, is read (qore#5822), and so do a closure that runs in
+        // another Program than the one that compiled it (qore#7202) and a synchronized closure whose call path
+        // acquires uvb->gate (qore#8235)
         if (uvb && !uvb->fastCallBlocked() && !uvb->hasLazyAOTClosureIR()
                 && (uvb->hasCachedFunction() || uvb->getCachedIR())
                 && !qore_rt_debugger_attached(uvb)
@@ -11499,8 +11501,9 @@ static uint64_t qore_rt_call_closure_fast_impl(uint64_t ref_bits, uint64_t* args
         const AbstractQoreFunctionVariant* variant = uf->first();
         const UserVariantBase* uvb = variant->getUserVariantBase();
         // a closure of a Program being deleted takes the call path, which refuses the call, before its signature,
-        // whose types can be those of the Program's classes, is read (qore#5822), and so does a closure that runs in
-        // another Program than the one that compiled it, which holds that Program first (qore#7202)
+        // whose types can be those of the Program's classes, is read (qore#5822), and so do a closure that runs in
+        // another Program than the one that compiled it (qore#7202) and a synchronized closure whose call path
+        // acquires uvb->gate (qore#8235)
         if (uvb && !uvb->fastCallBlocked() && !uvb->hasLazyAOTClosureIR()
                 && (uvb->hasCachedFunction() || uvb->getCachedIR())
                 && !qore_rt_debugger_attached(uvb)
@@ -17687,8 +17690,10 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t execClosureDirect_t(const QoreClosureB
         int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups) {
     // a closure that runs in another Program than the one that compiled it is called through the call path, which
     // holds that Program before anything of the variant is read (UserVariantBase::FAST_CALL_BLOCK_RUNS_FOREIGN,
-    // qore#7202)
+    // qore#7202); a synchronized closure is likewise called through the call path so uvb->gate is acquired
+    // (UserVariantBase::FAST_CALL_BLOCK_SYNCHRONIZED, qore#8235)
     assert(!cb || !cb->getProgram() || !uvb->pgm || cb->getProgram() == uvb->pgm);
+    assert(!uvb->isSynchronized());
     QoreSandboxProvenanceHelper provenance(cb);
     const UserSignature* sig = uvb->getUserSignature();
     unsigned num_params = sig->numParams();
