@@ -18786,6 +18786,33 @@ public:
             action->deref(&xsink);
         }
 
+        // the action itself cancels the request while it handles a part of the response, on the dispatching thread:
+        // the same result as a cancel from another thread
+        {
+            const char* what = "H3: cancel by the action during the delivery of a part of a response";
+            SequenceAction* action = new SequenceAction;
+            action->ref();
+            QoreListNode* buffered = registerWithBuffered(op, 40, {{false, nullptr}, {true, nullptr}}, action,
+                &xsink);
+            bool cancelled = false;
+            action->on_execute = [op, &cancelled] () {
+                ExceptionSink cxsink;
+                cancelled = op->cancelStream(40, &cxsink);
+                cxsink.clear();
+            };
+            if (buffered) {
+                op->dispatchBufferedResponses(40, action, buffered, &xsink);
+                buffered->deref(&xsink);
+            }
+            UT_ASSERT(c, cancelled, (std::string(what) + ": the cancel finds the request").c_str());
+            assertEvents(c, std::string("data,error:HTTP3-CANCELLED"), action->getEvents(),
+                std::string(what) + ": the part, then the cancel's error, once; the end is not delivered");
+            UT_ASSERT_EQ(c, 0, action->overlaps.load(), (std::string(what) + ": the cancel's error is not delivered "
+                "during the delivery of the part").c_str());
+            UT_ASSERT_EQ(c, 1, action->reference_count(), (std::string(what) + ": the action is released").c_str());
+            action->deref(&xsink);
+        }
+
         // the cancel from another thread while the action handles the whole response, which the dispatch claimed:
         // the response is the only result, and the cancel finds no request
         {
