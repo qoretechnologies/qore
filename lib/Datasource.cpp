@@ -547,7 +547,9 @@ qore_ds_option_setter::qore_ds_option_setter()
             : qore_get_caller_restricted_domains()),
         // decides without allocating: nothing that can fail follows the reference to the policy manager
         allows_uncontrolled(qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Policy)),
-        policy(qore_find_thread_sandbox_policy_manager_ref()) {
+        // fails closed (issue #6942): code that a policy governs whose policy cannot be resolved gets a policy that
+        // denies every access
+        policy(qore_sandbox_policy_fail_closed(qore_find_thread_sandbox_policy_manager_ref())) {
     // the policy resolution allows code that no manager governs (under a barrier, or with no sandbox); not compared
     // with the manager's policy, which another thread can change at any time
     assert(policy || allows_uncontrolled);
