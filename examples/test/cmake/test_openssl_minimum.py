@@ -160,8 +160,13 @@ _DEAD_CONDITION = re.compile(_CONDITION.pattern + r".*\b(" + "|".join(DEAD_CONDI
 def scan_source(text):
     """Returns the line number and text of the logical lines that use a removed macro, depend on a macro that
     OpenSSL 3.5 always or never defines, or check the OpenSSL version with a fixed result"""
-    return [(number, line) for number, line in logical_lines(text)
-            if _REMOVED.search(line) or _DEAD_CONDITION.search(line) or dead_version_checks(line)]
+    found = []
+    for number, line in logical_lines(text):
+        # comments are no code: a macro named in one is no use, and one between tokens must not hide a use
+        code = _strip_comments(line)
+        if _REMOVED.search(code) or _DEAD_CONDITION.search(code) or dead_version_checks(code):
+            found.append((number, line))
+    return found
 
 
 class OpenSslVersionCheckTest(unittest.TestCase):
@@ -295,6 +300,9 @@ class OpenSslMinimumSourceTest(unittest.TestCase):
                      # the major version tells 3.x from 4.x
                      "#if OPENSSL_VERSION_MAJOR == 3", "#if OPENSSL_VERSION_MAJOR != 3",
                      "#if OPENSSL_VERSION_MAJOR >= 04", "#if OPENSSL_VERSION_MAJOR < 04",
+                     # a check written in a trailing comment is no check
+                     "#if OPENSSL_VERSION_MAJOR >= 4 // was OPENSSL_VERSION_NUMBER >= 0x10101000L",
+                     "#if X /* OPENSSL_VERSION_PREREQ(3, 0) */",
                      # parenthesized operands of checks that tell supported versions apart
                      "#if (OPENSSL_VERSION_MAJOR) >= (4)", "#if OPENSSL_VERSION_NUMBER >= (0x40000000L)",
                      "#if OPENSSL_VERSION_PREREQ((3), (6))"):
@@ -319,10 +327,14 @@ class OpenSslMinimumSourceTest(unittest.TestCase):
             "#ifdef LIBRESSL_VERSION_NUMBER",                     # 14: flagged: LibreSSL is not supported
             "#if defined(OPENSSL_IS_BORINGSSL)",                  # 15: flagged: BoringSSL is not supported
             "// LibreSSL and BoringSSL are rejected",             # 16: a comment
-            "#if OPENSSL_VERSION_NUMBER >= 0x40000000L // was >= 0x10101000L",  # 17: the comment is no check
-            "#endif",                                             # 18
+            "#if OPENSSL_VERSION_NUMBER >= 0x40000000L // was OPENSSL_VERSION_NUMBER >= 0x10101000L",  # 17: no check
+            "#if X // OPENSSL_NO_SHA256 cannot be defined",       # 18: the comment names the macro
+            "#if X /* LibreSSL: LIBRESSL_VERSION_NUMBER */",      # 19: the comment names the macro
+            "#/**/if defined(LIBRESSL_VERSION_NUMBER)",           # 20: flagged: the comment is no token
+            "int x; // HAVE_OPENSSL_INIT_CRYPTO was removed",     # 21: a removed macro named in a comment
+            "#endif",                                             # 22
         ))
-        self.assertEqual([2, 3, 5, 7, 12, 14, 15], [number for number, _ in scan_source(source)])
+        self.assertEqual([2, 3, 5, 7, 12, 14, 15, 20], [number for number, _ in scan_source(source)])
 
 
 if __name__ == "__main__":
