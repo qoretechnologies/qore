@@ -32,7 +32,7 @@
           "message": "Le jeton d'API public Segment utilisé pour l'authentification par jeton Bearer.\n\n**Pour obtenir votre jeton d'API :**\n1. Connectez-vous à [Segment](https://app.segment.com)\n2. Allez dans **Paramètres > Paramètres de l'espace de travail > Gestion des accès > Jetons**\n3. Créez un nouveau jeton d'API public\n\n**Remarque :** Seuls les propriétaires d'espace de travail peuvent créer des jetons d'API."
         },
         "connection.U2VnbWVudFJlc3RDbGllbnQ.scheme.U2VnbWVudFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clé d'API"
         },
         "connection.U2VnbWVudFJlc3RDbGllbnQ.scheme.U2VnbWVudFJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

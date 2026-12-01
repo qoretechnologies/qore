@@ -16,7 +16,7 @@
           "message": "要用的 API 基本路徑"
         },
         "connection.SHVnZ2luZ0ZhY2VSZXN0Q2xpZW50.scheme.SHVnZ2luZ0ZhY2VSZXN0Q29ubmVjdGlvbg.option.YXBp.display_name": {
-          "source": "API Path",
+          "source": "API path",
           "message": "API 路徑"
         },
         "connection.SHVnZ2luZ0ZhY2VSZXN0Q2xpZW50.scheme.SHVnZ2luZ0ZhY2VSZXN0Q29ubmVjdGlvbg.option.YXBp.short_desc": {
@@ -28,7 +28,7 @@
           "message": "用於驗證的 Hugging Face API 金鑰；以 `Authorization: Bearer` 標頭傳送。\n\n從 [Hugging Face 設定](https://huggingface.co/settings/tokens) 取得您的金鑰"
         },
         "connection.SHVnZ2luZ0ZhY2VSZXN0Q2xpZW50.scheme.SHVnZ2luZ0ZhY2VSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API 金鑰"
         },
         "connection.SHVnZ2luZ0ZhY2VSZXN0Q2xpZW50.scheme.SHVnZ2luZ0ZhY2VSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

@@ -36,7 +36,7 @@
           "message": "API認証に使用するCin7Coreアプリケーション/APIキー。\n\n**APIキーの取得方法：**\n1. https://inventory.dearsystems.com/ExternalApi へ移動\n2. 新規アプリケーションを作成するか、既存のものを選択\n3. **設定** タブで **アプリケーションキー** を探す\n\n**注意：** 認証にはアカウントIDとAPIキーの両方が必要です。"
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API キー"
         },
         "connection.Q2luN0NvcmVSZXN0Q2xpZW50.scheme.Q2luN0NvcmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

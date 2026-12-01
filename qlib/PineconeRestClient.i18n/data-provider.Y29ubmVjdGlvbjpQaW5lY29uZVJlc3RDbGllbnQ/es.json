@@ -24,7 +24,7 @@
           "message": "El secreto emitido cuando se crea o se rota la cuenta de servicio."
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2NsaWVudF9zZWNyZXQ.display_name": {
-          "source": "Client Secret",
+          "source": "Client secret",
           "message": "Secreto del cliente"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVBZG1pblJlc3RDb25uZWN0aW9u.option.b2F1dGgyX2dyYW50X3R5cGU.allowed_values.c3RyaW5nOmNsaWVudF9jcmVkZW50aWFscw.display_name": {
@@ -48,7 +48,7 @@
           "message": "La clave de API de Pinecone, enviada como el encabezado `Api-Key` (NO como `Authorization: Bearer`).\n\nCrea una en la [consola de Pinecone](https://app.pinecone.io/) bajo **Claves de API**. Una clave pertenece a un solo proyecto y tiene sus propios permisos, por lo que una clave que puede leer puede no poder crear ni eliminar un índice."
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Clave de API"
         },
         "connection.UGluZWNvbmVSZXN0Q2xpZW50.scheme.UGluZWNvbmVSZXN0Q29ubmVjdGlvbg.option.YXBpa2V5.short_desc": {

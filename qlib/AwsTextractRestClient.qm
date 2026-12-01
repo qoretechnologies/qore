@@ -138,22 +138,22 @@ public class AwsTextractRestConnection inherits AwsRestClient::AwsRestConnection
                 "aws_keyid": connection_option_override(
                     AwsRestClient::AwsRestConnection::ConnectionScheme.options.aws_keyid, {"sensitive": True}),
                 "aws_role_arn": <ConnectionOptionInfo>{
-                    "display_name": "STS Role ARN", "type": "string",
+                    "display_name": "STS role ARN", "type": "string",
                     "short_desc": "Optional AWS role to assume",
                     "desc": "Role ARN to assume after resolving the base credentials.",
                 },
                 "aws_role_session_name": <ConnectionOptionInfo>{
-                    "display_name": "STS Role Session Name", "type": "string",
+                    "display_name": "STS role session name", "type": "string",
                     "short_desc": "Name of the assumed-role session",
                     "desc": "Session name sent with `aws_role_arn` to AWS STS.",
                 },
                 "aws_external_id": <ConnectionOptionInfo>{
-                    "display_name": "STS External ID", "type": "string", "sensitive": True,
+                    "display_name": "STS external ID", "type": "string", "sensitive": True,
                     "short_desc": "Optional external ID required by the role",
                     "desc": "External ID for an STS role requiring cross-account verification.",
                 },
                 "aws_imds_disabled": <ConnectionOptionInfo>{
-                    "display_name": "Disable Instance Credentials", "type": "bool",
+                    "display_name": "Disable instance credentials", "type": "bool",
                     "short_desc": "Disable ECS and instance metadata credential lookup",
                     "desc": "Set to `True` when credentials must come from explicit options or the environment.",
                 },

@@ -16,7 +16,7 @@
           "message": "Сегмент версії API OpenAI-сумісного інтерфейсу, що використовується для маршрутизації `/v1/*`. За замовчуванням — `v1`; SGLang наразі надає лише `v1`, але ця опція дозволяє забезпечити сумісність у майбутньому."
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "OpenAI-Compatible API Version",
+          "source": "OpenAI-compatible API version",
           "message": "Версія API, сумісна з OpenAI"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Необов’язковий ключ API для розгортань SGLang, що вимагають автентифікації; надсилається як заголовок `Authorization: Bearer`. Локальні розгортання інференції зазвичай не потребують ключа."
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "Ключ API"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.YXBpa2V5.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Назва моделі, що надається цільовим екземпляром SGLang; SGLang надає рівно одну модель на сервер, тому це значення фіксується у з’єднанні. Використовується клієнтським кодом (наприклад, через `getModel()`) для заповнення поля `model` тіл запитів, сумісних з OpenAI."
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.bW9kZWw.display_name": {
-          "source": "Model Name",
+          "source": "Model name",
           "message": "Назва моделі"
         },
         "connection.U0dMYW5nUmVzdENsaWVudA.scheme.U0dMYW5nUmVzdENvbm5lY3Rpb24.option.bW9kZWw.short_desc": {

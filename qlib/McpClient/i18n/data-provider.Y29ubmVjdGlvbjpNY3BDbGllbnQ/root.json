@@ -16,8 +16,8 @@
           "message": "A connection to an MCP server for accessing AI tools, resources, and prompts"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.option.Y2xpZW50X25hbWU.display_name": {
-          "source": "Client Name",
-          "message": "Client Name"
+          "source": "Client name",
+          "message": "Client name"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.option.Y2xpZW50X25hbWU.short_desc": {
           "source": "The client name to use for MCP initialization",
@@ -28,8 +28,8 @@
           "message": "The name of this client to report to the MCP server during initialization"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.option.Y2xpZW50X3ZlcnNpb24.display_name": {
-          "source": "Client Version",
-          "message": "Client Version"
+          "source": "Client version",
+          "message": "Client version"
         },
         "connection.TWNwQ2xpZW50.scheme.TWNwQ29ubmVjdGlvbg.option.Y2xpZW50X3ZlcnNpb24.short_desc": {
           "source": "The client version to use for MCP initialization",

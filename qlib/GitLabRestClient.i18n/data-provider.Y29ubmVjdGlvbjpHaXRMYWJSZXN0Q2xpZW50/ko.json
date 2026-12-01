@@ -16,7 +16,7 @@
           "message": "이 연결이 작동하는 GitLab 설치의 기본 URL입니다. 예: `https://gitlab.com` 또는 `https://gitlab.example.com`.\n\n이 옵션이 연결의 핵심입니다. 대상 URL과 두 개의 OAuth2 엔드포인트는 이로부터 유도되며, 이와 다른 저장된 URL은 허용되지 않고 요청이 어디로 가야 할지 결정하는 데 사용되지 않습니다.\n\n단순한 호스트는 `https`로 제공됩니다."
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.display_name": {
-          "source": "GitLab Hostname",
+          "source": "GitLab hostname",
           "message": "GitLab 호스트명"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.short_desc": {
@@ -36,7 +36,7 @@
           "message": "GitLab 액세스 토큰으로, 베어러 토큰으로 전송됩니다.\n\n**얻는 방법:**\n1. 이 연결이 대상으로 하는 GitLab 인스턴스에 로그인합니다\n2. **사용자 설정 > 액세스 토큰**(또는 프로젝트 또는 그룹의 **설정 > 액세스 토큰**)으로 이동합니다\n3. `api` 범위 또는 읽기 전용 사용을 위해 `read_api` 범위로 토큰을 생성합니다\n\nOAuth2 흐름을 사용하려면 이 값을 비워 두세요."
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Access Token",
+          "source": "Access token",
           "message": "액세스 토큰"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

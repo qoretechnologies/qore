@@ -16,7 +16,7 @@
           "message": "Ein Stripe-Geheimschlüssel (`sk_live_…` oder `sk_test_…`) oder eingeschränkter Schlüssel (`rk_live_…` oder `rk_test_…`), gesendet als Bearer-Token.\n\n**So erhalten Sie einen:**\n1. Melden Sie sich im Stripe-Dashboard an\n2. Gehen Sie zu Entwickler > API-Schlüssel\n3. Zeigen Sie den Geheimschlüssel an oder erstellen Sie einen eingeschränkten Schlüssel, der nur auf die Ressourcen beschränkt ist, die diese Integration benötigt\n\n**Hinweis:** Ein Schlüssel im Testmodus sieht nur Testdaten, was ihn ideal für die Entwicklung einer Integration macht. Lassen Sie dies leer, wenn Sie stattdessen mit dem OAuth2-Flow von Stripe Connect authentifizieren."
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.display_name": {
-          "source": "API Key",
+          "source": "API key",
           "message": "API-Schlüssel"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.YXBpX2tleQ.short_desc": {
@@ -28,7 +28,7 @@
           "message": "Die ID eines Stripe Connect-Kontos (`acct_…`), auf das jeder Anfrage über diese Verbindung im Namen handelt, gesendet als `Stripe-Account`-Header.\n\nLassen Sie dies leer, wenn die Integration mit Ihrem eigenen Konto arbeitet. Setzen Sie es, wenn eine Plattform ein verbundenes Konto über diese Verbindung verwaltet; eine Plattform, die mit mehreren Konten arbeitet, sollte es stattdessen leer lassen und das Konto pro Anfrage bereitstellen."
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.c3RyaXBlX2FjY291bnQ.display_name": {
-          "source": "Connected Account",
+          "source": "Connected account",
           "message": "Verbundenes Konto"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.c3RyaXBlX2FjY291bnQ.short_desc": {
@@ -40,7 +40,7 @@
           "message": "Die Stripe-API-Version, die mit jeder Anfrage als `Stripe-Version`-Header gesendet wird.\n\nStripe ändert die Antwortformen zwischen Versionen, daher werden Anfragen explizit an einer Version festgelegt, anstatt der Standardversion des Kontos zu folgen. Der Standardwert hier ist die Version, die die Aktionen der **Stripe**-Anwendung beschreibt.\n\n**Ändern dieser Einstellung wird nicht unterstützt**: Wenn die Verbindung auf eine andere Version zeigt, stimmen die deklarierten Antworttypen nicht mit dem überein, was Stripe tatsächlich zurückgibt."
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.c3RyaXBlX3ZlcnNpb24.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "API-Version"
         },
         "connection.U3RyaXBlUmVzdENsaWVudA.scheme.U3RyaXBlUmVzdENvbm5lY3Rpb24.option.c3RyaXBlX3ZlcnNpb24.short_desc": {

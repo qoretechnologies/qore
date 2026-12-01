@@ -48,7 +48,7 @@
           "message": "Vynutí konkrétní mechanismus ověření SASL místo výběru z mechanizmů, které server reklamuje ve své odpovědi `EHLO`.\n\nZanechte na `auto`, pokud server neoznamuje mechanismus, který nemůže dokončit; automatický výběr vždy používá seznam možností přečtený po `STARTTLS`, což je seznam, který odráží, co skutečně podporuje zabezpečené připojení"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.display_name": {
-          "source": "Auth Mechanism",
+          "source": "Auth mechanism",
           "message": "Mechanismus ověření"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.YXV0aF9tZWNoYW5pc20.short_desc": {
@@ -72,7 +72,7 @@
           "message": "Nastaví možnost zabezpečení pro objekt; všimněte si, že pokud je tato možnost nastavena na jakoukoli hodnotu jinou než `default`, přepíše jakékoli zabezpečení implicitně určené schématem adresy URL"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.c2VjdXJpdHk.display_name": {
-          "source": "Security Type",
+          "source": "Security type",
           "message": "Typ zabezpečení"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.c2VjdXJpdHk.short_desc": {
@@ -96,7 +96,7 @@
           "message": "OAuth2 nosný token používaný pro ověření.\n\nPokud je nastaven, připojení se ověřuje pomocí mechanismu SASL s nosným tokenem (`XOAUTH2` nebo `OAUTHBEARER`) místo hesla, což vyžadují poskytovatelé, kteří už nepodporují přihlašování hesly.\n\n**Vyžaduje možnost `username`** a je v rozporu s možností `password` a s přihlašovacími údaji uvedenými v adrese URL. Přístupové tokeny vyprší; aktualizujte je při připojení, nikoli spoléhejte na token zachycený jednou"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Authorization Token",
+          "source": "Authorization token",
           "message": "Autorizační token"
         },
         "connection.U210cENsaWVudA.scheme.U210cENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

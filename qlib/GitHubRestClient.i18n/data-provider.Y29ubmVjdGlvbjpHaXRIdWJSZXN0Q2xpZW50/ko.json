@@ -20,7 +20,7 @@
           "message": "GitHub 개인 액세스 토큰으로, 베어러 토큰으로 전송됩니다.\n\n**얻는 방법:** **설정 > 개발자 설정 > 개인 액세스 토큰**. 세부 토큰은 선택한 저장소와 권한에 대해 범위가 지정되며, 더 좁은 선택입니다. 고전적 토큰은 `repo`과 같은 범위를 사용합니다.\n\nOAuth2 흐름을 사용하려면 이 값을 비워 두세요."
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.dG9rZW4.display_name": {
-          "source": "Access Token",
+          "source": "Access token",
           "message": "액세스 토큰"
         },
         "connection.R2l0SHViUmVzdENsaWVudA.scheme.R2l0SHViUmVzdENvbm5lY3Rpb24.option.dG9rZW4.short_desc": {

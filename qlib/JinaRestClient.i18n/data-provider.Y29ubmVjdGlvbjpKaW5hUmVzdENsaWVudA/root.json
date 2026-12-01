@@ -16,8 +16,8 @@
           "message": "A connection to the [Jina AI](https://jina.ai) REST API for embeddings and reranking, classification, content extraction, and batch processing.\n\nRequires an API key for Bearer authentication.  Get your API key from the [Jina AI dashboard](https://jina.ai/?sui=apikey).\n\nThe models used when this connection is selected for embeddings and for reranking are set independently with the `embedding-model` and `rerank-model` options. The connection ping checks authentication using a small account batch listing without generating embeddings."
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBp.display_name": {
-          "source": "API Version",
-          "message": "API Version"
+          "source": "API version",
+          "message": "API version"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBp.short_desc": {
           "source": "The API version to use",
@@ -32,8 +32,8 @@
           "message": "V1"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Key",
-          "message": "API Key"
+          "source": "API key",
+          "message": "API key"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {
           "source": "Jina AI API key for authentication",
@@ -44,8 +44,8 @@
           "message": "The Jina AI API key used for Bearer authentication. Get a key from the [Jina AI dashboard](https://jina.ai/api-dashboard/key-manager)."
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.ZW1iZWRkaW5nLW1vZGVs.display_name": {
-          "source": "Embedding Model",
-          "message": "Embedding Model"
+          "source": "Embedding model",
+          "message": "Embedding model"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.ZW1iZWRkaW5nLW1vZGVs.short_desc": {
           "source": "Jina AI embedding model name",
@@ -128,8 +128,8 @@
           "message": "Elser V2"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.cmVyYW5rLW1vZGVs.display_name": {
-          "source": "Reranking Model",
-          "message": "Reranking Model"
+          "source": "Reranking model",
+          "message": "Reranking model"
         },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.cmVyYW5rLW1vZGVs.short_desc": {
           "source": "Jina AI reranking model name",

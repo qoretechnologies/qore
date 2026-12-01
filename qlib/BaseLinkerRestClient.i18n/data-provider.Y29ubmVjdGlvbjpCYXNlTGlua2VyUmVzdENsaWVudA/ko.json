@@ -24,7 +24,7 @@
           "message": "BaseLinker API 토큰은 인증에 사용됩니다. 요청마다 `X-BLToken` HTTP 헤더로 전송되며(원시 토큰, `Bearer` 접두사 없음).\n\n**API 토큰을 얻으려면:**\n1. BaseLinker 패널에 로그인합니다\n2. **계정 및 기타** → **내 계정**을 엽니다\n3. **API** 탭을 엽니다\n4. 새 토큰을 생성하고 값을 복사합니다"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.option.YXBpa2V5.display_name": {
-          "source": "API Token",
+          "source": "API token",
           "message": "API 토큰"
         },
         "connection.QmFzZUxpbmtlclJlc3RDbGllbnQ.scheme.QmFzZUxpbmtlclJlc3RDb25uZWN0aW9u.option.YXBpa2V5.short_desc": {

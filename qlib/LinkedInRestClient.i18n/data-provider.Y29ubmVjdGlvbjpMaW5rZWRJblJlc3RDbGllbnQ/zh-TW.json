@@ -16,7 +16,7 @@
           "message": "以 `YYYYMM` 格式表示的 LinkedIn API 版本，於每個版本請求中透過 `LinkedIn-Version` 標頭傳送。LinkedIn 永遠不會預設使用最新版本：缺少或已停用的版本會導致錯誤，且每個版本僅支援有限時間，因此必須定期更新。\n\n請注意，LinkedIn 的行銷 API 與其頁面資料可攜性 (DMA) API 擁有 **獨立** 的版本系列；一個系列的值無法在另一個系列中使用"
         },
         "connection.TGlua2VkSW5SZXN0Q2xpZW50.scheme.TGlua2VkSW5EbWFSZXN0Q29ubmVjdGlvbg.option.bGlua2VkaW5fdmVyc2lvbg.display_name": {
-          "source": "LinkedIn API Version",
+          "source": "LinkedIn API version",
           "message": "LinkedIn API 版本"
         },
         "connection.TGlua2VkSW5SZXN0Q2xpZW50.scheme.TGlua2VkSW5EbWFSZXN0Q29ubmVjdGlvbg.option.bGlua2VkaW5fdmVyc2lvbg.short_desc": {
@@ -40,7 +40,7 @@
           "message": "以 `YYYYMM` 格式表示的 LinkedIn API 版本，於每個版本請求中透過 `LinkedIn-Version` 標頭傳送。LinkedIn 永遠不會預設使用最新版本：缺少或已停用的版本會導致錯誤，且每個版本僅支援有限時間，因此必須定期更新。\n\n請注意，LinkedIn 的行銷 API 與其頁面資料可攜性 (DMA) API 擁有 **獨立** 的版本系列；一個系列的值無法在另一個系列中使用"
         },
         "connection.TGlua2VkSW5SZXN0Q2xpZW50.scheme.TGlua2VkSW5SZXN0Q29ubmVjdGlvbg.option.bGlua2VkaW5fdmVyc2lvbg.display_name": {
-          "source": "LinkedIn API Version",
+          "source": "LinkedIn API version",
           "message": "LinkedIn API 版本"
         },
         "connection.TGlua2VkSW5SZXN0Q2xpZW50.scheme.TGlua2VkSW5SZXN0Q29ubmVjdGlvbg.option.bGlua2VkaW5fdmVyc2lvbg.short_desc": {

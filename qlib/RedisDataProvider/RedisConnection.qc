@@ -63,7 +63,7 @@ public class RedisConnection inherits ConnectionProvider::AbstractConnectionWith
             },
             "options": {
                 "connect_timeout": <ConnectionOptionInfo>{
-                    "display_name": "Connect Timeout",
+                    "display_name": "Connect timeout",
                     "short_desc": "The connection timeout in seconds",
                     "type": "int",
                     "desc": "The connection timeout in seconds",
@@ -84,7 +84,7 @@ public class RedisConnection inherits ConnectionProvider::AbstractConnectionWith
                     "sensitive": True,
                 },
                 "timeout": <ConnectionOptionInfo>{
-                    "display_name": "I/O Timeout",
+                    "display_name": "I/O timeout",
                     "short_desc": "The I/O timeout in seconds",
                     "type": "int",
                     "desc": "The I/O timeout for read and write operations in seconds",

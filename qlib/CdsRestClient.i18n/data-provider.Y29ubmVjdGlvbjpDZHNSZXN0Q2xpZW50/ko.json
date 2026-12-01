@@ -16,7 +16,7 @@
           "message": "CDS의 API 버전 설정"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.YXBp.display_name": {
-          "source": "API Version",
+          "source": "API version",
           "message": "API 버전"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.YXBp.short_desc": {
@@ -40,7 +40,7 @@
           "message": "사용 중인 CDS API에 따라 API 프로필을 설정합니다; 이 옵션은 REST 옵션이 이미 설정되지 않은 경우 옵션을 설정합니다 (`oauth2_scopes`, `ping_body`, `ping_headers`, 및 `ping_method`); 유효한 값:\n- `none`: 옵션 미설정 (기본값)\n- `dynamics`: Dynamics 365 API용 옵션 설정\n- `dynamics-business-central`: Dynamics 365 Business Central API용 옵션 설정"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.display_name": {
-          "source": "API Profile",
+          "source": "API profile",
           "message": "API 프로필"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.YXBpX3Byb2ZpbGU.short_desc": {
@@ -60,7 +60,7 @@
           "message": "api_profile이 'dynamics-business-central'인 경우에만 필요합니다. 예: 'sandbox', 'production', 또는 환경 GUID"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.display_name": {
-          "source": "Instance Type",
+          "source": "Instance type",
           "message": "인스턴스 유형"
         },
         "connection.Q2RzUmVzdENsaWVudA.scheme.Q2RzUmVzdENvbm5lY3Rpb24.option.aW5zdGFuY2VfdHlwZQ.short_desc": {
