@@ -1226,7 +1226,7 @@ DLLLOCAL int qore_sandbox_check_isolation(void* thread_data_ptr, ExceptionSink* 
 DLLLOCAL const std::string* qore_sandbox_build_caller_domain();
 
 //! Raises \c SANDBOX-ISOLATION-ERROR and returns -1 if the isolation of the thread's trusted build refuses the
-//! sandboxes of \a pgm, else returns 0 (qore#6536)
+//! sandboxes of \a pgm, else returns 0 (qore#6536); with \a xsink nullptr, only returns -1 without an exception
 DLLLOCAL int qore_sandbox_check_program_isolation(QoreProgram* pgm, ExceptionSink* xsink, const char* operation);
 
 //! Returns true if the thread runs a trusted build that has an isolation, in which another tenant's Program is
@@ -5752,8 +5752,13 @@ public:
         @param read_only true if the thread only reads the committed data of the Program and runs none of its code (a
         method lookup): a Program that refuses runtime entry to the thread because code is parsed in it is then entered
         without switching to its context, so that its teardown waits for the thread (qore#6752)
+        @param isolation_refused only with \a read_only: if not nullptr, a Program that the isolation of the thread's
+        trusted build refuses (qore_sandbox_check_program_isolation()) raises no exception: it is entered without its
+        context, and the flag is set, so that the caller decides whether to raise the refusal after its lookup, which
+        then runs none of the Program's code with none of its context (qore#8174)
     */
-    DLLLOCAL ProgramRuntimeParseAccessHelper(ExceptionSink* xsink, QoreProgram* pgm, bool read_only = false);
+    DLLLOCAL ProgramRuntimeParseAccessHelper(ExceptionSink* xsink, QoreProgram* pgm, bool read_only = false,
+        bool* isolation_refused = nullptr);
     DLLLOCAL ~ProgramRuntimeParseAccessHelper();
 
 protected:

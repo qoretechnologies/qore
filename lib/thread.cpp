@@ -11624,9 +11624,11 @@ int qore_sandbox_check_program_isolation(QoreProgram* pgm, ExceptionSink* xsink,
             auto name = [] (const std::string* d) -> const char* {
                 return !d ? "" : (qore_isolation_domain_is_mixed(*d) ? "(more than one)" : d->c_str());
             };
-            xsink->raiseException("SANDBOX-ISOLATION-ERROR", "%s: a Program of isolation domain '%s' cannot be used "
-                "in a trusted build that sandboxed code of isolation domain '%s' called", operation, name(domain),
-                name(caller));
+            if (xsink) {
+                xsink->raiseException("SANDBOX-ISOLATION-ERROR", "%s: a Program of isolation domain '%s' cannot be "
+                    "used in a trusted build that sandboxed code of isolation domain '%s' called", operation,
+                    name(domain), name(caller));
+            }
             return -1;
         }
     }
@@ -14167,18 +14169,27 @@ ProgramRuntimeExternalParseContextHelper::operator bool() const {
 }
 
 ProgramRuntimeParseAccessHelper::ProgramRuntimeParseAccessHelper(ExceptionSink* xsink, QoreProgram* pgm,
-        bool read_only) : xsink(xsink), restore(false) {
+        bool read_only, bool* isolation_refused) : xsink(xsink), restore(false) {
+    assert(!isolation_refused || (read_only && !*isolation_refused));
     ThreadData* td = thread_data.get();
     if (pgm != td->current_pgm) {
-        // the Program of another tenant is not accessed in a trusted build that a tenant called (qore#6536)
-        if (qore_sandbox_check_program_isolation(pgm, xsink, "accessing a Program")) {
-            return;
+        // the Program of another tenant is not accessed in a trusted build that a tenant called (qore#6536); a
+        // reader that decides the refusal itself enters it without its context (qore#8174)
+        bool refused = false;
+        if (qore_sandbox_check_program_isolation(pgm, isolation_refused ? nullptr : xsink, "accessing a Program")) {
+            if (!isolation_refused) {
+                return;
+            }
+            *isolation_refused = refused = true;
         }
         bool with_context = true;
         if (read_only) {
             // a reader enters a Program that code parsed in it refuses the thread without its context (qore#6752)
             if (qore_program_private::get(*pgm)->enterForNativeCode(td->tid, with_context, xsink)) {
                 return;
+            }
+            if (refused) {
+                with_context = false;
             }
         } else if (qore_program_private::incThreadCount(*pgm, xsink)) {
             return;

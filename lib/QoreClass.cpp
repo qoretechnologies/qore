@@ -10060,8 +10060,11 @@ const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProg
         // A module loader can own parsing while waiting for an initializer in this thread, so
         // runtime readers must only take the committed namespace's read lock, never its parse lock.
         // The lookup runs none of the Program's code: a Program that refuses runtime entry while code is parsed in
-        // it is entered without its context (qore#6752)
-        ProgramRuntimeParseAccessHelper pch(xsink, lookup_pgm ? lookup_pgm : getProgram(), true);
+        // it is entered without its context (qore#6752), as is a Program that the isolation of the thread's trusted
+        // build refuses, whose refusal is raised below unless the call goes to a pseudo-method (qore#8174)
+        bool isolation_refused = false;
+        ProgramRuntimeParseAccessHelper pch(xsink, lookup_pgm ? lookup_pgm : getProgram(), true,
+            &isolation_refused);
         if (*xsink) {
             return nullptr;
         }
@@ -10069,7 +10072,13 @@ const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProg
 
         if (!(w = runtimeFindCommittedMethodForEval(nme, access, class_ctx))
             && !(w = runtimeFindCommittedStaticMethod(nme, access, class_ctx))) {
+            if (isolation_refused) {
+                return raiseIsolatedMethodLookup(nme, lookup_pgm, class_ctx, false, xsink);
+            }
             return nullptr;
+        }
+        if (isolation_refused) {
+            return raiseIsolatedMethodLookup(nme, lookup_pgm, class_ctx, true, xsink);
         }
         // the access of the method found includes its own: a private method has it as well (it is private when all
         // its variants are, see QoreMethod::isPrivate())
@@ -10124,6 +10133,31 @@ const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProg
     }
 
     return w;
+}
+
+const QoreMethod* qore_class_private::raiseIsolatedMethodLookup(const char* nme, QoreProgram* lookup_pgm,
+        const qore_class_private* class_ctx, bool found, ExceptionSink* xsink) const {
+    assert(lookup_pgm);
+    // a call by name that goes to a pseudo-method of <object>: no method of the name, and no member of the name
+    // declared in the class, which the call could call instead if it holds code (qore_eval_missing_method(); the
+    // member's value is not read here, so a member of the name is refused whatever it holds); the pseudo-methods are
+    // builtin code of no Program that runs in the caller's context and reads what the operators on the object read,
+    // which no isolation refuses, so the call is made as the same call outside the build makes it (qore#8174)
+    if (!found) {
+        QoreClass* qc = nullptr;
+        const qore_class_private* member_class_ctx = class_ctx;
+        if (pseudo_classes_find_method(NT_OBJECT, nme, qc) && !runtimeGetCallableMemberInfo(nme, member_class_ctx)) {
+            return nullptr;
+        }
+    }
+    // anything else (a method of the class, a member of the name, methodGate() or no target) is refused as the
+    // entry into the Program refuses it (qore#6536); it is refused also if the isolation of the Program no longer
+    // refuses it now, as the lookup was made without its context
+    if (!qore_sandbox_check_program_isolation(lookup_pgm, xsink, "accessing a Program")) {
+        xsink->raiseException("SANDBOX-ISOLATION-ERROR", "accessing a Program: a Program of another isolation "
+            "domain cannot be used in a trusted build that sandboxed code called");
+    }
+    return nullptr;
 }
 
 const QoreMethod* qore_class_private::raiseInaccessibleMethodError(const char* nme, const QoreMethod* w,
