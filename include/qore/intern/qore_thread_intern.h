@@ -5991,6 +5991,64 @@ private:
 */
 DLLLOCAL bool qore_reference_program_needs_entry(const QoreProgram* p, int& tid);
 
+//! Holds the Program of user code that native code calls without switching to the Program, for the whole call
+/** The fast paths of native code call a closure without the generic call path: they read the closure's variant (its
+    signature, its parameters' local variables and its IR) and run it inline, or enter its Program only after those
+    reads (see execClosureDirect_t() in JITRuntime.cpp).  A closure keeps its code allocated, but not the data that
+    its Program deletes with itself (the local variables of its code, the types of its classes), and a thread that
+    calls it from another Program is not counted in its Program: the deletion of the Program, by another thread,
+    neither waited for the call nor refused it once the call had started.  The call therefore holds the Program
+    first, as the generic call path enters it first: it counts the thread in the Program without switching to it
+    (qore_program_private::enterWithoutContext()), so that the deletion waits for the call, and a Program whose
+    deletion has started refuses the call, which then takes the generic call path, which refuses it with
+    \c PROGRAM-ERROR.
+
+    The call needs no hold when the Program is the thread's current Program, which the thread is counted in, a
+    Program that the thread deletes (see qore_reference_program_needs_entry()), or a module's Program (module
+    lifetime), which is deleted only by the module cleanup at the end of the process, as the call-reference entries of
+    native code assume (see qore_rt_call_ref_closure_t() in JITRuntime.cpp).
+*/
+class QoreNativeCallProgramPin {
+public:
+    DLLLOCAL QoreNativeCallProgramPin() = default;
+
+    //! leaves the Program if it was held
+    DLLLOCAL ~QoreNativeCallProgramPin() {
+        if (pgm) {
+            release();
+        }
+    }
+
+    DLLLOCAL QoreNativeCallProgramPin(const QoreNativeCallProgramPin&) = delete;
+    DLLLOCAL QoreNativeCallProgramPin& operator=(const QoreNativeCallProgramPin&) = delete;
+
+    //! Holds the given Program of the code to call if the call needs it; never throws
+    /** @param p the Program of the variant of the code to call (UserVariantBase::pgm); can be null
+        @param xsink the exception sink of the call: the exceptions of destructors that run when the hold is
+        released (the thread deleted the Program during the call) go there; must outlive the hold
+
+        @return true if the call can be made (the Program is held, or needs no hold), false if it takes the generic
+        call path: the Program's deletion has started, or the thread could not be counted in it
+    */
+    DLLLOCAL bool pin(QoreProgram* p, ExceptionSink* xsink);
+
+private:
+    //! the Program held, or nullptr
+    QoreProgram* pgm = nullptr;
+    // tid and xsink are written when the Program is held, and read only then: a call within the thread's current
+    // Program, the usual case, initializes nothing else
+    //! the TID that the thread was counted with
+    int tid;
+    //! the exception sink of the call
+    ExceptionSink* xsink;
+
+    //! holds a Program that is not the thread's current Program (see pin())
+    DLLLOCAL QORE_INTERN_NOINLINE bool pinOther(QoreProgram* p, ThreadData* td, ExceptionSink* xsink);
+
+    //! leaves the Program held
+    DLLLOCAL void release();
+};
+
 //! registers a function that releases an object of the calling thread when the Qore thread's data is deleted
 /** The function runs on the thread that registered it, when the thread ends (or, for the main thread, when
     qore_cleanup() deletes the thread data), before the thread's thread-local destructors.

@@ -34154,6 +34154,8 @@ struct ProgramTeardownHold {
     bool released = false;
     //! the thread has marked the Program and waits for the threads in it to leave
     bool final_wait = false;
+    //! the thread has waited for threads in the Program to leave it (before or after the hold)
+    bool thread_wait = false;
     //! a thread waits in the hook and has not woken yet; a new hold is not armed then, as arming it resets "released"
     bool waiting = false;
     //! the thread was released without being woken (a negative timeout of dbg_continue_program_teardown()); it
@@ -34184,7 +34186,12 @@ void dbg_hold_program_teardown(QoreProgram* pgm, qore_program_private::DbgTeardo
         h.waiting = false;
         return;
     }
-    // the Program's lock is held: this point only reports that it was reached
+    // the Program's lock is held: these points only report that they were reached
+    if (point == qore_program_private::DbgTeardownPoint::WaitForThreads) {
+        h.thread_wait = true;
+        h.cond.notify_all();
+        return;
+    }
     if (h.released) {
         h.final_wait = true;
         h.cond.notify_all();
@@ -34218,9 +34225,20 @@ static QoreValue f_dbg_hold_program_teardown(const QoreListNode* params, Runtime
     h.held = false;
     h.released = false;
     h.final_wait = false;
+    h.thread_wait = false;
     h.no_wake = false;
     qore_program_private::dbg_teardown_hook.store(dbg_hold_program_teardown);
     return QoreValue();
+}
+
+//! waits for the teardown of the armed Program to wait for the threads in it to leave it; returns False if it did not
+//! within the timeout
+static QoreValue f_dbg_wait_program_teardown_waiting(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 timeout_ms = get_param_value(params, 0).getAsBigInt();
+    ProgramTeardownHold& h = program_teardown_hold();
+    std::unique_lock<std::mutex> l(h.m);
+    return h.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [&h]() { return h.pgm && h.thread_wait; });
 }
 
 //! waits for the teardown of the armed Program to reach the hold; returns False if it did not within the timeout
@@ -34272,6 +34290,88 @@ static QoreValue f_dbg_continue_program_teardown(const QoreListNode* params, Run
     // "released" stays set, so that a held thread that has not woken yet continues
     h.pgm = nullptr;
     return rv;
+}
+
+namespace {
+//! holds the first thread that holds the armed Program for a call of its code from another Program
+/** see qore_dbg_program_entry_hook: the thread is held once the Program is held for the call (it is counted in the
+    Program), before any of the code runs; the Program can be deleted while the thread is held
+*/
+struct ProgramEntryHold {
+    std::mutex m;
+    std::condition_variable cond;
+    //! the Program to hold the entry into; null if not armed; only compared, never dereferenced
+    QoreProgram* pgm = nullptr;
+    //! a thread is waiting in the hook
+    bool held = false;
+    //! the thread may continue
+    bool released = false;
+};
+
+ProgramEntryHold& program_entry_hold() {
+    // not destroyed, as Programs can be entered while static objects are destroyed
+    static ProgramEntryHold* h = new ProgramEntryHold;
+    return *h;
+}
+
+void dbg_hold_program_entry_hook(QoreProgram* pgm) {
+    ProgramEntryHold& h = program_entry_hold();
+    std::unique_lock<std::mutex> l(h.m);
+    if (!h.pgm || pgm != h.pgm || h.held) {
+        return;
+    }
+    // disarmed: the hold applies to one entry
+    h.pgm = nullptr;
+    h.held = true;
+    h.cond.notify_all();
+    h.cond.wait(l, [&h]() { return h.released; });
+    h.held = false;
+    h.cond.notify_all();
+}
+}
+
+//! arms a hold of the next thread that holds the given Program for a call of its code from another Program; see
+//! ProgramEntryHold
+/** @throw DBG-ARGUMENT-ERROR a hold is already armed or holds a thread
+*/
+static QoreValue f_dbg_hold_program_entry(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreProgram> pgm(static_cast<QoreProgram*>(obj->getReferencedPrivateData(CID_PROGRAM,
+        xsink)), xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    ProgramEntryHold& h = program_entry_hold();
+    std::lock_guard<std::mutex> l(h.m);
+    if (h.pgm || h.held) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "a Program entry hold is already armed or holds a thread");
+        return QoreValue();
+    }
+    h.pgm = *pgm;
+    h.released = false;
+    qore_dbg_program_entry_hook.store(dbg_hold_program_entry_hook);
+    return QoreValue();
+}
+
+//! waits for a thread to be held; returns False if none was within the timeout
+static QoreValue f_dbg_wait_program_entry_held(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 timeout_ms = get_param_value(params, 0).getAsBigInt();
+    ProgramEntryHold& h = program_entry_hold();
+    std::unique_lock<std::mutex> l(h.m);
+    return h.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [&h]() { return h.held; });
+}
+
+//! disarms the hold, lets a held thread continue and waits until it has left the hook; returns False on timeout
+/** Returns True at once if no thread was held (an armed hold that no thread reached is disarmed)
+*/
+static QoreValue f_dbg_continue_program_entry(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 timeout_ms = get_param_value(params, 0).getAsBigInt();
+    ProgramEntryHold& h = program_entry_hold();
+    std::unique_lock<std::mutex> l(h.m);
+    h.pgm = nullptr;
+    h.released = true;
+    h.cond.notify_all();
+    return h.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [&h]() { return !h.held; });
 }
 
 namespace {
@@ -42483,6 +42583,14 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_wait_program_teardown_held", f_dbg_wait_program_teardown_held, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_continue_program_teardown", f_dbg_continue_program_teardown, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_wait_program_teardown_waiting", f_dbg_wait_program_teardown_waiting, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_hold_program_entry", f_dbg_hold_program_entry, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm");
+    qns.addBuiltinVariant("dbg_wait_program_entry_held", f_dbg_wait_program_entry_held, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_continue_program_entry", f_dbg_continue_program_entry, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_signal_handler_set", f_dbg_signal_handler_set, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "sig");

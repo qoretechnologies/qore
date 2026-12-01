@@ -172,6 +172,12 @@ DLLLOCAL extern std::atomic<qore_dbg_file_read_ready_hook_t> qore_dbg_file_read_
 typedef void (*qore_dbg_reference_lvalue_hook_t)(int64 value);
 DLLLOCAL extern std::atomic<qore_dbg_reference_lvalue_hook_t> qore_dbg_reference_lvalue_hook;
 
+//! called once a thread that runs code of another Program holds a Program for a call of its code, before the code
+//! runs: by ProgramThreadCountContextHelper::set() once the thread is counted in the Program, and by
+//! QoreNativeCallProgramPin::pin(); called with no lock held; set by dbg_hold_program_entry()
+typedef void (*qore_dbg_program_entry_hook_t)(QoreProgram* pgm);
+DLLLOCAL extern std::atomic<qore_dbg_program_entry_hook_t> qore_dbg_program_entry_hook;
+
 //! called by qore_removed_object_needs_scan() after it has compared the sets of a removed object and of the object
 //! that it was removed from, before it reads the set; set by dbg_hold_removed_object_scan() (#6792)
 typedef void (*qore_dbg_removed_object_scan_hook_t)();

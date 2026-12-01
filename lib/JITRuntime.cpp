@@ -11391,8 +11391,8 @@ static bool tryExecClosureNativeLeaf(const AbstractQoreNode* node,
         uint64_t** arg_cleanups, uint64_t& result_bits) {
     static constinit QoreEnvFlag disabled_env("QORE_DISABLE_IR_NATIVE_CLOSURE_LEAF_INLINE");
     const bool disabled = disabled_env.get();
-    // the leaf runs without entering the closure's Program: once that Program is being deleted, the call path refuses
-    // the call (qore#5822)
+    // the leaf runs without switching to the closure's Program: the caller holds it if it is another Program
+    // (QoreNativeCallProgramPin), and once that Program is being deleted, the call path refuses the call (qore#5822)
     if (disabled || !uvb || arg_cleanups
             || uvb->hasLazyAOTClosureIR()
             || uvb->fastCallBlocked()
@@ -11482,8 +11482,12 @@ extern "C" DLLEXPORT uint64_t qore_rt_call_closure_0(uint64_t ref_bits, Exceptio
         const UserVariantBase* uvb = variant->getUserVariantBase();
         // a closure of a Program being deleted takes the call path, which refuses the call, before its signature,
         // whose types can be those of the Program's classes, is read (qore#5822), and so does a closure that runs in
-        // another Program than the one that compiled it, which holds that Program first (qore#7202)
-        if (uvb && !uvb->fastCallBlocked() && !uvb->hasLazyAOTClosureIR()
+        // another Program than the one that compiled it, which holds that Program first (qore#7202); a closure of
+        // another Program is held for the whole call before anything of its variant is read, so that the deletion of
+        // its Program waits for the call (see QoreNativeCallProgramPin); a Program whose deletion has started refuses
+        // the hold, and the call takes the call path, which refuses it
+        QoreNativeCallProgramPin pin;
+        if (uvb && !uvb->fastCallBlocked() && pin.pin(uvb->pgm, xsink) && !uvb->hasLazyAOTClosureIR()
                 && (uvb->hasCachedFunction() || uvb->getCachedIR())
                 && !qore_rt_debugger_attached(uvb)
                 && closureDirectArgsNeedNoBinding(uvb, nullptr, 0, xsink)) {
@@ -11544,8 +11548,12 @@ extern "C" DLLEXPORT uint64_t qore_rt_call_closure_1(uint64_t ref_bits, uint64_t
         const UserVariantBase* uvb = variant->getUserVariantBase();
         // a closure of a Program being deleted takes the call path, which refuses the call, before its signature,
         // whose types can be those of the Program's classes, is read (qore#5822), and so does a closure that runs in
-        // another Program than the one that compiled it, which holds that Program first (qore#7202)
-        if (uvb && !uvb->fastCallBlocked() && !uvb->hasLazyAOTClosureIR()
+        // another Program than the one that compiled it, which holds that Program first (qore#7202); a closure of
+        // another Program is held for the whole call before anything of its variant is read, so that the deletion of
+        // its Program waits for the call (see QoreNativeCallProgramPin); a Program whose deletion has started refuses
+        // the hold, and the call takes the call path, which refuses it
+        QoreNativeCallProgramPin pin;
+        if (uvb && !uvb->fastCallBlocked() && pin.pin(uvb->pgm, xsink) && !uvb->hasLazyAOTClosureIR()
                 && (uvb->hasCachedFunction() || uvb->getCachedIR())
                 && !qore_rt_debugger_attached(uvb)
                 && closureDirectArgsNeedNoBinding(uvb, &arg0_bits, 1, xsink)) {
@@ -11615,8 +11623,12 @@ static uint64_t qore_rt_call_closure_fast_impl(uint64_t ref_bits, uint64_t* args
         const UserVariantBase* uvb = variant->getUserVariantBase();
         // a closure of a Program being deleted takes the call path, which refuses the call, before its signature,
         // whose types can be those of the Program's classes, is read (qore#5822), and so does a closure that runs in
-        // another Program than the one that compiled it, which holds that Program first (qore#7202)
-        if (uvb && !uvb->fastCallBlocked() && !uvb->hasLazyAOTClosureIR()
+        // another Program than the one that compiled it, which holds that Program first (qore#7202); a closure of
+        // another Program is held for the whole call before anything of its variant is read, so that the deletion of
+        // its Program waits for the call (see QoreNativeCallProgramPin); a Program whose deletion has started refuses
+        // the hold, and the call takes the call path, which refuses it
+        QoreNativeCallProgramPin pin;
+        if (uvb && !uvb->fastCallBlocked() && pin.pin(uvb->pgm, xsink) && !uvb->hasLazyAOTClosureIR()
                 && (uvb->hasCachedFunction() || uvb->getCachedIR())
                 && !qore_rt_debugger_attached(uvb)
                 && closureDirectArgsNeedNoBinding(uvb, args, nargs, xsink)) {

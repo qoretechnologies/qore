@@ -159,6 +159,8 @@
 #endif
 
 #ifdef DEBUG
+std::atomic<qore_dbg_program_entry_hook_t> qore_dbg_program_entry_hook{nullptr};
+
 //! The state of the debug hold of a finishing background thread (issue #6405); never freed, so that it outlives the
 //! static objects that exit() destroys
 struct QoreDbgFinishHold {
@@ -7971,6 +7973,12 @@ void ProgramThreadCountContextHelper::setOtherProgram(ThreadData* td, ExceptionS
             thread_count_incremented = true;
             count_pgm = pgm;
             count_tid = td->tid;
+#ifdef DEBUG
+            // a test can hold the thread here, once it is counted in the Program, before any of its code runs
+            if (qore_dbg_program_entry_hook_t hook = qore_dbg_program_entry_hook.load()) {
+                hook(pgm);
+            }
+#endif
         }
     }
 
@@ -14249,6 +14257,67 @@ bool QoreNativeDestructorProgramEntry::runWithoutContext(QoreProgram* p, Excepti
 
 void QoreNativeDestructorProgramEntry::leave() {
     qore_program_private::decThreadCount(*pgm, tid, xsink);
+}
+
+bool QoreNativeCallProgramPin::pin(QoreProgram* p, ExceptionSink* n_xsink) {
+    assert(!pgm);
+    if (!p) {
+        return true;
+    }
+    ThreadData* td = thread_data.get();
+    assert(td);
+    // the thread's current Program counts the thread already: the usual case, a call within the Program, which takes
+    // no more than this test
+    if (p == td->current_pgm) {
+        return true;
+    }
+    return pinOther(p, td, n_xsink);
+}
+
+bool QoreNativeCallProgramPin::pinOther(QoreProgram* p, ThreadData* td, ExceptionSink* n_xsink) {
+    // a Program that the thread deletes keeps its data while the thread runs (see
+    // qore_reference_program_needs_entry())
+    if (td->pgm_teardown_depth && qore_program_torn_down_by_current_thread(p)) {
+        return true;
+    }
+    qore_program_private* pp = qore_program_private::get(*p);
+    if (pp->module_lifetime.load(std::memory_order_acquire)) {
+        // a module's Program is deleted only by the module cleanup at the end of the process
+        if (qore_module_lifetime_active()) {
+            return true;
+        }
+        // once the cleanup has closed the Programs of the modules to other threads, the generic call path refuses
+        // the call (see ProgramThreadCountContextHelper::setOtherProgram())
+        if (qore_module_programs_closed(td)) {
+            return false;
+        }
+    }
+    try {
+        if (!pp->enterWithoutContext(td->tid)) {
+            return false;
+        }
+    } catch (std::exception&) {
+        // the thread was not counted (an allocation failed): the generic call path makes the call, and reports the
+        // failure of its entry as an exception
+        return false;
+    }
+    pgm = p;
+    tid = td->tid;
+    xsink = n_xsink;
+#ifdef DEBUG
+    // a test can hold the thread here, once it holds the Program, before any of the code runs
+    if (qore_dbg_program_entry_hook_t hook = qore_dbg_program_entry_hook.load()) {
+        hook(p);
+    }
+#endif
+    return true;
+}
+
+void QoreNativeCallProgramPin::release() {
+    QoreProgram* p = pgm;
+    pgm = nullptr;
+    // a deletion of the Program that the call made is completed here (see deferDerefIfRunning())
+    qore_program_private::decThreadCount(*p, tid, xsink);
 }
 
 bool qore_reference_program_needs_entry(const QoreProgram* p, int& tid) {

@@ -1226,6 +1226,9 @@ public:
         //! the Program is marked, and the thread waits for the threads that entered it to leave; the Program's lock
         //! is held, and the hook must not wait
         BeforeFinalWait,
+        //! the thread waits for other threads to leave the Program (waitForAllThreadsToTerminateIntern(), also before
+        //! the cleanup callback); the Program's lock is held, and the hook must not wait
+        WaitForThreads,
     };
     //! debug-only hook called while a Program is torn down, before its data is deleted
     typedef void (*dbg_teardown_hook_t)(QoreProgram* pgm, DbgTeardownPoint point);
@@ -4255,6 +4258,10 @@ public:
 #ifdef DEBUG
             if (compile_holds) {
                 qore_program_dbg_teardown_waits_for_compile_hold();
+            }
+            // a test learns that the teardown waits for the threads in the Program
+            if (dbg_teardown_hook_t hook = dbg_teardown_hook.load()) {
+                hook(pgm, DbgTeardownPoint::WaitForThreads);
             }
 #endif
             if (wait_us) {
