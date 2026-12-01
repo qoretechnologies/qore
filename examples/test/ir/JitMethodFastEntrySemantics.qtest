@@ -541,7 +541,8 @@ string expected_entries =
     "fast entries, mutual recursion: 101\n"
     "fast entries, mutual runaway recursion: -\n"
     "fast entries, loop: 50\n";
-{
+# the counter of the fast entries exists in a Debug build only
+if (Option::HAVE_LIBRARY_DEBUGGING) {
     string actual = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=jit %s "
         "fast-entries", libqore_dir, qore_bin, script_path), NOTHING, ExecModeHarness::TraceEnv).out;
     if (actual != expected + expected_entries) {

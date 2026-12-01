@@ -182,7 +182,8 @@ foreach string mode in ("ast", "ir", "tiered", "jit") {
 
 # the jit mode takes the fast entry of the method in both calls: the outcomes above are those of a method that was
 # entered without the call reference of the AST interpreter
-{
+# the counter of the fast entries exists in a Debug build only
+if (Option::HAVE_LIBRARY_DEBUGGING) {
     string actual = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=jit %s "
         "fast-entries", libqore_dir, qore_bin, script_path), NOTHING, ExecModeHarness::TraceEnv).out;
     if (actual != expected + "fast entries: 1 1\n") {
