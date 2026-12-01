@@ -112,6 +112,13 @@ set(QORE_AOT_MODULE_OPT_LEVEL "3" CACHE STRING "Optimization level (0-3) for AOT
 option(QORE_QMOD_DEBUGGING
        "Compile the AOT user modules with debugging (qcc -g): their calls report entry and exit to any debugger"
        OFF)
+# the optional-module variants of the AOT user modules (qore#7005): <module>.without-<name>.qmod, compiled without an
+# optional module that the module requests with %try-module, which the module loader uses when that module is missing
+option(QORE_QMOD_OPTIONAL_VARIANTS
+       "Compile the optional-module variants of the AOT user modules (without the modules of QORE_QMOD_OPTIONAL_VARIANT_MODULES)"
+       ON)
+set(QORE_QMOD_OPTIONAL_VARIANT_MODULES "xml;msgpack" CACHE STRING
+    "The optional modules that the AOT user modules that request them with %try-module get variants without")
 
 option(QORE_REQUIRE_SYSTEM_DEPENDENCIES
        "Require installed dependencies instead of downloading and bundling fallback sources"

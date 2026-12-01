@@ -373,8 +373,15 @@ static bool has_qo_extension(const char* path) {
     follow whether the library supports signal handling, as it did when qcc started the signal handling thread.
     The host main() that qcc generates for an executable initializes the library with signal handling.
 */
+// --without-module=NAME: the modules made unavailable for the compile, so that a %try-module request for one fails,
+// as on a system without it: the artifact is the optional-module variant of a module (qore#7005)
+static std::vector<std::string> without_modules;
 static void qcc_init_qore() {
     qore_aot_set_compiler_process();
+    // before any module is loaded (qore#7005)
+    if (!without_modules.empty()) {
+        qore_aot_set_unavailable_modules(without_modules);
+    }
     qore_init(QL_GPL, "UTF-8", true, QLO_DISABLE_SIGNAL_HANDLING);
 }
 
@@ -1272,6 +1279,13 @@ static void print_usage(const char* prog) {
            "                         runtime paths (e.g. `--define=NO_ORACLE` excludes\n"
            "                         the oracle-only block in QorusOracleDatasourcePool.qc).\n"
            "                         Repeatable; applied in declaration order.\n");
+    printf("      --without-module=NAME  Make module NAME unavailable for the compile: a\n"
+           "                         %%try-module request for it fails, as on a system\n"
+           "                         without it, and the artifact records it among its\n"
+           "                         unavailable optional modules.  For the optional-module\n"
+           "                         variant <module>.without-<name>.qmod of an AOT module,\n"
+           "                         which the module loader uses when the module cannot be\n"
+           "                         loaded.  Repeatable.\n");
     printf("      --depfile=FILE     Emit Make-format dependency file at FILE after a\n"
            "                         successful compile.  Lists the output, a colon, and\n"
            "                         every source the parser opens (the target source\n"
@@ -1585,6 +1599,7 @@ static struct option long_options[] = {
     {"diag-format",       required_argument, nullptr, 0x12c},
     {"code-frames",       no_argument,       nullptr, 0x12d},
     {"check-module-sources", no_argument, nullptr, 0x12e},
+    {"without-module",    required_argument, nullptr, 0x12f},
     {"from-objects",      no_argument,       nullptr, 'F'},
     {"archive",           no_argument,       nullptr, 'a'},
     {"entry",             required_argument, nullptr, 'e'},
@@ -1696,6 +1711,9 @@ static int parse_options_cmdline(int argc, char** argv) {
                 break;
             case 0x12e:  // --check-module-sources
                 check_module_sources = true;
+                break;
+            case 0x12f:  // --without-module
+                without_modules.emplace_back(optarg);
                 break;
             case 0x106:  // --dump-symbols
                 dump_symbols = true;
@@ -8353,6 +8371,18 @@ static bool build_qcc_manifest_content(const QCCBuildManifest& manifest,
         json_file_string(f, parse_option_flags[i]);
     }
     fputs("],\n", f);
+    // the modules made unavailable for the compile, only if any, so that the manifests of the other compiles stay as
+    // they were (qore#7005)
+    if (!without_modules.empty()) {
+        fprintf(f, "  \"without_modules\": [");
+        for (size_t i = 0; i < without_modules.size(); ++i) {
+            if (i) {
+                fputs(", ", f);
+            }
+            json_file_string(f, without_modules[i]);
+        }
+        fputs("],\n", f);
+    }
     fprintf(f, "  \"load_modules\": [");
     for (size_t i = 0; i < load_modules.size(); ++i) {
         if (i) {

@@ -1583,6 +1583,11 @@
     two's-complement bit length excluding the sign bit and the count of bits differing from the sign bit
     (<a href="https://github.com/qoretechnologies/qore/issues/874">issue 874</a>).
 
+    @par Optional-Module Variants of AOT Modules
+    An AOT module compiled with a module that it requests with \c %try-module is loaded without that module from its
+    variant compiled with <tt>qcc --without-module</tt>, instead of from its source (see
+    @ref qcc_optional_module_variants; <a href="https://github.com/qoretechnologies/qore/issues/7005">issue 7005</a>).
+
     @par Debuggers Get the Runtime's Warnings
     @ref Qore::DebugProgram::onWarning() "DebugProgram::onWarning()" gives a debugger the warnings about the programs
     that it debugs, such as the warning for code compiled without \c qcc \c -g, which DebugProgramControl sends to its
