@@ -1581,9 +1581,23 @@ extern "C" DLLEXPORT void qore_rt_cleanup_release_frame_slots(uint64_t* frame, c
     }
 }
 
+#ifdef DEBUG
+//! Debug-only: the number of calls of qore_rt_cleanup_run_frame() in this thread
+static thread_local int64 cleanup_run_frame_count = 0;
+
+//! Debug-only: returns the number of calls of qore_rt_cleanup_run_frame() in this thread; for the tests that check
+//! that an exit that no temporary may hold a value at does not call it (qore#8197)
+int64 qore_rt_dbg_cleanup_run_frame_count() {
+    return cleanup_run_frame_count;
+}
+#endif
+
 // documented in JITRuntime.h
 extern "C" DLLEXPORT void qore_rt_cleanup_run_frame(uint64_t* frame, const uint64_t* entries, int32_t count,
         QoreAOTContext* ctx, ExceptionSink* xsink) {
+#ifdef DEBUG
+    ++cleanup_run_frame_count;
+#endif
     // Cleanup slots are registered in construction order.  Destruct in LIFO
     // order so dependent temporaries (for example iterators) are released
     // before the values they reference.

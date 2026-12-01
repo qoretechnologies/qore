@@ -30535,6 +30535,18 @@ static QoreValue f_dbg_get_missing_return_coercion_error_count(const QoreListNod
 }
 
 // defined in JITRuntime.cpp
+DLLLOCAL int64 qore_rt_dbg_cleanup_run_frame_count();
+
+//! Debug-only: returns the number of calls of qore_rt_cleanup_run_frame() in the current thread (qore#8197)
+/** A test uses it to check that native code does not release the temporaries of a function with the cleanup table
+    at an exit that no temporary may hold a value at (an early return), and does at the other exits
+*/
+static QoreValue f_dbg_get_cleanup_run_frame_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_rt_dbg_cleanup_run_frame_count();
+}
+
+// defined in JITRuntime.cpp
 DLLLOCAL QoreHashNode* qore_rt_dbg_aot_dispatch_reclaim_stats();
 DLLLOCAL QoreHashNode* qore_rt_dbg_aot_dispatch_reclaim_stress(QoreObject* target, int64 threads, int64 iterations,
         ExceptionSink* xsink);
@@ -41725,6 +41737,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_get_missing_return_coercion_error_count",
         f_dbg_get_missing_return_coercion_error_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_get_cleanup_run_frame_count", f_dbg_get_cleanup_run_frame_count, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_aot_dispatch_reclaim_stress", f_dbg_aot_dispatch_reclaim_stress, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo, 3, objectTypeInfo, QORE_PARAM_NO_ARG, "target", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "threads", bigIntTypeInfo, QORE_PARAM_NO_ARG, "iterations");

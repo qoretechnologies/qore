@@ -1212,26 +1212,56 @@ The release of the statement temporaries at the exits (`emitExitStatementCleanup
 and `emitInvokeCleanup()`) is emitted as a `qore_rt_cleanup_run_frame()` call
 at every exit of a function with 32 or more temporaries, which bounds the code
 of a function with many exits (qore#5989). The call reads every entry of its
-table, about 18 instructions per temporary, also at a return taken before any
-temporary holds a value, where the inline sequence folds away once SROA
-promotes the slots. So once the function is lowered,
-`QoreIRToLLVM::inlineExitCleanupCalls()` replaces those calls with the inline
-sequence of their emitter (qore#7905), but only when all of these hold:
+table, about 8 instructions for an empty slot, also at a return taken before
+any temporary holds a value. Once the function is lowered,
+`QoreIRToLLVM::inlineExitCleanupCalls()` decides the form of the calls.
+
+Replacing them with the inline sequence of their emitter (qore#7905) makes the
+slots SSA values merged at every exit, with a call site for each release: the
+register allocation of those made the JIT compile time of a function with
+32 or more temporaries grow with exits x temporaries (2.3x per statement for a
+48-statement function, qore#8197). So the calls stay, and
+`QoreIRToLLVM::gateExitCleanupCalls()` decides each one from a forward data
+flow over the CFG of whether each slot of the two tables may hold a value (on
+some path) and must (on every path): a store of a constant NOTHING into a slot
+empties it, and any other instruction that uses its address can put a value in
+it (a store of anything else, a call given it, a store of the address, as for
+the arguments a call consumes: anything written through the address is written
+after that instruction). The flow visits the blocks in a reverse post order
+built with `qoreForEachSuccessor()`, as LLVM's graph traversals require a
+terminator in every block. Then for each call:
+
+- no slot of its run may hold a value: the call is removed (the early return of
+  a function, ex: `AbstractHttpRequestHandler::authenticateRequest()` on its hot
+  path);
+- one must: the call stays;
+- otherwise: the call runs only if an i8 flag `temps_held`, cleared at the entry
+  and set before each instruction that can put a value in a slot, is set (not
+  when the added blocks would reach qcc's `--big-fn-threshold`);
+- a call that stays reads only the entries of its run whose slots may hold a
+  value there, in their order, from a table of its own
+  (`exit_cleanup_subtables`, made by `finalizeCleanupFrame()`).
+
+This applies to the calls of a function that keeps them (`kept=gated`, or
+`budget` and `big-fn`) unless another reader of the tables (an exception edge
+that releases 16 or more temporaries with
+`qore_rt_cleanup_release_frame_slots()`), an initializer or `optnone` keeps
+them as they are. The inline sequences replace the calls only in a function whose
+releases are at most `getExitCleanupInlineCap()`
+(`QORE_JIT_EXIT_CLEANUP_INLINE_CAP`, 0 by default) and when all of these hold:
 
 - the calls are the only readers of `invoke_cleanup_table` and
-  `exit_temp_cleanup_table`. An exception edge that releases 16 or more
-  temporaries with `qore_rt_cleanup_release_frame_slots()` keeps the slots in
-  the cleanup frame, in memory, where the inline sequence would be a load and a
-  call for each slot;
+  `exit_temp_cleanup_table`;
 - the total of their releases is at most `getCleanupPhiBudget()` (0: no limit);
 - the function is no initializer (`__const_init::` and the others), which runs
   once;
 - the function is optimized and the added blocks do not make it reach qcc's
-  `--big-fn-threshold` (`getBigFunctionThreshold()`). An `optnone` function
-  keeps every instruction of the inline sequence.
+  `--big-fn-threshold` (`getBigFunctionThreshold()`).
 
-The tables are then not made. `QORE_IR_OPT_STATS` prints the choice for each
-function (`temp-exit-cleanup ... table=<0|1> kept=<reason>`).
+`QORE_IR_OPT_STATS` prints the choice for each function (`temp-exit-cleanup ...
+table=<0|1> gated=<0|1> removed=<n> flagged=<n> narrowed=<n> kept=<reason>
+gate-fail=<reason>`), and the debug-only `dbg_get_cleanup_run_frame_count()`
+counts the calls of the helper in the thread (ir/CleanupFrameTableBudget.qtest).
 
 A third instance of the pattern lives on the temp-boundary path.
 `flushLocalReloadStateAtTempBoundary()` emitted a two-block NOTHING test per

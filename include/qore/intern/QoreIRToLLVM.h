@@ -997,6 +997,9 @@ private:
     };
     //! the calls of qore_rt_cleanup_run_frame() that release temporaries at the exits of the function being lowered
     std::vector<ExitCleanupCall> exit_cleanup_calls;
+    //! the tables of the calls of exit_cleanup_calls that release only the entries of their run whose slots may hold a
+    //! value (gateExitCleanupCalls()), made by finalizeCleanupFrame() with the other tables
+    std::vector<CleanupFrameTable> exit_cleanup_subtables;
 
     //! Replaces the calls of exit_cleanup_calls with the inline release of their entries, if that is cheap enough
     /** At an exit, the call reads every entry of its table, about 18 instructions for each temporary, also at a
@@ -1017,6 +1020,51 @@ private:
         slot (a slot that is no entry-block alloca of the function) or cancelled.
     */
     void inlineExitCleanupCalls(llvm::Module& module, llvm::Function* llvm_func);
+
+    //! The result of gateExitCleanupCalls()
+    struct ExitCleanupGating {
+        //! true if the calls were gated; false if they stay as they are
+        bool gated = false;
+        //! the calls removed: no temporary of the function can hold a value at their exits
+        size_t removed = 0;
+        //! the calls made conditional on the flag that a temporary has held a value
+        size_t flagged = 0;
+        //! the calls that stay (with or without the flag) that release only the entries of their run whose slots
+        //! may hold a value, with a table of their own (exit_cleanup_subtables)
+        size_t narrowed = 0;
+        //! why the calls stay as they are, if they do: other-reads (other code reads the tables), init (an
+        //! initializer), optnone, local (an entry without a slot), address-used (the address of a slot in a
+        //! constant expression) or cancelled
+        const char* fail = nullptr;
+    };
+
+    //! Removes or guards the calls of \a calls whose exits no temporary may hold a value at (qore#8197)
+    /** A call of qore_rt_cleanup_run_frame() reads every entry of its table, also at an exit taken before any
+        temporary of the function held a value (an early return, ex: AbstractHttpRequestHandler::authenticateRequest()
+        on its hot path), while the inline release of the slots that #7905 put in its place makes them SSA values
+        merged at every exit, whose register allocation is what the compile time of a large function grows with.
+        This keeps the calls and the slots in memory, and decides for each call with a forward data flow over the
+        CFG, for each slot of the two tables, of whether it may hold a value (on some path) and must (on every path):
+        a store of a constant NOTHING into a slot empties it, and any other instruction that uses its address can put
+        a value in it (a store of anything else into it, or any other use of its address: anything written through
+        it is written after that instruction).  A call where none of the slots of the entries that it releases may
+        hold a value is removed; a call where one must stays; the others run only if an i8 flag, cleared at the entry
+        and set by each instruction that can put a value in a slot, is set.  A call that stays releases only the
+        entries of its run whose slots may hold a value there, in their order, with a table of their own
+        (exit_cleanup_subtables), when they are fewer: the call reads every entry of its table, about 8 instructions
+        for an empty slot.
+
+        The calls stay as they are (gated is false) when the address of a slot is in a constant expression, an entry
+        of a table has no slot, or the analysis is cancelled; no call is flagged when their two blocks each would make
+        the function one compiled without optimization (getBigFunctionThreshold()).
+        @param big_fn_threshold the threshold of getBigFunctionThreshold(), or 0 if none
+    */
+    ExitCleanupGating gateExitCleanupCalls(llvm::Function* llvm_func, const std::vector<ExitCleanupCall>& calls,
+        size_t big_fn_threshold);
+
+    //! Returns the most inline releases of the calls of a function that inlineExitCleanupCalls() puts in their place
+    //! instead of gating them (QORE_JIT_EXIT_CLEANUP_INLINE_CAP; 0, the default, gates every call)
+    static size_t getExitCleanupInlineCap();
 
     //! Returns the number of LLVM blocks from which a function is compiled without optimization
     //! (QORE_AOT_BIG_FN_THRESHOLD, which qcc sets from --big-fn-threshold), or 0 if none is

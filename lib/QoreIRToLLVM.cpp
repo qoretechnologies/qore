@@ -5531,6 +5531,15 @@ bool QoreIRToLLVM::finalizeCleanupFrame(llvm::Function* llvm_func, const std::st
             return false;
         }
     }
+    // the tables of the exits that release only the temporaries that may hold a value (gateExitCleanupCalls())
+    for (CleanupFrameTable& table : exit_cleanup_subtables) {
+        if (!finalizeCleanupFrameTable(llvm_func, table, "cleanup_exit_run_slots")) {
+            exit_cleanup_subtables.clear();
+            error = std::string("a slot of an exit cleanup table of '") + fn_name + "' cannot be a slot of the frame";
+            return false;
+        }
+    }
+    exit_cleanup_subtables.clear();
     llvm::AllocaInst* frame = cleanup_frame;
     cleanup_frame = nullptr;
     if (!frame) {
@@ -7489,7 +7498,8 @@ void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* 
     calls.swap(exit_cleanup_calls);
     if (calls.empty()) {
         if (!invoke_result_allocas.empty() && QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
-            fprintf(stderr, "IR-OPT-LLVM: temp-exit-cleanup function=%s temps=%zu calls=0 releases=0 table=0\n",
+            fprintf(stderr, "IR-OPT-LLVM: temp-exit-cleanup function=%s temps=%zu calls=0 releases=0 table=0 "
+                "gated=0 removed=0 flagged=0 narrowed=0\n",
                 llvm_func->getName().str().c_str(), invoke_result_allocas.size());
         }
         return;
@@ -7508,43 +7518,46 @@ void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* 
         kept = "init";
     }
     // the calls must be the only code that reads the two tables: the slots of a table that other code reads stay in
-    // memory, where the inline sequence releases each of them with a load and a call
+    // memory, where the inline sequence releases each of them with a load and a call; checked whatever the budget,
+    // as the gating of the calls (gateExitCleanupCalls()) needs it as well
+    bool other_reads = false;
     std::unordered_set<const llvm::Value*> call_set;
-    if (!kept) {
-        call_set.reserve(calls.size());
-        for (const ExitCleanupCall& c : calls) {
-            call_set.insert(c.call);
-        }
+    call_set.reserve(calls.size());
+    for (const ExitCleanupCall& c : calls) {
+        call_set.insert(c.call);
     }
     CleanupFrameTable* tables[] = {&invoke_cleanup_table, &exit_temp_cleanup_table};
     for (CleanupFrameTable* table : tables) {
-        if (kept || !table->placeholder) {
+        if (other_reads || !table->placeholder) {
             continue;
         }
         table->placeholder->removeDeadConstantUsers();
         for (const llvm::User* user : table->placeholder->users()) {
             if (llvm::isa<llvm::CallInst>(user)) {
                 if (!call_set.count(user)) {
-                    kept = "other-reads";
+                    other_reads = true;
                     break;
                 }
                 continue;
             }
             // the address of the entry that a run starts with (emitCleanupArrayRunSkipping())
             if (!llvm::isa<llvm::ConstantExpr>(user)) {
-                kept = "other-reads";
+                other_reads = true;
                 break;
             }
             for (const llvm::User* expr_user : user->users()) {
                 if (!call_set.count(expr_user)) {
-                    kept = "other-reads";
+                    other_reads = true;
                     break;
                 }
             }
-            if (kept) {
+            if (other_reads) {
                 break;
             }
         }
+    }
+    if (!kept && other_reads) {
+        kept = "other-reads";
     }
     // every slot of the entries is still there, and is what finalizeCleanupFrameTable() requires of it: an alloca
     // of the entry block of this function
@@ -7569,34 +7582,57 @@ void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* 
     if (!kept && llvm_func->hasFnAttribute(llvm::Attribute::OptimizeNone)) {
         kept = "optnone";
     }
-    if (!kept) {
-        if (const size_t big_fn_threshold = getBigFunctionThreshold()) {
-            // a block after each call, and two for each release that tests its slot
-            size_t added = calls.size();
-            for (const ExitCleanupCall& c : calls) {
-                const CleanupFrameTable& table = c.invoke ? invoke_cleanup_table : exit_temp_cleanup_table;
-                const std::unordered_set<llvm::Value*>& tested = c.invoke ? unary_result_slots
-                    : released_constructor_slots;
-                for (unsigned j = c.first; j < c.first + c.count; ++j) {
-                    if (tested.count(table.slots[j])) {
-                        added += 2;
-                    }
+    const size_t big_fn_threshold = getBigFunctionThreshold();
+    if (!kept && big_fn_threshold) {
+        // a block after each call, and two for each release that tests its slot
+        size_t added = calls.size();
+        for (const ExitCleanupCall& c : calls) {
+            const CleanupFrameTable& table = c.invoke ? invoke_cleanup_table : exit_temp_cleanup_table;
+            const std::unordered_set<llvm::Value*>& tested = c.invoke ? unary_result_slots
+                : released_constructor_slots;
+            for (unsigned j = c.first; j < c.first + c.count; ++j) {
+                if (tested.count(table.slots[j])) {
+                    added += 2;
                 }
             }
-            if (llvm_func->size() + added >= big_fn_threshold) {
-                // the inline sequences would make the function one without optimization
-                kept = "big-fn";
-            }
+        }
+        if (llvm_func->size() + added >= big_fn_threshold) {
+            // the inline sequences would make the function one without optimization
+            kept = "big-fn";
         }
     }
     if (!kept && qore_check_cancel(nullptr, "LLVM exit cleanup inlining")) {
         // the calls stay, which is correct
         kept = "cancelled";
     }
+    // the inline sequences of the calls are put in their place only up to getExitCleanupInlineCap() releases: each
+    // release is a call site in the function, with its slot promoted to an SSA value merged at the exits, and the
+    // register allocation of those makes the compile time of a function with many temporaries and exits grow with
+    // their product (qore#8197); above it, and for a function that keeps the calls for their releases (budget, or
+    // big-fn) the calls stay, and are removed or guarded where no temporary may hold a value
+    ExitCleanupGating gating;
+    if (!kept && releases > getExitCleanupInlineCap()) {
+        kept = "gated";
+    }
+    if (kept && (!strcmp(kept, "gated") || !strcmp(kept, "budget") || !strcmp(kept, "big-fn"))) {
+        // the flow of the slots is that of this function's code only when no other code reads the tables
+        if (other_reads) {
+            gating.fail = "other-reads";
+        } else if (is_run_once_init_function(llvm_func->getName())) {
+            gating.fail = "init";
+        } else if (llvm_func->hasFnAttribute(llvm::Attribute::OptimizeNone)) {
+            gating.fail = "optnone";
+        } else {
+            gating = gateExitCleanupCalls(llvm_func, calls, big_fn_threshold);
+        }
+    }
     if (QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
-        fprintf(stderr, "IR-OPT-LLVM: temp-exit-cleanup function=%s temps=%zu calls=%zu releases=%zu table=%d%s%s\n",
+        // removed and flagged: the calls that gateExitCleanupCalls() removed and guarded
+        fprintf(stderr, "IR-OPT-LLVM: temp-exit-cleanup function=%s temps=%zu calls=%zu releases=%zu table=%d "
+            "gated=%d removed=%zu flagged=%zu narrowed=%zu%s%s%s%s\n",
             llvm_func->getName().str().c_str(), invoke_result_allocas.size(), calls.size(), releases,
-            kept ? 1 : 0, kept ? " kept=" : "", kept ? kept : "");
+            kept ? 1 : 0, gating.gated ? 1 : 0, gating.removed, gating.flagged, gating.narrowed, kept ? " kept=" : "",
+            kept ? kept : "", gating.fail ? " gate-fail=" : "", gating.fail ? gating.fail : "");
     }
     if (kept) {
         return;
@@ -7641,6 +7677,308 @@ void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* 
     if (saved_insert) {
         builder->SetInsertPoint(saved_insert, saved_ip);
     }
+}
+
+// documented in QoreIRToLLVM.h
+size_t QoreIRToLLVM::getExitCleanupInlineCap() {
+    static constinit QoreLazyValue<size_t> inline_cap_setting([]() -> size_t {
+        QoreEnvironmentValue s_holder("QORE_JIT_EXIT_CLEANUP_INLINE_CAP");
+        const char* s = s_holder.c_str();
+        return s ? static_cast<size_t>(std::atoll(s)) : size_t(0);
+    });
+    return inline_cap_setting.get();
+}
+
+// documented in QoreIRToLLVM.h
+QoreIRToLLVM::ExitCleanupGating QoreIRToLLVM::gateExitCleanupCalls(llvm::Function* llvm_func,
+        const std::vector<ExitCleanupCall>& calls, size_t big_fn_threshold) {
+    ExitCleanupGating rv;
+    llvm::Type* i8_type = llvm::Type::getInt8Ty(ctx);
+    // the slots of the two tables, by index
+    std::unordered_map<const llvm::Value*, unsigned> slot_index;
+    for (const CleanupFrameTable* table : {&invoke_cleanup_table, &exit_temp_cleanup_table}) {
+        for (size_t i = 0; i < table->size(); ++i) {
+            llvm::Value* slot = table->slots[i];
+            if (!slot) {
+                // an entry without a slot (a local) is released by the call whatever the slots hold
+                rv.fail = "local";
+                return rv;
+            }
+            slot_index.emplace(slot, static_cast<unsigned>(slot_index.size()));
+        }
+    }
+    const size_t words = (slot_index.size() + 63) / 64;
+    // what each instruction does to the slots, in its order in its block: a store of a constant NOTHING into a slot
+    // empties it (kill); a load leaves it; any other use can put a value in it: a store of anything else into it,
+    // and any other use of its address (a call given it, a store of it, as of the addresses of the arguments that a
+    // call consumes, or a value computed from it), as anything written through the address, or through a value
+    // from it, is written after that instruction, so the flow from it covers that write (gen)
+    struct SlotOp {
+        unsigned slot;
+        bool gen;
+    };
+    std::unordered_map<const llvm::Instruction*, std::vector<SlotOp>> ops;
+    size_t checked = 0;
+    for (const auto& [slot, index] : slot_index) {
+        for (const llvm::User* user : slot->users()) {
+            if (!(++checked % 100) && qore_check_cancel(nullptr, "LLVM exit cleanup gating")) {
+                rv.fail = "cancelled";
+                return rv;
+            }
+            auto* inst = llvm::dyn_cast<llvm::Instruction>(user);
+            if (!inst) {
+                // a constant expression: where its value is used is not followed here
+                rv.fail = "address-used";
+                return rv;
+            }
+            if (llvm::isa<llvm::LoadInst>(inst)) {
+                continue;
+            }
+            bool gen = true;
+            if (auto* store = llvm::dyn_cast<llvm::StoreInst>(inst)) {
+                if (store->getPointerOperand() == slot && store->getValueOperand() != slot) {
+                    auto* value = llvm::dyn_cast<llvm::ConstantInt>(store->getValueOperand());
+                    gen = !value || value->getZExtValue() != VAL_NOTHING;
+                }
+            }
+            ops[inst].push_back(SlotOp{index, gen});
+        }
+    }
+    // the blocks by index, their predecessors, and their operations on the slots in order
+    std::unordered_map<const llvm::BasicBlock*, unsigned> block_index;
+    std::vector<const llvm::BasicBlock*> blocks;
+    blocks.reserve(llvm_func->size());
+    for (const llvm::BasicBlock& block : *llvm_func) {
+        block_index.emplace(&block, static_cast<unsigned>(blocks.size()));
+        blocks.push_back(&block);
+    }
+    const size_t nblocks = blocks.size();
+    std::vector<std::vector<unsigned>> succs(nblocks);
+    std::vector<std::vector<unsigned>> preds(nblocks);
+    std::vector<std::vector<const std::vector<SlotOp>*>> block_ops(nblocks);
+    for (size_t b = 0; b < nblocks; ++b) {
+        // the successors of a block with a terminator only: LLVM's successor iterators and graph traversals require
+        // one in every block (see qoreForEachSuccessor())
+        qoreForEachSuccessor(blocks[b], [&](const llvm::BasicBlock* succ) {
+            auto i = block_index.find(succ);
+            assert(i != block_index.end());
+            succs[b].push_back(i->second);
+            preds[i->second].push_back(static_cast<unsigned>(b));
+        });
+        for (const llvm::Instruction& inst : *blocks[b]) {
+            auto o = ops.find(&inst);
+            if (o != ops.end()) {
+                block_ops[b].push_back(&o->second);
+            }
+        }
+        if (!((b + 1) % 100) && qore_check_cancel(nullptr, "LLVM exit cleanup gating")) {
+            rv.fail = "cancelled";
+            return rv;
+        }
+    }
+    // the reverse post order of the blocks from the entry (an explicit depth-first walk), followed by the blocks that
+    // cannot be reached, which add values (may) and remove them (must) only, which keeps a call
+    std::vector<unsigned> order;
+    order.reserve(nblocks);
+    {
+        std::vector<char> visited(nblocks, 0);
+        std::vector<std::pair<unsigned, size_t>> stack;
+        stack.emplace_back(0, 0);
+        visited[0] = 1;
+        while (!stack.empty()) {
+            auto& [b, next] = stack.back();
+            if (next < succs[b].size()) {
+                unsigned succ = succs[b][next++];
+                if (!visited[succ]) {
+                    visited[succ] = 1;
+                    stack.emplace_back(succ, 0);
+                }
+                continue;
+            }
+            order.push_back(b);
+            stack.pop_back();
+        }
+        std::reverse(order.begin(), order.end());
+        for (unsigned b = 0; b < nblocks; ++b) {
+            if (!visited[b]) {
+                order.push_back(b);
+            }
+        }
+    }
+    // forward data flow over the CFG, for each slot: may (a value on some path) and must (one on every path), at the
+    // end of each block; the entry block starts with every slot empty, and must starts full (the top) in the other
+    // blocks
+    std::vector<uint64_t> out_may(nblocks * words, 0);
+    std::vector<uint64_t> out_must(nblocks * words, ~uint64_t(0));
+    std::vector<uint64_t> may(words);
+    std::vector<uint64_t> must(words);
+    // the state at the start of block b in may and must
+    auto block_in = [&](unsigned b) {
+        std::fill(may.begin(), may.end(), 0);
+        if (!b || preds[b].empty()) {
+            // the entry block, or one without predecessors: nothing before it
+            std::fill(must.begin(), must.end(), 0);
+            return;
+        }
+        std::fill(must.begin(), must.end(), ~uint64_t(0));
+        for (unsigned pred : preds[b]) {
+            const uint64_t* pm = &out_may[pred * words];
+            const uint64_t* pu = &out_must[pred * words];
+            for (size_t w = 0; w < words; ++w) {
+                may[w] |= pm[w];
+                must[w] &= pu[w];
+            }
+        }
+    };
+    auto apply = [&](const std::vector<SlotOp>& inst_ops) {
+        for (const SlotOp& op : inst_ops) {
+            uint64_t bit = uint64_t(1) << (op.slot % 64);
+            if (op.gen) {
+                may[op.slot / 64] |= bit;
+                must[op.slot / 64] |= bit;
+            } else {
+                may[op.slot / 64] &= ~bit;
+                must[op.slot / 64] &= ~bit;
+            }
+        }
+    };
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (unsigned b : order) {
+            if (!(++checked % 100) && qore_check_cancel(nullptr, "LLVM exit cleanup gating")) {
+                rv.fail = "cancelled";
+                return rv;
+            }
+            block_in(b);
+            for (const std::vector<SlotOp>* inst_ops : block_ops[b]) {
+                apply(*inst_ops);
+            }
+            uint64_t* om = &out_may[b * words];
+            uint64_t* ou = &out_must[b * words];
+            for (size_t w = 0; w < words; ++w) {
+                if (om[w] != may[w] || ou[w] != must[w]) {
+                    om[w] = may[w];
+                    ou[w] = must[w];
+                    changed = true;
+                }
+            }
+        }
+    }
+    // the state at each call: that at the start of its block and the operations before it in the block, over the
+    // slots of the entries that it releases
+    enum class CallState { none, some, all };
+    std::vector<CallState> call_state(calls.size(), CallState::all);
+    // the entries of the run of each call whose slots may hold a value there, in their order
+    std::vector<std::vector<unsigned>> live(calls.size());
+    size_t flagged = 0;
+    for (size_t i = 0; i < calls.size(); ++i) {
+        const ExitCleanupCall& c = calls[i];
+        const llvm::BasicBlock* block = c.call->getParent();
+        block_in(block_index[block]);
+        for (const llvm::Instruction& inst : *block) {
+            if (&inst == c.call) {
+                break;
+            }
+            auto o = ops.find(&inst);
+            if (o != ops.end()) {
+                apply(o->second);
+            }
+        }
+        const CleanupFrameTable& table = c.invoke ? invoke_cleanup_table : exit_temp_cleanup_table;
+        bool call_may = false;
+        bool call_must = false;
+        for (unsigned j = c.first; j < c.first + c.count; ++j) {
+            unsigned s = slot_index[table.slots[j]];
+            uint64_t bit = uint64_t(1) << (s % 64);
+            if (may[s / 64] & bit) {
+                call_may = true;
+                live[i].push_back(j);
+            }
+            call_must = call_must || (must[s / 64] & bit);
+        }
+        if (call_must) {
+            call_state[i] = CallState::all;
+        } else if (!call_may) {
+            call_state[i] = CallState::none;
+        } else {
+            call_state[i] = CallState::some;
+            ++flagged;
+        }
+    }
+    // a guarded call adds two blocks
+    if (big_fn_threshold && flagged && llvm_func->size() + 2 * flagged >= big_fn_threshold) {
+        flagged = 0;
+        for (CallState& s : call_state) {
+            if (s == CallState::some) {
+                s = CallState::all;
+            }
+        }
+    }
+    // the flag, cleared at the entry and set before each instruction that can put a value in a slot; it is never
+    // cleared again, so it tells that a temporary may hold a value; this is not cancellable, as a function that
+    // stopped part way would test a flag that not every such instruction sets
+    llvm::AllocaInst* flag = nullptr;
+    if (flagged) {
+        llvm::IRBuilder<> entry_builder(&llvm_func->getEntryBlock(), llvm_func->getEntryBlock().begin());
+        flag = entry_builder.CreateAlloca(i8_type, nullptr, "temps_held");
+        entry_builder.CreateStore(llvm::ConstantInt::get(i8_type, 0), flag);
+        llvm::Constant* one = llvm::ConstantInt::get(i8_type, 1);
+        for (const auto& [inst, inst_ops] : ops) {
+            bool gen = false;
+            for (const SlotOp& op : inst_ops) {
+                gen = gen || op.gen;
+            }
+            if (!gen) {
+                continue;
+            }
+            // before the instruction, or after the phis of its block for a phi
+            llvm::Instruction* i = const_cast<llvm::Instruction*>(inst);
+            llvm::IRBuilder<> b(i->getParent(), llvm::isa<llvm::PHINode>(i) ? i->getParent()->getFirstInsertionPt()
+                : i->getIterator());
+            b.CreateStore(one, flag);
+        }
+    }
+    for (size_t i = 0; i < calls.size(); ++i) {
+        const ExitCleanupCall& c = calls[i];
+        llvm::CallInst* call = c.call;
+        if (call_state[i] == CallState::none) {
+            call->eraseFromParent();
+            ++rv.removed;
+            continue;
+        }
+        // the entries that may hold a value only, when they are fewer than those of the run: each entry that the
+        // call reads costs about 8 instructions also when its slot is empty (the order of the entries is kept, as
+        // the call releases them from the last)
+        if (live[i].size() < c.count) {
+            assert(!live[i].empty());
+            const CleanupFrameTable& table = c.invoke ? invoke_cleanup_table : exit_temp_cleanup_table;
+            exit_cleanup_subtables.emplace_back();
+            CleanupFrameTable& sub = exit_cleanup_subtables.back();
+            sub.active = true;
+            for (unsigned j : live[i]) {
+                sub.add(table.slots[j], table.bits[j]);
+            }
+            call->setArgOperand(1, getCleanupFrameTable(*llvm_func->getParent(), sub, "cleanup_exit_run_slots"));
+            call->setArgOperand(2, llvm::ConstantInt::get(i32_type, live[i].size()));
+            ++rv.narrowed;
+        }
+        if (call_state[i] == CallState::some) {
+            // block: ... load flag, br; call_block: call, br cont; cont: the rest of the block
+            llvm::BasicBlock* block = call->getParent();
+            llvm::BasicBlock* cont = block->splitBasicBlock(call->getNextNode(), "exit_cleanup_cont");
+            llvm::BasicBlock* call_block = block->splitBasicBlock(call, "exit_cleanup_held");
+            llvm::Instruction* br = qoreGetTerminator(*block);
+            llvm::IRBuilder<> b(br);
+            b.SetCurrentDebugLocation(call->getDebugLoc());
+            llvm::Value* held = b.CreateICmpNE(b.CreateLoad(i8_type, flag, "temps_held_val"),
+                llvm::ConstantInt::get(i8_type, 0));
+            b.CreateCondBr(held, call_block, cont);
+            br->eraseFromParent();
+            ++rv.flagged;
+        }
+    }
+    rv.gated = true;
+    return rv;
 }
 
 // documented in QoreIRToLLVM.h
@@ -18530,6 +18868,7 @@ bool QoreIRToLLVM::lowerFunction(const QoreIRFunction& func, llvm::Module& modul
     invoke_cleanup_array_capacity = estimateInvokeCleanupArrayCapacity(func);
     invoke_cleanup_array_count = 0;
     exit_cleanup_calls.clear();
+    exit_cleanup_subtables.clear();
     call_array_buffer = nullptr;
     call_array_top = 0;
     call_array_max = 0;
