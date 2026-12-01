@@ -44,7 +44,8 @@ DatasourcePoolActionHelper::~DatasourcePoolActionHelper() {
     if (cmd == DAH_RELEASE
         || ds->wasConnectionAborted()
         || (new_ds && (cmd == DAH_NOCHANGE) && !keep_lock))
-        dsp.freeDS(xsink);
+        // a call made while this one ran (recovery code) can have released the connection already
+        dsp.freeDSIfHeld(ds, xsink);
 }
 
 DatasourceConfig::DatasourceConfig(DBIDriver* n_driver, const char* n_user, const char* n_pass, const char* n_db,
@@ -441,6 +442,8 @@ void DatasourcePool::freeDS(ExceptionSink* xsink) {
    AutoLocker al((QoreThreadLock*)this);
 
    thread_use_t::iterator i = tmap.find(tid);
+   // the thread must hold a connection: see freeDSIfHeld()
+   assert(i != tmap.end());
    assert(!pool[i->second]->isInTransaction());
    free_list.push_back(i->second);
    tid_list[i->second] = 0;
@@ -452,6 +455,18 @@ void DatasourcePool::freeDS(ExceptionSink* xsink) {
 
    if (wait_count)
       signal();
+}
+
+void DatasourcePool::freeDSIfHeld(Datasource* ds, ExceptionSink* xsink) {
+    {
+        AutoLocker al((QoreThreadLock*)this);
+        thread_use_t::iterator i = tmap.find(q_gettid());
+        if (i == tmap.end() || pool[i->second] != ds) {
+            return;
+        }
+    }
+    // only this thread changes its own entry
+    freeDS(xsink);
 }
 
 Datasource* DatasourcePool::getDS(bool &new_ds, ExceptionSink* xsink) {
@@ -478,11 +493,14 @@ Datasource* DatasourcePool::getDS(bool &new_ds, ExceptionSink* xsink) {
       return nullptr;
    }
 
-   // try to open Datasource if it's not open already
+   // try to open Datasource if it's not open already: a connection that was allocated for this call, or the connection
+   // of this thread that a lost connection closed while the call that lost it still runs (this call is made by
+   // recovery code, ex: from a mutation observer; qore#8226)
    if (!ds->isOpen()) {
-      assert(new_ds);
       if (ds->open(xsink)) {
          assert(!ds->isInTransaction());
+         // the closed connection is released, whoever allocated it: the call that did (which lost the connection)
+         // releases it again only if this thread still holds it (see freeDSIfHeld())
          freeDS(xsink);
          return nullptr;
       }
