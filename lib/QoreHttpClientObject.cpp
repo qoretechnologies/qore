@@ -11207,6 +11207,49 @@ void QoreHttpClientObject::setEventQueue(ExceptionSink* xsink, Queue* q, QoreVal
     http_priv->setEventQueueUnlocked(xsink, q, arg, with_data);
 }
 
+//! the connection whose stream dbg_http_client_stream_hold() holds (referenced), and the lock that protects it
+static std::mutex dbg_stream_hold_m;
+static HttpClientConnectionBase* dbg_stream_hold_conn = nullptr;
+
+int64 qore_http_client_object_ops::dbgStreamHoldImpl(QoreHttpClientObject* b, int64 action, ExceptionSink* xsink) {
+    std::lock_guard<std::mutex> l(dbg_stream_hold_m);
+    if (action > 0) {
+        if (dbg_stream_hold_conn) {
+            xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_client_stream_hold(): a stream is held already");
+            return -1;
+        }
+        con_info target;
+        std::shared_ptr<HttpClientConnectionManagerBase> mgr;
+        {
+            AutoLocker al(b->priv->m);
+            target = b->http_priv->connection;
+            mgr = b->http_priv->getConnMgr(xsink);
+        }
+        if (*xsink || !mgr) {
+            return -1;
+        }
+        HttpClientConnectionBase* conn = mgr->acquireConnectionAsyncRef(target.ssl ? "https" : "http",
+            target.host.c_str(), target.port, xsink);
+        if (!conn || *xsink) {
+            return -1;
+        }
+        dbg_stream_hold_conn = conn;
+        return conn->getPendingStreamCount();
+    }
+    if (!dbg_stream_hold_conn) {
+        return -1;
+    }
+    if (action < 0) {
+        HttpClientConnectionBase* conn = dbg_stream_hold_conn;
+        dbg_stream_hold_conn = nullptr;
+        conn->releaseStreamReservation();
+        int64 rv = conn->getPendingStreamCount();
+        conn->deref(xsink);
+        return rv;
+    }
+    return dbg_stream_hold_conn->getPendingStreamCount();
+}
+
 void qore_http_client_object_ops::cleanupImpl(QoreHttpClientObject* b, ExceptionSink* xsink) {
     qore_socket_private* close_priv = nullptr;
     std::shared_ptr<HttpClientConnectionManagerBase> old_mgr;
