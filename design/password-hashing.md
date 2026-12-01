@@ -125,7 +125,10 @@ configuration would (also `scrypt()` and `argon2id()`); `password-hash.qtest` te
   one (labels `"password hash derivation with <algorithm>"`, `"scrypt key derivation"`, `"argon2id key derivation"`),
   so a cancelled thread or a pending sandbox timeout does not start one; a request that arrives during one is seen
   at the next check point after it returns.  The caps bound the time.
-- scrypt and Argon2 memory is allocated by OpenSSL and not charged to the sandbox memory limit (issue #8191).
+- scrypt and Argon2 memory is allocated by OpenSSL; `ph_derive()` charges it to the calling sandbox's memory limit for
+  the duration of the derivation with a `QoreSandboxMemoryReservation` (the memory that the parameters need:
+  `ph_scrypt_memory()`, `memory_kib * 1024`), which refuses a derivation that does not fit with
+  `SANDBOX-MEMORY-LIMIT` before it starts (issue #8191).
 
 ## Tests
 

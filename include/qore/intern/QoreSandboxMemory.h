@@ -314,6 +314,51 @@ DLLLOCAL void qore_sb_raise_memory_limit(const QoreSandboxMemoryAccount* account
 */
 DLLLOCAL int qore_sb_check_alloc(size_t n, ExceptionSink* xsink, const char* operation);
 
+//! Charges memory that is not allocated through %Qore to the current thread's sandbox charge while it exists
+/** For memory that a library allocates itself for the duration of a call, such as the working memory of a key
+    derivation function in OpenSSL (qore#8191): reserve() checks the request against the memory limits of the current
+    thread, as for an allocation of the same size (qore_sb_check_alloc()), and charges it; the destructor releases the
+    charge.  A thread without a memory limit charges nothing.
+*/
+class QoreSandboxMemoryReservation {
+public:
+    DLLLOCAL QoreSandboxMemoryReservation() = default;
+
+    DLLLOCAL ~QoreSandboxMemoryReservation() {
+        if (charge) {
+            qore_sb_release(charge, charged);
+        }
+    }
+
+    QoreSandboxMemoryReservation(const QoreSandboxMemoryReservation&) = delete;
+    QoreSandboxMemoryReservation& operator=(const QoreSandboxMemoryReservation&) = delete;
+
+    //! Charges \a n bytes to the current thread's charge for the life of the object, if they fit its memory limits
+    /** @return 0 if the bytes were charged or no limit applies; -1 if they do not fit (\c SANDBOX-MEMORY-LIMIT is
+        raised with \a operation) and nothing was charged
+    */
+    DLLLOCAL int reserve(size_t n, ExceptionSink* xsink, const char* operation) {
+        assert(!charge);
+        QoreSandboxCharge* current = qore_sb_mem.charge;
+        if (!current || !n) {
+            return 0;
+        }
+        if (qore_sb_check_alloc(n, xsink, operation)) {
+            return -1;
+        }
+        qore_sb_charge(current, n);
+        charge = current;
+        charged = n;
+        return 0;
+    }
+
+private:
+    //! the charge, or nullptr if nothing is charged
+    QoreSandboxCharge* charge = nullptr;
+    //! the bytes charged
+    size_t charged = 0;
+};
+
 //! Sets the sandbox charge of a binary buffer; a sparse table, since BinaryNode has no private data
 DLLLOCAL void qore_sb_binary_resize(const void* node, size_t old_size, size_t new_size);
 
