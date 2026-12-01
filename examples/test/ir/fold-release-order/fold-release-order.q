@@ -3,10 +3,10 @@
 %allow-weak-references
 # operators whose body raises an exception, with and without a handler in the function: the order in which their
 # accumulators, elements and sources are released must be that of the AST interpreter; see fold-release-order.qtest
-# (qore#7930, qore#7976, qore#7974, qore#8006, qore#8050, qore#8076, qore#8095).  With the argument "debug", the
-# cases run with a debugger attached, so that the functions of an AOT executable run their debug IR, the frames hold
-# the values of their returns, and the debugger dismisses the DIVISION-BY-ZERO of foldl_dismiss (the statement is
-# left, and the function goes on after it)
+# (qore#7930, qore#7976, qore#7974, qore#8006, qore#8050, qore#8076, qore#8095, qore#8096).  With the argument
+# "debug", the cases run with a debugger attached, so that the functions of an AOT executable run their debug IR, the
+# frames hold the values of their returns, and the debugger dismisses the DIVISION-BY-ZERO of foldl_dismiss (the
+# statement is left, and the function goes on after it)
 
 our list<string> log;
 
@@ -890,6 +890,196 @@ sub fs_foreach_sel_body() {
         log += "inner catch";
     }
 }
+# a foreach statement over a fused pipeline, with a handler in the function, whose later stage raises after a map
+# stage: the value of the map stage, the input of the stage that raised, is released before the pipeline's iterator,
+# as the functional iterator of the stage that raised holds it in the AST interpreter (qore#8096).  The stages that
+# raise call a function with a value that a method of their input gave ($1.raise("none")), which the compiled modes
+# lower in a temp scope of their own, so that the raise released the input only with the statement's temporaries
+bool sub bs(string s, string name) { if (s == name) { throw "BODY"; } return True; }
+H sub hs(string s, string name) { if (s == name) { throw "BODY"; } return new H(s + "y"); }
+sub ff_two_maps() {
+    try {
+        foreach H h in (map hs($1.raise("none"), "ffa2x"), (map m($1, "none"), new LIt("ffa"))) {
+            log += "body " + h.n;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub ff_new() {
+    try {
+        foreach bool v in (map bs($1.raise("none"), "ffb2x"), (map new H($1.n + "x"), new LIt("ffb"))) {
+            log += "body " + v;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub ff_three_maps() {
+    try {
+        foreach H h in (map hs($1.raise("none"), "ffc2xx"), (map m($1, "none"), (map m($1, "none"),
+                new LIt("ffc")))) {
+            log += "body " + h.n;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub ff_three_maps_mid() {
+    try {
+        foreach H h in (map m($1, "none"), (map hs($1.raise("none"), "ffd2x"), (map m($1, "none"),
+                new LIt("ffd")))) {
+            log += "body " + h.n;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub ff_list() {
+    try {
+        foreach H h in (map hs($1.raise("none"), "ffe2x"), (map m($1, "none"), hl("ffe"))) {
+            log += "body " + h.n;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub ff_map_sel() {
+    try {
+        foreach H h in (select (map m($1, "none"), new LIt("fff")), bs($1.raise("none"), "fff2x")) {
+            log += "body " + h.n;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub ff_map_msel() {
+    try {
+        foreach H h in (map hs($1.raise("none"), "ffg2x"), (map m($1, "none"), new LIt("ffg")), $1.n != "") {
+            log += "body " + h.n;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub ff_map_msel_pred() {
+    try {
+        foreach H h in (map m($1, "none"), (map m($1, "none"), new LIt("ffh")), bs($1.raise("none"), "ffh2x")) {
+            log += "body " + h.n;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub ff_map_msel_obj() {
+    try {
+        foreach H h in (map hs($1.raise("none"), "ffi2x"), (map m($1, "none"), new LIt("ffi")), $1.me()) {
+            log += "body " + h.n;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub ff_take() {
+    try {
+        foreach H h in (take 5, (map hs($1.raise("none"), "ffk2x"), (map m($1, "none"), new LIt("ffk")))) {
+            log += "body " + h.n;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+# the value of the map stage is a Phi: of two new objects, of a new object and an implicit argument, and of the
+# stage's input and an implicit argument
+sub ff_stage_ternary() {
+    try {
+        foreach H h in (map hs($1.raise("none"), "ffs2x"), (map ($1.n =~ /1/ ? m($1, "none") : new H($1.n + "x")),
+                new LIt("ffs"))) {
+            log += "body " + h.n;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub ff_stage_coalesce() {
+    try {
+        foreach H h in (map hs($1.raise("none"), "fft2x"), (map ($2 ?? m($1, "none")), new LIt("fft"))) {
+            log += "body " + h.n;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub ff_stage_input() {
+    try {
+        foreach H h in (map hs($1.raise("none"), "ffu1"), (map ($2 ?? $1), new LIt("ffu"))) {
+            log += "body " + h.n;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+# a stage that calls the raising function with its input, and a raise in the loop's body: the order of the AST
+# interpreter already, which must stay so
+sub ff_direct() {
+    try {
+        foreach H h in (map m($1, "ffr2x"), (map m($1, "none"), new LIt("ffr"))) {
+            log += "body " + h.n;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub ff_body() {
+    try {
+        foreach H h in (map m($1, "none"), (map m($1, "none"), new LIt("ffj"))) {
+            f(h, "ffj2xx");
+            log += "body " + h.n;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+# the input of the stage that raised is the value of a map stage, and a select, map-select or takewhile stage before
+# it read its input through a Phi: the Phi's value, which the AST interpreter released when the map stage took it, is
+# released first (qore#8095, which this makes observable in a foreach statement)
+sub ff_phi_sel() {
+    try {
+        foreach H h in (map m($1, "ffl1x"), (map m($1, "none"), (select new LIt("ffl"), ($2 ?? $1).n != ""))) {
+            log += "body " + h.n;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub ff_phi_msel() {
+    try {
+        foreach H h in (map m($1, "ffm1xx"), (map m($1, "none"), (map m($1, "none"), new LIt("ffm")),
+                ($2 ?? $1).me())) {
+            log += "body " + h.n;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub ff_phi_takewhile() {
+    try {
+        foreach H h in (map m($1, "ffn1x"), (map m($1, "none"), (takewhile ($2 ?* $1).n != "", new LIt("ffn")))) {
+            log += "body " + h.n;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
+sub ff_phi_msel_map() {
+    try {
+        foreach H h in (map hs($1.raise("none"), "ffo1x"), (map m($1, "none"), new LIt("ffo")), ($2 ?? $1).n != "") {
+            log += "body " + h.n;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        log += "inner catch";
+    }
+}
 # folds whose expression gives the accumulator and the element through Phis (($3 ?? $1).n, ($3 ?? $2).n) and
 # raises, with and without a handler: the accumulator is released before the element (qore#8050)
 sub fx_it() { auto r = foldl g(($3 ?? $1).n, ($3 ?? $2).n, "ka3"), new It("ka", 4); }
@@ -1036,6 +1226,9 @@ const Cases = (
     "fs_msel_list", "fs_msel_later", "fs_msel_later_stage", "fs_sel", "fs_sel_ternary", "fs_sel_stage",
     "fs_sel_two_maps", "fs_sel_list", "fs_sel_fold", "fs_takewhile", "fs_foreach_msel", "fs_foreach_sel",
     "fs_foreach_sel_body",
+    "ff_two_maps", "ff_new", "ff_three_maps", "ff_three_maps_mid", "ff_list", "ff_map_sel", "ff_map_msel",
+    "ff_map_msel_pred", "ff_map_msel_obj", "ff_take", "ff_stage_ternary", "ff_stage_coalesce", "ff_stage_input",
+    "ff_direct", "ff_body", "ff_phi_sel", "ff_phi_msel", "ff_phi_takewhile", "ff_phi_msel_map",
     "fx_it", "fx_elem", "fx_first", "fx_chain", "fx_list", "fx_tlist", "fx_lit", "fx_nested", "fx_inner_call", "fx_ctx",
     "fx_sel", "fx_h", "fx_first_h", "fx_list_h", "fx_chain_h", "fx_nested_h", "fx_inner_call_h", "fx_ctx_h",
     "fx_foldr_h", "fx_sel_h", "fx_either", "fx_either_h",
