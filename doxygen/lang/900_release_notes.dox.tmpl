@@ -1567,6 +1567,11 @@
     <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par Deprecation Messages
+    <tt>deprecated("use bar() instead")</tt> gives a message that the deprecated warning of a call shows; the reflection
+    module returns it from @ref Qore::Reflection::AbstractVariant::getDeprecationMessage() "getDeprecationMessage()"
+    (see @ref deprecated-functions; <a href="https://github.com/qoretechnologies/qore/issues/96">issue 96</a>).
+
     @par Debuggers Get the Runtime's Warnings
     @ref Qore::DebugProgram::onWarning() "DebugProgram::onWarning()" gives a debugger the warnings about the programs
     that it debugs, such as the warning for code compiled without \c qcc \c -g, which DebugProgramControl sends to its
